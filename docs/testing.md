@@ -680,20 +680,48 @@ The CTest suite includes:
   (one float product, exact, and one float sum, stored), equal in all ten local configurations. The encoder: its table (`mbe_ambe2400_enc_tables()`)
   equal to the test's entry by entry; the shared gain quantizer (`ambe_enc_quantize_gain()`) at each of the
   64 new levels and each of the 64 old ones (128 targets, a frame of 20 harmonics), sending the index
-  nearest by the test's copy of the new levels and playing that level within 1e-5; at the new levels of
+  nearest by the test's copy of the new levels and playing that level by bit pattern; at the new levels of
   entries 3, 5, 61 and 63 the old levels would send 2, 4, 60 and 62 (found by enumeration: entry 61's new
   level, 5.139777, lies 0.068 from entry 60 and 0.086426 from the old entry 61), and the two tables'
   levels differ at all 32 odd indices; and the public encoder over a 400-frame sweep of a 15-harmonic
   voice at 150 Hz rising 60 dB, its bits decoded by the public decoder: gamma equal by bit pattern on
-  every frame and to `2 Dg[b2] - 0.09` of the index sent, 27 distinct odd indices sent (at least 8
-  required). `test_ambe2400_encoder`'s quantizer check now finds every level distinct (index 63 is sent,
+  every frame and to `2 Dg[b2] - 0.09` of the index sent, and every odd index from 1 to 53 sent, each
+  required (27, alike in the ten local configurations; 55 to 63 lie above the sweep's top level). D-STAR's
+  own gain step, `mbe_ambe2400_enc_quantize_gain()` (the encoder's call, reached directly with a frame of
+  L harmonics at one log2 amplitude): its 0.5 log2 L table (`mbe_ambe2400_enc_half_log2()`) equal by bit
+  pattern to `0.5f * log2f(L)` and to the correctly rounded value for L 1 to 56; the review's private
+  input (L 21, gamma(-1) 0, `mean_a` `0x4107cc6c`) at 62 with its gamma by bit pattern; the four float
+  targets beside the 62/63 midpoint (two below, two above, found by stepping `mean_a` at L 21) on their
+  own sides; a target above the top level (`mean_a` 9) at 63, below the first (-5) at 0, `mean_a` 1e8 at
+  63 and a NaN at 0, each with its gamma by bit pattern, in all ten configurations; and, beside each of
+  the 63 midpoints at every L from 1 to 56 (65 `mean_a` floats each, 229,320 targets), the shared
+  quantizer's index equal to the pinned one where the build evaluates float arithmetic as written
+  (`FLT_EVAL_METHOD` 0, no `MBELIB_TEST_LIBRARY_FAST_MATH`: dev-debug, asan-ubsan-debug, notones-debug,
+  the SIMD and `-march=x86-64-v3` Debug builds) and only at the L where the platform's `0.5f * log2f(L)`,
+  which the shared quantizer reads, equals the table by bits (under glibc every L), counted and printed
+  elsewhere (0 of the 229,320 in eight of the ten local configurations; 3,450 in dev-release and 5,427 in
+  the 32-bit Release build, where the shared float loop rounds otherwise). Exact where: the table against the double `log2()` rounded to float by bits in every
+  build; against the platform's `log2f()` by bits under glibc (`__GLIBC__`), within one float step
+  elsewhere with the L that differ counted (MSVC's and macOS's libm are not run here); the pinned
+  decision's checks by bits in every build. The public encoder
+  on +-0.1 random-sign PCM (the review's generator, a 56-harmonic frame whose target lies 0.167 table units
+  above the 62/63 midpoint, by its `mean_a` read under gdb in dev-debug: well clear of any build's last-place
+  differences) sends 63 on frames 4 to 8 with gamma `2 Dg[63] - 0.09` by bit pattern, in all ten; the
+  review's public input (+-`0x3da26c50`, four frames), whose target lies within the builds' analysis
+  differences of the midpoint, is printed, not required (frame four 63 in eight of the ten local
+  configurations, 62 in dev-release and the 32-bit Release build). `test_ambe2400_encoder`'s quantizer check now finds every level distinct (index 63 is sent,
   a gain above the top level clamps there) and its state parity (gamma by bit pattern among the fields)
   holds with the new table; `test_params` checks the law through the public decoder from the table.
   `test_golden_pcm`: the D-STAR sequence's hashes moved (f32 `0x5BE6D192` → `0xAC56DA08` scalar,
   `0xECAEA43B` → `0x1D77E471` SSE2 and AVX2, s16 `0x57511F5A` → `0x5500FFE4`), checked under glibc 2.39
   (an `ubuntu:24.04` container) for the three kernels; no other hash moved. Mutations, each failing a
   named test (a scratch list outside the repository, each applied to a clean archive of the head, built
-  Debug and the whole suite run), 7 of 7, each failing `test_dstar_gain_table` and the others named: the
+  Debug and the whole suite run), 9 of 9, each failing `test_dstar_gain_table` and the others named:
+  index 63 never sent (replaced by 62 after the gain step, `gamma_q` from 62: the beside-midpoint, above-top,
+  1e8, agreement and public index-63 checks); the pinned decision removed (in Debug through the 1e8 rule
+  alone, the shared IEEE loop sending 21; in the 32-bit Release build through the review's input and a
+  target beside the midpoint; in Clang LTO through the 1e8 and NaN rules: the boundary checks themselves
+  can fail without the pin only where the shared loop rounds otherwise, x87 here); the
   constant 0.060 and 0.075 (`test_golden_pcm`); the odd entries left as they were
   (`test_ambe2400_encoder`, `test_golden_pcm`); only entry 63 changed (`test_golden_pcm`); the even
   entries shifted by 1/4096 (`test_ambe2400_encoder`, `test_golden_pcm`); the gain offset -0.072
