@@ -758,8 +758,8 @@ The CTest suite includes:
   (`reference_phase_input()`: in P25's an unvoiced band's with the unvoiced factor taken out), and
   `test_p25_rendering_copies` (from below) compares P25's copy of the filler with the shared one run
   with its phases. Mutations (a scratch runner, not committed; each mutation built
-  into a Debug build of the head and run through eight tests; the counts from its logs): 60 run, 53
-  failing a test: the reading by position on the amplitudes only (the phases by frequency), on the
+  into a Debug build of the merged head and run through ten tests, `test_p25_rendering_copies` and
+  `test_ambe_block_lengths` added; the counts from its logs): 65 run, 58 failing a test: the reading by position on the amplitudes only (the phases by frequency), on the
   phase envelope only (the magnitudes by frequency), in P25's rendering, in ProVoice's, in every
   rendering, with L_frame / L_mid inverted, on this frame's count, the same index for both frames,
   with the position formed in float as before the fix round, a position at or past L read at the
@@ -775,8 +775,11 @@ The CTest suite includes:
   bound removed, at 2^66 and at 2^62; D-STAR's excess left out, doubled, applied at equal pitches, in
   rate 33's rendering, in P25's; D-STAR's bound at `FLT_MAX` removed and halved; rate 33's floor in
   D-STAR's rendering; the mid-frame rule without its condition on the frame before's voicing,
-  without its rendering condition, in ProVoice's rendering, and with its condition on this frame's
-  voicing rewritten to exclude a voiced frame marked `MBE_FRAME_MARK_PITCH_CARRIES`. Not caught, 7,
+  without its rendering condition, and with its condition on this frame's voicing rewritten to
+  exclude a voiced frame marked `MBE_FRAME_MARK_PITCH_CARRIES`; P25's parabola in ProVoice's
+  rendering; since the merge, P25's rendering through the shared filler, ProVoice's through P25's
+  copy, ProVoice's shared filler without its phases, P25's rendering given the geometric mean, and
+  D-STAR's 54 at the fix round's 12129 (`test_params`). Not caught, 7,
   each equivalent by construction: the table read for the harmonic count or for the decoded voicing,
   in either codec (no code's L and no harmonic's decoded column moves at any code: enumerated), the
   D-STAR encoder's column and voicing pitch (the first assignment of `q->f0q` after quantization) at
