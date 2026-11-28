@@ -144,10 +144,12 @@ golden_ambe_expected(int isa) {
         e.imbe_tone_f32 = 0x38BFE8B1u;
     }
     e.imbe_loud_s16 = 0xA081D020u;
-#if defined(MBE_ARCH_X86_32)
-    /* x87 (the 32-bit Debug build): the four rules of DVSI's P25 decoder round some of the loud sequence's
-     * intermediates otherwise in extended precision, which moves 16-bit samples; the quiet and ProVoice
-     * sequences' int16 hashes are the 64-bit builds'. */
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD != 0
+    /* Excess precision (x87, FLT_EVAL_METHOD 2: the 32-bit Debug build without SSE arithmetic): the four rules of
+     * DVSI's P25 decoder round some of the loud sequence's intermediates otherwise in extended precision, which
+     * moves 16-bit samples. The cause is the evaluation method, not the architecture: a 32-bit build with SSE
+     * arithmetic (FLT_EVAL_METHOD 0) computes the 64-bit builds' hash. The quiet, ProVoice and tone sequences'
+     * int16 hashes are the 64-bit builds' under x87 too. */
     e.imbe_loud_s16 = 0xA705BBCBu;
 #endif
     e.imbe_quiet_s16 = 0x6D04AF5Du;
