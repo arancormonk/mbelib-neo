@@ -127,6 +127,13 @@ int ambe_enc_fec(const char ambe_d[49], char ambe_fr[4][24]);
 const struct ambe_enc_tables* mbe_ambe2400_enc_tables(void);
 const struct ambe_enc_tables* mbe_ambe2450_enc_tables(void);
 
+/* D-STAR's gain step (ambe3600x2400_enc.c): ambe_enc_quantize_gain() with
+ * D-STAR's tables, then b2 decided again alike in every build for the same
+ * mean_a, L and gamma(-1), and gamma_q formed from it. */
+void mbe_ambe2400_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* prev_mp);
+/* The 0.5 log2(L) the decision above reads (L clamped to 1..56), for the tests. */
+float mbe_ambe2400_enc_half_log2(int L);
+
 int mbe_ambe2450_quantize_vuv(int b0, const float m[57], const unsigned char bands[12]);
 void mbe_ambe2450_quantize_amplitudes(int b0, int b1, const float a[57], const mbe_parms* prev_mp, char ambe_d[49]);
 

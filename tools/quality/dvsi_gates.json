@@ -10540,6 +10540,1081 @@
       }
     ]
   },
+  "dstar-gain-levels-development": {
+    "description": "D-STAR's gain levels at odd indices: this change set is to play D-STAR's (AMBE 3600x2400) gain index at the levels DVSI's D-STAR decoder plays on its own encodings. D-STAR's gain is gamma = 2 Dg[b2] - 0.09 with a 6-bit index b2; the 32 even entries of the table Dg (AmbePlusDg) are to stay exactly as they are, and each of the 32 odd entries is to become the even entry before it plus one constant, 0.068, written as six-decimal literals (entry 63, which repeated entry 62, so comes to lie above it). The gain offset -0.09 stays. The D-STAR encoder quantizes the gain against the same table, so its bits are meant to change, and its level constant AMBE2400_ENC_MAG_SCALE is to be re-derived by its documented procedure (the median, over the development vectors, of the level that puts the library's decoded encoding at DVSI's decoded encoding). Nothing else is to change: P25 (decoding and the IMBE encoder), ProVoice, AMBE 3600x2450 rate 33 (decoding and the AMBE+2 encoder), TETRA and the TIA-102.BABA rendering of mbe_synthesizeSpeechf() are to stay byte for byte as they are; D-STAR's tone frames, whose level is their own volume field, do not read the table. How it was found: on DVSI's D-STAR decodes of its own encodings of the 20 development and 5 validation vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the level of DVSI's decode over the library's around each frame's own point, split by the gain index, lies near zero at every even index, while the odd indices play under the mean of their even neighbours by an amount that grows with the index, and index 63 over index 62; the table's odd entries are each the even entry before plus a fixed share of the step to the next, which reads as an interpolation, and one constant above the even entry before, fitted on those decodes of the development and validation vectors together, brings every odd index with enough frames to its even neighbours' level. Four even entries agree with the level steps a DVMEGA DVstick 30 plays (issue #157); no odd entry was measured on a unit (the one step to index 63 there is clipped), so the odd entries rest on DVSI's decodes alone. What DVSI's decoder holds is not known. That scratch build was measured on the development, validation, tone, channel and DTX vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the change, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, development vectors (in sample: the constant was fitted on them and the validation vectors together, and the encoder's level constant is to be derived on them). The max 0 checks on P25 and rate 33 say that none of their decodes of DVSI's bits of the run's speech vectors changes (speech.pcm_changed_vectors, the hash of each decode; a vector without a hash in either run counts as changed; a count over the speech vectors of the run, whichever partition the set judges) and that no IMBE or AMBE+2 encoder row of the run's speech vectors changes (encoder.rows_changed_vectors, the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so it rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result). D-STAR's encoder rows are meant to change, so no identity counter guards D-STAR here. These checks say nothing of inputs outside the run. D-STAR, decoding DVSI's bits: the increase rule asks for a mean gain in waveform correlation with DVSI's decode, sample against sample at lag 0 (vs_dvsi.waveform_corr_unshifted), of at least the stated value with its bootstrap 95% interval (resampling whole recordings) above 0, and all_no_decrease allows no vector's correlation to fall by more than the stated little; the decrease rule asks for a mean fall in log-spectral distance from DVSI's decode (vs_dvsi.lsd_db) of at least the stated value with its interval below 0, and all_no_increase bounds any one vector's rise; the envelope correlation with DVSI's decode may fall by no more than the stated little in the mean; the log-spectral distance from the input speech (ours.lsd_db) may rise by no more than the stated amount in the mean, with no bound on one vector; the level against DVSI's decode (vs_dvsi.level_offset_db) may move by no more than the stated amount in the mean, with no bound on one vector (the whole-file level is expected to fall, since the old odd entries played above DVSI's). Every paired speech check requires a measurement on every vector of the partition (every_vector), which makes a check need the figure everywhere and does not turn a limit on the mean into one on each vector. The encoder checks compare the two runs' D-STAR encodings, both decoded by the candidate's decoder: encoder.vs_dvsi_bits.* against DVSI's bits decoded by the same decoder, encoder.lsd_db and encoder.env_corr against the input speech; with one decoder for both runs the baseline's encodings, quantized against the old levels, are played at the new ones. They bound the mean only: the distance of the decoded encoding from the input and from DVSI's decoded encoding may rise by no more than the stated amounts, the envelope correlation with the input may fall by no more than the stated amount, and the level against DVSI's decoded encoding may move by no more than the stated amount (the re-derived level constant is to bring the median of the development vectors to DVSI's level). They judge what the two encodings decode to under one decoder, not what DVSI's decoder would make of them. What these checks do not establish: that the change comes from the odd indices alone (the measures are whole-file, and the scoreboard has no measure per gain index), listening quality, or anything of inputs outside the run. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely), compared with itself through the scoreboard's compare() and check_gates() before this set was declared: every check of this set evaluates and none reports missing pairs; every D-STAR speech and encoder measure named is measured on all 20 development vectors, and every speech vector carries a decode hash and an encoder-row hash in all three modes.",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "increase",
+        "value": 0.0003,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 2e-05,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "decrease",
+        "value": 0.01,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0002,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.01,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.2,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.lsd_db",
+        "rule": "no_increase",
+        "value": 0.02
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "no_increase",
+        "value": 0.02
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.env_corr",
+        "rule": "no_decrease",
+        "value": 0.002
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.vs_dvsi_bits.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.1
+      }
+    ]
+  },
+  "dstar-gain-levels-validation": {
+    "description": "D-STAR's gain levels at odd indices: this change set is to play D-STAR's (AMBE 3600x2400) gain index at the levels DVSI's D-STAR decoder plays on its own encodings. D-STAR's gain is gamma = 2 Dg[b2] - 0.09 with a 6-bit index b2; the 32 even entries of the table Dg (AmbePlusDg) are to stay exactly as they are, and each of the 32 odd entries is to become the even entry before it plus one constant, 0.068, written as six-decimal literals (entry 63, which repeated entry 62, so comes to lie above it). The gain offset -0.09 stays. The D-STAR encoder quantizes the gain against the same table, so its bits are meant to change, and its level constant AMBE2400_ENC_MAG_SCALE is to be re-derived by its documented procedure (the median, over the development vectors, of the level that puts the library's decoded encoding at DVSI's decoded encoding). Nothing else is to change: P25 (decoding and the IMBE encoder), ProVoice, AMBE 3600x2450 rate 33 (decoding and the AMBE+2 encoder), TETRA and the TIA-102.BABA rendering of mbe_synthesizeSpeechf() are to stay byte for byte as they are; D-STAR's tone frames, whose level is their own volume field, do not read the table. How it was found: on DVSI's D-STAR decodes of its own encodings of the 20 development and 5 validation vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the level of DVSI's decode over the library's around each frame's own point, split by the gain index, lies near zero at every even index, while the odd indices play under the mean of their even neighbours by an amount that grows with the index, and index 63 over index 62; the table's odd entries are each the even entry before plus a fixed share of the step to the next, which reads as an interpolation, and one constant above the even entry before, fitted on those decodes of the development and validation vectors together, brings every odd index with enough frames to its even neighbours' level. Four even entries agree with the level steps a DVMEGA DVstick 30 plays (issue #157); no odd entry was measured on a unit (the one step to index 63 there is clipped), so the odd entries rest on DVSI's decodes alone. What DVSI's decoder holds is not known. That scratch build was measured on the development, validation, tone, channel and DTX vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the change, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, validation vectors (in sample too: the constant was fitted on the development and validation vectors together; the encoder's level constant is derived on the development vectors alone). The limits are those of the development set but for the asked gains, smaller here, and the per-vector bounds, wider for the correlation and narrower for the distance. The max 0 checks on P25 and rate 33 say that none of their decodes of DVSI's bits of the run's speech vectors changes (speech.pcm_changed_vectors, the hash of each decode; a vector without a hash in either run counts as changed; a count over the speech vectors of the run, whichever partition the set judges) and that no IMBE or AMBE+2 encoder row of the run's speech vectors changes (encoder.rows_changed_vectors, the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so it rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result). D-STAR's encoder rows are meant to change, so no identity counter guards D-STAR here. These checks say nothing of inputs outside the run. D-STAR, decoding DVSI's bits: the increase rule asks for a mean gain in waveform correlation with DVSI's decode, sample against sample at lag 0 (vs_dvsi.waveform_corr_unshifted), of at least the stated value with its bootstrap 95% interval (resampling whole recordings) above 0, and all_no_decrease allows no vector's correlation to fall by more than the stated little; the decrease rule asks for a mean fall in log-spectral distance from DVSI's decode (vs_dvsi.lsd_db) of at least the stated value with its interval below 0, and all_no_increase bounds any one vector's rise; the envelope correlation with DVSI's decode may fall by no more than the stated little in the mean; the log-spectral distance from the input speech (ours.lsd_db) may rise by no more than the stated amount in the mean, with no bound on one vector; the level against DVSI's decode (vs_dvsi.level_offset_db) may move by no more than the stated amount in the mean, with no bound on one vector (the whole-file level is expected to fall, since the old odd entries played above DVSI's). Every paired speech check requires a measurement on every vector of the partition (every_vector), which makes a check need the figure everywhere and does not turn a limit on the mean into one on each vector. The encoder checks compare the two runs' D-STAR encodings, both decoded by the candidate's decoder: encoder.vs_dvsi_bits.* against DVSI's bits decoded by the same decoder, encoder.lsd_db and encoder.env_corr against the input speech; with one decoder for both runs the baseline's encodings, quantized against the old levels, are played at the new ones. They bound the mean only: the distance of the decoded encoding from the input and from DVSI's decoded encoding may rise by no more than the stated amounts, the envelope correlation with the input may fall by no more than the stated amount, and the level against DVSI's decoded encoding may move by no more than the stated amount (the re-derived level constant is to bring the median of the development vectors to DVSI's level). They judge what the two encodings decode to under one decoder, not what DVSI's decoder would make of them. What these checks do not establish: that the change comes from the odd indices alone (the measures are whole-file, and the scoreboard has no measure per gain index), listening quality, or anything of inputs outside the run. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely), compared with itself through the scoreboard's compare() and check_gates() before this set was declared: every check of this set evaluates and none reports missing pairs; every D-STAR speech and encoder measure named is measured on all 5 validation vectors, and every speech vector carries a decode hash and an encoder-row hash in all three modes.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "increase",
+        "value": 0.0001,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 0.0001,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "decrease",
+        "value": 0.008,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.002,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0002,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.01,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.2,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.lsd_db",
+        "rule": "no_increase",
+        "value": 0.02
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "no_increase",
+        "value": 0.02
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.env_corr",
+        "rule": "no_decrease",
+        "value": 0.002
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.vs_dvsi_bits.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.1
+      }
+    ]
+  },
+  "dstar-gain-levels-tones": {
+    "description": "D-STAR's gain levels at odd indices: this change set is to play D-STAR's (AMBE 3600x2400) gain index at the levels DVSI's D-STAR decoder plays on its own encodings. D-STAR's gain is gamma = 2 Dg[b2] - 0.09 with a 6-bit index b2; the 32 even entries of the table Dg (AmbePlusDg) are to stay exactly as they are, and each of the 32 odd entries is to become the even entry before it plus one constant, 0.068, written as six-decimal literals (entry 63, which repeated entry 62, so comes to lie above it). The gain offset -0.09 stays. The D-STAR encoder quantizes the gain against the same table, so its bits are meant to change, and its level constant AMBE2400_ENC_MAG_SCALE is to be re-derived by its documented procedure (the median, over the development vectors, of the level that puts the library's decoded encoding at DVSI's decoded encoding). Nothing else is to change: P25 (decoding and the IMBE encoder), ProVoice, AMBE 3600x2450 rate 33 (decoding and the AMBE+2 encoder), TETRA and the TIA-102.BABA rendering of mbe_synthesizeSpeechf() are to stay byte for byte as they are; D-STAR's tone frames, whose level is their own volume field, do not read the table. How it was found: on DVSI's D-STAR decodes of its own encodings of the 20 development and 5 validation vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the level of DVSI's decode over the library's around each frame's own point, split by the gain index, lies near zero at every even index, while the odd indices play under the mean of their even neighbours by an amount that grows with the index, and index 63 over index 62; the table's odd entries are each the even entry before plus a fixed share of the step to the next, which reads as an interpolation, and one constant above the even entry before, fitted on those decodes of the development and validation vectors together, brings every odd index with enough frames to its even neighbours' level. Four even entries agree with the level steps a DVMEGA DVstick 30 plays (issue #157); no odd entry was measured on a unit (the one step to index 63 there is clipped), so the odd entries rest on DVSI's decodes alone. What DVSI's decoder holds is not known. That scratch build was measured on the development, validation, tone, channel and DTX vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the change, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, DVSI's tone vectors decoded and encoded by each run. D-STAR's tone frames do not read the gain table; D-STAR's voice frames around and between the tones do, so D-STAR's tone decodes may change there, and the D-STAR encoder's voice frames there may change. The max 0 checks on P25 and rate 33 say that none of their decodes of the run's speech vectors (speech.pcm_changed_vectors, a count over the speech vectors of the run, whichever partition the set judges) and none of their decodes of the 52 tone vectors (tone.pcm_changed_vectors, the hash of each decode; a vector without a hash in either run counts as changed) changes. The encoders' tone measures checked (rate 33's agreement with DVSI's tone frames, its extra tone frames and the AD level error of the tone frames it sends; D-STAR's agreement and extra tone frames) may not move at all, on any vector (abs_delta_max 0 with a worst-vector bound of 0); D-STAR's encoder tone volume (tone.encoder_level_error_volume) is not checked here. D-STAR's decoder tone measures may not get worse beyond the stated little: the relative frequency error on no vector by more than the stated amount, the tone level error not at all in the mean (no_increase bounds the mean over the vectors measured, not each vector), the dual tones' balance error by no more than the stated amount in the mean, the share of windows playing a wrong tone on no vector at all, and the detector's agreement on no vector by more than the stated amount, a measurement on every vector required. The frequency, level, balance and wrong-tone measures see only the windows where both decodes hold a tone the scoreboard's detector recognises, and the agreement every window whose classification in DVSI's decode equals its two neighbours', with or without a tone, so it also sees some of the frames around the tones; a check that does not require every vector passes on a vector that neither run measures and fails on one that only one run measures (unpaired). No check here bounds the distance from the input or from DVSI's decode on the voice frames around the tones, and none says that those frames come nearer DVSI's decode. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely), compared with itself through the scoreboard's compare() and check_gates() before this set was declared: every check of this set evaluates and none reports missing pairs; the encoders' extra-tone rate and D-STAR's detector agreement are measured on all 52 tone vectors; rate 33's encoder agreement and level error on 51 (none on cpvbad); D-STAR's encoder agreement on 35 (D-STAR codes KNOX tones as voice: none on cpvbad and the sixteen knox vectors); D-STAR's decoder frequency, level and wrong-tone measures on 44 (none on cp1, cpvbad, dtmfvbad, knox_2, knox_3, knox_5, knox_7 and knox_14) and the balance on 43 (not on alert, a single tone, either); every tone vector carries a decode hash in P25 and rate 33.",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "r33",
+        "metric": "tone.encoder_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": "r33",
+        "metric": "tone.encoder_extra_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "r33",
+        "metric": "tone.encoder_level_error_ad",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": "dstar",
+        "metric": "tone.encoder_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": "dstar",
+        "metric": "tone.encoder_extra_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "tone.freq_rel_error",
+        "rule": "all_no_increase",
+        "value": 0.0005
+      },
+      {
+        "mode": "dstar",
+        "metric": "tone.level_abs_error_db",
+        "rule": "no_increase",
+        "value": 0.0
+      },
+      {
+        "mode": "dstar",
+        "metric": "tone.balance_abs_error_db",
+        "rule": "no_increase",
+        "value": 0.02
+      },
+      {
+        "mode": "dstar",
+        "metric": "tone.wrong_tone_fraction",
+        "rule": "all_no_increase",
+        "value": 0.0
+      },
+      {
+        "mode": "dstar",
+        "metric": "tone.detector_agreement",
+        "rule": "all_no_decrease",
+        "value": 0.005,
+        "every_vector": true
+      }
+    ]
+  },
+  "dstar-gain-levels-channel": {
+    "description": "D-STAR's gain levels at odd indices: this change set is to play D-STAR's (AMBE 3600x2400) gain index at the levels DVSI's D-STAR decoder plays on its own encodings. D-STAR's gain is gamma = 2 Dg[b2] - 0.09 with a 6-bit index b2; the 32 even entries of the table Dg (AmbePlusDg) are to stay exactly as they are, and each of the 32 odd entries is to become the even entry before it plus one constant, 0.068, written as six-decimal literals (entry 63, which repeated entry 62, so comes to lie above it). The gain offset -0.09 stays. The D-STAR encoder quantizes the gain against the same table, so its bits are meant to change, and its level constant AMBE2400_ENC_MAG_SCALE is to be re-derived by its documented procedure (the median, over the development vectors, of the level that puts the library's decoded encoding at DVSI's decoded encoding). Nothing else is to change: P25 (decoding and the IMBE encoder), ProVoice, AMBE 3600x2450 rate 33 (decoding and the AMBE+2 encoder), TETRA and the TIA-102.BABA rendering of mbe_synthesizeSpeechf() are to stay byte for byte as they are; D-STAR's tone frames, whose level is their own volume field, do not read the table. How it was found: on DVSI's D-STAR decodes of its own encodings of the 20 development and 5 validation vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the level of DVSI's decode over the library's around each frame's own point, split by the gain index, lies near zero at every even index, while the odd indices play under the mean of their even neighbours by an amount that grows with the index, and index 63 over index 62; the table's odd entries are each the even entry before plus a fixed share of the step to the next, which reads as an interpolation, and one constant above the even entry before, fitted on those decodes of the development and validation vectors together, brings every odd index with enough frames to its even neighbours' level. Four even entries agree with the level steps a DVMEGA DVstick 30 plays (issue #157); no odd entry was measured on a unit (the one step to index 63 there is clipped), so the odd entries rest on DVSI's decodes alone. What DVSI's decoder holds is not known. That scratch build was measured on the development, validation, tone, channel and DTX vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the change, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, channel partition (dam's bits with channel errors, hard and 4-bit soft decisions). The max 0 checks on P25 and rate 33 say that none of their decodes of the run's speech vectors (speech.pcm_changed_vectors, a count over the speech vectors of the run) and none of their decodes of the 8 channel-error vectors (channel.pcm_changed_vectors, the hash of each decode; a vector without a hash in either run counts as changed) changes, and that no IMBE or AMBE+2 encoder row changes (encoder.rows_changed_vectors: the channel vectors are not encoded, so it counts the speech vectors of the run, and the set needs the speech partitions scored in the same run for it; the counter skips a vector whose baseline holds no row hash, so it rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result). The eight mute statistics (mute agreement, mute rate, false and missed mute rates, hard and soft decisions) must not move in any mode, on any vector: per-vector rates, they do not by themselves say that no frame's mute decision changed (two decisions exchanged leave them as they were). D-STAR's hard-decision mute follows an error level that the gain does not enter, so its decisions are not meant to change. In D-STAR the log-spectral distance from DVSI's decode on the loud frames that neither run nor DVSI mutes (channel.hd.lsd_common_db and channel.sd.lsd_common_db) may not rise in the mean over the four vectors of each kind, on at least a tenth of the frames counted (min_coverage, the least share over the vectors): no bound on one vector. One run of frames of a hard-decision vector is known from the scratch build to fall out of line, where adaptive smoothing decides otherwise with the corrected levels; these checks allow that so long as the mean does not rise. They say nothing of muted, repeated or quiet frames, nor of the distance from the input. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely), compared with itself through the scoreboard's compare() and check_gates() before this set was declared: every check of this set evaluates and none reports missing pairs; the hard-decision measures are measured on the 4 hard-decision vectors and the soft-decision ones on the 4 soft-decision vectors in each mode, D-STAR's common-frame distances with a coverage above the tenth required on every vector; every channel-error vector carries a decode hash in P25 and rate 33.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.false_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.missed_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.false_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.missed_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1
+      }
+    ]
+  },
+  "dstar-gain-levels-final": {
+    "description": "D-STAR's gain levels at odd indices: this change set is to play D-STAR's (AMBE 3600x2400) gain index at the levels DVSI's D-STAR decoder plays on its own encodings. D-STAR's gain is gamma = 2 Dg[b2] - 0.09 with a 6-bit index b2; the 32 even entries of the table Dg (AmbePlusDg) are to stay exactly as they are, and each of the 32 odd entries is to become the even entry before it plus one constant, 0.068, written as six-decimal literals (entry 63, which repeated entry 62, so comes to lie above it). The gain offset -0.09 stays. The D-STAR encoder quantizes the gain against the same table, so its bits are meant to change, and its level constant AMBE2400_ENC_MAG_SCALE is to be re-derived by its documented procedure (the median, over the development vectors, of the level that puts the library's decoded encoding at DVSI's decoded encoding). Nothing else is to change: P25 (decoding and the IMBE encoder), ProVoice, AMBE 3600x2450 rate 33 (decoding and the AMBE+2 encoder), TETRA and the TIA-102.BABA rendering of mbe_synthesizeSpeechf() are to stay byte for byte as they are; D-STAR's tone frames, whose level is their own volume field, do not read the table. How it was found: on DVSI's D-STAR decodes of its own encodings of the 20 development and 5 validation vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the level of DVSI's decode over the library's around each frame's own point, split by the gain index, lies near zero at every even index, while the odd indices play under the mean of their even neighbours by an amount that grows with the index, and index 63 over index 62; the table's odd entries are each the even entry before plus a fixed share of the step to the next, which reads as an interpolation, and one constant above the even entry before, fitted on those decodes of the development and validation vectors together, brings every odd index with enough frames to its even neighbours' level. Four even entries agree with the level steps a DVMEGA DVstick 30 plays (issue #157); no odd entry was measured on a unit (the one step to index 63 there is clipped), so the odd entries rest on DVSI's decodes alone. What DVSI's decoder holds is not known. That scratch build was measured on the development, validation, tone, channel and DTX vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the change, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change on irstia and mark, held out: a prediction for two recordings that no build of this change has seen, to be scored once, after the review. It requires the change in both vectors: the increase rule on the waveform correlation with DVSI's decode at lag 0 asks for a mean gain of at least the stated value with its bootstrap interval above 0, which with two recordings, each its own group, needs a gain on both; all_no_decrease allows neither vector to fall by more than the stated little; the decrease rule on the log-spectral distance from DVSI's decode asks for a mean fall of at least the stated value with its interval below 0, so a fall on both; all_no_increase bounds either vector's rise; the envelope correlation with DVSI's decode may fall by no more than the stated little in the mean; the distance from the input may rise by no more than the stated amount in the mean; the level against DVSI's decode may move by no more than the stated amount in the mean. Every paired speech check requires a measurement on both vectors (every_vector). The max 0 checks on P25 and rate 33 say that none of their decodes of DVSI's bits of the run's speech vectors changes (speech.pcm_changed_vectors, the hash of each decode; a vector without a hash in either run counts as changed; a count over the speech vectors of the run, whichever partition the set judges) and that no IMBE or AMBE+2 encoder row of the run's speech vectors changes (encoder.rows_changed_vectors, the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so it rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result). D-STAR's encoder rows are meant to change, so no identity counter guards D-STAR here. These checks say nothing of inputs outside the run. The two encoder checks compare the two runs' D-STAR encodings, both decoded by the candidate's decoder, and bound the mean rise of the distance of the decoded encoding from the input (encoder.lsd_db) and from DVSI's bits decoded by the same decoder (encoder.vs_dvsi_bits.lsd_db); they judge what the two encodings decode to under one decoder, not what DVSI's decoder would make of them. Coverage on this partition cannot be read before it is scored, and it is not to be: the measures named are those the development and validation sets of this declaration read on every vector of theirs.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "increase",
+        "value": 0.0001,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 0.0001,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "decrease",
+        "value": 0.004,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0003,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.02,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.25,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.lsd_db",
+        "rule": "no_increase",
+        "value": 0.03
+      },
+      {
+        "mode": "dstar",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "no_increase",
+        "value": 0.03
+      }
+    ]
+  },
+  "ambe-mid-frame-development": {
+    "description": "The AMBE decoders' mid-frame model and played fundamentals: this change set is to change four things in how the D-STAR (AMBE 3600x2400) and rate-33 (AMBE 3600x2450) decoders render voice frames, both measured against DVSI's AMBE-3000. (1) In D-STAR's and rate 33's subframe renderings the model that stands at a frame's middle is to read each of the two frames' log2 magnitudes, for its amplitudes and for the envelope its phases are regenerated from alike, at the same position among that frame's harmonics, l L_frame / L_mid for its harmonic l of L_mid (linear between neighbours), in place of the harmonic's frequency; its pitch, harmonic count and voicing are otherwise as they are, and P25's and ProVoice's renderings keep the reading by frequency. (2) Each voice pitch code of the two decoders is to play a fundamental taken from a table of whole multiples of 2^-19 cycle a sample, one table per codec, in place of the pitch law's value (rate 33: every code, the codes with no measurement taking a fifth-order series law that reproduces nearly all the measured ones; D-STAR: the codes with no measurement keeping the present law's value); the pitch laws stay the codes' nominal pitches, still what the harmonic counts, the decoded voicing of each harmonic and the encoders read, so that no code's harmonic count, no harmonic's decoded voicing and no encoder's bits change. (3) Rate 33's mid-frame pitch between two voiced frames of different pitch is to be the parabola through the square root at 1, 1.5 and 2, applied to the mantissa of the product of the two fundamentals, floored to the 2^-19 grid, in place of the geometric mean times a factor and a fitted half-octave wave; between two frames of one pitch it stays that pitch, and the two subframes' mean rates are not floored. (4) D-STAR's mid-frame pitch between two voiced frames of different pitch is to be the geometric mean times one plus one small constant, in place of the geometric mean; between two frames of one pitch it stays that pitch. P25, ProVoice, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder's bits are to stay byte for byte as they are. What DVSI's decoders compute is not known; each of the four is what their output shows. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of DVSI's 13 synthetic pulse-train vectors (ptrain0 to ptrain12, which the scoreboard scores in no partition), by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the error of the mid-frame spectrum, split by what the harmonic count does around the frame, grows where the count changes from the frame before to the frame, is absent in a window after the frame's own point and, traced in time with short windows, peaks at the frame's middle, and no rule for where the decoder's prediction reads the magnitudes explains it; on a pulse-train vector held on one pitch code the delay of DVSI's pulse train against the library's is a straight line whose slope gives the fundamental DVSI plays, to a fraction of a grid step, one regression of that delay on each code's exposure reads a whole sweep of codes, and a file that changes code often tests a rule for the mid-frame value between two codes by its cumulative advance. The tables' entries measured on the pulse trains (runs of one code, and the regression) come from the pulse-train vectors alone; those estimated from speech (frames between two voice frames of one code) come from the development and validation vectors together, so the validation vectors are in sample for them; D-STAR's one constant is to be fitted on the development vectors alone, so that the validation vectors are out of sample for it and for nothing else. That scratch build was measured on the development, validation, tone, channel and pulse-train vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the four rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/dvsi-low-band (e345239). The baseline against the change, development vectors (in sample: the rules and the tables' speech entries were found on them, and D-STAR's constant is to be fitted on them). The max 0 check on speech.pcm_changed_vectors says that P25's decode of DVSI's bits changes on no vector of the run (the hash of each decode's samples; a vector missing from either run, or without a hash on either side, counts as changed): P25 is to stay byte for byte; it says nothing of ProVoice, of the TIA-102.BABA rendering or of other inputs. The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. It says nothing of other inputs. For D-STAR and rate 33, decoding DVSI's bits: the increase rule asks for a mean gain in waveform correlation with DVSI's decode, sample against sample at lag 0 (vs_dvsi.waveform_corr_unshifted), of at least 0.0015 (D-STAR) and 0.0018 (rate 33) with its bootstrap 95% interval (resampling whole recordings) above 0, and all_no_decrease 0 allows no vector's correlation to fall at all; the decrease rule asks for a mean fall in log-spectral distance from DVSI's decode (vs_dvsi.lsd_db) of at least 0.06 dB with its interval below 0, and all_no_increase 0 allows no vector's distance from DVSI's decode to rise at all; the envelope correlation with DVSI's decode may fall by no more than 0.0002 in the mean; the log-spectral distance from the input speech (ours.lsd_db) may rise by no more than 0.015 dB in the mean, which is the change's cost and is allowed, not hidden: where DVSI's decode departs from the input a decode that follows it moves away from the input too; the level against DVSI's decode (vs_dvsi.level_offset_db) may move by no more than 0.03 dB in the mean and 0.08 dB on any vector (the worst vector's change bounds every vector). The three encoder measures (encoder.vs_dvsi_bits.lsd_db, the log-spectral distance of the decode of this library's encoding of the input from the decode of DVSI's encoding; encoder.lsd_db, the distance of the decode of this library's encoding from the input; encoder.vs_dvsi_bits.level_offset_db, the level of the one decode against the other) decode both runs' encodings with one decoder, the candidate's (the scoreboard refuses encoder deltas otherwise): they measure the two runs' encoders, not the decoders, and with the encoders' bits unchanged their deltas are 0, so these checks restate the identity of the encoders' output and say nothing of the decoder change; the distances may not rise by more than 0.01 dB in the mean and the level may not move by more than 0.03 dB in the mean and 0.1 dB on any vector. Every paired check of the decoders requires a measurement on every vector of the partition (every_vector), which makes a check need the figure everywhere and does not turn a limit on the mean into one on each vector: ours.lsd_db and the envelope correlation bound the mean and no single vector. The measures are the scoreboard's, on the frames it measures; they do not say which of the four rules moved which frames, whether a table entry is the fundamental DVSI plays (the pulse-train vectors, in no partition, measure that), nor how the change sounds against the input beyond the log-spectral distance. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive e345239 scoring itself, aligned freely, then at its own lags against itself) before this set was declared: every paired metric checked here is measured in D-STAR and rate 33 on all 20 vectors of the partition, P25's decode carries a sample hash on all 20 vectors in the baseline, and all 20 vectors carry an encoder-row hash in each of the three modes.",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": "p25",
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "increase",
+        "value": 0.0015,
+        "every_vector": true
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "increase",
+        "value": 0.0018,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "decrease",
+        "value": 0.06,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0002,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.015,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.03,
+        "worst": 0.08,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "no_increase",
+        "value": 0.01
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "encoder.lsd_db",
+        "rule": "no_increase",
+        "value": 0.01
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "encoder.vs_dvsi_bits.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.03,
+        "worst": 0.1
+      }
+    ]
+  },
+  "ambe-mid-frame-validation": {
+    "description": "The AMBE decoders' mid-frame model and played fundamentals: this change set is to change four things in how the D-STAR (AMBE 3600x2400) and rate-33 (AMBE 3600x2450) decoders render voice frames, both measured against DVSI's AMBE-3000. (1) In D-STAR's and rate 33's subframe renderings the model that stands at a frame's middle is to read each of the two frames' log2 magnitudes, for its amplitudes and for the envelope its phases are regenerated from alike, at the same position among that frame's harmonics, l L_frame / L_mid for its harmonic l of L_mid (linear between neighbours), in place of the harmonic's frequency; its pitch, harmonic count and voicing are otherwise as they are, and P25's and ProVoice's renderings keep the reading by frequency. (2) Each voice pitch code of the two decoders is to play a fundamental taken from a table of whole multiples of 2^-19 cycle a sample, one table per codec, in place of the pitch law's value (rate 33: every code, the codes with no measurement taking a fifth-order series law that reproduces nearly all the measured ones; D-STAR: the codes with no measurement keeping the present law's value); the pitch laws stay the codes' nominal pitches, still what the harmonic counts, the decoded voicing of each harmonic and the encoders read, so that no code's harmonic count, no harmonic's decoded voicing and no encoder's bits change. (3) Rate 33's mid-frame pitch between two voiced frames of different pitch is to be the parabola through the square root at 1, 1.5 and 2, applied to the mantissa of the product of the two fundamentals, floored to the 2^-19 grid, in place of the geometric mean times a factor and a fitted half-octave wave; between two frames of one pitch it stays that pitch, and the two subframes' mean rates are not floored. (4) D-STAR's mid-frame pitch between two voiced frames of different pitch is to be the geometric mean times one plus one small constant, in place of the geometric mean; between two frames of one pitch it stays that pitch. P25, ProVoice, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder's bits are to stay byte for byte as they are. What DVSI's decoders compute is not known; each of the four is what their output shows. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of DVSI's 13 synthetic pulse-train vectors (ptrain0 to ptrain12, which the scoreboard scores in no partition), by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the error of the mid-frame spectrum, split by what the harmonic count does around the frame, grows where the count changes from the frame before to the frame, is absent in a window after the frame's own point and, traced in time with short windows, peaks at the frame's middle, and no rule for where the decoder's prediction reads the magnitudes explains it; on a pulse-train vector held on one pitch code the delay of DVSI's pulse train against the library's is a straight line whose slope gives the fundamental DVSI plays, to a fraction of a grid step, one regression of that delay on each code's exposure reads a whole sweep of codes, and a file that changes code often tests a rule for the mid-frame value between two codes by its cumulative advance. The tables' entries measured on the pulse trains (runs of one code, and the regression) come from the pulse-train vectors alone; those estimated from speech (frames between two voice frames of one code) come from the development and validation vectors together, so the validation vectors are in sample for them; D-STAR's one constant is to be fitted on the development vectors alone, so that the validation vectors are out of sample for it and for nothing else. That scratch build was measured on the development, validation, tone, channel and pulse-train vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the four rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/dvsi-low-band (e345239). The baseline against the change, validation vectors (in sample: the rules and the tables' speech entries were found on them as on the development vectors; D-STAR's constant is not to be fitted on them). The max 0 check on speech.pcm_changed_vectors says that P25's decode of DVSI's bits changes on no vector of the run (the hash of each decode's samples; a vector missing from either run, or without a hash on either side, counts as changed): P25 is to stay byte for byte; it says nothing of ProVoice, of the TIA-102.BABA rendering or of other inputs. The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. It says nothing of other inputs. For D-STAR and rate 33, decoding DVSI's bits: the increase rule asks for a mean gain in waveform correlation with DVSI's decode, sample against sample at lag 0 (vs_dvsi.waveform_corr_unshifted), of at least 0.0009 (D-STAR) and 0.0013 (rate 33) with its bootstrap 95% interval (resampling whole recordings) above 0, and all_no_decrease 0 allows no vector's correlation to fall at all; the decrease rule asks for a mean fall in log-spectral distance from DVSI's decode (vs_dvsi.lsd_db) of at least 0.05 dB with its interval below 0, and all_no_increase 0 allows no vector's distance from DVSI's decode to rise at all; the envelope correlation with DVSI's decode may fall by no more than 0.0002 in the mean; the log-spectral distance from the input speech (ours.lsd_db) may rise by no more than 0.015 dB in the mean, which is the change's cost and is allowed, not hidden: where DVSI's decode departs from the input a decode that follows it moves away from the input too; the level against DVSI's decode (vs_dvsi.level_offset_db) may move by no more than 0.03 dB in the mean and 0.08 dB on any vector (the worst vector's change bounds every vector). The three encoder measures (encoder.vs_dvsi_bits.lsd_db, the log-spectral distance of the decode of this library's encoding of the input from the decode of DVSI's encoding; encoder.lsd_db, the distance of the decode of this library's encoding from the input; encoder.vs_dvsi_bits.level_offset_db, the level of the one decode against the other) decode both runs' encodings with one decoder, the candidate's (the scoreboard refuses encoder deltas otherwise): they measure the two runs' encoders, not the decoders, and with the encoders' bits unchanged their deltas are 0, so these checks restate the identity of the encoders' output and say nothing of the decoder change; the distances may not rise by more than 0.01 dB in the mean and the level may not move by more than 0.03 dB in the mean and 0.1 dB on any vector. Every paired check of the decoders requires a measurement on every vector of the partition (every_vector), which makes a check need the figure everywhere and does not turn a limit on the mean into one on each vector: ours.lsd_db and the envelope correlation bound the mean and no single vector. The measures are the scoreboard's, on the frames it measures; they do not say which of the four rules moved which frames, whether a table entry is the fundamental DVSI plays (the pulse-train vectors, in no partition, measure that), nor how the change sounds against the input beyond the log-spectral distance. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive e345239 scoring itself, aligned freely, then at its own lags against itself) before this set was declared: every paired metric checked here is measured in D-STAR and rate 33 on all 5 vectors of the partition, P25's decode carries a sample hash on all 5 vectors in the baseline, and all 5 vectors carry an encoder-row hash in each of the three modes.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": "p25",
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "increase",
+        "value": 0.0009,
+        "every_vector": true
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "increase",
+        "value": 0.0013,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "decrease",
+        "value": 0.05,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0002,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.015,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.03,
+        "worst": 0.08,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "no_increase",
+        "value": 0.01
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "encoder.lsd_db",
+        "rule": "no_increase",
+        "value": 0.01
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "encoder.vs_dvsi_bits.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.03,
+        "worst": 0.1
+      }
+    ]
+  },
+  "ambe-mid-frame-tones": {
+    "description": "The AMBE decoders' mid-frame model and played fundamentals: this change set is to change four things in how the D-STAR (AMBE 3600x2400) and rate-33 (AMBE 3600x2450) decoders render voice frames, both measured against DVSI's AMBE-3000. (1) In D-STAR's and rate 33's subframe renderings the model that stands at a frame's middle is to read each of the two frames' log2 magnitudes, for its amplitudes and for the envelope its phases are regenerated from alike, at the same position among that frame's harmonics, l L_frame / L_mid for its harmonic l of L_mid (linear between neighbours), in place of the harmonic's frequency; its pitch, harmonic count and voicing are otherwise as they are, and P25's and ProVoice's renderings keep the reading by frequency. (2) Each voice pitch code of the two decoders is to play a fundamental taken from a table of whole multiples of 2^-19 cycle a sample, one table per codec, in place of the pitch law's value (rate 33: every code, the codes with no measurement taking a fifth-order series law that reproduces nearly all the measured ones; D-STAR: the codes with no measurement keeping the present law's value); the pitch laws stay the codes' nominal pitches, still what the harmonic counts, the decoded voicing of each harmonic and the encoders read, so that no code's harmonic count, no harmonic's decoded voicing and no encoder's bits change. (3) Rate 33's mid-frame pitch between two voiced frames of different pitch is to be the parabola through the square root at 1, 1.5 and 2, applied to the mantissa of the product of the two fundamentals, floored to the 2^-19 grid, in place of the geometric mean times a factor and a fitted half-octave wave; between two frames of one pitch it stays that pitch, and the two subframes' mean rates are not floored. (4) D-STAR's mid-frame pitch between two voiced frames of different pitch is to be the geometric mean times one plus one small constant, in place of the geometric mean; between two frames of one pitch it stays that pitch. P25, ProVoice, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder's bits are to stay byte for byte as they are. What DVSI's decoders compute is not known; each of the four is what their output shows. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of DVSI's 13 synthetic pulse-train vectors (ptrain0 to ptrain12, which the scoreboard scores in no partition), by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the error of the mid-frame spectrum, split by what the harmonic count does around the frame, grows where the count changes from the frame before to the frame, is absent in a window after the frame's own point and, traced in time with short windows, peaks at the frame's middle, and no rule for where the decoder's prediction reads the magnitudes explains it; on a pulse-train vector held on one pitch code the delay of DVSI's pulse train against the library's is a straight line whose slope gives the fundamental DVSI plays, to a fraction of a grid step, one regression of that delay on each code's exposure reads a whole sweep of codes, and a file that changes code often tests a rule for the mid-frame value between two codes by its cumulative advance. The tables' entries measured on the pulse trains (runs of one code, and the regression) come from the pulse-train vectors alone; those estimated from speech (frames between two voice frames of one code) come from the development and validation vectors together, so the validation vectors are in sample for them; D-STAR's one constant is to be fitted on the development vectors alone, so that the validation vectors are out of sample for it and for nothing else. That scratch build was measured on the development, validation, tone, channel and pulse-train vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the four rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/dvsi-low-band (e345239). The baseline against the change, tone partition. The max 0 check on tone.pcm_changed_vectors says that P25's decode of DVSI's bits changes on no tone vector (the hash of each decode's samples; a vector missing from either run, or without a hash on either side, counts as changed). The D-STAR and rate-33 encoders' tone statistics may not get worse on any vector: the encoders' agreement with DVSI's tone frames may fall on no vector (tone.encoder_agreement) and their extra tone frames may rise on no vector (tone.encoder_extra_rate, a measurement on every vector required), as the encoders' bits must not change. For the D-STAR and rate-33 decoders, decoding DVSI's bits: the relative frequency error may rise on no vector by more than 0.0005; the tone level error and the dual tones' balance error may rise by no more than 0.01 dB in the mean; the share of windows playing a wrong tone may rise on no vector; the detector's agreement may fall on no vector by more than 0.005 (a measurement on every vector required). The tone frames themselves are played from the tone tables, which the change leaves alone: the frequency, level, balance and wrong-tone measures see only the windows where both decodes hold a tone the scoreboard's detector recognises, and the agreement every window whose classification in DVSI's decode equals its two neighbours', with or without a tone, so it also sees some voice frames: the checks constrain the detector's results on those windows, not that the voice frames between and around the tones, where the change acts, are right; no check here bounds the distance from the input. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive e345239 scoring itself, aligned freely, then at its own lags against itself) before this set was declared: in D-STAR and rate 33 the two checks that require every vector, tone.encoder_extra_rate and tone.detector_agreement, are measured on all 52 vectors; the other tone measures on fewer (the encoders' agreement on 35 D-STAR and 51 rate-33 vectors; the decoders' frequency, level and wrong-tone measures on 44 D-STAR and 49 rate-33 vectors, the balance on 43 and 48): a check that does not require every vector passes on a vector that neither run measures and fails on one that only one run measures (unpaired); P25's decode carries a sample hash on all 52 tone vectors.",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": "p25",
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "tone.encoder_agreement",
+        "rule": "all_no_decrease",
+        "value": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "tone.encoder_extra_rate",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "tone.freq_rel_error",
+        "rule": "all_no_increase",
+        "value": 0.0005
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "tone.level_abs_error_db",
+        "rule": "no_increase",
+        "value": 0.01
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "tone.balance_abs_error_db",
+        "rule": "no_increase",
+        "value": 0.01
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "tone.wrong_tone_fraction",
+        "rule": "all_no_increase",
+        "value": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "tone.detector_agreement",
+        "rule": "all_no_decrease",
+        "value": 0.005,
+        "every_vector": true
+      }
+    ]
+  },
+  "ambe-mid-frame-channel": {
+    "description": "The AMBE decoders' mid-frame model and played fundamentals: this change set is to change four things in how the D-STAR (AMBE 3600x2400) and rate-33 (AMBE 3600x2450) decoders render voice frames, both measured against DVSI's AMBE-3000. (1) In D-STAR's and rate 33's subframe renderings the model that stands at a frame's middle is to read each of the two frames' log2 magnitudes, for its amplitudes and for the envelope its phases are regenerated from alike, at the same position among that frame's harmonics, l L_frame / L_mid for its harmonic l of L_mid (linear between neighbours), in place of the harmonic's frequency; its pitch, harmonic count and voicing are otherwise as they are, and P25's and ProVoice's renderings keep the reading by frequency. (2) Each voice pitch code of the two decoders is to play a fundamental taken from a table of whole multiples of 2^-19 cycle a sample, one table per codec, in place of the pitch law's value (rate 33: every code, the codes with no measurement taking a fifth-order series law that reproduces nearly all the measured ones; D-STAR: the codes with no measurement keeping the present law's value); the pitch laws stay the codes' nominal pitches, still what the harmonic counts, the decoded voicing of each harmonic and the encoders read, so that no code's harmonic count, no harmonic's decoded voicing and no encoder's bits change. (3) Rate 33's mid-frame pitch between two voiced frames of different pitch is to be the parabola through the square root at 1, 1.5 and 2, applied to the mantissa of the product of the two fundamentals, floored to the 2^-19 grid, in place of the geometric mean times a factor and a fitted half-octave wave; between two frames of one pitch it stays that pitch, and the two subframes' mean rates are not floored. (4) D-STAR's mid-frame pitch between two voiced frames of different pitch is to be the geometric mean times one plus one small constant, in place of the geometric mean; between two frames of one pitch it stays that pitch. P25, ProVoice, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder's bits are to stay byte for byte as they are. What DVSI's decoders compute is not known; each of the four is what their output shows. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of DVSI's 13 synthetic pulse-train vectors (ptrain0 to ptrain12, which the scoreboard scores in no partition), by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the error of the mid-frame spectrum, split by what the harmonic count does around the frame, grows where the count changes from the frame before to the frame, is absent in a window after the frame's own point and, traced in time with short windows, peaks at the frame's middle, and no rule for where the decoder's prediction reads the magnitudes explains it; on a pulse-train vector held on one pitch code the delay of DVSI's pulse train against the library's is a straight line whose slope gives the fundamental DVSI plays, to a fraction of a grid step, one regression of that delay on each code's exposure reads a whole sweep of codes, and a file that changes code often tests a rule for the mid-frame value between two codes by its cumulative advance. The tables' entries measured on the pulse trains (runs of one code, and the regression) come from the pulse-train vectors alone; those estimated from speech (frames between two voice frames of one code) come from the development and validation vectors together, so the validation vectors are in sample for them; D-STAR's one constant is to be fitted on the development vectors alone, so that the validation vectors are out of sample for it and for nothing else. That scratch build was measured on the development, validation, tone, channel and pulse-train vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the four rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/dvsi-low-band (e345239). The baseline against the change, channel partition (dam's bits with channel errors, hard and 4-bit soft decisions). The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. It says nothing of other inputs. The max 0 check on channel.pcm_changed_vectors says that P25's decode of DVSI's bits changes on no channel vector (the hash of each decode's samples; a vector missing from either run, or without a hash on either side, counts as changed). The eight mute statistics (mute agreement, mute rate, false and missed mute rates, hard and soft decisions) must not move in any mode: per-vector statistics, they do not by themselves say that no frame's mute decision changed. The log-spectral distance from DVSI's decode on the loud frames that neither run nor DVSI mutes (channel.hd.lsd_common_db and channel.sd.lsd_common_db) must fall by at least 0.04 dB in the mean in D-STAR and rate 33 and rise on no vector, on at least a tenth of the frames measured (min_coverage). Channel errors bring repeats, mutes and adaptive smoothing, through which the four rules act as they do on clean frames: these checks say whether the decodes come nearer DVSI's on the frames measured, not what DVSI's decoders do in repeated or smoothed frames; no check here bounds the distance from the input. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive e345239 scoring itself, aligned freely, then at its own lags against itself) before this set was declared: the hard-decision measures are measured on the 4 hard-decision vectors and the soft-decision ones on the 4 soft-decision vectors in each mode, P25's decode carries a sample hash on all 8 channel vectors in the baseline, and encoder.rows_changed_vectors counts the speech vectors of the run (the development and validation vectors of the combined run), since the channel vectors are not encoded.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "p25",
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.false_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.missed_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.false_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.missed_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "no_increase",
+        "value": -0.04,
+        "min_coverage": 0.1
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "no_increase",
+        "value": -0.04,
+        "min_coverage": 0.1
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1
+      }
+    ]
+  },
+  "ambe-mid-frame-final": {
+    "description": "The AMBE decoders' mid-frame model and played fundamentals: this change set is to change four things in how the D-STAR (AMBE 3600x2400) and rate-33 (AMBE 3600x2450) decoders render voice frames, both measured against DVSI's AMBE-3000. (1) In D-STAR's and rate 33's subframe renderings the model that stands at a frame's middle is to read each of the two frames' log2 magnitudes, for its amplitudes and for the envelope its phases are regenerated from alike, at the same position among that frame's harmonics, l L_frame / L_mid for its harmonic l of L_mid (linear between neighbours), in place of the harmonic's frequency; its pitch, harmonic count and voicing are otherwise as they are, and P25's and ProVoice's renderings keep the reading by frequency. (2) Each voice pitch code of the two decoders is to play a fundamental taken from a table of whole multiples of 2^-19 cycle a sample, one table per codec, in place of the pitch law's value (rate 33: every code, the codes with no measurement taking a fifth-order series law that reproduces nearly all the measured ones; D-STAR: the codes with no measurement keeping the present law's value); the pitch laws stay the codes' nominal pitches, still what the harmonic counts, the decoded voicing of each harmonic and the encoders read, so that no code's harmonic count, no harmonic's decoded voicing and no encoder's bits change. (3) Rate 33's mid-frame pitch between two voiced frames of different pitch is to be the parabola through the square root at 1, 1.5 and 2, applied to the mantissa of the product of the two fundamentals, floored to the 2^-19 grid, in place of the geometric mean times a factor and a fitted half-octave wave; between two frames of one pitch it stays that pitch, and the two subframes' mean rates are not floored. (4) D-STAR's mid-frame pitch between two voiced frames of different pitch is to be the geometric mean times one plus one small constant, in place of the geometric mean; between two frames of one pitch it stays that pitch. P25, ProVoice, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder's bits are to stay byte for byte as they are. What DVSI's decoders compute is not known; each of the four is what their output shows. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of DVSI's 13 synthetic pulse-train vectors (ptrain0 to ptrain12, which the scoreboard scores in no partition), by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository): the error of the mid-frame spectrum, split by what the harmonic count does around the frame, grows where the count changes from the frame before to the frame, is absent in a window after the frame's own point and, traced in time with short windows, peaks at the frame's middle, and no rule for where the decoder's prediction reads the magnitudes explains it; on a pulse-train vector held on one pitch code the delay of DVSI's pulse train against the library's is a straight line whose slope gives the fundamental DVSI plays, to a fraction of a grid step, one regression of that delay on each code's exposure reads a whole sweep of codes, and a file that changes code often tests a rule for the mid-frame value between two codes by its cumulative advance. The tables' entries measured on the pulse trains (runs of one code, and the regression) come from the pulse-train vectors alone; those estimated from speech (frames between two voice frames of one code) come from the development and validation vectors together, so the validation vectors are in sample for them; D-STAR's one constant is to be fitted on the development vectors alone, so that the validation vectors are out of sample for it and for nothing else. That scratch build was measured on the development, validation, tone, channel and pulse-train vectors before this set was declared, with the scoreboard's own measures too, so none of those partitions is out of sample for the four rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/dvsi-low-band (e345239). The baseline against the change on irstia and mark, held out: a prediction for two recordings no build of this change has seen, to be scored once, after the review. The max 0 check on speech.pcm_changed_vectors says that P25's decode of DVSI's bits changes on no vector of the run (the hash of each decode's samples; a vector missing from either run, or without a hash on either side, counts as changed): P25 is to stay byte for byte; it says nothing of ProVoice, of the TIA-102.BABA rendering or of other inputs. The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. It says nothing of other inputs. The prediction that binds is the change on both vectors of D-STAR and rate 33: the waveform correlation with DVSI's decode at lag 0 rising by at least 0.0004 in the mean with its bootstrap interval above 0 (with two recordings, a gain on both vectors) and falling on neither; the log-spectral distance from DVSI's decode falling by at least 0.03 dB in the mean with its interval below 0 (a fall on both vectors) and rising on neither. The envelope correlation may fall by no more than 0.0005 in the mean; the distance from the input speech may rise by no more than 0.02 dB in the mean, the change's cost, allowed, not hidden; the level against DVSI's decode may move by no more than 0.05 dB in the mean. Every paired check requires a measurement on both vectors (every_vector).",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": "p25",
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "increase",
+        "value": 0.0004,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "decrease",
+        "value": 0.03,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0005,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.02,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.05,
+        "every_vector": true
+      }
+    ]
+  },
   "p25-tone-path-development": {
     "description": "P25's tone path: this change set is to play the P25 (IMBE 7200x4400) voice frames DVSI's encoder sends for a tone, and the frames after them, as DVSI's P25 decoder plays them on its own vectors, by four rules of P25's tone test and P25's rendering. (1) A frame after a frame the synthesis played as a P25 tone model takes its own model at mid-frame, as a tone frame already takes its own; the previous model is caller state, so it counts as a tone model only by the decoder's own test of one, never by its frame mark alone. (2) The four call-progress tones (indices 160 to 163) join the tone table with the pitch codes, voicing words and harmonics DVSI's encoder sends; a frame that passes a call-progress row plays a tone model whose two harmonics keep amplitudes of their own rather than one common amplitude, the form to be chosen by the scoreboard's tone balance and level measures on the call-progress vectors, not by waveform correlation, every other harmonic silent, the pitch that of the frame's own code, under a dominance limit of its own. (3) A call-progress row passes at any pitch code of its group of four (the codes of one harmonic count and one band count), with the row's own voicing word, the word the frame carries holding the frame's code; the DTMF, KNOX and single-tone rows keep their own code. (4) In P25's rendering only, the pulse train's octave step takes the train's phase as of one sample before the step, so that a pulse launched within the last sample before the step counts as not yet launched. ProVoice (which runs P25's data path, has no DVSI material and is excluded by its flag), D-STAR, rate 33, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder are to stay byte for byte as they are. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of its 52 tone vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository, other pending P25 changes in its base): voiced runs out of line with DVSI's decode, which hold much of what is left of P25's difference from it, were traced in short windows to the one frame in which the lag between the two decodes builds up, and the frame before it is one DVSI's decoder plays as a tone model (two harmonics, the other harmonics and the noise silent), after which it plays the frame's own model at mid-frame; DVSI's decoder plays call-progress frames, and speech frames at a code of a call-progress row's group with the row's word, as tone models at their own two amplitudes, which a test of the earlier tone path for one common amplitude did not see; the single frames were tested by forcing one frame at a time to a tone model, far from any other forced frame, on a base in line with DVSI's decode before it; and with the first rule in, one change from tone to tone in DVSI's tone vectors launches a pulse just before an octave step, where DVSI's decoder keeps the other one of each two pulses than the halving does. The tie at one sample is the library's choice within what that measurement allows. What DVSI's decoder computes is not known; each rule is what its output shows. That scratch build was measured on the development, validation, tone and channel vectors, with the scoreboard's own measures too, before this set was declared, so none of those partitions is out of sample for the rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, development vectors (in sample: the rules were found on them). The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. The scoreboard's other encoder measures compare the two runs' encodings decoded by the candidate's decoder and are not checked here. It says nothing of other inputs. The max 0 check on speech.pcm_changed_vectors says that no D-STAR or rate-33 decode of DVSI's bits of the run's speech vectors changes (the hash of each decode; a vector without a hash in either run counts as changed): those decoders must not change at all; it is a count over the speech vectors of the run, whichever partition the set judges. P25, decoding DVSI's bits: the rules touch few frames in a few vectors and most vectors not at all, so the gain is asked for on the mean and no vector may lose more than a hair. A no_decrease or no_increase check with a negative limit asks for a change of at least that size in the stated direction on the mean, without an interval. The waveform correlation with DVSI's decode, sample against sample at lag 0 (vs_dvsi.waveform_corr_unshifted), is to rise by at least 0.0002 in the mean, and no vector's may fall by more than 0.0001 (all_no_decrease); the log-spectral distance from DVSI's decode (vs_dvsi.lsd_db) may not rise in the mean and may rise by no more than 0.005 dB on any vector; the envelope correlation with DVSI's decode may fall by no more than 0.0002 in the mean; the log-spectral distance from the input speech (ours.lsd_db) may rise by no more than 0.005 dB in the mean; the level against DVSI's decode (vs_dvsi.level_offset_db) may move by no more than 0.01 dB in the mean and 0.02 dB on any vector (the worst vector's change bounds every vector). Every paired check requires a measurement on every vector of the partition (every_vector), which makes a check need the figure everywhere and does not turn a limit on the mean into one on each vector; an all_no_decrease or all_no_increase check bounds each vector's change. The measures are the scoreboard's, on the frames it measures and over whole files; they do not say which frames moved, nor that any one rule is right on any one frame, nor anything of ProVoice, which no DVSI vector holds. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely, and again at its own lags against itself through the scoreboard's compare() and check_gates()) before this set was declared: every paired metric checked here is measured in P25 on all 20 vectors of the partition, all 20 vectors carry an encoder-row hash in each mode, and every speech vector of the run carries a PCM hash in D-STAR and rate 33; every check could be evaluated there, the one that asks for a rise on the mean failing, as a check asking for a change must when the baseline is paired with itself, and every other passing.",
     "partition": "development",

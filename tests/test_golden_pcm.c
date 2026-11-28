@@ -105,6 +105,12 @@
  * Debug build (x87) the loud sequence's int16 hash is its own (0xA705BBCB):
  * the merged rendering moves 16-bit samples there; the quiet and ProVoice
  * sequences' are the 64-bit builds'.
+ * D-STAR's gain levels at odd indices (each odd entry of AmbePlusDg the even
+ * entry before plus 0.068) moved the D-STAR sequence's hashes alone, in every
+ * kernel (f32 0x5BE6D192 -> 0xAC56DA08 scalar, 0xECAEA43B -> 0x1D77E471 SSE2
+ * and AVX2, s16 0x57511F5A -> 0x5500FFE4): the sequence's voice frames carry
+ * random parameter bits (golden_fill_ambe_voice_frame()), so odd gain
+ * indices among them. No other hash moved.
  * Which sequence is exact where: the AMBE sequences and the public
  * synthesizer's as above; ProVoice's int16 hash wherever the int16 hashes are
  * strict on x86 and its float hashes in the strict float builds; the P25 loud,
@@ -175,19 +181,19 @@ golden_ambe_expected(int isa, int method) {
     struct golden_ambe_expect e = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
-        e.ambe2450_f32 = 0xAE5328B0u;
-        e.ambe2450_s16 = 0xD2EB6902u;
-        e.ambe2400_f32 = 0xECAEA43Bu;
-        e.ambe2400_s16 = 0x57511F5Au;
+        e.ambe2450_f32 = 0x835A58CBu;
+        e.ambe2450_s16 = 0x93807CBCu;
+        e.ambe2400_f32 = 0xCE4BA534u;
+        e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0x0AEBE54Fu;
         e.imbe_quiet_f32 = 0x0EB8EE64u;
         e.provoice_quiet_f32 = 0xE8B7AA45u;
         e.imbe_tone_f32 = 0x441625C9u;
     } else {
-        e.ambe2450_f32 = 0x77F99B90u;
-        e.ambe2450_s16 = 0xD2EB6902u;
-        e.ambe2400_f32 = 0x5BE6D192u;
-        e.ambe2400_s16 = 0x57511F5Au;
+        e.ambe2450_f32 = 0xC5E039D5u;
+        e.ambe2450_s16 = 0x93807CBCu;
+        e.ambe2400_f32 = 0x759D85DFu;
+        e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0x5CCDC192u;
         e.imbe_quiet_f32 = 0x28546228u;
         e.provoice_quiet_f32 = 0xF356E69Cu;

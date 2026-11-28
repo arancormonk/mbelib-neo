@@ -15,6 +15,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_internal.h"
@@ -297,6 +298,23 @@ all_finite(const float* x, int n) {
         }
     }
     return 1;
+}
+
+/* Whether x is a positive normal float, by its bit pattern (as the library's
+ * positive_normal() reads a pitch or a magnitude). */
+static int
+positive_normal_bits(float x) {
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return bits >= UINT32_C(0x00800000) && bits < UINT32_C(0x7F800000);
+}
+
+/* Whether x is +0, by its bit pattern. */
+static int
+is_plus_zero(float x) {
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return bits == 0u;
 }
 
 static int
@@ -795,7 +813,9 @@ test_late_onset(void) {
 
 /* Through voiced speech the pitch moves linearly from one model's to the
  * next: over a frame the pulse phase advances by the mean pitch of each
- * subframe, the mid-frame pitch being the geometric mean of the two frames'. */
+ * subframe, the mid-frame pitch being, in D-STAR's rendering, the geometric
+ * mean of the two frames' times 1 + MBE_DSTAR_MID_PITCH_EXCESS (named: its
+ * value is test_dstar_mid_pitch()'s). */
 static void
 test_pitch_step_keeps_the_train(void) {
     float out[160];
@@ -809,7 +829,7 @@ test_pitch_step_keeps_the_train(void) {
     double hz = 200.0;
     for (size_t i = 0; i < sizeof(steps) / sizeof(steps[0]); ++i) {
         const double before = pulse_phase(&last);
-        const double mid = sqrt(hz * steps[i]);
+        const double mid = sqrt(hz * steps[i]) * (1.0 + MBE_DSTAR_MID_PITCH_EXCESS);
         set_model(&model, steps[i], 16, 16, 16.0f);
         next_frame(out, &last, &model);
         const double advance = cycles_of(0.5 * (hz + mid), 80.0) + cycles_of(0.5 * (mid + steps[i]), 80.0);
@@ -894,6 +914,59 @@ reference_phases(const double envelope[57], int L, double phase[57]) {
         }
         phase[l] = 0.44 * sum;
     }
+}
+
+/* Values v[1..L] at a position among L harmonics: linear between the two
+ * harmonics around it, the first's under 1 and the last's from L on. */
+static double
+reference_value_at(const double v[57], int L, double position) {
+    if (position < 1.0) {
+        return v[1];
+    }
+    if (position >= (double)L) {
+        return v[L];
+    }
+    const int below = (int)position;
+    return v[below] + ((position - below) * (v[below + 1] - v[below]));
+}
+
+/* The IMBE renderings, P25's and ProVoice's. */
+static int reference_imbe(enum mbe_voiced_synthesis rendering);
+
+/* Values v[1..L] at the position l L / mid_L among L harmonics, the stated
+ * arithmetic of the AMBE renderings' reading (docs/dvsi-parity.md, "Synthesis
+ * in subframes"): l L divided by mid_L in integers, the quotient the harmonic
+ * below and the remainder r the upper one's weight r / mid_L; harmonic 1 under
+ * a quotient of 1, harmonic L from a quotient of L on, and a whole position
+ * that harmonic's own value. */
+static double
+reference_value_by_position(const double v[57], int L, int l, int mid_L) {
+    const int scaled = l * L, below = scaled / mid_L, rest = scaled % mid_L;
+    if (below < 1) {
+        return v[1];
+    }
+    if (below >= L) {
+        return v[L];
+    }
+    if (rest == 0) {
+        return v[below];
+    }
+    return v[below] + (((double)rest / (double)mid_L) * (v[below + 1] - v[below]));
+}
+
+/* What the mid-frame model of `rendering`, of pitch w0 and L harmonics,
+ * reads of a frame's values v[] for its harmonic l: in P25's and ProVoice's
+ * renderings at the harmonic's frequency, l w0 / w0_frame harmonics of the
+ * frame, in double; in every other (D-STAR's and rate 33's) at the same
+ * position among the frame's harmonics, l L_frame / L, in integers
+ * (reference_value_by_position()). */
+static double
+reference_mid_value(const mbe_parms* mp, const double v[57], enum mbe_voiced_synthesis rendering, double w0, int L,
+                    int l) {
+    if (reference_imbe(rendering)) {
+        return reference_value_at(v, mp->L, (w0 * (double)l) / (double)mp->w0);
+    }
+    return reference_value_by_position(v, mp->L, l, L);
 }
 
 /* Whether a model is a P25 tone model as the decoder plays one, formed here:
@@ -989,22 +1062,6 @@ reference_phase_input(const mbe_parms* mp, int l, enum mbe_voiced_synthesis rend
     return stored + (shifted ? (0.5 * log2((double)mp->w0)) - log2((double)0.2046f) : 0.0);
 }
 
-/* A frame's phase input at angular frequency w: linear between the two
- * harmonics around it, the end harmonic's beyond either end. */
-static double
-reference_log2_at(const mbe_parms* mp, double w, enum mbe_voiced_synthesis rendering) {
-    const double position = w / (double)mp->w0;
-    if (position < 1.0) {
-        return reference_phase_input(mp, 1, rendering);
-    }
-    if (position >= (double)mp->L) {
-        return reference_phase_input(mp, mp->L, rendering);
-    }
-    const int below = (int)position;
-    const double a = reference_phase_input(mp, below, rendering), b = reference_phase_input(mp, below + 1, rendering);
-    return a + ((position - below) * (b - a));
-}
-
 /* The phases of a frame's own model, from its log2Ml as the rendering reads
  * it (reference_phase_input()). */
 static void
@@ -1016,17 +1073,70 @@ reference_own_phases(const mbe_parms* mp, enum mbe_voiced_synthesis rendering, d
     reference_phases(envelope, mp->L, phase);
 }
 
-/* The phases of the mid-frame model of pitch w0 and L harmonics between two
- * frames: from the mean of the two frames' phase inputs at each harmonic's
- * frequency. */
+/* A frame's phase inputs v[1..L] in a rendering (reference_phase_input()),
+ * every entry set. */
+static void
+reference_phase_inputs(const mbe_parms* mp, enum mbe_voiced_synthesis rendering, double v[57]) {
+    for (int l = 0; l < 57; ++l) {
+        v[l] = 0.0;
+    }
+    for (int l = 1; l <= mp->L; ++l) {
+        v[l] = reference_phase_input(mp, l, rendering);
+    }
+}
+
+/* The phases of the mid-frame model of `rendering`, of pitch w0 and L
+ * harmonics, between two frames: from the mean of the two frames' phase
+ * inputs (reference_phase_input()), each read where the rendering reads it
+ * (reference_mid_value(): at the frequency in the IMBE renderings, at the
+ * position in integers in the others). */
 static void
 reference_mid_phases(const mbe_parms* prev, const mbe_parms* cur, double w0, int L, enum mbe_voiced_synthesis rendering,
                      double phase[57]) {
-    double envelope[57] = {0.0};
+    double envelope[57] = {0.0}, a[57], b[57];
+    reference_phase_inputs(prev, rendering, a);
+    reference_phase_inputs(cur, rendering, b);
     for (int l = 1; l <= L; ++l) {
-        envelope[l] = 0.5 * (reference_log2_at(prev, w0 * l, rendering) + reference_log2_at(cur, w0 * l, rendering));
+        envelope[l] =
+            0.5
+            * (reference_mid_value(prev, a, rendering, w0, L, l) + reference_mid_value(cur, b, rendering, w0, L, l));
     }
     reference_phases(envelope, L, phase);
+}
+
+/* A frame's log2 magnitudes in the domain the mid-frame model interpolates
+ * in: log2 Ml, an unvoiced band's with its factor 0.2046 / sqrt(w0) taken out;
+ * a band with no positive magnitude far under any other. */
+static void
+reference_common_log2(const mbe_parms* mp, double common[57]) {
+    const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)mp->w0));
+    for (int l = 0; l < 57; ++l) {
+        common[l] = -1000.0; /* every entry set, a band past L included */
+    }
+    for (int l = 1; l <= mp->L; ++l) {
+        common[l] =
+            positive_normal_bits(mp->Ml[l]) ? log2((double)mp->Ml[l]) - ((mp->Vl[l] == 0) ? unvoiced : 0.0) : -1000.0;
+    }
+}
+
+/* The mid-frame model's magnitudes in `rendering`, of pitch w0 and L
+ * harmonics with band states voiced[] (0 unvoiced): the mean of the two
+ * frames' common log2 magnitudes (reference_common_log2()), each read where the
+ * rendering reads it (reference_mid_value()), an unvoiced band's factor at
+ * w0 put back; none where the mean lies under -200. */
+static void
+reference_mid_magnitudes(const mbe_parms* prev, const mbe_parms* cur, double w0, int L, const unsigned char voiced[57],
+                         enum mbe_voiced_synthesis rendering, double magnitude[57]) {
+    double a[57], b[57];
+    reference_common_log2(prev, a);
+    reference_common_log2(cur, b);
+    const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt(w0));
+    for (int l = 1; l <= L; ++l) {
+        const double mean =
+            0.5
+            * (reference_mid_value(prev, a, rendering, w0, L, l) + reference_mid_value(cur, b, rendering, w0, L, l));
+        magnitude[l] = (mean > -200.0) ? exp2(mean + ((voiced[l] == 0) ? unvoiced : 0.0)) : 0.0;
+    }
 }
 
 /* What a model plays t samples after a pulse, its harmonics at `phase`, under
@@ -1617,32 +1727,88 @@ reference_row_frame(const mbe_parms* cur, int word, const struct mbe_subframe_mo
     }
 }
 
-/* The half-octave wave of rate 33's mid-frame pitch at pitch w0, in double:
- * h(P) = 4.244e-5 + 9.374e-5 cos t + 8.388e-4 sin t, t = 4 pi log2 P, with P
- * = 2 pi / w0 the period in samples (docs/dvsi-parity.md, "Rate 33: mid-frame
- * pitch"). */
+/* Rate 33's mid-frame pitch between two voiced frames of different pitch a
+ * and b, from its statement (docs/dvsi-parity.md, "Rate 33: mid-frame pitch"),
+ * as the number of 2^-19 cycle steps before the floor, in double: P = a b /
+ * (2 pi)^2 the product of the two fundamentals, y its mantissa in [1, 2)
+ * (found here by halving and doubling, not frexp()), and q(y) the parabola
+ * through sqrt(y) at y = 1, 1.5 and 2 in Lagrange's form (not the library's
+ * expanded one), then 2^19 sqrt(P) q(y) / sqrt(y). */
 static double
-reference_r33_wave(double w0) {
-    const double t = 4.0 * M_PI * log2(2.0 * M_PI / w0);
-    return 4.244e-5 + (9.374e-5 * cos(t)) + (8.388e-4 * sin(t));
+reference_r33_mid_steps(double a, double b) {
+    const double p = (a * b) / (4.0 * M_PI * M_PI);
+    double y = p;
+    while (y >= 2.0) {
+        y *= 0.5;
+    }
+    while (y < 1.0) {
+        y *= 2.0;
+    }
+    const double q = (((y - 1.5) * (y - 2.0)) / 0.5) - ((sqrt(1.5) * (y - 1.0) * (y - 2.0)) / 0.25)
+                     + ((sqrt(2.0) * (y - 1.0) * (y - 1.5)) / 0.5);
+    return 524288.0 * sqrt(p) * q / sqrt(y);
 }
 
-/* The factor 1 - 3.0e-4 as the library stores it, a float (rounded to float
- * also under x87 excess precision), promoted to double: the double literal
- * 1.0 - 3.0e-4 rounds otherwise for some pairs of pitches. */
-static double
-reference_r33_factor(void) {
-    volatile float stored = 1.0f - 3.0e-4f;
-    return (double)stored;
+/* P25's floored parabola with its excess (defined below). */
+static double reference_p25_mid_pitch(double a, double b);
+
+/* The mid-frame pitch between two voiced models of different pitch a and b
+ * in `rendering`, from the rules' statements: rate 33's floored parabola
+ * (reference_r33_mid_pitch()), every other rendering's geometric mean in
+ * float. */
+static float reference_r33_mid_pitch(float a, float b);
+
+static float reference_dstar_mid_pitch(float a, float b);
+
+static float
+reference_voiced_mid_pitch(enum mbe_voiced_synthesis rendering, float a, float b) {
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) {
+        return reference_r33_mid_pitch(a, b);
+    }
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE) {
+        return (float)reference_p25_mid_pitch((double)a, (double)b);
+    }
+    return reference_imbe(rendering) ? sqrtf(a * b) : reference_dstar_mid_pitch(a, b);
 }
 
-/* Rate 33's mid-frame pitch between two voiced frames of different pitch, in
- * double, unrounded: the geometric mean, times the stored factor, times 1
- * plus the mean of the two frames' waves, in the library's order. */
+/* D-STAR's mid-frame pitch between two voiced frames of different pitch a
+ * and b, from its statement (docs/dvsi-parity.md, "D-STAR: mid-frame pitch"):
+ * the geometric mean times 1 plus the excess, in double, rounded to float once
+ * (volatile: also under x87); none (0) past the float range. The excess is
+ * this test's own number, 5.0e-5, which test_dstar_mid_pitch() pins the
+ * library's constant to. */
+#define TEST_DSTAR_MID_PITCH_EXCESS 5.0e-5
+
+static float
+reference_dstar_mid_pitch(float a, float b) {
+    const double pitch = sqrt((double)a * (double)b) * (1.0 + TEST_DSTAR_MID_PITCH_EXCESS);
+    if (!(pitch <= (double)FLT_MAX)) {
+        return 0.0f;
+    }
+    volatile float rounded = (float)pitch;
+    return rounded;
+}
+
+/* A number of steps a rule floors, away from a whole number by more than any
+ * build's double arithmetic or this test's other form of the parabola can move
+ * it (1e-10 of itself; over every pair of rate-33 codes the margin is 9.5e-9
+ * of itself): where this holds, the library and this test floor alike. */
 static double
-reference_r33_mid_pitch(double a, double b) {
-    const double wave = 0.5 * (reference_r33_wave(a) + reference_r33_wave(b));
-    return sqrt(a * b) * reference_r33_factor() * (1.0 + wave);
+away_from_floor_edge(double steps) {
+    assert(fabs(steps - floor(steps + 0.5)) > 1.0e-10 * steps);
+    return steps;
+}
+
+/* That pitch floored to the grid: 2 pi floor(steps) / 2^19, rounded to float
+ * once (volatile: also under x87); none (0) where the product of the two
+ * fundamentals passes 2^64 or the floor is 0. */
+static float
+reference_r33_mid_pitch(float a, float b) {
+    if (!((double)a * (double)b / (4.0 * M_PI * M_PI) <= 18446744073709551616.0)) {
+        return 0.0f;
+    }
+    volatile float pitch = (float)((2.0 * M_PI * floor(reference_r33_mid_steps((double)a, (double)b))) / 524288.0);
+    return pitch;
 }
 
 /* P25's mid-frame pitch between two voiced frames of pitches a and b (radians
@@ -1683,19 +1849,35 @@ reference_mid_count(float w0, int shorter, int longer) {
     return (harmonics < (float)shorter) ? shorter : ((harmonics > (float)longer) ? longer : (int)harmonics);
 }
 
-/* How far (0.9254 pi) / w0 lies from a whole number, relative to it: where a
- * build may round the pitch an ulp otherwise than this test, the harmonic
- * count it gives is decided only away from a whole number. */
-static double
-count_margin(float w0) {
-    const double q = (0.9254 * M_PI) / (double)w0;
-    return fabs(q - floor(q + 0.5)) / q;
+/* Whether L is the mid-frame model's harmonic count at `pitch`: the count of
+ * reference_mid_count() at that pitch; where `inexact` (the library may round
+ * the pitch an ulp otherwise than this test), the count at the pitch or at
+ * either neighbouring float, which differ only where the quotient lies within
+ * an ulp of a whole number. Any other count fails. */
+static int
+count_is(int L, float pitch, int shorter, int longer, int inexact) {
+    if (L == reference_mid_count(pitch, shorter, longer)) {
+        return 1;
+    }
+    return inexact
+           && (L == reference_mid_count(nextafterf(pitch, 0.0f), shorter, longer)
+               || L == reference_mid_count(nextafterf(pitch, INFINITY), shorter, longer));
 }
 
-/* Whether a lies within an ulp of float of b. */
+/* Whether a lies within an ulp of float of b, both finite (an infinity or a
+ * NaN is within an ulp of nothing; at FLT_MAX the ulp below it). */
 static int
 within_an_ulp(float a, float b) {
-    const double ulp = (double)nextafterf(fabsf(b), INFINITY) - (double)fabsf(b);
+    uint32_t a_bits, b_bits;
+    memcpy(&a_bits, &a, sizeof(a_bits));
+    memcpy(&b_bits, &b, sizeof(b_bits));
+    if ((a_bits & 0x7FFFFFFFu) >= 0x7F800000u || (b_bits & 0x7FFFFFFFu) >= 0x7F800000u) {
+        return 0; /* an infinity or a NaN is within an ulp of nothing */
+    }
+    const float magnitude = fabsf(b);
+    const double ulp = ((b_bits & 0x7FFFFFFFu) == 0x7F7FFFFFu)
+                           ? (double)magnitude - (double)nextafterf(magnitude, 0.0f)
+                           : (double)nextafterf(magnitude, INFINITY) - (double)magnitude;
     return fabs((double)a - (double)b) <= ulp;
 }
 
@@ -1718,11 +1900,12 @@ within_an_ulp_of(float a, double b) {
 /* The mid-frame pitch between two frames: the previous frame's own where a
  * silence frame holds it; the voiced frame's where only one is voiced, unless
  * the unvoiced one before is marked as carrying its pitch; else the geometric
- * mean (in float, sqrtf of the product, as every rendering takes it), which
- * the rate-33 rendering instead forms in double, times the stored factor and
- * the half-octave wave, between two voiced frames of different pitch
- * (reference_r33_mid_pitch(), here rounded to float once), and P25's replaces
- * between any two voiced frames by the floored parabola
+ * mean (in float, sqrtf of the product, as every rendering takes it), but
+ * that between two voiced frames of different pitch the rate-33 rendering
+ * plays the floored parabola (reference_r33_mid_pitch()) and D-STAR's the
+ * geometric mean with its excess (reference_dstar_mid_pitch()), and both the
+ * pitch itself between two of one pitch; and P25's replaces it between any
+ * two voiced frames by its floored parabola with the excess
  * (reference_p25_mid_pitch(), rounded to float once). */
 static float
 reference_mid_pitch(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced_synthesis rendering,
@@ -1757,10 +1940,19 @@ reference_mid_pitch(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced
     if (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE && prev_voiced && cur_voiced) {
         return (float)reference_p25_mid_pitch((double)prev->w0, (double)cur->w0);
     }
-    const int differ = !same_bits(&prev->w0, &cur->w0, 1);
-    return (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450 && prev_voiced && cur_voiced && differ)
-               ? (float)reference_r33_mid_pitch((double)prev->w0, (double)cur->w0)
-               : sqrtf(prev->w0 * cur->w0);
+    if (prev_voiced && cur_voiced && !reference_imbe(rendering)) {
+        /* The pitch where both frames have one; else rate 33's floored
+         * parabola, whose floor a build decides alike only away from a whole
+         * number, and D-STAR's geometric mean with its excess. */
+        if (same_bits(&prev->w0, &cur->w0, 1)) {
+            return cur->w0;
+        }
+        if (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) {
+            (void)away_from_floor_edge(reference_r33_mid_steps((double)prev->w0, (double)cur->w0));
+        }
+        return reference_voiced_mid_pitch(rendering, prev->w0, cur->w0);
+    }
+    return sqrtf(prev->w0 * cur->w0);
 }
 
 /* The P25 onset rule, in double, from its statement: a voiced harmonic at `hz`
@@ -2140,8 +2332,28 @@ struct wave_frame {
     int from_silence;
     int reserved; /* 1 + a reserved code (0..55) whose pitch the frame takes, as its codec decodes it; 0 for none;
                      negative for a pitch of edge_pitch(); a rate-33 pulsed-row word (test_row_word(), 1024 or
-                     more), which the frame carries in PHIl[0] on the band-grid model of its code */
+                     more), which the frame carries in PHIl[0] on the band-grid model of its code; or
+                     TEST_R33_CODE_BASE + a rate-33 voice code (0..119), whose stored pitch the frame takes */
 };
+
+/* A wave_frame's `reserved` for a rate-33 voice code's stored pitch. */
+#define TEST_R33_CODE_BASE 512
+
+/* The pitch the rate-33 decoder stores for voice code b0 (its played
+ * fundamental), from a decode of a voice frame at that code. */
+static float
+r33_code_pitch(int b0, int* L) {
+    int b[9] = {b0, 0, 20, 100, 30, 10, 5, 5, 3};
+    char ambe_d[49];
+    mbe_parms cur, prev, enhanced;
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    mbe_ambe2450_pack(b, ambe_d);
+    const int rc = mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev);
+    assert(rc == MBE_AMBE2450_FRAME_VOICE);
+    (void)rc;
+    *L = cur.L;
+    return cur.w0;
+}
 
 /* The pitch of a wave_frame whose `reserved` is negative: -1 and -2 the bit
  * patterns 0x3E490FDA (an ulp under D-STAR's b0 124 pitch, 2 pi / 32: its 3rd
@@ -2685,11 +2897,18 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         const double shift = (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) ? 1.0 : 1.001;
         set_model(&model, frames[f].hz * shift, frames[f].L, frames[f].voiced, frames[f].amplitude);
         const int word = (frames[f].reserved >= TEST_ROW_WORD_BASE) ? frames[f].reserved : 0;
+        const int code = (frames[f].reserved >= TEST_R33_CODE_BASE && frames[f].reserved < TEST_ROW_WORD_BASE)
+                             ? frames[f].reserved - TEST_R33_CODE_BASE
+                             : -1;
         if (word != 0) {
             int row, b0, held, grid_L;
             test_row_fields(word, &row, &b0, &held);
             r33_grid(b0, &model.w0, &grid_L);
             assert(grid_L == model.L);
+        } else if (code >= 0) {
+            int code_L;
+            model.w0 = r33_code_pitch(code, &code_L);
+            assert(code_L == model.L);
         } else if (frames[f].reserved > 0) {
             model.w0 = reserved_pitch(rendering, frames[f].reserved - 1);
         } else if (frames[f].reserved < 0) {
@@ -2756,7 +2975,9 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
                                    : (tone ? cur.L
                                            : reference_mid_count(mid_pitch, (last.L < cur.L) ? last.L : cur.L,
                                                                  (last.L < cur.L) ? cur.L : last.L));
-        assert(models[1].L == mid_count || (inexact && count_margin(mid_pitch) < 1.0e-5));
+        assert(tone || held ? models[1].L == mid_count
+                            : count_is(models[1].L, mid_pitch, (last.L < cur.L) ? last.L : cur.L,
+                                       (last.L < cur.L) ? cur.L : last.L, inexact));
         assert(mid_count >= 1 && mid_count <= 56);
         models[1].w0 = mid_pitch;
         models[1].L = mid_count;
@@ -2797,6 +3018,14 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
             memcpy(phases[1], phases[2], sizeof(phases[1]));
         } else {
             reference_mid_phases(&last, &cur, (double)models[1].w0, models[1].L, rendering, phases[1]);
+            /* Its magnitudes are the reference's own too, read where the
+             * rendering reads them, so that the waveform compares them. */
+            double magnitude[57];
+            reference_mid_magnitudes(&last, &cur, (double)models[1].w0, models[1].L, models[1].voiced, rendering,
+                                     magnitude);
+            for (int l = 1; l <= models[1].L; ++l) {
+                models[1].magnitude[l] = (float)magnitude[l];
+            }
         }
 
         /* The train starts afresh after a frame with no voiced band, unless that
@@ -2898,13 +3127,14 @@ enum octave_rule {
 };
 
 /* The pulse phase a voiced frame at `to` Hz leaves after one at `from` Hz
- * that left `phase`: two subframes, the mid-frame pitch the geometric mean;
+ * that left `phase`, in D-STAR's rendering: two subframes, the mid-frame pitch
+ * the geometric mean times 1 + MBE_DSTAR_MID_PITCH_EXCESS (the two differ);
  * each the octave step first as `octaves` says (the old train halved in phase
  * and rate when the new period is 1.6 to 2.4 times the old, doubled at 0.4 to
  * 0.6 times), then the linear crossing. */
 static double
 expected_phase(double phase, double from, double to, enum octave_rule octaves) {
-    const double hz[3] = {from, sqrt(from * to), to};
+    const double hz[3] = {from, sqrt(from * to) * (1.0 + MBE_DSTAR_MID_PITCH_EXCESS), to};
     for (int k = 0; k < 2; ++k) {
         double old_rate = hz[k] / 8000.0;
         const double new_rate = hz[k + 1] / 8000.0;
@@ -3150,27 +3380,6 @@ test_voicing_held_by_columns_without_a_pitch(void) {
     assert(mid.any_voiced && same_model(&mid, &plain));
 }
 
-/* log2 of a frame's magnitude at angular frequency w, in the domain the
- * mid-frame model interpolates in: an unvoiced band's magnitude without its
- * factor over sqrt(w0), linear between the two harmonics around w. */
-static double
-common_log2_at(const mbe_parms* mp, double w) {
-    const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)mp->w0));
-    double common[57] = {0.0};
-    for (int l = 1; l <= mp->L; ++l) {
-        common[l] = log2((double)mp->Ml[l]) - ((mp->Vl[l] == 0) ? unvoiced : 0.0);
-    }
-    const double position = w / (double)mp->w0;
-    if (position < 1.0) {
-        return common[1];
-    }
-    if (position >= (double)mp->L) {
-        return common[mp->L];
-    }
-    const int below = (int)position;
-    return common[below] + ((position - below) * (common[below + 1] - common[below]));
-}
-
 /* The mid-frame model: pitch, harmonic count, voicing and magnitudes. */
 static void
 test_mid_model(void) {
@@ -3179,26 +3388,26 @@ test_mid_model(void) {
     struct mbe_subframe_model mid;
     mbe_initMbeParms(&cur, &prev, &enhanced);
 
-    /* Both voiced: the geometric-mean pitch, the voicing of the columns' rule
-     * (reference_mid_voicing()), magnitudes the geometric mean of the two
-     * frames'. */
+    /* Both voiced: the geometric-mean pitch with D-STAR's excess, the voicing
+     * of the columns' rule (reference_mid_voicing()), magnitudes the
+     * geometric mean of the two frames'. */
     set_model(&prev, 151.0, 24, 24, 10.0f);
     set_model(&cur, 181.0, 20, 10, 20.0f);
     mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     const double w0 = sqrt((double)prev.w0 * (double)cur.w0);
-    assert(fabs((double)mid.w0 - w0) < 1e-6);
+    assert(fabs((double)mid.w0 - (double)reference_dstar_mid_pitch(prev.w0, cur.w0)) < 1e-6);
     assert(mid.L == 22 && mid.any_voiced);
     unsigned char states[57] = {0};
     reference_mid_voicing(&prev, &cur, (double)mid.w0, mid.L, MBE_VOICED_SYNTHESIS_DVSI, states);
+    double magnitudes[57];
+    reference_mid_magnitudes(&prev, &cur, (double)mid.w0, mid.L, states, MBE_VOICED_SYNTHESIS_DVSI, magnitudes);
     for (int l = 1; l <= mid.L; ++l) {
-        const double w = (double)l * w0;
         const int voiced = states[l] == 1;
         assert(mid.voiced[l] == voiced);
         /* An unvoiced band's magnitude carries its factor over sqrt(w0): out
-         * of each frame's before the mean, into the mid-frame model's after. */
-        const double mean = 0.5 * (common_log2_at(&prev, w) + common_log2_at(&cur, w));
-        const double want = exp2(mean + (voiced ? 0.0 : log2(k / sqrt(w0))));
-        assert(fabs((double)mid.magnitude[l] / want - 1.0) < 1e-4);
+         * of each frame's before the mean, into the mid-frame model's after;
+         * each frame read at the band's position among its harmonics. */
+        assert(fabs((double)mid.magnitude[l] / magnitudes[l] - 1.0) < 1e-4);
     }
     /* A band voiced in both frames; one voiced before and unvoiced now that
      * its column holds (harmonic 20, 3306 Hz: column 6 changes, as column 7
@@ -3210,15 +3419,22 @@ test_mid_model(void) {
     assert(fabs((double)mid.magnitude[22] / (sqrt(10.0 * 20.0 * sqrt((double)cur.w0) / k) * k / sqrt(w0)) - 1.0)
            < 1e-4);
 
-    /* A magnitude is read at the band's frequency, log-linear between harmonics. */
+    /* A magnitude is read log-linear between harmonics: in D-STAR's rendering
+     * at the band's position among the frame's harmonics (3 of 22 at 3 24 / 22
+     * of the frame before's 24), in P25's at its frequency (3 w0 / w0'). */
     for (int l = 1; l <= prev.L; ++l) {
         set_amplitude(&prev, l, 10.0f * (float)l);
     }
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
-    const double position = 3.0 * w0 / (double)prev.w0;
-    const int below = (int)position;
-    const double at = exp2(log2(10.0 * below) + (position - below) * (log2(10.0 * (below + 1)) - log2(10.0 * below)));
-    assert(fabs((double)mid.magnitude[3] / sqrt(at * 20.0) - 1.0) < 1e-4);
+    for (int r = 0; r < 2; ++r) {
+        const enum mbe_voiced_synthesis rendering = r ? MBE_VOICED_SYNTHESIS_DVSI_IMBE : MBE_VOICED_SYNTHESIS_DVSI;
+        mbe_subframe_mid_model(&prev, &cur, 0, rendering, &mid);
+        assert(mid.L == 22 && mid.voiced[3] == 1);
+        const double position = r ? 3.0 * (double)mid.w0 / (double)prev.w0 : 3.0 * 24.0 / 22.0;
+        const int below = (int)position;
+        const double at =
+            exp2(log2(10.0 * below) + (position - below) * (log2(10.0 * (below + 1)) - log2(10.0 * below)));
+        assert(fabs((double)mid.magnitude[3] / sqrt(at * 20.0) - 1.0) < 1e-4);
+    }
 
     /* Only one frame with a voiced band: its pitch. Neither: between them. */
     set_model(&prev, 151.0, 24, 0, 10.0f);
@@ -3325,8 +3541,10 @@ test_phases_follow_decoded_amplitudes(void) {
 }
 
 /* The mid-frame model's phases between frames of different pitch and harmonic
- * count: regenerated from the mean of the two frames' log2Ml, each read at the
- * band's frequency (linear between the frame's harmonics around it, the end
+ * count: regenerated from the mean of the two frames' log2Ml, each read where
+ * the rendering reads it (reference_mid_position(): in D-STAR's and rate 33's
+ * at the band's position among the frame's harmonics, in P25's and ProVoice's
+ * at its frequency; linear between the frame's harmonics around it, the end
  * harmonic's beyond either end), whatever amplitudes the frames render. */
 static void
 test_mid_model_phases(void) {
@@ -3343,12 +3561,19 @@ test_mid_model_phases(void) {
     for (int l = 1; l <= 20; ++l) {
         set_amplitude(&cur, l, (float)(20.0 * exp2(0.7 * cos(0.9 * l))));
     }
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
-    assert(mid.L == 22 && fabs((double)mid.w0 - sqrt((double)prev.w0 * (double)cur.w0)) < 1e-6);
-    reference_mid_phases(&prev, &cur, (double)mid.w0, mid.L, MBE_VOICED_SYNTHESIS_DVSI, want);
-    for (int l = 1; l <= 56; ++l) {
-        assert(fabs((double)mid.phase[l] - want[l]) < 1e-4);
+    for (int r = 0; r < 4; ++r) {
+        static const enum mbe_voiced_synthesis renderings[4] = {
+            MBE_VOICED_SYNTHESIS_DVSI, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_VOICED_SYNTHESIS_DVSI_IMBE,
+            MBE_VOICED_SYNTHESIS_DVSI_PROVOICE};
+
+        mbe_subframe_mid_model(&prev, &cur, 0, renderings[r], &mid);
+        assert(mid.L == 22 && fabs((double)mid.w0 - sqrt((double)prev.w0 * (double)cur.w0)) < 2.0e-3 * (double)mid.w0);
+        reference_mid_phases(&prev, &cur, (double)mid.w0, mid.L, renderings[r], want);
+        for (int l = 1; l <= 56; ++l) {
+            assert(fabs((double)mid.phase[l] - want[l]) < 1e-4);
+        }
     }
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     /* Harmonic 1 lies below the current frame's first and harmonic 22 above
      * its last: its end harmonics' values hold there. */
     assert(mid.w0 < cur.w0 && 22.0f * mid.w0 > 20.0f * cur.w0);
@@ -3360,6 +3585,259 @@ test_mid_model_phases(void) {
     }
     mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &shelved);
     assert(same_bits(mid.phase, shelved.phase, 57) && !same_bits(mid.magnitude, shelved.magnitude, 57));
+}
+
+/* ---- the mid-frame model's reading by position (D-STAR's and rate 33's renderings) ---- */
+
+/* A frame's value at a float position among its L harmonics, in the
+ * library's arithmetic (mbe_subframe.c, log2_magnitude_by_position() and
+ * log2_magnitude_at()): the harmonic below on the position's bit pattern
+ * (1.0f up to, not including, (float)L), the fraction in double; the first
+ * harmonic's under 1 and the last's from L on. */
+static double
+library_value_at(const double v[57], int L, float position) {
+    const float last = (float)L, one = 1.0f;
+    uint32_t bits, last_bits, one_bits;
+    memcpy(&bits, &position, sizeof(bits));
+    memcpy(&last_bits, &last, sizeof(last_bits));
+    memcpy(&one_bits, &one, sizeof(one_bits));
+    if (bits >= one_bits && bits < last_bits) {
+        const int below = (int)position;
+        return v[below] + (((double)position - (double)below) * (v[below + 1] - v[below]));
+    }
+    return (bits >= last_bits && bits <= UINT32_C(0x7F800000)) ? v[L] : v[1];
+}
+
+/* The position the AMBE renderings read a frame of L harmonics at for the
+ * mid-frame model's harmonic l of mid_L: l L / mid_L, the quotient of two
+ * whole numbers rounded to float once (volatile: also under x87). */
+static float
+position_among(int l, int L, int mid_L) {
+    volatile float position = (float)(l * L) / (float)mid_L;
+    return position;
+}
+
+/* The position P25's and ProVoice's renderings read it at: the harmonic's
+ * frequency w = l w0_mid in float over the frame's w0, each rounded to float. */
+static float
+position_by_frequency(float mid_w0, int l, float w0) {
+    volatile float w = mid_w0 * (float)l;
+    volatile float position = w / w0;
+    return position;
+}
+
+/* The mid-frame model's magnitudes and phases as the library forms them for
+ * a model of pitch model->w0, model->L harmonics and band states
+ * model->voiced, reading each frame at `positions[f][l]` (f 0 the frame
+ * before) with library_value_at(), or, where `positions` is NULL, at the
+ * position l L_frame / L_mid decided in integers (reference_value_by_position(),
+ * the arithmetic log2_magnitude_by_position() states): the common log2 magnitudes (log2 Ml, an unvoiced band's factor
+ * 0.2046 / sqrt(w0) taken out, -1000 for a band with no positive normal
+ * amplitude) and the phase sources (the rendering's phase inputs,
+ * reference_phase_input(): log2Ml as stored, finite and small here, in P25's
+ * rendering an unvoiced band's with the unvoiced factor taken out),
+ * each frame's read so, meaned in double; a magnitude
+ * exp2(mean plus the factor at the model's pitch for an unvoiced band) rounded
+ * to float, none under a mean of -200; the phases the library's kernel
+ * (mbe_regenerate_phases_log2(), named: this test states the reading, not the
+ * kernel) of the mean phase sources rounded to float. */
+static void
+library_mid_amplitudes(const mbe_parms* frames[2], float positions[2][57], const struct mbe_subframe_model* model,
+                       enum mbe_voiced_synthesis rendering, float magnitude[57], float phase[57]) {
+    double common[2][57], source[2][57];
+    float envelope[57] = {0.0f};
+    for (int f = 0; f < 2; ++f) {
+        for (int l = 0; l < 57; ++l) {
+            common[f][l] = -1000.0; /* every entry set, a band past L included */
+            source[f][l] = 0.0;
+        }
+    }
+    for (int f = 0; f < 2; ++f) {
+        const mbe_parms* mp = frames[f];
+        const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)mp->w0));
+        for (int l = 1; l <= mp->L; ++l) {
+            common[f][l] = positive_normal_bits(mp->Ml[l])
+                               ? log2((double)mp->Ml[l]) - ((mp->Vl[l] == 0) ? unvoiced : 0.0)
+                               : -1000.0;
+            source[f][l] = reference_phase_input(mp, l, rendering);
+        }
+    }
+    const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)model->w0));
+    memset(magnitude, 0, 57 * sizeof(float));
+    for (int l = 1; l <= model->L; ++l) {
+        double read[2], read_source[2];
+        for (int f = 0; f < 2; ++f) {
+            if (positions == NULL) {
+                read[f] = reference_value_by_position(common[f], frames[f]->L, l, model->L);
+                read_source[f] = reference_value_by_position(source[f], frames[f]->L, l, model->L);
+            } else {
+                read[f] = library_value_at(common[f], frames[f]->L, positions[f][l]);
+                read_source[f] = library_value_at(source[f], frames[f]->L, positions[f][l]);
+            }
+        }
+        const double mean = 0.5 * (read[0] + read[1]);
+        /* The floor is tested on the mean before an unvoiced band's factor is
+         * added: the library's order, which a mean just under the floor with a
+         * large factor tells apart (test_mid_floor_before_factor()). */
+        if (mean > -200.0) {
+            magnitude[l] = (float)exp2(mean + ((model->voiced[l] == 0) ? unvoiced : 0.0));
+        }
+        envelope[l] = (float)(0.5 * (read_source[0] + read_source[1]));
+    }
+    mbe_regenerate_phases_log2(envelope, model->L, phase);
+}
+
+/* Whether a model's magnitudes and phases are these: bit for bit where the
+ * build lets this test form them as the library does (MID_PITCH_INEXACT 0),
+ * else the magnitudes within 1e-6 of themselves and the phases within 1e-5
+ * rad (fast-math, contraction, x87 excess precision). */
+static int
+mid_amplitudes_are(const struct mbe_subframe_model* model, const float magnitude[57], const float phase[57],
+                   int inexact) {
+    if (!all_finite(&magnitude[1], model->L) || !all_finite(&phase[1], model->L)
+        || !all_finite(&model->magnitude[1], model->L) || !all_finite(&model->phase[1], model->L)) {
+        return 0; /* matching infinities or NaNs are no reading */
+    }
+    if (same_bits(&model->magnitude[1], &magnitude[1], model->L) && same_bits(&model->phase[1], &phase[1], model->L)) {
+        return 1;
+    }
+    if (!inexact) {
+        return 0;
+    }
+    for (int l = 1; l <= model->L; ++l) {
+        /* Written so that an infinity or a NaN on either side fails. */
+        if (!(fabs((double)model->magnitude[l] - (double)magnitude[l]) <= 1.0e-6 * fabs((double)magnitude[l]))
+            || !(fabs((double)model->phase[l] - (double)phase[l]) <= 1.0e-5) || !all_finite(&magnitude[l], 1)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* What test_mid_model_reads_by_position() saw, so that it can say its cases
+ * were reached. */
+struct position_cases {
+    int mid_is_prev, mid_is_cur, mid_between, equal_counts, counts_one_apart, counts_far_apart;
+    int under_one, past_last, same_float, other_float, voiced_apart;
+};
+
+static void
+note_position_cases(const mbe_parms* prev, const mbe_parms* cur, const struct mbe_subframe_model* model,
+                    float by_position[2][57], float by_frequency[2][57], struct position_cases* seen) {
+    const int apart = abs(prev->L - cur->L);
+    seen->mid_is_prev += model->L == prev->L && model->L != cur->L;
+    seen->mid_is_cur += model->L == cur->L && model->L != prev->L;
+    seen->mid_between += model->L != cur->L && model->L != prev->L;
+    seen->equal_counts += apart == 0;
+    seen->counts_one_apart += apart == 1;
+    seen->counts_far_apart += apart > 1;
+    for (int l = 1; l <= model->L; ++l) {
+        for (int f = 0; f < 2; ++f) {
+            const mbe_parms* mp = f ? cur : prev;
+            seen->under_one += by_position[f][l] < 1.0f;
+            seen->past_last += by_position[f][l] >= (float)mp->L;
+            seen->same_float += same_bits(&by_position[f][l], &by_frequency[f][l], 1);
+            seen->other_float += !same_bits(&by_position[f][l], &by_frequency[f][l], 1);
+        }
+        seen->voiced_apart += (l <= prev->L && l <= cur->L) && prev->Vl[l] != cur->Vl[l];
+    }
+}
+
+/* A model of L harmonics at hz, the first `voiced` voiced, its rendered
+ * amplitudes (Ml) and decoded ones (log2Ml) shaped differently, so that a
+ * reading of the one in place of the other shows. */
+static void
+shaped_model(mbe_parms* mp, double hz, int L, int voiced, double seed) {
+    blank_model(mp, hz, L, voiced, 1.0f);
+    for (int l = 1; l <= L; ++l) {
+        mp->Ml[l] = (float)(12.0 * exp2(0.9 * sin((0.7 * l) + seed)));
+        mp->log2Ml[l] = (float)(3.0 + (1.1 * cos((0.45 * l) + seed)));
+    }
+}
+
+/*
+ * Rule 1 of the AMBE mid-frame change set (docs/dvsi-parity.md, "Synthesis in
+ * subframes"): D-STAR's and rate 33's renderings read each frame's magnitudes
+ * and phase sources for the mid-frame model's harmonic l of L_mid at the
+ * position l L_frame / L_mid among the frame's harmonics, P25's and ProVoice's
+ * at the harmonic's frequency. Over pairs of frames with equal harmonic
+ * counts, counts one and several apart, the mid-frame count equal to either
+ * frame's and between them, bands the two frames voice differently, positions
+ * under 1 and at or past a frame's last harmonic: each rendering's magnitudes
+ * and phases against this test's reading in the library's arithmetic
+ * (library_mid_amplitudes()), and, where the two readings' positions are the
+ * same float for both frames, D-STAR's equal to the reading by frequency. In
+ * exact builds bit for bit, else to the tolerances of mid_amplitudes_are().
+ * A mutation that reads by position in only the magnitudes or only the phases,
+ * that reads so in P25's or ProVoice's rendering, inverts L_frame / L_mid,
+ * divides by this frame's count in place of L_mid, or reads both frames at the
+ * same index fails here.
+ */
+static void
+test_mid_model_reads_by_position(int inexact) {
+    static const struct {
+        double hz[2];
+        int L[2], voiced[2];
+    } pairs[] = {
+        {{200.0, 200.0}, {18, 18}, {18, 9}},  {{200.0, 196.0}, {18, 18}, {18, 18}},
+        {{200.0, 190.0}, {18, 19}, {18, 10}}, {{190.0, 200.0}, {19, 18}, {19, 19}},
+        {{150.0, 180.0}, {24, 20}, {24, 10}}, {{180.0, 150.0}, {20, 24}, {12, 24}},
+        {{100.0, 160.0}, {37, 23}, {37, 23}}, {{230.0, 120.0}, {16, 30}, {16, 30}},
+        {{120.0, 230.0}, {30, 16}, {20, 16}}, {{70.0, 66.0}, {52, 56}, {52, 40}},
+        {{66.0, 70.0}, {56, 52}, {56, 52}},   {{300.0, 250.0}, {12, 14}, {12, 14}},
+    };
+
+    static const enum mbe_voiced_synthesis renderings[4] = {
+        MBE_VOICED_SYNTHESIS_DVSI, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_VOICED_SYNTHESIS_DVSI_IMBE,
+        MBE_VOICED_SYNTHESIS_DVSI_PROVOICE};
+    struct position_cases seen;
+    memset(&seen, 0, sizeof(seen));
+    int compared_by_frequency = 0;
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+        mbe_parms prev, cur;
+        shaped_model(&prev, pairs[i].hz[0], pairs[i].L[0], pairs[i].voiced[0], 0.3 * (double)i);
+        shaped_model(&cur, pairs[i].hz[1], pairs[i].L[1], pairs[i].voiced[1], 1.0 + (0.5 * (double)i));
+        const mbe_parms* frames[2] = {&prev, &cur};
+        for (int r = 0; r < 4; ++r) {
+            struct mbe_subframe_model model;
+            mbe_subframe_mid_model(&prev, &cur, 0, renderings[r], &model);
+            assert(model.L >= 1 && model.L <= 56 && positive_normal_bits(model.w0));
+            float by_position[2][57] = {{0.0f}}, by_frequency[2][57] = {{0.0f}};
+            for (int l = 1; l <= model.L; ++l) {
+                for (int f = 0; f < 2; ++f) {
+                    by_position[f][l] = position_among(l, frames[f]->L, model.L);
+                    by_frequency[f][l] = position_by_frequency(model.w0, l, frames[f]->w0);
+                }
+            }
+            const int imbe = reference_imbe(renderings[r]);
+            float magnitude[57], phase[57];
+            library_mid_amplitudes(frames, imbe ? by_frequency : NULL, &model, renderings[r], magnitude, phase);
+            assert(mid_amplitudes_are(&model, magnitude, phase, inexact));
+            if (renderings[r] != MBE_VOICED_SYNTHESIS_DVSI) {
+                continue;
+            }
+            note_position_cases(&prev, &cur, &model, by_position, by_frequency, &seen);
+            /* Where both frames' positions are whole numbers that the reading
+             * by frequency also lands on, both readings take those harmonics'
+             * own values: the same magnitude. */
+            float other[57], other_phase[57];
+            library_mid_amplitudes(frames, by_frequency, &model, renderings[r], other, other_phase);
+            for (int l = 1; l <= model.L; ++l) {
+                if (((l * prev.L) % model.L) == 0 && ((l * cur.L) % model.L) == 0
+                    && same_bits(&by_position[0][l], &by_frequency[0][l], 1)
+                    && same_bits(&by_position[1][l], &by_frequency[1][l], 1)) {
+                    compared_by_frequency++;
+                    assert(same_bits(&model.magnitude[l], &other[l], 1)
+                           || (inexact && fabs((double)model.magnitude[l] / (double)other[l] - 1.0) < 1.0e-6));
+                }
+            }
+        }
+    }
+    assert(seen.mid_is_prev > 0 && seen.mid_is_cur > 0 && seen.mid_between > 0 && seen.equal_counts > 0);
+    assert(seen.counts_one_apart > 0 && seen.counts_far_apart > 0 && seen.voiced_apart > 0);
+    assert(seen.under_one > 0 && seen.past_last > 0 && seen.same_float > 0 && seen.other_float > 0);
+    assert(compared_by_frequency > 0);
+    (void)compared_by_frequency;
 }
 
 /* Whether a frame's models, its output and the phases it leaves are finite. */
@@ -3626,10 +4104,10 @@ test_muted_frame_advances(enum mbe_voiced_synthesis rendering) {
     assert(same_bits(muted.noiseOverlap, heard.noiseOverlap, 96));
     assert(same_bits(muted.PSIl, heard.PSIl, 57));
     assert(same_bits(&muted.noiseSeed, &heard.noiseSeed, 1));
-    /* The pulses the pitch step leaves: the mid-frame pitch's offset in the
-     * rate-33 rendering (the factor and the half-octave wave) and in P25's
-     * (the floored parabola) moves them, by the cycles it takes from the
-     * frame. */
+    /* The pulses the pitch step leaves: the mid-frame pitch of each rendering
+     * (rate 33's floored parabola, P25's floored parabola with its excess,
+     * D-STAR's geometric mean with its excess) moves them apart by 80 samples
+     * at the difference of the two. */
     mbe_parms other = last;
     other.w0 = model.w0;
     other.L = model.L;
@@ -3639,13 +4117,9 @@ test_muted_frame_advances(enum mbe_voiced_synthesis rendering) {
                                                  ? MBE_VOICED_SYNTHESIS_DVSI
                                                  : MBE_VOICED_SYNTHESIS_DVSI_AMBE2450;
     mbe_advance_subframes(&other, &last, 0, others);
-    const double wave = 0.5 * (reference_r33_wave((double)w0_of(210.0)) + reference_r33_wave((double)w0_of(190.0)));
-    const double geometric = sqrt(210.0 * 190.0);
-    const double r33_hz = geometric * (1.0 - 3.0e-4) * (1.0 + wave);
-    const double p25_hz = reference_p25_mid_pitch((double)w0_of(210.0), (double)w0_of(190.0)) * 8000.0 / (2.0 * M_PI);
-    const double own_hz = (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE) ? p25_hz : geometric;
-    const double offset = (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) ? cycles_of(r33_hz - geometric, 80.0)
-                                                                            : cycles_of(own_hz - r33_hz, 80.0);
+    const double mine = (double)reference_voiced_mid_pitch(rendering, last.w0, model.w0);
+    const double theirs = (double)reference_voiced_mid_pitch(others, last.w0, model.w0);
+    const double offset = 80.0 * (mine - theirs) / (2.0 * M_PI);
     assert(fabs(cycles_apart(pulse_phase(&advanced), pulse_phase(&other) + offset)) < 1e-6);
 }
 
@@ -3700,18 +4174,7 @@ test_advance_follows_the_marks(enum mbe_voiced_synthesis rendering) {
  * mode is passed in, not tested around the only use of a value). */
 static int
 same_or_an_ulp(float a, float b, int tolerant) {
-    return same_bits(&a, &b, 1) || (tolerant && within_an_ulp(a, b));
-}
-
-/* The mid-frame models of the two renderings between prev and cur, and the
- * rate-33 one's pitch over the other's. */
-static double
-rate33_mid_pitch_ratio(const mbe_parms* prev, const mbe_parms* cur, struct mbe_subframe_model* common,
-                       struct mbe_subframe_model* rate33) {
-    mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI, common);
-    mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, rate33);
-    assert(common->any_voiced == rate33->any_voiced);
-    return (double)rate33->w0 / (double)common->w0;
+    return all_finite(&a, 1) && all_finite(&b, 1) && (same_bits(&a, &b, 1) || (tolerant && within_an_ulp(a, b)));
 }
 
 /* A voiced model at rate-33 pitch code b0, with the pitch and harmonic count
@@ -3726,225 +4189,233 @@ rate33_code_model(mbe_parms* mp, int b0) {
     const int rc = mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev);
     assert(rc == MBE_AMBE2450_FRAME_VOICE);
     (void)rc;
-    set_model(mp, 100.0, cur.L, cur.L, 10.0f);
+    blank_model(mp, 100.0, cur.L, cur.L, 10.0f);
     mp->w0 = cur.w0;
 }
 
-/* The mid-frame pitch of each rendering between two voiced frames at rate-33
- * pitch codes a and b: in the rate-33 rendering the formula
- * (reference_r33_mid_pitch(), in double) within an ulp of float, the mean of
- * the two frames' h(P) being near *wave (to 5e-5) where wave is not NULL; in
- * D-STAR's and ProVoice's rendering the geometric mean in float, unchanged by
- * the wave (bit for bit in an IEEE build), in P25's the floored parabola
- * (bit for bit: the floor lies far from these pitches' edges, see
- * test_p25_mid_pitch_pairs()); returns that mean of h. */
-static double
-check_code_pair(int a, int b, const double* wave, int tolerant, int inexact) {
-    mbe_parms prev, cur;
-    struct mbe_subframe_model model;
-    rate33_code_model(&prev, a);
-    rate33_code_model(&cur, b);
-    const double mean_wave = 0.5 * (reference_r33_wave((double)prev.w0) + reference_r33_wave((double)cur.w0));
-    assert(wave == NULL || fabs(mean_wave - *wave) < 5.0e-5);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &model);
-    const double want = reference_r33_mid_pitch((double)prev.w0, (double)cur.w0);
-    const float rounded = (float)want;
-    assert(same_bits(&model.w0, &rounded, 1) || (inexact && within_an_ulp_of(model.w0, want)));
-    /* Away from the factor alone by the wave: more than float rounding. */
-    const double factor_alone = sqrt((double)prev.w0 * (double)cur.w0) * (1.0 - 3.0e-4);
-    assert(fabs(mean_wave) < 1.0e-5 || fabs((double)model.w0 / factor_alone - 1.0 - mean_wave) < 1.0e-6);
-    const float common = sqrtf(prev.w0 * cur.w0);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &model);
-    assert(same_or_an_ulp(model.w0, common, tolerant));
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
-    assert(same_or_an_ulp(model.w0, common, tolerant));
-    /* P25's: the floored parabola, at a step and at equal pitches alike. */
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
-    const float p25 = (float)reference_p25_mid_pitch((double)prev.w0, (double)cur.w0);
-    assert(same_bits(&model.w0, &p25, 1));
-    mbe_subframe_mid_model(&cur, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
-    const float p25_same = (float)reference_p25_mid_pitch((double)cur.w0, (double)cur.w0);
-    assert(same_bits(&model.w0, &p25_same, 1));
-    /* Equal pitches: the frame's own pitch, the wave not applied, in the
-     * other renderings (sqrtf(w0 * w0), which IEEE arithmetic rounds back to
-     * w0, a fast-math build within an ulp). */
-    for (int r = 0; r < 3; ++r) {
-        static const enum mbe_voiced_synthesis renderings[3] = {
-            MBE_VOICED_SYNTHESIS_DVSI, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450};
-
-        mbe_subframe_mid_model(&cur, &cur, 0, renderings[r], &model);
-        assert(same_or_an_ulp(model.w0, cur.w0, tolerant));
-    }
-    return mean_wave;
+/* Whether a pitch the library plays is `want`: bit for bit, or, where
+ * `inexact` (the build mode is passed in), within an ulp. */
+static int
+pitch_is(float pitch, float want, int inexact) {
+    /* Both finite by bit pattern first: matching infinities or NaNs are no pitch. */
+    return all_finite(&pitch, 1) && all_finite(&want, 1)
+           && (same_bits(&pitch, &want, 1) || (inexact && within_an_ulp(pitch, want)));
 }
 
-/* The wave's range over the rate-33 pitch codes, and its pitch codes nearest
- * its maximum and its minimum. */
-static void
-rate33_wave_extremes(int* top, int* bottom, double* high, double* low) {
-    *high = -1.0;
-    *low = 1.0;
-    for (int b0 = 0; b0 < MBE_AMBE2450_PITCH_CODES; ++b0) {
-        mbe_parms mp;
-        rate33_code_model(&mp, b0);
-        const double h = reference_r33_wave((double)mp.w0);
-        if (h > *high) {
-            *high = h;
-            *top = b0;
-        }
-        if (h < *low) {
-            *low = h;
-            *bottom = b0;
-        }
-    }
-}
-
-/* Rate 33's mid-frame pitch (docs/dvsi-parity.md, "Rate 33: mid-frame pitch"):
- * between two voiced frames of different pitch the geometric mean times
- * 1 - 3.0e-4 times 1 + (h(Pa) + h(Pb)) / 2; every other case as in the other
- * codecs' rendering. */
+/* Every case of the rate-33 rendering's mid-frame pitch but the pairs of
+ * codes (test_ambe2450_mid_pitch_codes()): equal pitches (the pitch itself,
+ * no floor applied to it, in every build: it is no computation); one frame
+ * without a voiced band (the voiced frame's); an unvoiced frame carrying its
+ * pitch into a voiced one and two unvoiced frames (the geometric mean in float,
+ * as before); a silence frame (the model before); caller pitches off the
+ * grid; and the float classes a caller's state can hold: a subnormal, zero,
+ * negative, infinite or not-a-number pitch in either frame gives no pitch and
+ * no voiced band (mbe_subframe_mid_model() rejects it before the rule), a
+ * product of the two fundamentals past 2^64 gives none (the rule's own bound),
+ * and so does one whose floored step count is 0 (a geometric mean under 2^-19
+ * cycle); every pitch kept is positive and normal, and every frame renders
+ * finite samples. The IMBE renderings keep sqrtf of the product between
+ * voiced frames of different pitch here (D-STAR's plays the geometric mean
+ * with its excess: test_dstar_mid_pitch()). */
 static void
 test_ambe2450_mid_pitch(int tolerant, int inexact) {
-    struct mbe_subframe_model common, rate33;
-    mbe_parms prev, cur, enhanced;
-    mbe_initMbeParms(&cur, &prev, &enhanced);
+    const enum mbe_voiced_synthesis r33 = MBE_VOICED_SYNTHESIS_DVSI_AMBE2450;
+    struct mbe_subframe_model model;
+    mbe_parms prev, cur;
+    (void)tolerant;
 
-    /* (i) Pairs of rate-33 pitch codes, the formula within an ulp. The wave
-     * reaches 4.244e-5 -+ 8.440e-4 (C0 -+ sqrt(C1^2 + S1^2)); over the codes
-     * its extremes lie within 1e-5 of those. */
-    int top = 0, bottom = 0;
-    double high = 0.0, low = 0.0;
-    rate33_wave_extremes(&top, &bottom, &high, &low);
-    assert(high > 8.864e-4 - 1.0e-5 && high < 8.865e-4 && low < -8.015e-4 + 1.0e-5 && low > -8.016e-4);
-    /* Near the maximum (both codes beside the top) and near the minimum. */
-    const double near_top = check_code_pair(top, top + 1, &high, tolerant, inexact);
-    const double near_bottom = check_code_pair(bottom - 1, bottom, &low, tolerant, inexact);
-    assert(near_top > 8.5e-4 && near_bottom < -7.6e-4);
-    (void)near_top;
-    (void)near_bottom;
-    static const int pairs[][2] = {{0, 1},   {1, 0},   {10, 20}, {60, 50}, {100, 119}, {119, 100},
-                                   {5, 119}, {58, 59}, {47, 48}, {30, 31}, {76, 77},   {118, 119}};
-    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
-        (void)check_code_pair(pairs[i][0], pairs[i][1], NULL, tolerant, inexact);
-    }
-
-    /* Both voiced at pitches off the code grid, the pitch stepping either way. */
-    for (int order = 0; order < 2; ++order) {
-        set_model(&prev, order ? 180.0 : 150.0, 24, 20, 10.0f);
-        set_model(&cur, order ? 150.0 : 180.0, 20, 10, 20.0f);
-        const double ratio = rate33_mid_pitch_ratio(&prev, &cur, &common, &rate33);
-        const double mean = sqrt((double)prev.w0 * (double)cur.w0);
-        assert(fabs((double)common.w0 / mean - 1.0) < 1e-6);
-        assert(within_an_ulp_of(rate33.w0, reference_r33_mid_pitch((double)prev.w0, (double)cur.w0)));
-        assert(fabs(ratio - reference_r33_mid_pitch((double)prev.w0, (double)cur.w0) / mean) < 2e-7);
-        (void)ratio;
-    }
-    /* A step of the smallest size a pitch takes. */
-    set_model(&prev, 150.0, 24, 20, 10.0f);
-    cur = prev;
-    cur.w0 = nextafterf(prev.w0, 1.0f);
-    const double step_ratio = rate33_mid_pitch_ratio(&prev, &cur, &common, &rate33);
-    assert(fabs(step_ratio - (1.0 - 3.0e-4) * (1.0 + reference_r33_wave((double)prev.w0))) < 2e-7);
-    (void)step_ratio;
-
-    /* (ii) Equal pitches: that pitch, in both, the factor and the wave not
-     * applied. Bit for bit in an IEEE build; within an ulp with fast-math:
-     * the mean is sqrtf(w0 * w0), which IEEE arithmetic rounds back to w0 but
-     * a fast-math build need not. */
-    set_model(&cur, 150.0, 24, 12, 20.0f);
-    (void)rate33_mid_pitch_ratio(&prev, &cur, &common, &rate33);
-    assert(same_or_an_ulp(common.w0, cur.w0, tolerant) && same_or_an_ulp(rate33.w0, cur.w0, tolerant));
-
-    /* (iii) One frame without a voiced band: the voiced frame's pitch, in both. */
-    set_model(&prev, 150.0, 24, 0, 10.0f);
-    set_model(&cur, 180.0, 20, 10, 20.0f);
-    (void)rate33_mid_pitch_ratio(&prev, &cur, &common, &rate33);
-    assert(same_bits(&common.w0, &cur.w0, 1) && same_bits(&rate33.w0, &cur.w0, 1));
-    set_model(&prev, 150.0, 24, 20, 10.0f);
-    set_model(&cur, 180.0, 20, 0, 20.0f);
-    (void)rate33_mid_pitch_ratio(&prev, &cur, &common, &rate33);
-    assert(same_bits(&common.w0, &prev.w0, 1) && same_bits(&rate33.w0, &prev.w0, 1));
-
-    /* (iv) An unvoiced frame carrying its pitch into a voiced one, and two
-     * unvoiced frames: the geometric mean, unmoved. */
-    set_model(&prev, 150.0, 24, 0, 10.0f);
-    mbe_set_frame_mark(&prev, MBE_FRAME_MARK_PITCH_CARRIES);
-    set_model(&cur, 180.0, 20, 10, 20.0f);
-    (void)rate33_mid_pitch_ratio(&prev, &cur, &common, &rate33);
-    assert(fabs((double)common.w0 / sqrt((double)prev.w0 * (double)cur.w0) - 1.0) < 1e-6);
-    assert(same_bits(&common.w0, &rate33.w0, 1));
-    set_model(&cur, 180.0, 20, 0, 20.0f);
-    mbe_set_frame_mark(&prev, MBE_FRAME_MARK_NONE);
-    (void)rate33_mid_pitch_ratio(&prev, &cur, &common, &rate33);
-    assert(same_bits(&common.w0, &rate33.w0, 1));
-
-    /* A silence frame holds the previous frame's own model, in both. */
-    set_model(&prev, 150.0, 24, 20, 10.0f);
-    set_model(&cur, 250.0, 15, 0, 1.6f);
-    mbe_set_frame_mark(&cur, MBE_FRAME_MARK_PREVIOUS_HELD);
-    (void)rate33_mid_pitch_ratio(&prev, &cur, &common, &rate33);
-    assert(same_bits(&common.w0, &prev.w0, 1) && same_bits(&rate33.w0, &prev.w0, 1));
-
-    /* (v) The ends of the float range a caller's state can reach. The two
-     * largest floats (0x7F7FFFFF and 0x7F7FFFFE), in either order, take the
-     * pitch to about 1.0005 FLT_MAX before it is rounded: the rendering keeps
-     * no pitch there and a mid-frame model with no voiced band. At the lower
-     * end the wave lies above 1 (about 1.0005 within 0.23% of FLT_MIN), so no
-     * pair falls under FLT_MIN. Every pitch the rendering keeps is positive
-     * and normal. */
-    static const uint32_t ends[][2] = {
-        {UINT32_C(0x7F7FFFFF), UINT32_C(0x7F7FFFFE)}, {UINT32_C(0x7F7FFFFE), UINT32_C(0x7F7FFFFF)},
-        {UINT32_C(0x7F7FFFFF), UINT32_C(0x7F61B1E6)}, {UINT32_C(0x7F61B1E6), UINT32_C(0x7F7FFFFF)},
-        {UINT32_C(0x00800000), UINT32_C(0x00829CBC)}, {UINT32_C(0x00829CBC), UINT32_C(0x00800000)},
-        {UINT32_C(0x00800000), UINT32_C(0x00800001)}, {UINT32_C(0x00800000), UINT32_C(0x7F7FFFFF)},
-        {UINT32_C(0x1E3CE508), UINT32_C(0x60AD78EC)}};
-    int past_the_top = 0;
-    for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); ++i) {
-        set_model(&prev, 150.0, 24, 20, 10.0f);
-        set_model(&cur, 180.0, 20, 10, 20.0f);
-        memcpy(&prev.w0, &ends[i][0], sizeof(prev.w0));
-        memcpy(&cur.w0, &ends[i][1], sizeof(cur.w0));
-        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &rate33);
-        const double want = reference_r33_mid_pitch((double)prev.w0, (double)cur.w0);
-        uint32_t bits;
-        memcpy(&bits, &rate33.w0, sizeof(bits));
-        assert(want >= (double)FLT_MIN);
-        if (want > (double)FLT_MAX) {
-            past_the_top++;
-            assert(bits == 0u && !rate33.any_voiced);
-            for (int l = 1; l <= rate33.L; ++l) {
-                assert(rate33.voiced[l] != 1);
-            }
+    /* Equal pitches, at a code and off the grid. */
+    for (int k = 0; k < 2; ++k) {
+        if (k == 0) {
+            rate33_code_model(&cur, 57);
         } else {
-            const float rounded = (float)want;
-            assert(same_bits(&rate33.w0, &rounded, 1) || (inexact && within_an_ulp_of(rate33.w0, want)));
+            blank_model(&cur, 151.3, 24, 12, 20.0f);
         }
-        /* 0, or from FLT_MIN (0x00800000) up to FLT_MAX (0x7F7FFFFF). */
-        assert(bits == 0u || (bits >= UINT32_C(0x00800000) && bits <= UINT32_C(0x7F7FFFFF)));
-        /* And the frame renders finite samples. */
+        prev = cur;
+        prev.Vl[20] = 0;
+        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        assert(same_bits(&model.w0, &cur.w0, 1));
+    }
+    /* Pitches off the grid, the pitch stepping either way, and the smallest step. */
+    for (int order = 0; order < 3; ++order) {
+        blank_model(&prev, (order == 1) ? 180.0 : 150.0, 24, 20, 10.0f);
+        blank_model(&cur, (order == 1) ? 150.0 : 180.0, 20, 10, 20.0f);
+        if (order == 2) {
+            cur.w0 = nextafterf(prev.w0, 1.0f);
+        }
+        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        const double steps = away_from_floor_edge(reference_r33_mid_steps((double)prev.w0, (double)cur.w0));
+        assert(pitch_is(model.w0, reference_r33_mid_pitch(prev.w0, cur.w0), inexact));
+        /* On the grid: a whole number of steps (within the float's rounding). */
+        const double on_grid = (double)model.w0 * 524288.0 / (2.0 * M_PI);
+        assert(fabs(on_grid - floor(steps)) < 1.0e-6 * on_grid);
+        (void)on_grid;
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
+        assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
+        assert(pitch_is(model.w0, (float)reference_p25_mid_pitch((double)prev.w0, (double)cur.w0), inexact));
+    }
+    /* One frame without a voiced band: the voiced frame's pitch. */
+    blank_model(&prev, 150.0, 24, 0, 10.0f);
+    blank_model(&cur, 180.0, 20, 10, 20.0f);
+    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    assert(same_bits(&model.w0, &cur.w0, 1));
+    blank_model(&prev, 150.0, 24, 20, 10.0f);
+    blank_model(&cur, 180.0, 20, 0, 20.0f);
+    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    assert(same_bits(&model.w0, &prev.w0, 1));
+    /* An unvoiced frame carrying its pitch, and two unvoiced frames: sqrtf. */
+    blank_model(&prev, 150.0, 24, 0, 10.0f);
+    mbe_set_frame_mark(&prev, MBE_FRAME_MARK_PITCH_CARRIES);
+    blank_model(&cur, 180.0, 20, 10, 20.0f);
+    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
+    /* The mark on a voiced frame before a voiced one changes nothing: the
+     * floored parabola applies. */
+    {
+        mbe_parms voiced_prev, voiced_cur;
+        blank_model(&voiced_prev, 150.0, 24, 20, 10.0f);
+        blank_model(&voiced_cur, 180.0, 20, 10, 20.0f);
+        voiced_prev.w0 = 0.14f;
+        voiced_cur.w0 = 0.08f;
+        mbe_set_frame_mark(&voiced_prev, MBE_FRAME_MARK_PITCH_CARRIES);
+        mbe_subframe_mid_model(&voiced_prev, &voiced_cur, 0, r33, &model);
+        assert(pitch_is(model.w0, reference_r33_mid_pitch(voiced_prev.w0, voiced_cur.w0), inexact));
+        assert(!pitch_is(model.w0, sqrtf(voiced_prev.w0 * voiced_cur.w0), 0));
+    }
+    blank_model(&cur, 180.0, 20, 0, 20.0f);
+    mbe_set_frame_mark(&prev, MBE_FRAME_MARK_NONE);
+    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
+    /* A silence frame holds the model before. */
+    blank_model(&prev, 150.0, 24, 20, 10.0f);
+    blank_model(&cur, 250.0, 15, 0, 1.6f);
+    mbe_set_frame_mark(&cur, MBE_FRAME_MARK_PREVIOUS_HELD);
+    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    assert(same_bits(&model.w0, &prev.w0, 1));
+
+    /* Caller pitches of every float class, in either frame (+-0, positive and
+     * negative subnormals, a negative normal, +-infinity, quiet and
+     * signalling NaNs of either sign); the bound on the product (two
+     * fundamentals of about 2^32 cycles, w0 = 2^32 2 pi in float, their
+     * product just past 2^64 in either order, or just under, and the pairs of
+     * neighbouring floats on either side of it), and a geometric mean under
+     * one step. */
+    static const uint32_t classes[] = {0x00000000u, 0x80000000u, 0x00000001u, 0x007FFFFFu, 0x80000001u,
+                                       0x807FFFFFu, 0xBF800000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u,
+                                       0xFFC00000u, 0x7F800001u, 0x7FBFFFFFu, 0xFF800001u};
+    int none = 0;
+    for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); ++i) {
+        for (int which = 0; which < 2; ++which) {
+            blank_model(&prev, 150.0, 24, 20, 10.0f);
+            blank_model(&cur, 180.0, 20, 10, 20.0f);
+            memcpy(which ? &cur.w0 : &prev.w0, &classes[i], sizeof(float));
+            mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+            uint32_t bits;
+            memcpy(&bits, &model.w0, sizeof(bits));
+            assert(bits == 0u && !model.any_voiced);
+            none++;
+        }
+    }
+    const float big = (float)(2.0 * M_PI * 4294967296.0);
+    static const float scale[][2] = {{1.0000001f, 1.0f}, {1.0f, 1.0000001f}, {0.99999988f, 1.0f}};
+    for (size_t i = 0; i < sizeof(scale) / sizeof(scale[0]); ++i) {
+        blank_model(&prev, 150.0, 24, 20, 10.0f);
+        blank_model(&cur, 180.0, 20, 10, 20.0f);
+        prev.w0 = big * scale[i][0];
+        cur.w0 = big * scale[i][1];
+        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        const float want = reference_r33_mid_pitch(prev.w0, cur.w0);
+        uint32_t bits, want_bits;
+        memcpy(&bits, &model.w0, sizeof(bits));
+        memcpy(&want_bits, &want, sizeof(want_bits));
+        const int past = (double)prev.w0 * (double)cur.w0 / (4.0 * M_PI * M_PI) > 18446744073709551616.0;
+        assert(past ? (bits == 0u && want_bits == 0u && !model.any_voiced) : bits == want_bits);
+        none += past;
+    }
+    /* The largest pair of neighbouring floats accepted, in either order (the
+     * product 2.0e-8 of itself under 2^64), and the next pair up (1.3e-7
+     * over): the pitch kept is the float nearest the floored count of steps,
+     * about 2^51 steps, where half a float ulp is 8.5e7 steps, so it lies off
+     * the floored count by millions of steps (8.48e7 there). */
+    static const uint32_t top[][2] = {{UINT32_C(0x50C90FDA), UINT32_C(0x50C90FDB)},
+                                      {UINT32_C(0x50C90FDB), UINT32_C(0x50C90FDA)},
+                                      {UINT32_C(0x50C90FDB), UINT32_C(0x50C90FDC)},
+                                      {UINT32_C(0x50C90FDC), UINT32_C(0x50C90FDB)}};
+    for (size_t i = 0; i < sizeof(top) / sizeof(top[0]); ++i) {
+        blank_model(&prev, 150.0, 24, 20, 10.0f);
+        blank_model(&cur, 180.0, 20, 10, 20.0f);
+        memcpy(&prev.w0, &top[i][0], sizeof(prev.w0));
+        memcpy(&cur.w0, &top[i][1], sizeof(cur.w0));
+        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        const double product = (double)prev.w0 * (double)cur.w0 / (4.0 * M_PI * M_PI);
+        if (i < 2) {
+            assert(product < 18446744073709551616.0 * (1.0 - 1.0e-8));
+            const double steps = floor(reference_r33_mid_steps((double)prev.w0, (double)cur.w0));
+            const double off_grid = fabs(((double)model.w0 * 524288.0 / (2.0 * M_PI)) - steps);
+            assert(positive_normal_bits(model.w0));
+            assert(pitch_is(model.w0, reference_r33_mid_pitch(prev.w0, cur.w0), inexact));
+            assert(off_grid > 1.0e6 && off_grid < 8.6e7);
+            (void)off_grid;
+        } else {
+            assert(product > 18446744073709551616.0 * (1.0 + 1.0e-7));
+            assert(is_plus_zero(model.w0) && !model.any_voiced);
+            none++;
+        }
+        (void)product;
         float out[160] = {0};
-        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450);
+        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, r33);
         assert(all_finite(out, 160));
     }
-    /* The fallback was reached, by the pairs of the two largest floats. */
-    assert(past_the_top == 2);
+    blank_model(&prev, 150.0, 24, 20, 10.0f);
+    blank_model(&cur, 180.0, 20, 10, 20.0f);
+    prev.w0 = 1.0e-6f;
+    cur.w0 = 2.0e-6f;
+    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    assert(is_plus_zero(model.w0) && !model.any_voiced);
+    assert(none == (2 * 14) + 2 + 2);
+    (void)none;
+    /* Every pitch kept is positive and normal, and the frame renders finite. */
+    static const uint32_t ends[][2] = {{UINT32_C(0x00800000), UINT32_C(0x00829CBC)},
+                                       {UINT32_C(0x1E3CE508), UINT32_C(0x60AD78EC)},
+                                       {UINT32_C(0x7F7FFFFF), UINT32_C(0x7F7FFFFE)},
+                                       {UINT32_C(0x00800000), UINT32_C(0x7F7FFFFF)}};
+    for (size_t i = 0; i < sizeof(ends) / sizeof(ends[0]); ++i) {
+        blank_model(&prev, 150.0, 24, 20, 10.0f);
+        blank_model(&cur, 180.0, 20, 10, 20.0f);
+        memcpy(&prev.w0, &ends[i][0], sizeof(prev.w0));
+        memcpy(&cur.w0, &ends[i][1], sizeof(cur.w0));
+        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        uint32_t bits;
+        memcpy(&bits, &model.w0, sizeof(bits));
+        assert(bits == 0u || (bits >= UINT32_C(0x00800000) && bits <= UINT32_C(0x7F7FFFFF)));
+        float out[160] = {0};
+        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, r33);
+        assert(all_finite(out, 160));
+    }
 }
 
-/* Every ordered pair of different rate-33 pitch codes, as the decoder stores
- * their pitches: the rate-33 mid-frame model's pitch is the formula
- * (reference_r33_mid_pitch(), rounded to float once; within an ulp where the
- * build may round it otherwise) and its harmonic count the one that pitch
- * gives (reference_mid_count()); D-STAR's and the IMBE rendering keep
- * sqrtf of the product. The wave changes the harmonic count for some pairs
- * (0 -> 94 among them: 19 harmonics, 18 at the pitch without the wave), so a
- * count taken from the pitch without the wave fails here. */
+/*
+ * Every ordered pair of different rate-33 pitch codes, as the decoder stores
+ * their pitches: the rate-33 rendering's mid-frame pitch is the floored
+ * parabola (reference_r33_mid_pitch(), this test's form) by bit pattern in
+ * every build, the unfloored step count lying at least 9.0e-5 of a step from a
+ * whole number (9.26e-5 at b0 90 -> 98, 6225.000093 steps: the margin the
+ * library's comment states, far past any build's double arithmetic), the
+ * harmonic count the one that pitch gives (reference_mid_count()); and a step
+ * of 2^-19 cycle either way of it is not what the rendering plays (so a
+ * rounded, unfloored or 2^-20 rule fails here; test_r33_train_counts_steps()
+ * follows the rule through a pulse train). D-STAR's and the IMBE rendering keep
+ * sqrtf of the product here.
+ */
 static void
 test_ambe2450_mid_pitch_codes(int tolerant, int inexact) {
     static mbe_parms code[MBE_AMBE2450_PITCH_CODES];
     for (int b0 = 0; b0 < MBE_AMBE2450_PITCH_CODES; ++b0) {
         rate33_code_model(&code[b0], b0);
     }
-    int moved = 0, moved_0_94 = 0;
+    double least = 1.0;
+    int least_a = -1, least_b = -1;
     for (int a = 0; a < MBE_AMBE2450_PITCH_CODES; ++a) {
         for (int b = 0; b < MBE_AMBE2450_PITCH_CODES; ++b) {
             if (a == b) {
@@ -3956,28 +4427,402 @@ test_ambe2450_mid_pitch_codes(int tolerant, int inexact) {
             const int shorter = (prev->L < cur->L) ? prev->L : cur->L;
             const int longer = (prev->L < cur->L) ? cur->L : prev->L;
             mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &model);
-            const double want = reference_r33_mid_pitch((double)prev->w0, (double)cur->w0);
-            const float rounded = (float)want;
-            assert(same_bits(&model.w0, &rounded, 1) || (inexact && within_an_ulp_of(model.w0, want)));
-            const int count = reference_mid_count(rounded, shorter, longer);
-            assert(model.L == count || (inexact && count_margin(rounded) < 1.0e-5));
-            /* The count at the pitch without the wave: the geometric mean
-             * times the stored factor. */
-            const float plain = (float)(sqrt((double)prev->w0 * (double)cur->w0) * reference_r33_factor());
-            if (reference_mid_count(plain, shorter, longer) != count && count_margin(rounded) > 1.0e-5) {
-                moved++;
-                moved_0_94 |= (a == 0 && b == 94);
+            const double steps = reference_r33_mid_steps((double)prev->w0, (double)cur->w0);
+            const double apart = fmin(steps - floor(steps), floor(steps) + 1.0 - steps);
+            if (apart < least) {
+                least = apart;
+                least_a = a;
+                least_b = b;
             }
-            const float common = sqrtf(prev->w0 * cur->w0);
-            mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &model);
-            assert(same_or_an_ulp(model.w0, common, tolerant));
+            const float want = reference_r33_mid_pitch(prev->w0, cur->w0);
+            assert(same_bits(&model.w0, &want, 1));
+            assert(model.L == reference_mid_count(want, shorter, longer));
             mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
-            assert(same_or_an_ulp(model.w0, common, tolerant));
+            assert(same_or_an_ulp(model.w0, sqrtf(prev->w0 * cur->w0), tolerant));
+            /* P25's: its floored parabola with the excess, bit for bit (the
+             * floor lies far from these pitches' edges). */
+            mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
+            const float p25 = (float)reference_p25_mid_pitch((double)prev->w0, (double)cur->w0);
+            assert(same_bits(&model.w0, &p25, 1));
         }
     }
-    assert(moved > 0 && moved_0_94);
-    (void)moved;
-    (void)moved_0_94;
+    assert(least > 9.0e-5 && least < 9.5e-5 && least_a == 90 && least_b == 98);
+    (void)least_a;
+    (void)least_b;
+    (void)inexact;
+}
+
+/* The steps of 2^-19 cycle a rate-33 code's model plays: its stored pitch
+ * times 2^19 / (2 pi), rounded to the whole number it is within the float's
+ * rounding (test_params.c pins each against the table). */
+static long long
+r33_model_steps(const mbe_parms* mp) {
+    return llround((double)mp->w0 * 524288.0 / (2.0 * M_PI));
+}
+
+/*
+ * The pulse train through frames that alternate between two rate-33 codes a
+ * and b, every band voiced (the pitches within 1.3 of each other, so that no
+ * octave step applies): over each frame the train advances by 80 samples at
+ * the mean of the frame before's fundamental and the mid-frame one, then 80
+ * at the mean of the mid-frame one and the frame's own, the means unfloored,
+ * so that in steps of 2^-19 cycle the frame adds exactly 40 Na + 80 Nm + 40 Nb
+ * (Nm the floored parabola's whole number of steps). The exact total is that
+ * sum over 40 frames, in 64-bit integer arithmetic; it is compared, as a
+ * fraction of a cycle (modulo 2^19 steps), with the pulse phase the stream
+ * stores after the last frame, within 2e-5 cycle: what the stored float
+ * pitches' rounding (each within 2^-24 of itself of 2 pi N / 2^19) and the
+ * phase's float storage allow over 40 frames, while a mid-frame value one step
+ * off in a single frame moves the phase by 80 steps, 1.5e-4 cycle. The pairs
+ * are chosen so that the unfloored parabola, the parabola rounded, floored to
+ * 2^-20 and the subframes' means floored each give another total here: this
+ * test checks that of its pairs, and the train then tells the rule from each.
+ */
+static void
+test_r33_train_counts_steps(void) {
+    static const int pairs[][2] = {{60, 61}, {45, 55}, {100, 95}, {9, 10}, {0, 8}, {88, 80}};
+    const enum mbe_voiced_synthesis r33 = MBE_VOICED_SYNTHESIS_DVSI_AMBE2450;
+    int unfloored_apart = 0, rounded_apart = 0, finer_apart = 0, means_apart = 0;
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+        mbe_parms code[2], last;
+        rate33_code_model(&code[0], pairs[i][0]);
+        rate33_code_model(&code[1], pairs[i][1]);
+        const long long n[2] = {r33_model_steps(&code[0]), r33_model_steps(&code[1])};
+        fresh_stream(&last);
+        float out[160];
+        next_frame_as(out, &last, &code[0], 0, r33);
+        next_frame_as(out, &last, &code[1], 0, r33);
+        const double start = pulse_phase(&last);
+        long long total = 0;
+        for (int f = 0; f < 40; ++f) {
+            const mbe_parms* before = &code[(f + 1) % 2];
+            const mbe_parms* now = &code[f % 2];
+            const double steps = away_from_floor_edge(reference_r33_mid_steps((double)before->w0, (double)now->w0));
+            const long long mid = (long long)floor(steps);
+            total += (40 * n[(f + 1) % 2]) + (80 * mid) + (40 * n[f % 2]);
+            unfloored_apart += fabs(steps - (double)mid) > 1.0e-3;
+            rounded_apart += (long long)floor(steps + 0.5) != mid;
+            finer_apart += (long long)floor(2.0 * steps) != 2 * mid;
+            means_apart += ((n[(f + 1) % 2] + mid) % 2 != 0) || ((mid + n[f % 2]) % 2 != 0);
+            next_frame_as(out, &last, now, 0, r33);
+        }
+        const double cycles = (double)(total % 524288) / 524288.0;
+        assert(fabs(cycles_apart(pulse_phase(&last), start + cycles)) < 2.0e-5);
+    }
+    assert(unfloored_apart > 0 && rounded_apart > 0 && finer_apart > 0 && means_apart > 0);
+    (void)unfloored_apart;
+    (void)rounded_apart;
+    (void)finer_apart;
+    (void)means_apart;
+}
+
+/*
+ * D-STAR's mid-frame pitch (docs/dvsi-parity.md, "D-STAR: mid-frame pitch"):
+ * the library's constant is this test's 5.0e-5 (by its bits); between two
+ * voiced frames of every ordered pair of different D-STAR codes, as the
+ * decoder stores their pitches, the geometric mean times 1 + that, formed here
+ * in double and rounded to float once (reference_dstar_mid_pitch()), by bit
+ * pattern where this test forms it as the library does and within an ulp
+ * elsewhere, and the harmonic count that pitch gives; between two frames of
+ * one code the code's pitch itself, bit for bit (no excess); an unvoiced frame
+ * carrying its pitch into a voiced one keeps the geometric mean in float, as do
+ * two unvoiced frames and P25's rendering; a pitch that is not positive and
+ * normal in either frame gives no pitch; and two pitches whose excess takes
+ * the mean past FLT_MAX give none either.
+ */
+static void dstar_frame(mbe_parms* mp, int b0, int b1);
+
+static void
+test_dstar_mid_pitch(int inexact) {
+    const double excess = MBE_DSTAR_MID_PITCH_EXCESS, test_excess = TEST_DSTAR_MID_PITCH_EXCESS;
+    uint64_t excess_bits, test_bits;
+    memcpy(&excess_bits, &excess, sizeof(excess_bits));
+    memcpy(&test_bits, &test_excess, sizeof(test_bits));
+    assert(excess_bits == test_bits);
+    const enum mbe_voiced_synthesis dstar = MBE_VOICED_SYNTHESIS_DVSI;
+    static mbe_parms code[124];
+    for (int b0 = 0; b0 < 124; ++b0) {
+        dstar_frame(&code[b0], b0, 0xF);
+    }
+    int pairs = 0;
+    for (int a = 0; a < 124; ++a) {
+        for (int b = 0; b < 124; ++b) {
+            struct mbe_subframe_model model;
+            mbe_subframe_mid_model(&code[a], &code[b], 0, dstar, &model);
+            if (a == b) {
+                assert(same_bits(&model.w0, &code[a].w0, 1));
+                continue;
+            }
+            const float want = reference_dstar_mid_pitch(code[a].w0, code[b].w0);
+            assert(pitch_is(model.w0, want, inexact));
+            const int shorter = (code[a].L < code[b].L) ? code[a].L : code[b].L;
+            const int longer = (code[a].L < code[b].L) ? code[b].L : code[a].L;
+            assert(count_is(model.L, want, shorter, longer, inexact));
+            pairs++;
+        }
+    }
+    assert(pairs == 124 * 123);
+    (void)pairs;
+    struct mbe_subframe_model model;
+    mbe_parms prev, cur;
+    /* An unvoiced frame carrying its pitch into a voiced one and two unvoiced
+     * frames: the geometric mean in float; ProVoice's rendering too, and P25's
+     * its floored parabola with the excess. */
+    blank_model(&prev, 150.0, 24, 0, 10.0f);
+    mbe_set_frame_mark(&prev, MBE_FRAME_MARK_PITCH_CARRIES);
+    blank_model(&cur, 180.0, 20, 10, 20.0f);
+    mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+    assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
+    /* The mark on a voiced frame before a voiced one changes nothing: the
+     * excess applies (0.14 and 0.08 rad a sample, the caller's mark ignored). */
+    blank_model(&prev, 150.0, 24, 20, 10.0f);
+    blank_model(&cur, 180.0, 20, 10, 20.0f);
+    prev.w0 = 0.14f;
+    cur.w0 = 0.08f;
+    mbe_set_frame_mark(&prev, MBE_FRAME_MARK_PITCH_CARRIES);
+    mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+    assert(pitch_is(model.w0, reference_dstar_mid_pitch(prev.w0, cur.w0), inexact));
+    assert(!pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), 0));
+    blank_model(&prev, 150.0, 24, 0, 10.0f);
+    blank_model(&cur, 180.0, 20, 0, 20.0f);
+    mbe_set_frame_mark(&prev, MBE_FRAME_MARK_NONE);
+    mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+    assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
+    blank_model(&prev, 150.0, 24, 20, 10.0f);
+    blank_model(&cur, 180.0, 20, 10, 20.0f);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
+    assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
+    assert(pitch_is(model.w0, (float)reference_p25_mid_pitch((double)prev.w0, (double)cur.w0), inexact));
+    /* Caller pitches of every float class, and the top of the range. */
+    static const uint32_t classes[] = {0x00000000u, 0x80000000u, 0x00000001u, 0x007FFFFFu, 0x80000001u,
+                                       0x807FFFFFu, 0xBF800000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u,
+                                       0xFFC00000u, 0x7F800001u, 0x7FBFFFFFu, 0xFF800001u};
+    for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); ++i) {
+        for (int which = 0; which < 2; ++which) {
+            blank_model(&prev, 150.0, 24, 20, 10.0f);
+            blank_model(&cur, 180.0, 20, 10, 20.0f);
+            memcpy(which ? &cur.w0 : &prev.w0, &classes[i], sizeof(float));
+            mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+            uint32_t bits;
+            memcpy(&bits, &model.w0, sizeof(bits));
+            assert(bits == 0u && !model.any_voiced);
+        }
+    }
+    /* The top of the range: the largest pair of neighbouring floats whose
+     * mean with the excess stays at or under FLT_MAX (4.0e-8 of it under), in
+     * either order, keeps that pitch; the next pair up (1.9e-8 over) and the
+     * two largest floats give none. */
+    static const uint32_t top[][2] = {
+        {UINT32_C(0x7F7FFCB7), UINT32_C(0x7F7FFCB8)}, {UINT32_C(0x7F7FFCB8), UINT32_C(0x7F7FFCB7)},
+        {UINT32_C(0x7F7FFCB8), UINT32_C(0x7F7FFCB9)}, {UINT32_C(0x7F7FFCB9), UINT32_C(0x7F7FFCB8)},
+        {UINT32_C(0x7F7FFFFF), UINT32_C(0x7F7FFFFE)}, {UINT32_C(0x7F7FFFFE), UINT32_C(0x7F7FFFFF)}};
+    for (size_t i = 0; i < sizeof(top) / sizeof(top[0]); ++i) {
+        blank_model(&prev, 150.0, 24, 20, 10.0f);
+        blank_model(&cur, 180.0, 20, 10, 20.0f);
+        memcpy(&prev.w0, &top[i][0], sizeof(prev.w0));
+        memcpy(&cur.w0, &top[i][1], sizeof(cur.w0));
+        mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+        const double mean = sqrt((double)prev.w0 * (double)cur.w0) * (1.0 + TEST_DSTAR_MID_PITCH_EXCESS);
+        if (i < 2) {
+            assert(mean < (double)FLT_MAX * (1.0 - 3.0e-8));
+            assert(positive_normal_bits(model.w0));
+            assert(pitch_is(model.w0, reference_dstar_mid_pitch(prev.w0, cur.w0), inexact));
+        } else {
+            assert(mean > (double)FLT_MAX * (1.0 + 1.0e-8));
+            assert(is_plus_zero(model.w0) && !model.any_voiced);
+        }
+        (void)mean;
+        float out[160] = {0};
+        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, dstar);
+        assert(all_finite(out, 160));
+    }
+}
+
+/* ---- the reading by position at whole positions (finding of the review: a float quotient) ---- */
+
+/* A model at pitch w0 with L harmonics, every band voiced (Vl 1 through
+ * harmonic 56, so that no rendering finds an unvoiced band past L), its
+ * magnitudes 2^(2 (l mod 5)) where `shaped`, else 1: log2 of each is a whole
+ * number, so that the mean of a reading in this frame and 0 in the other is
+ * the harmonic's l mod 5 exactly, and the mid-frame magnitude 2^(l mod 5). */
+static void
+whole_position_model(mbe_parms* mp, float w0, int L, int shaped) {
+    blank_model(mp, 100.0, L, L, 1.0f);
+    mp->w0 = w0;
+    for (int l = 1; l <= 56; ++l) {
+        mp->Vl[l] = 1;
+        mp->Ml[l] = (shaped && l <= L) ? ldexpf(1.0f, 2 * (l % 5)) : 1.0f;
+        mp->log2Ml[l] = (shaped && l <= L) ? (float)(2 * (l % 5)) : 0.0f;
+    }
+}
+
+/* Every ordered pair of codes of one codec (pitches w0s[], counts Ls[]) of
+ * different pitch, each frame in turn the shaped one: at every mid-frame
+ * harmonic whose position l L_frame / L_mid in the shaped frame is a whole
+ * number p (clamped to 1..L_frame), the mid-frame magnitude is 2^(p mod 5) by
+ * its bits, in every build. Returns the positions checked; *watched is set
+ * where the pair watch[0] -> watch[1] was read with the frame before shaped at
+ * position 2 (`clean` frames 2089 -> 2090). */
+static long
+check_whole_positions(const float* w0s, const int* Ls, int codes, enum mbe_voiced_synthesis rendering,
+                      const int watch[2], int* watched) {
+    long checked = 0;
+    for (int a = 0; a < codes; ++a) {
+        for (int b = 0; b < codes; ++b) {
+            if (same_bits(&w0s[a], &w0s[b], 1)) {
+                continue;
+            }
+            for (int shaped = 0; shaped < 2; ++shaped) {
+                mbe_parms prev, cur;
+                struct mbe_subframe_model model;
+                whole_position_model(&prev, w0s[a], Ls[a], shaped == 0);
+                whole_position_model(&cur, w0s[b], Ls[b], shaped == 1);
+                mbe_subframe_mid_model(&prev, &cur, 0, rendering, &model);
+                const int frame_L = shaped ? Ls[b] : Ls[a];
+                for (int l = 1; l <= model.L; ++l) {
+                    if (((l * frame_L) % model.L) != 0) {
+                        continue;
+                    }
+                    int p = (l * frame_L) / model.L;
+                    p = (p < 1) ? 1 : ((p > frame_L) ? frame_L : p);
+                    const float want = ldexpf(1.0f, p % 5);
+                    assert(model.voiced[l] == 1 && same_bits(&model.magnitude[l], &want, 1));
+                    checked++;
+                    *watched |= a == watch[0] && b == watch[1] && shaped == 0 && p == 2;
+                }
+            }
+        }
+    }
+    return checked;
+}
+
+/*
+ * The AMBE renderings' reading by position at whole positions, exactly in every
+ * build: the harmonic below is decided in integers (log2_magnitude_by_position()),
+ * so that a whole position reads that harmonic's own value. The review's two
+ * pairs, D-STAR 81 -> 123 and rate 33 77 -> 118 (30 and 56 harmonics, 41 at
+ * mid-frame), at mid-frame harmonic 41, whose position in the frame before is
+ * 30: every magnitude 1 but that frame's harmonic 29 at 0, the mid-frame
+ * magnitude exactly 1 (a float quotient reaches 29.999998 in the fast-math
+ * builds and blends harmonic 29 in); every ordered pair of different pitch of
+ * both codecs at every whole position; and `clean`'s frames 2089 -> 2090
+ * (D-STAR 102 -> 103, rate 33 98 -> 99), the frame before read at 2.
+ */
+static void
+test_mid_whole_positions(void) {
+    static float dstar_w0[124], r33_w0[120];
+    static int dstar_L[124], r33_L[120];
+    for (int b0 = 0; b0 < 124; ++b0) {
+        mbe_parms mp;
+        dstar_frame(&mp, b0, 0xF);
+        dstar_w0[b0] = mp.w0;
+        dstar_L[b0] = mp.L;
+    }
+    for (int b0 = 0; b0 < 120; ++b0) {
+        r33_w0[b0] = r33_code_pitch(b0, &r33_L[b0]);
+    }
+
+    static const struct {
+        int b0[2];
+        enum mbe_voiced_synthesis rendering;
+    } review[] = {{{81, 123}, MBE_VOICED_SYNTHESIS_DVSI}, {{77, 118}, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450}};
+
+    for (size_t i = 0; i < sizeof(review) / sizeof(review[0]); ++i) {
+        const int dstar = review[i].rendering == MBE_VOICED_SYNTHESIS_DVSI;
+        const float* w0s = dstar ? dstar_w0 : r33_w0;
+        const int* Ls = dstar ? dstar_L : r33_L;
+        mbe_parms prev, cur;
+        struct mbe_subframe_model model;
+        whole_position_model(&prev, w0s[review[i].b0[0]], Ls[review[i].b0[0]], 0);
+        whole_position_model(&cur, w0s[review[i].b0[1]], Ls[review[i].b0[1]], 0);
+        prev.Ml[29] = 0.0f;
+        assert(prev.L == 30 && cur.L == 56);
+        mbe_subframe_mid_model(&prev, &cur, 0, review[i].rendering, &model);
+        assert(model.L == 41);
+        const float one = 1.0f;
+        assert(same_bits(&model.magnitude[41], &one, 1));
+    }
+    static const int dstar_watch[2] = {102, 103}, r33_watch[2] = {98, 99};
+    int dstar_seen = 0, r33_seen = 0;
+    const long dstar_checked =
+        check_whole_positions(dstar_w0, dstar_L, 124, MBE_VOICED_SYNTHESIS_DVSI, dstar_watch, &dstar_seen);
+    const long r33_checked =
+        check_whole_positions(r33_w0, r33_L, 120, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, r33_watch, &r33_seen);
+    assert(dstar_seen && r33_seen && dstar_checked > 0 && r33_checked > 0);
+    (void)dstar_checked;
+    (void)r33_checked;
+}
+
+/*
+ * The floor on the mid-frame log mean is tested before an unvoiced band's
+ * factor 0.2046 / sqrt(w0) is added back: the rule (mbe_subframe.c,
+ * read_mid_bands_by_position()). With both pitches FLT_MIN, 2 and 3
+ * harmonics, harmonic 1 voiced and 2 unvoiced in both frames, the frame
+ * before's Ml[1] 2^-46 and Ml[2] 0 and this frame's Ml[2] 2^15, D-STAR's
+ * mid-frame harmonic 2 has a mean under -200 that its factor (about 2^60.7)
+ * would lift above it: its magnitude is 0. A floor lowered past the mean, or
+ * tested after the factor, gives 2^-144.4 there (subnormal; a build that
+ * flushes subnormals to zero shows 0 either way).
+ */
+static void
+test_mid_floor_before_factor(void) {
+    mbe_parms prev, cur;
+    blank_model(&prev, 100.0, 2, 1, 1.0f);
+    blank_model(&cur, 100.0, 3, 1, 1.0f);
+    prev.w0 = cur.w0 = FLT_MIN;
+    prev.Vl[1] = cur.Vl[1] = 1;
+    prev.Vl[2] = cur.Vl[2] = 0;
+    prev.Ml[1] = ldexpf(1.0f, -46);
+    prev.Ml[2] = 0.0f;
+    cur.Ml[2] = ldexpf(1.0f, 15);
+    struct mbe_subframe_model model;
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &model);
+    assert(model.L == 3 && model.voiced[2] == 0);
+    assert(is_plus_zero(model.magnitude[2]));
+    /* The order matters here: the mean (in the test's reading) lies under the
+     * floor, and with the factor it would not. */
+    double a[57], b[57];
+    reference_common_log2(&prev, a);
+    reference_common_log2(&cur, b);
+    const double mean = 0.5 * (reference_value_by_position(a, 2, 2, 3) + reference_value_by_position(b, 3, 2, 3));
+    const double factor = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)FLT_MIN));
+    assert(mean < -200.0 && mean + factor > -200.0);
+    (void)mean;
+    (void)factor;
+}
+
+/*
+ * The samples of a rate-33 stream that holds one code and then alternates
+ * between two (four frames of a, then 40 alternating b, a, ...; every band
+ * voiced; the pairs of test_r33_train_counts_steps()) against the waveform
+ * test's independent rendering (run_waveform(), each frame at its code's
+ * stored pitch): the floored parabola and the unfloored subframe means show in
+ * the samples, not only in the accumulated phase.
+ */
+static void
+test_r33_alternating_waveform(int inexact) {
+    static const int pairs[][2] = {{60, 61}, {45, 55}, {100, 95}, {9, 10}, {0, 8}, {88, 80}};
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+        struct wave_frame frames[44];
+        int L[2];
+        (void)r33_code_pitch(pairs[i][0], &L[0]);
+        (void)r33_code_pitch(pairs[i][1], &L[1]);
+        for (int f = 0; f < 44; ++f) {
+            const int k = (f < 4) ? 0 : ((f - 3) % 2);
+            frames[f].hz = 100.0;
+            frames[f].L = L[k];
+            frames[f].voiced = L[k];
+            frames[f].amplitude =
+                4.0f; /* the comparison's bound is absolute in part: a level like the other streams' */
+            frames[f].mark = MBE_FRAME_MARK_NONE;
+            frames[f].from_silence = 0;
+            frames[f].reserved = TEST_R33_CODE_BASE + pairs[i][k];
+        }
+        const struct waveform_levels levels = run_waveform(MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, inexact, frames, 44);
+        assert(levels.rms > 1.0);
+        (void)levels;
+    }
 }
 
 /* The frame a parameter set holds, given a model and mark. */
@@ -5476,17 +6321,24 @@ test_p25_mid_columns_cases(void) {
  * number and from a half at every D-STAR pitch code the decoder plays voiced
  * (b0 0..123; b0 124's silence model has no voiced band, and the columns are
  * not read at its pitch: next to a voiced frame the mid-frame pitch is that
- * frame's), at least 6.0e-5 of a column from a whole number (6.58e-5, b0 80,
- * harmonic 4) and 1.5e-5 from a half (b0 122, harmonic 49: 2.00e-5 in IEEE
- * builds, 1.81e-5 where the decoder's stored pitch rounds an ulp otherwise,
- * with fast-math and in 32-bit x87 builds), and give
- * the columns the decoder's own f0 (mbe_ambe2400_f0()) gives, from which the
- * frame's voicing was set; so no build's arithmetic moves a harmonic to
- * another column, and the model's voicing and the columns' reading cannot
- * round apart. The pitches are the decoder's, through its own path. */
+ * frame's), at least 1.1e-4 of a column from a whole number (1.22e-4, b0 80,
+ * harmonic 4) and 1.5e-5 from a half (b0 122, harmonic 49, a code that plays
+ * the law's pitch: 2.00e-5 in IEEE builds, 1.81e-5 where the decoder's
+ * stored pitch rounds an ulp otherwise, with fast-math and in 32-bit x87
+ * builds); so no build's arithmetic moves a harmonic to another column. The
+ * stored pitch is the one the code plays (mbe_ambe2400_code_pitch()), while the
+ * decoder voiced the frame at the code's nominal pitch (mbe_ambe2400_f0()):
+ * the two give every harmonic the same own column, and the same column of 250
+ * Hz above it but at b0 23, harmonic 11 (6.49970 + 0.5 at the played pitch,
+ * 6.50003 + 0.5 at the nominal one: columns 6 and 7, both in the 1 kHz band
+ * 3, so the decoded voicing and the band the synthesis samples are the same,
+ * and the columns' rule voices that harmonic by its own column 6, M(6) being
+ * voiced wherever band 3 changes). The pitches are the decoder's, through its
+ * own path. */
 static void
 test_dstar_column_edges(void) {
     double least_whole = 1.0, least_half = 1.0;
+    int reach_apart = 0;
     for (int b0 = 0; b0 <= 123; ++b0) {
         mbe_parms mp;
         dstar_frame(&mp, b0, 0xF);
@@ -5499,13 +6351,19 @@ test_dstar_column_edges(void) {
             const volatile float decoder_above = decoder_position + 0.5f;
             const int own = (int)position, decoder_own = (int)decoder_position;
             const int reach = (int)above, decoder_reach = (int)decoder_above;
-            assert(own == decoder_own && reach == decoder_reach);
+            assert(own == decoder_own);
+            if (reach != decoder_reach) {
+                assert(b0 == 23 && l == 11 && reach == 6 && decoder_reach == 7);
+                reach_apart++;
+            }
             const double x = (double)position;
             least_whole = fmin(least_whole, fabs(x - floor(x + 0.5)));
             least_half = fmin(least_half, fabs(x + 0.5 - floor(x + 1.0)));
         }
     }
-    assert(least_whole > 6.0e-5 && least_whole < 7.0e-5);
+    assert(reach_apart == 1);
+    (void)reach_apart;
+    assert(least_whole > 1.1e-4 && least_whole < 1.3e-4);
     assert(least_half > 1.5e-5 && least_half < 2.2e-5);
 }
 
@@ -5944,22 +6802,21 @@ test_p25_mid_pitch_pairs(int tolerant, int inexact) {
             const double steps = (double)got * 524288.0 / (2.0 * M_PI);
             assert(fabs(steps - floor(steps + 0.5)) < 4.0e-3);
             own += (a == b) && same_bits(&got, &cur->w0, 1);
-            /* The other renderings on every pair: D-STAR's and ProVoice's the
-             * geometric mean in float; rate 33's its own, the wave between
-             * different pitches (reference_r33_mid_pitch(), rounded to float
-             * once, by its bits where the build's double arithmetic is this
-             * test's, else within an ulp) and the geometric mean at equal ones. */
+            /* The other renderings on every pair: ProVoice's the geometric mean
+             * in float; D-STAR's and rate 33's their own between different
+             * pitches (the geometric mean with the excess, the floored
+             * parabola: reference_voiced_mid_pitch(), by its bits where the
+             * build's double arithmetic is this test's, else within an ulp)
+             * and the pitch itself at equal ones. */
             const float common = sqrtf(prev->w0 * cur->w0);
-            const float dstar = mid_pitch_of(prev, cur, MBE_VOICED_SYNTHESIS_DVSI);
             const float provoice = mid_pitch_of(prev, cur, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE);
-            assert(same_or_an_ulp(dstar, common, tolerant) && same_or_an_ulp(provoice, common, tolerant));
-            const float r33 = mid_pitch_of(prev, cur, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450);
-            if (a == b) {
-                assert(same_or_an_ulp(r33, common, tolerant));
-            } else {
-                const double wave = reference_r33_mid_pitch((double)prev->w0, (double)cur->w0);
-                const float rounded = (float)wave;
-                assert(same_bits(&r33, &rounded, 1) || (inexact && within_an_ulp_of(r33, wave)));
+            assert(same_or_an_ulp(provoice, common, tolerant));
+            for (int r = 0; r < 2; ++r) {
+                const enum mbe_voiced_synthesis rendering =
+                    r ? MBE_VOICED_SYNTHESIS_DVSI_AMBE2450 : MBE_VOICED_SYNTHESIS_DVSI;
+                const float other = mid_pitch_of(prev, cur, rendering);
+                const float expected = (a == b) ? cur->w0 : reference_voiced_mid_pitch(rendering, prev->w0, cur->w0);
+                assert(pitch_is(other, expected, inexact));
             }
         }
     }
@@ -8500,8 +9357,7 @@ reference_path_frame(const mbe_parms* last, const mbe_parms* cur, float seed, en
     const float mid_pitch = reference_mid_pitch(last, cur, rendering, codes);
     assert(same_bits(&models[1].w0, &mid_pitch, 1) || (MID_PITCH_INEXACT && within_an_ulp(models[1].w0, mid_pitch)));
     const int shorter = (last->L < cur->L) ? last->L : cur->L, longer = (last->L < cur->L) ? cur->L : last->L;
-    assert(models[1].L == reference_mid_count(mid_pitch, shorter, longer)
-           || (MID_PITCH_INEXACT && count_margin(mid_pitch) < 1.0e-5));
+    assert(count_is(models[1].L, mid_pitch, shorter, longer, MID_PITCH_INEXACT));
     reference_pulsed_frame(cur, models, rendering, codes, pulsed, emits, stream);
     for (int i = 0; i < 3; ++i) {
         for (int l = 0; l < 57; ++l) {
@@ -12338,6 +13194,7 @@ main(void) {
     test_mid_model();
     test_phases_follow_decoded_amplitudes();
     test_mid_model_phases();
+    test_mid_model_reads_by_position(MID_PITCH_INEXACT);
     test_untrusted_log2_amplitudes();
     test_previous_model_held();
     test_subframes_crossfade_linearly();
@@ -12349,6 +13206,11 @@ main(void) {
     test_advance_follows_the_marks(MBE_VOICED_SYNTHESIS_DVSI_IMBE);
     test_ambe2450_mid_pitch(MID_PITCH_FAST_MATH, MID_PITCH_INEXACT);
     test_ambe2450_mid_pitch_codes(MID_PITCH_FAST_MATH, MID_PITCH_INEXACT);
+    test_r33_train_counts_steps();
+    test_dstar_mid_pitch(MID_PITCH_INEXACT);
+    test_mid_whole_positions();
+    test_mid_floor_before_factor();
+    test_r33_alternating_waveform(MID_PITCH_INEXACT);
     test_from_silence();
     test_output_limit_option();
     test_untrusted_unvoiced_overlap();

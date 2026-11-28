@@ -378,15 +378,37 @@ static const int AmbePlusLmprbl[57][4] = {{
                                           {11, 13, 15, 17}};
 
 /*
- * Gain Quantizer Levels
+ * Gain Quantizer Levels: D-STAR's gain is gamma = 2 Dg[b2] - 0.09
+ * (ambe3600x2400_internal.h), and the D-STAR encoder quantizes against the
+ * same table (ambe3600x2400_enc.c).
+ *
+ * The 32 even entries are as the library has always had them (each a
+ * multiple of 1/4096 to six decimals). On a DVMEGA DVstick 30 (AMBE-3000),
+ * stepping the gain index on one constructed spectrum (issue #157), the steps
+ * 16 -> 24, 16 -> 32, 16 -> 48 and 32 -> 48 agree with them within 0.004 dB.
+ * Index 63 was measured there too, the only odd index: its step from 16 has
+ * the unit's output at the rails, so it calibrates no entry.
+ *
+ * Each odd entry is the even entry before it plus 0.068, written out to six
+ * decimals (literals, not a sum formed at run time): one constant for all 32,
+ * fitted to DVSI's D-STAR decodes of its own encodings, in the level of DVSI's
+ * output over this library's around each frame's own point, each odd index
+ * against its even neighbours. The odd entries the library had before (the
+ * even entry before plus about 0.5495 of the step to the next, entry 63
+ * repeating 62) played most odd indices from 23 to 61 louder against their
+ * even neighbours than DVSI's decodes do, by up to 0.93 dB at 61, and 63
+ * 0.78 dB quieter against 62; with 0.068 the odd indices 23 to 63 lie within
+ * -0.016 and +0.024 dB of their neighbours. Every odd index below 23 rests on
+ * extension (too few frames to measure it), and what DVSI's decoder holds is
+ * not known (docs/dvsi-parity.md, "D-STAR gain").
  */
 static const float AmbePlusDg[64] = {
-    0.000000, 0.118200, 0.215088, 0.421167, 0.590088, 0.749075, 0.879395, 0.996388, 1.092285, 1.171577, 1.236572,
-    1.313450, 1.376465, 1.453342, 1.516357, 1.600346, 1.669189, 1.742847, 1.803223, 1.880234, 1.943359, 2.025067,
-    2.092041, 2.178042, 2.248535, 2.331718, 2.399902, 2.492343, 2.568115, 2.658677, 2.732910, 2.816496, 2.885010,
-    2.956386, 3.014893, 3.078890, 3.131348, 3.206615, 3.268311, 3.344785, 3.407471, 3.484885, 3.548340, 3.623339,
-    3.684814, 3.764509, 3.829834, 3.915298, 3.985352, 4.072560, 4.144043, 4.231251, 4.302734, 4.399066, 4.478027,
-    4.572883, 4.650635, 4.760785, 4.851074, 4.972361, 5.071777, 5.226203, 5.352783, 5.352783};
+    0.000000, 0.068000, 0.215088, 0.283088, 0.590088, 0.658088, 0.879395, 0.947395, 1.092285, 1.160285, 1.236572,
+    1.304572, 1.376465, 1.444465, 1.516357, 1.584357, 1.669189, 1.737189, 1.803223, 1.871223, 1.943359, 2.011359,
+    2.092041, 2.160041, 2.248535, 2.316535, 2.399902, 2.467902, 2.568115, 2.636115, 2.732910, 2.800910, 2.885010,
+    2.953010, 3.014893, 3.082893, 3.131348, 3.199348, 3.268311, 3.336311, 3.407471, 3.475471, 3.548340, 3.616340,
+    3.684814, 3.752814, 3.829834, 3.897834, 3.985352, 4.053352, 4.144043, 4.212043, 4.302734, 4.370734, 4.478027,
+    4.546027, 4.650635, 4.718635, 4.851074, 4.919074, 5.071777, 5.139777, 5.352783, 5.420783};
 
 /*
  * PRBA24 Vector Quantizer Levels

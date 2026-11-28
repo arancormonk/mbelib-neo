@@ -248,7 +248,7 @@ check_fill(const mbe_parms* prev, const mbe_parms* cur, const struct mbe_subfram
         return 0; /* every code's L is 9..56; the bound tells the analyzer */
     }
     struct mbe_subframe_model shared = *model, copy = *model;
-    fill_mid_bands(&a, &b, &b, late, NULL, NULL, &shared);
+    fill_mid_bands(&a, &b, &b, late, NULL, NULL, 1, &shared); /* the phases regenerated, as the copy does */
     p25_fill_mid_bands(&a, &b, &b, late, NULL, NULL, &copy);
     const int alike = same_subframe(&shared, &copy);
     assert(alike);
@@ -258,7 +258,7 @@ check_fill(const mbe_parms* prev, const mbe_parms* cur, const struct mbe_subfram
         && !p25_reads_by_columns(&b)) {
         shared = *model;
         copy = *model;
-        fill_mid_bands(&a, &b, &b, late, &rule, NULL, &shared);
+        fill_mid_bands(&a, &b, &b, late, &rule, NULL, 1, &shared);
         p25_fill_mid_bands(&a, &b, &b, late, &rule, NULL, &copy);
         const int ruled_alike = same_subframe(&shared, &copy);
         assert(ruled_alike);
