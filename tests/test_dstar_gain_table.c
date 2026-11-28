@@ -424,6 +424,12 @@ platform_matches_table(int L) {
     return float_bits_equal(mbe_ambe2400_enc_half_log2(L), platform_half_log2(L));
 }
 
+/* Whether b is a or one of its neighbouring floats. */
+static int
+within_one_step(float a, float b) {
+    return float_bits_equal(nextafterf(a, FLT_MAX), b) || float_bits_equal(nextafterf(a, -FLT_MAX), b);
+}
+
 /* The table of 0.5 log2 L the pinned decision reads: by bits against the double log2() rounded to float
  * everywhere (a correctly rounded double result rounded once); against this platform's log2f() by bits under
  * glibc and within one float step elsewhere (another libm may be a step off at some L, the library still right:
@@ -440,9 +446,7 @@ test_half_log2_table(void) {
         const float libm = platform_half_log2(L);
         if (!float_bits_equal(lib, libm)) {
             platform_differs++;
-            const int one_step =
-                float_bits_equal(nextafterf(lib, FLT_MAX), libm) || float_bits_equal(nextafterf(lib, -FLT_MAX), libm);
-            if (glibc_libm || !one_step) {
+            if (glibc_libm || !within_one_step(lib, libm)) {
                 fail("0.5 log2 L table against this platform's log2f()", L, lib, libm);
             }
         }
