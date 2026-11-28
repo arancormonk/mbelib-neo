@@ -8327,6 +8327,13 @@ and rate 33 18 (`lvl` -0.0306, `fambm22a` -0.0248, `dam40` -0.0237, `dam` -0.019
 -0.0028, `ucarm15a` -0.0028, `dam20` -0.0022, `t04` -0.0022, `dam_10ov` -0.0018, `p01mirs` -0.0011,
 `dam10` -0.0011, `dam` -0.0010, `tambf22b` -0.0006, `t03` -0.0006).
 
+**Timing** (`bench_replay` on hard-decision frames, Release builds with SIMD, fast-math and LTO, not
+native, of the base and the branch, seven alternating invocations pinned to one core, load 2.3 to
+3.6, one run): the rate-33 decode +9.8% (median 8.047 -> 8.832 us a frame, the ranges apart), D-STAR
++8.3% (7.539 -> 8.166), IMBE -0.7% (identical output, ranges overlapping); the encoders within
++-0.2% (`bench_encode`, three invocations each, checksums equal). The cost is the second pass over
+the mid-frame model and the double-precision readings; it was not examined further.
+
 ### Scoring history
 
 The final partition was scored twice, with the library unchanged in between. The first scoring fixed
