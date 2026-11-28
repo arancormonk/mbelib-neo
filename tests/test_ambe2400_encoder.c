@@ -1020,13 +1020,16 @@ dstar_f0(int b0) {
     return exp2(-4.24738 - 0.0217705 * (b0 + 0.5));
 }
 
-/* The decoder sizes L from b0 with the calibrated law (the code's nominal
- * pitch) across the voice range, like the AMBE+2 table: every harmonic at or
- * below 0.9254 x 4 kHz, the top harmonic DVSI's D-STAR decoder synthesizes;
- * it stores the fundamental the code plays, a whole number N of 2^-19 cycle
- * per sample where the code was measured (here b0 13, 40, 76, 100 and 123) and
- * the law's where it was not (b0 0): test_params.c checks every code. b0 124,
- * the silence frame, decodes as voice with the AMBE+2 silence model instead. */
+/* A check of the D-STAR DECODER that this encoder test keeps beside its own
+ * (the encoder's stored model is compared with the decoder's by bit pattern in
+ * test_state_parity()): the decoder sizes L from b0 with the calibrated law
+ * (the code's nominal pitch) across the voice range, like the AMBE+2 table:
+ * every harmonic at or below 0.9254 x 4 kHz, the top harmonic DVSI's D-STAR
+ * decoder synthesizes; it stores the fundamental the table gives the code, a
+ * whole number N of 2^-19 cycle per sample (here b0 13, 40, 76, 100 and 123),
+ * and the law's where the table has no entry (b0 0): test_params.c checks
+ * every code. b0 124, the silence frame, decodes as voice with the AMBE+2
+ * silence model instead. */
 static int
 test_pitch_law(void) {
     for (int code = 0; code <= 123; code++) {

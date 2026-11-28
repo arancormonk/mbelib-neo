@@ -18,6 +18,7 @@
 #include <string.h>
 
 #include "ambe3600x2400_const.h"
+#include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
 #include "mbe_adaptive.h"
@@ -1157,6 +1158,15 @@ round_to_double(double x) {
 #define LIBRARY_FAST_MATH 0
 #endif
 
+/* Whether two floats have the same bit pattern. */
+static int
+same_float_bits(float a, float b) {
+    uint32_t x, y;
+    memcpy(&x, &a, sizeof(x));
+    memcpy(&y, &b, sizeof(y));
+    return x == y;
+}
+
 /* Whether the stored pitch is `want`: bit for bit, or within an ulp where
  * `tolerant` (the build mode is passed in, not tested around the only use of
  * a value). */
@@ -1165,6 +1175,9 @@ pitch_matches(float stored, float want, int tolerant) {
     uint32_t a, b;
     memcpy(&a, &stored, sizeof(a));
     memcpy(&b, &want, sizeof(b));
+    if ((a & 0x7FFFFFFFu) >= 0x7F800000u || (b & 0x7FFFFFFFu) >= 0x7F800000u) {
+        return 0; /* matching infinities or NaNs are no pitch */
+    }
     return (a == b) || (tolerant && within_ulps(stored, (double)want, 1.0));
 }
 
@@ -1317,18 +1330,30 @@ test_dstar_played_pitches(void) {
         }
         volatile float law = exp2f(-4.24738f - (0.0217705f * ((float)b0 + 0.5f)));
         volatile float law_w0 = law * (float)2 * M_PI;
-        /* A table pitch by bits in every build; the law's by bits where this
-         * test can form it as the library does, and within 8 ulps where it
-         * cannot (fast-math with link-time optimization evaluates the law's
-         * exp2f otherwise: 3 ulps at b0 10 and 5 at b0 121 and 122 in GCC's
-         * dev-release build, the law's value as before the tables). */
-        uint32_t pitch_bits, law_bits;
-        const float law_pitch = law_w0;
-        memcpy(&pitch_bits, &pitch, sizeof(pitch_bits));
-        memcpy(&law_bits, &law_pitch, sizeof(law_bits));
-        assert((k_dstar_played[b0] != 0)
-                   ? pitch_matches(pitch, played_w0(k_dstar_played[b0]), 0)
-                   : (pitch_bits == law_bits || (LAW_INEXACT && within_ulps(pitch, law_w0, 8.0))));
+        /* A table pitch by bits in every build. A class D pitch (no table
+         * entry) by bits, in every build, as the library's own nominal f0
+         * (mbe_ambe2400_code_pitch()) times 2 pi, formed as the decoder forms
+         * it; and that nominal f0 the law's by bits where this test can form
+         * the law as the library does (the 64-bit Debug builds: dev-debug,
+         * asan-ubsan-debug, notones-debug, simd-debug, v3-debug), within 8
+         * ulps where it cannot (LAW_INEXACT: the fast-math builds evaluate
+         * the law's exp2f otherwise, GCC's dev-release by 3 ulps at b0 10 and
+         * 5 at b0 121 and 122; the 32-bit builds' excess precision). What the
+         * tolerance cannot catch there is a change of the law's own value by
+         * under 8 ulps; a class D pitch that departs from the nominal f0 fails
+         * in every build. */
+        float nominal, stored;
+        mbe_ambe2400_code_pitch(b0, &nominal, &stored);
+        assert(same_float_bits(stored, pitch));
+        if (k_dstar_played[b0] != 0) {
+            assert(pitch_matches(pitch, played_w0(k_dstar_played[b0]), 0));
+        } else {
+            volatile float from_nominal = (float)((double)(nominal * 2.0f) * M_PI);
+            assert(same_float_bits(pitch, from_nominal));
+            assert(same_float_bits(nominal, law) || (LAW_INEXACT && within_ulps(nominal, (double)law, 8.0)));
+            (void)from_nominal;
+        }
+        (void)law_w0;
         const int reserved = (b0 >= 64 && b0 < 120) ? b0 - 64 : -1;
         const int code = mbe_ambe2400_pulsed_code(pitch);
         const int code_below = mbe_ambe2400_pulsed_code(nextafterf(pitch, 0.0f));
@@ -1351,35 +1376,74 @@ test_dstar_played_pitches(void) {
 #define ENCODER_BITS_EXACT 0
 #endif
 
-/* The bits the encoder emits for a fixed synthetic input, hashed: 3000 frames
- * of a harmonic glide (70 to 300 Hz and back, 8 to 24 harmonics falling 3 dB
- * each) with noise, every fourth group of 25 frames noise alone, from the encoder's reset
- * state, FNV-1a over each frame's 49 bits and status. Pinned at the change set
- * that tabulates the AMBE decoders' played fundamentals, whose tables are the
- * decoders' alone: the encoder's analysis, pitch decision and bits read the
- * code's nominal pitch (the law), so the hash must not move. */
+/* One frame of the pinned encoder input. Frames 0..2999: a harmonic glide
+ * (70 to 300 Hz and back, 8 to 24 harmonics falling 3 dB each) with noise,
+ * every fourth group of 25 frames noise alone. Frames 3000..10999: mixed
+ * frames, strong harmonics of a slow 90 to 250 Hz glide up to a cut that moves
+ * between 600 and 3000 Hz, over a high-passed noise whose level and colour
+ * change every frame, so that many bands lie unvoiced next to voiced ones
+ * (rate 33's encoder with its unvoiced offset read 4e-5 above the nominal
+ * pitch first changes its bits in these frames, between frame 9,000 and
+ * 10,000). */
+struct pinned_input {
+    uint32_t seed;
+    double phase, lp;
+};
+
+static void
+pinned_frame(struct pinned_input* in, int f, float x[160]) {
+    if (f < 3000) {
+        const double hz = 70.0 + (230.0 * fabs((double)(f % 140) - 70.0) / 70.0);
+        const int harmonics = 8 + (f % 17);
+        for (int n = 0; n < 160; ++n) {
+            in->phase += 2.0 * M_PI * hz / 8000.0;
+            double v = 0.0;
+            for (int k = 1; k <= harmonics && ((f / 25) % 4) != 3; ++k) {
+                v += 2000.0 * pow(10.0, -0.15 * (double)(k - 1)) * cos((double)k * in->phase);
+            }
+            in->seed = (in->seed * 1103515245u) + 12345u;
+            v += ((f % 7) == 3 ? 900.0 : 300.0) * ((double)((in->seed >> 16) & 0x7FFFu) / 16384.0 - 1.0);
+            x[n] = (float)v;
+        }
+        return;
+    }
+    const int g = f - 3000;
+    const double hz = 90.0 + 160.0 * (0.5 + 0.5 * sin(0.013 * g));
+    in->seed = (in->seed * 1103515245u) + 12345u;
+    const double level = 200.0 + 3000.0 * (double)((in->seed >> 16) & 0xFFu) / 255.0;
+    const double tilt = 0.2 + 0.75 * (double)((in->seed >> 8) & 0xFFu) / 255.0;
+    const double cut = 600.0 + 2400.0 * (0.5 + 0.5 * sin(0.0071 * g + 1.0));
+    const int top = (int)(cut / hz);
+    for (int n = 0; n < 160; ++n) {
+        in->phase += 2.0 * M_PI * hz / 8000.0;
+        double v = 0.0;
+        for (int k = 1; k <= top; ++k) {
+            v += 2500.0 * pow(10.0, -0.06 * (double)(k - 1)) * cos((double)k * in->phase);
+        }
+        in->seed = (in->seed * 1103515245u) + 12345u;
+        const double w = ((double)((in->seed >> 16) & 0x7FFFu) / 16384.0 - 1.0);
+        const double hp = w - in->lp;
+        in->lp = tilt * in->lp + (1.0 - tilt) * w;
+        x[n] = (float)(v + level * hp);
+    }
+}
+
+/* The bits the encoder emits for the pinned input (pinned_frame(), 11,000
+ * frames) from the encoder's reset state, FNV-1a over each frame's 49 bits and
+ * status. Pinned at the change set that tabulates the AMBE decoders' played
+ * fundamentals, whose tables are the decoders' alone: the encoder's analysis,
+ * pitch decision and bits read the code's nominal pitch (the law), so the hash
+ * must not move; the base, e345239, gives the same two hashes. */
 static uint64_t
 pinned_bits_hash(int (*encode)(void*, const float*, char*, mbe_parms*, mbe_parms*), void* enc) {
     mbe_parms cur, prev, enhanced;
     mbe_initMbeParms(&cur, &prev, &enhanced);
     uint64_t h = 1469598103934665603ull;
-    uint32_t seed = 0x2468ACE1u;
-    double phase = 0.0;
-    for (int f = 0; f < 3000; ++f) {
+    struct pinned_input in = {0x2468ACE1u, 0.0, 0.0};
+    for (int f = 0; f < 11000; ++f) {
         float x[160];
         char bits[49];
-        const double hz = 70.0 + (230.0 * fabs((double)(f % 140) - 70.0) / 70.0);
-        const int harmonics = 8 + (f % 17);
-        for (int n = 0; n < 160; ++n) {
-            phase += 2.0 * M_PI * hz / 8000.0;
-            double v = 0.0;
-            for (int k = 1; k <= harmonics && ((f / 25) % 4) != 3; ++k) {
-                v += 2000.0 * pow(10.0, -0.15 * (double)(k - 1)) * cos((double)k * phase);
-            }
-            seed = (seed * 1103515245u) + 12345u;
-            v += ((f % 7) == 3 ? 900.0 : 300.0) * ((double)((seed >> 16) & 0x7FFFu) / 16384.0 - 1.0);
-            x[n] = (float)v;
-        }
+        pinned_frame(&in, f, x);
         const int rc = encode(enc, x, bits, &cur, &prev);
         for (int i = 0; i < 49; ++i) {
             h = (h ^ (uint64_t)(unsigned char)bits[i]) * 1099511628211ull;
@@ -1410,7 +1474,7 @@ test_encoder_bits_pinned(void) {
     assert(dstar != NULL && r33 != NULL);
     const uint64_t a = pinned_bits_hash(encode_ambe2400, dstar);
     const uint64_t b = pinned_bits_hash(encode_ambe2450, r33);
-    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0xCA6637E3628AF89A) && b == UINT64_C(0xBE75DA67300FAEC8)));
+    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0x47B8E63951440F30) && b == UINT64_C(0xD399149D6354E93B)));
     (void)a;
     (void)b;
     mbe_ambe2400EncoderFree(dstar);
