@@ -9826,8 +9826,9 @@ tone model takes P25's quiet-frame gain (`edc36e0`). A fourth rule of the brief,
 was committed (`f2fa4e0`) and reverted (`25f30e8`), because nothing measured on the library asks for it
 ([The pulse train across an octave](#the-pulse-train-across-an-octave), "The tie, tried and dropped");
 the gate sets, declared before it was dropped, name four rules, and stand as declared. The figures
-below are the library at `edc36e0` (later commits change a comment and documents only) against
-`7c6a506`.
+below are the library at `edc36e0` against `7c6a506`; the later commits change comments, documents and,
+in `44b5180`, the tone test's structure for the analyzers (the library's decodes of the 81 P25 speech,
+tone and hard-decision channel vectors, 16-bit samples and parameter dumps, the same by hash).
 
 The study that found the rules read the development and validation vectors and DVSI's tone vectors,
 never `irstia` or `mark`; its scratch build (outside the repository, a worktree at `47d8cf3` with
@@ -9919,7 +9920,8 @@ group with free levels, the dial tone's word on a code-141 model of other harmon
 code of its group other than its own), the frame decoders, the TIA-102.BABA synthesis, the three
 encoders' bits and the D-STAR and AMBE+2 encoders' returned models over 2,000 frames, and TETRA over
 6,000: identical in all ten configurations, 4,465 lines, after each rule (rules 1 and 2 as committed,
-rule 3 in four configurations before it was stopped, the head's library `edc36e0` in all ten). It
+rule 3 in four configurations before it was stopped, the quiet-gain commit `edc36e0` and the head's
+library `44b5180` in all ten). It
 leaves out MSVC and macOS, caller states outside its classes, tone states at codes other than those
 six, concurrent threads, the dump, ECC and layout functions on their own, the rest of the TETRA API,
 and treats P25's paths, the P25 parameter decoder and the IMBE encoder's returned model (which carries
