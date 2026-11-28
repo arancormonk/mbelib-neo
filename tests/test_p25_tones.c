@@ -1564,7 +1564,10 @@ assert_repeat_is_speech(const struct stream* s) {
  * 4 and 5) with 2^34 and 2^-120 (which smoothing and the quiet gain left
  * subnormal, a marked model the predicate refused), with levels 10 and 20 and
  * log2Ml[1] a NaN, with harmonic 5's own voicing cleared in a band the word
- * reads as voiced, with harmonic 4's voicing 2, with other magnitudes of -0.2, with another magnitude at
+ * reads as voiced, with harmonic 4's voicing 2, with other magnitudes of -0.2
+ * (in an IEEE build the enhancement's NaN refuses it too: the stored test is
+ * what refuses it in every build), with the tone at 2^20 and harmonic 9 at
+ * 2^20 and an ulp (at 2^20 itself the tone plays), with another magnitude at
  * 2^20 and an ulp and one subnormal; a ring history with FLT_MAX at harmonic 6.
  * The same dial history with levels 10 and 20 and nothing else changed plays
  * the tone. A genuine dial model in the last frame played with its levels
@@ -1630,6 +1633,20 @@ test_untrusted_call_progress_states(void) {
         history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
         assert_repeat_is_speech(&s);
     }
+
+    /* The other magnitudes' upper bound, 2^20: the tone at 2^20 at both
+     * harmonics and harmonic 9 at 2^20 plays the tone (the decode's own test
+     * passes: harmonic 9 alone is about 0.16 of the tone's rms), at 2^20 and
+     * an ulp it plays as speech. */
+    for (int l = 1; l < 57; ++l) {
+        ml[l] = (l == 4 || l == 5 || l == 9) ? 0x49800000u : 0u;
+    }
+    history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+    const int at_bound = repeat_plays_tone(&s, out);
+    assert(at_bound);
+    ml[9] = 0x49800001u;
+    history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+    assert_repeat_is_speech(&s);
 
     /* A genuine dial model, its levels replaced by FLT_MIN and FLT_MAX. */
     struct stream forged = good, plain = good;
