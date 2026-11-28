@@ -214,6 +214,48 @@ test_other_rows(void) {
     puts("r33 gain cap: band-grid rows and silence frames take it");
 }
 
+/*
+ * The played value and the stored value, each pinned: a frame at the top index
+ * from a history of 12.4 sums to 13.0745 (between 13.0 and 13.125) and stores
+ * 13.0; its decoded log2 magnitudes, which the synthesis plays, lie above those
+ * of the same frame from a history of 11.0 (an uncapped sum, Dg[31] + 5.5) by
+ * 13.0 less that sum, the recursion with the cap at 13.0 computed in the test,
+ * and its magnitudes by 2 to that power: within 1e-4 in every build (the two
+ * decodes' arithmetic differs only in the gain added; a played ceiling of
+ * 13.125 would put them 0.0745 further apart).
+ */
+static void
+test_played_ceiling(void) {
+    mbe_parms cur[2], prev[2], enhanced;
+    char d[49];
+    const float histories[2] = {12.4f, 11.0f};
+    voice_bits(d, 31, 0);
+    for (int i = 0; i < 2; ++i) {
+        mbe_initMbeParms(&cur[i], &prev[i], &enhanced);
+        prev[i].gamma = histories[i];
+        const int kind = mbe_decodeAmbe2450Parms(d, &cur[i], &prev[i]);
+        assert(kind == MBE_AMBE2450_FRAME_VOICE);
+        (void)kind;
+    }
+    const float sum_cap = recursion_sum(DG_31, 12.4f), sum_ref = recursion_sum(DG_31, 11.0f);
+    assert(sum_cap > 13.0f && sum_cap < 13.125f && sum_ref < 13.0f);
+    assert(bits_of(cur[0].gamma) == CAP_BITS && same_float(cur[1].gamma, sum_ref));
+    const double want = 13.0 - (double)sum_ref;
+    double worst = 0.0;
+    for (int l = 1; l <= cur[0].L; ++l) {
+        const double step = (double)cur[0].log2Ml[l] - (double)cur[1].log2Ml[l];
+        const double ratio = (double)cur[0].Ml[l] / (double)cur[1].Ml[l];
+        const double e1 = fabs(step - want), e2 = fabs(ratio / exp2(want) - 1.0);
+        worst = (e1 > worst) ? e1 : worst;
+        worst = (e2 > worst) ? e2 : worst;
+    }
+    assert(worst < 1.0e-4);
+    printf("r33 gain cap: played at 13.0, not the sum 13.0745 (the step against an uncapped frame %.7f, %.1e off)\n",
+           want, worst);
+    (void)sum_cap;
+    (void)worst;
+}
+
 enum path { DATAF, DATA, FRAMEF, FRAME, SOFTF, SOFT, PATHS };
 
 /* One frame of `bits` through a path; float output in out (16-bit as float). */
@@ -313,6 +355,7 @@ main(void) {
     test_boundary();
     test_untrusted_history();
     test_other_rows();
+    test_played_ceiling();
     test_frame_paths();
     return 0;
 }

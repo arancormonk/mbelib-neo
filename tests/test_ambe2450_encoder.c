@@ -83,6 +83,7 @@ static const struct enc_codec ambe2450_codec = {
     "1100100011111110000110100000010101001100010110110",
     codec_tone_id,
     NULL,
+    29.0,
 };
 
 static void
@@ -589,7 +590,7 @@ test_pitch_code(void) {
  * the encoder's returned model, which the public decoder gives the emitted
  * bits, then holds a gamma of 13.0 exactly, never more, and encoder
  * and decoder predict identically frame by frame (gamma, w0, L, log2Ml, Ml and
- * voicing by their bits).
+ * voicing by their bits); every frame of it is a voice frame.
  */
 static int
 test_gain_cap_history(void* enc) {
@@ -610,7 +611,8 @@ test_gain_cap_history(void* enc) {
         }
         const int r = mbe_encodeAmbe2450Parms(enc, pcm, d, &ec, &ep);
         if (r != MBE_AMBE2450_FRAME_VOICE) {
-            continue;
+            printf("AMBE+2 gain cap: frame %d returned %d, not a voice frame\n", f, r);
+            return 1; /* every frame of the fixture is a voice frame */
         }
         int b[9];
         mbe_ambe2450_unpack(d, b);
@@ -636,6 +638,152 @@ test_gain_cap_history(void* enc) {
     return top == 0 || capped == 0 || over != 0 || mismatches != 0;
 }
 
+/* A frame of the gain step's input: its gain in the level domain (mean_a + 0.5
+ * log2 L, L 30) and a history. */
+static int
+gain_index(float gamma_raw, float history, int shared_only) {
+    struct ambe_enc_frame q = {0};
+    mbe_parms prev;
+    memset(&prev, 0, sizeof(prev));
+    prev.gamma = history;
+    q.L = 30;
+    q.mean_a = gamma_raw - mbe_ambe2400_enc_half_log2(30);
+    if (shared_only) {
+        ambe_enc_quantize_gain(&q, mbe_ambe2450_enc_tables(), &prev);
+    } else {
+        mbe_ambe2450_enc_quantize_gain(&q, &prev);
+    }
+    return q.b[2];
+}
+
+/* The level the decoder plays for index k from a history (the decoder's own
+ * cap: what the encoder is to pick the nearest of). */
+static float
+played_level(int k, float history) {
+    volatile float half = 0.5f * history;
+    volatile float sum = mbe_ambe2450_enc_tables()->dg[k] + half;
+    return mbe_ambe2450_capped_gain(sum);
+}
+
+/* The largest history whose top sum Dg[31] + 0.5 h stays at or under 13, by
+ * search on its bits from 12.25. */
+static float
+gain_cap_edge(void) {
+    uint32_t b = 0x41440000u;
+    for (;;) {
+        float next;
+        const uint32_t nb = b + 1u;
+        memcpy(&next, &nb, sizeof(next));
+        volatile float top = mbe_ambe2450_enc_tables()->dg[31] + 0.5f * next;
+        if (top > 13.0f) {
+            float h;
+            memcpy(&h, &b, sizeof(h));
+            return h;
+        }
+        b = nb;
+    }
+}
+
+/* The steady square wave (100 Hz, amplitude 2.18): once the model reaches 13,
+ * every later frame sends index 31 and holds 13.0. */
+static int
+gain_cap_square_wave(void* enc, int* reached, int* held, int* frames) {
+    mbe_parms ec, ep, eh;
+    *reached = -1;
+    *held = 0;
+    *frames = 0;
+    mbe_ambe2450EncoderReset(enc);
+    mbe_initMbeParms(&ec, &ep, &eh);
+    for (int f = 0; f < 80; f++) {
+        float pcm[160];
+        char d[49];
+        for (int i = 0; i < 160; i++) {
+            pcm[i] = (((f * 160 + i) % 80) < 40) ? 2.18f : -2.18f;
+        }
+        if (mbe_encodeAmbe2450Parms(enc, pcm, d, &ec, &ep) != MBE_AMBE2450_FRAME_VOICE) {
+            return 1;
+        }
+        int b[9];
+        mbe_ambe2450_unpack(d, b);
+        uint32_t g;
+        memcpy(&g, &ec.gamma, sizeof(g));
+        if (*reached < 0 && g == 0x41500000u) {
+            *reached = f;
+        } else if (*reached >= 0) {
+            (*frames)++;
+            *held += (b[2] == 31 && g == 0x41500000u);
+        }
+        mbe_moveMbeParms(&ec, &ep);
+    }
+    return *reached < 0 || *frames == 0 || *held != *frames;
+}
+
+/*
+ * Rate 33's gain step under its decoder's cap: (1) wherever Dg[31] + 0.5
+ * gamma(-1) is at or under 13 (a history at or under 12.251008) it is the
+ * shared quantizer's choice, over histories on both sides of that edge (its
+ * two neighbouring floats among them) and targets across the levels; (2)
+ * beyond the edge it is the index whose played level is nearest the target,
+ * checked against every level the decoder plays, ties to the lower index; (3)
+ * the review's frame of lvl.pcm (frame 24: history 13, target 12.819135) sends
+ * 31 (plays 13.0, error 0.181) where the shared quantizer sends 30 (12.277581,
+ * error 0.542); (4) a steady square wave of amplitude 2.18 at 100 Hz holds
+ * index 31 and a level of 13 on every frame once 13 is reached, where pricing
+ * 31 at its uncapped level alternated 30 and 31.
+ */
+static int
+test_gain_cap_decision(void* enc) {
+    int fails = 0, compared = 0, beyond = 0;
+    const float edge = gain_cap_edge();
+    const float histories[] = {0.0f,  6.0f,  12.0f, nextafterf(edge, 0.0f), edge, nextafterf(edge, 100.0f), 12.5f,
+                               13.0f, 20.0f, 26.0f};
+    for (size_t h = 0; h < sizeof(histories) / sizeof(histories[0]); ++h) {
+        volatile float top = mbe_ambe2450_enc_tables()->dg[31] + 0.5f * histories[h];
+        const int capped = top > 13.0f;
+        for (int t = -400; t <= 1600; ++t) {
+            const float target = (float)t * 0.01f;
+            const int got = gain_index(target, histories[h], 0);
+            int want;
+            if (!capped) {
+                compared++;
+                want = gain_index(target, histories[h], 1);
+            } else {
+                beyond++;
+                want = 0;
+                double best = fabs((double)played_level(0, histories[h]) - (double)target);
+                for (int k = 1; k < 32; ++k) {
+                    const double e = fabs((double)played_level(k, histories[h]) - (double)target);
+                    if (e < best) {
+                        best = e;
+                        want = k;
+                    }
+                }
+            }
+            if (got != want) {
+                printf("AMBE+2 gain cap: history %.9g target %.2f: %d, expected %d\n", (double)histories[h],
+                       (double)target, got, want);
+                fails++;
+            }
+        }
+    }
+    const int lvl_frame = gain_index(12.819135f, 13.0f, 0), lvl_shared = gain_index(12.819135f, 13.0f, 1);
+    if (lvl_frame != 31 || lvl_shared != 30) {
+        printf("AMBE+2 gain cap: lvl frame 24 sends %d (shared %d), not 31\n", lvl_frame, lvl_shared);
+        fails++;
+    }
+    int reached, held, frames;
+    if (gain_cap_square_wave(enc, &reached, &held, &frames) != 0) {
+        printf("AMBE+2 gain cap: square wave reached 13 at %d, held index 31 at 13 on %d of %d frames after\n", reached,
+               held, frames);
+        fails++;
+    }
+    printf("AMBE+2 gain cap decision: %d targets equal to the shared quantizer's (histories up to %.9g), %d "
+           "beyond the edge at the nearest played level; lvl frame 24 sends %d (shared %d); the square wave holds "
+           "31 at 13 on %d of %d frames after frame %d\n",
+           compared, (double)edge, beyond, lvl_frame, lvl_shared, held, frames, reached);
+    return fails != 0;
+}
+
 int
 main(void) {
     void* enc = mbe_ambe2450EncoderAlloc();
@@ -656,6 +804,7 @@ main(void) {
     fails += test_voice_tone_voice(enc);
     fails += test_tone_bad_history(enc);
     fails += test_gain_cap_history(enc);
+    fails += test_gain_cap_decision(enc);
     fails += enc_test_call_progress(&ambe2450_codec, enc, 160);
     fails += enc_test_tone_edges(&ambe2450_codec, enc, 137);
     {
