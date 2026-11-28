@@ -21,9 +21,19 @@
  *   63 the old levels would pick 2, 4, 60 and 62 (found by enumeration), and
  *   at every odd index the two tables' levels differ. Then the public encoder
  *   over a level sweep, its bits decoded by the public decoder: gamma equal by
- *   bit pattern on every frame, and at least MIN_ODD_INDICES distinct odd
- *   indices sent, so an encoder that quantized against other levels than the
- *   decoder plays fails.
+ *   bit pattern on every frame, and every odd index from 1 to 53 sent, so an
+ *   encoder that quantized against other levels than the decoder plays fails.
+ * - D-STAR's own gain step (mbe_ambe2400_enc_quantize_gain(), which the
+ *   encoder calls): its 0.5 log2 L table; the review's private input (L 21,
+ *   gamma(-1) 0, mean_a 0x4107cc6c) at 62, the four targets beside the 62/63
+ *   midpoint on their own sides, a target above the top level, below the
+ *   first, 1e8 and a NaN at their stated indices, in every build; beside each
+ *   of the 63 midpoints at every L, the shared quantizer and the pinned
+ *   decision equal where the build evaluates float arithmetic as written.
+ * - The public encoder on PCM well above the 62/63 midpoint (+-0.1, target
+ *   0.167 above it in table units) sends 63 with its gamma; the review's
+ *   public input, whose target lies within the builds' analysis differences
+ *   of the midpoint, is printed, not required.
  */
 #include <float.h>
 #include <math.h>
@@ -60,7 +70,6 @@ static const float old_odd_entries[32] = {
     3.764509, 3.915298, 4.072560, 4.231251, 4.399066, 4.572883, 4.760785, 4.972361, 5.226203, 5.352783};
 
 #define DSTAR_GAIN_CONSTANT 0.068
-#define MIN_ODD_INDICES     8
 
 static int failures;
 
@@ -208,7 +217,7 @@ quantize_at(const struct ambe_enc_tables* t, const mbe_parms* prev, float level,
         fail("encoder index", want, q.b[2], want);
         return;
     }
-    if (fabsf(q.gamma_q - expected_gamma(table_entry(want))) > 1e-5f) {
+    if (!float_bits_equal(q.gamma_q, expected_gamma(table_entry(want)))) {
         fail("encoder level", want, q.gamma_q, expected_gamma(table_entry(want)));
     }
     if (nearest_index(level, 1) != want) {
@@ -302,14 +311,256 @@ test_encoder_decoder_gamma(void) {
         mbe_moveMbeParms(&e_cur, &e_prev);
     }
     mbe_ambe2400EncoderFree(enc);
-    int odd = 0;
+    /* The odd indices the sweep sends: every odd index from 1 to 53 (measured in the ten local configurations,
+     * alike in each), each required; 55 to 63 lie above its top level. */
+    int odd = 0, missing = 0;
     for (int k = 1; k < 64; k += 2) {
         odd += seen[k];
+        if (!seen[k] && k <= 53) {
+            fail("an odd index the sweep sends", k, 0, 1);
+            missing++;
+        }
     }
-    if (odd < MIN_ODD_INDICES) {
-        fail("distinct odd indices sent", odd, odd, MIN_ODD_INDICES);
+    printf("D-STAR encoder and decoder: gamma equal on %d frames, %d distinct odd indices sent:", FRAMES, odd);
+    for (int k = 1; k < 64; k += 2) {
+        if (seen[k]) {
+            printf(" %d", k);
+        }
     }
-    printf("D-STAR encoder and decoder: gamma equal on %d frames, %d distinct odd indices sent\n", FRAMES, odd);
+    printf("%s\n", missing ? " (some required index missing)" : "");
+}
+
+/* Whether this build evaluates float arithmetic as written (no fast-math in the library, FLT_EVAL_METHOD 0):
+ * there the shared quantizer and D-STAR's pinned decision must agree on every target the sweep below forms. */
+#if FLT_EVAL_METHOD == 0 && !defined(MBELIB_TEST_LIBRARY_FAST_MATH)
+static const int ieee_build = 1;
+#else
+static const int ieee_build = 0;
+#endif
+
+static float
+from_bits(uint32_t u) {
+    float x;
+    memcpy(&x, &u, sizeof(x));
+    return x;
+}
+
+static float
+stored(float x) {
+    volatile float s = x;
+    return s;
+}
+
+/* D-STAR's target, as the shared quantizer forms it in IEEE float arithmetic, gamma(-1) 0: (mean_a + 0.5 log2 L
+ * + 0.09) / 2, each step stored. */
+static float
+dstar_target(float mean_a, int L) {
+    const float gamma_raw = stored(mean_a + stored(0.5f * stored(log2f((float)L))));
+    return stored(stored(gamma_raw - (-0.09f)) / 2.0f);
+}
+
+/* b2 from D-STAR's own gain step (mbe_ambe2400_enc_quantize_gain(), which the encoder calls) for a frame of L
+ * harmonics, all at log2 amplitude mean_a, after gamma(-1) prev_gamma. */
+static int
+dstar_gain_index(float mean_a, int L, float prev_gamma, float* gamma_q) {
+    struct ambe_enc_frame q;
+    memset(&q, 0, sizeof(q));
+    q.L = L;
+    for (int l = 1; l <= L; l++) {
+        q.a[l] = mean_a;
+    }
+    q.mean_a = mean_a;
+    mbe_parms cur, prev, enh;
+    mbe_initMbeParms(&cur, &prev, &enh);
+    prev.gamma = prev_gamma;
+    mbe_ambe2400_enc_quantize_gain(&q, &prev);
+    if (gamma_q != NULL) {
+        *gamma_q = q.gamma_q;
+    }
+    return q.b[2];
+}
+
+/* The same frame through the shared quantizer alone. */
+static int
+shared_gain_index(float mean_a, int L) {
+    struct ambe_enc_frame q;
+    memset(&q, 0, sizeof(q));
+    q.L = L;
+    for (int l = 1; l <= L; l++) {
+        q.a[l] = mean_a;
+    }
+    q.mean_a = mean_a;
+    mbe_parms cur, prev, enh;
+    mbe_initMbeParms(&cur, &prev, &enh);
+    ambe_enc_quantize_gain(&q, mbe_ambe2400_enc_tables(), &prev);
+    return q.b[2];
+}
+
+/* The table of 0.5 log2 L the pinned decision reads. */
+static void
+test_half_log2_table(void) {
+    for (int L = 1; L <= 56; L++) {
+        const float lib = mbe_ambe2400_enc_half_log2(L);
+        const float libm = stored(0.5f * stored(log2f((float)L)));
+        const float exact = (float)(0.5 * log2((double)L));
+        if (!float_bits_equal(lib, libm) || !float_bits_equal(lib, exact)) {
+            fail("0.5 log2 L table", L, lib, exact);
+        }
+    }
+    puts("D-STAR encoder: 0.5 log2 L for L 1..56 equal to 0.5 log2f(L) and to the correctly rounded value");
+}
+
+/* The 62/63 midpoint and the rules, through D-STAR's own gain step. */
+static void
+test_pinned_boundary(void) {
+    /* The review's inputs: L 21, gamma(-1) 0, mean_a 0x4107cc6c (target just under the midpoint). */
+    float gq = 0.0f;
+    const int review = dstar_gain_index(from_bits(0x4107cc6cu), 21, 0.0f, &gq);
+    if (review != 62 || !float_bits_equal(gq, expected_gamma(table_entry(62)))) {
+        fail("the review's private input (62)", review, gq, expected_gamma(table_entry(62)));
+    }
+    /* The two targets on each side of the midpoint (5.38678312301635742 in table units, exact in binary64): the
+     * mean_a whose stored target is each of the four floats nearest it, found by stepping mean_a. */
+    const double mid = 0.5 * ((double)table_entry(62) + (double)table_entry(63));
+    const float below = nextafterf((float)mid, 0.0f);
+    const float target_floats[4] = {nextafterf(below, 0.0f), below, nextafterf(below, FLT_MAX),
+                                    nextafterf(nextafterf(below, FLT_MAX), FLT_MAX)};
+    int found = 0;
+    float m = from_bits(0x4107cc6cu - 64u);
+    for (int step = 0; step < 256 && found < 4; step++, m = nextafterf(m, FLT_MAX)) {
+        const float t = dstar_target(m, 21);
+        for (int k = 0; k < 4; k++) {
+            if (float_bits_equal(t, target_floats[k])) {
+                const int want = ((double)t > mid) ? 63 : 62;
+                const int got = dstar_gain_index(m, 21, 0.0f, NULL);
+                if (got != want) {
+                    fail("a target beside the 62/63 midpoint", got, (double)t, mid);
+                }
+                found++;
+            }
+        }
+    }
+    if (found != 4) {
+        fail("targets found beside the midpoint", found, found, 4);
+    }
+
+    /* By rule: above the top level, below the first, a huge target, a NaN. */
+    static const struct {
+        uint32_t mean_a;
+        int want;
+        const char* what;
+    } rules[] = {{0x41100000u /* 9.0 */, 63, "above the top level"},
+                 {0xC0A00000u /* -5.0 */, 0, "below the first level"},
+                 {0x4CBEBC20u /* 1e8 */, 63, "a huge target"},
+                 {0x7FC00000u /* NaN */, 0, "a NaN"}};
+
+    for (size_t k = 0; k < sizeof(rules) / sizeof(rules[0]); k++) {
+        const int got = dstar_gain_index(from_bits(rules[k].mean_a), 21, 0.0f, &gq);
+        if (got != rules[k].want || !float_bits_equal(gq, expected_gamma(table_entry(rules[k].want)))) {
+            fail(rules[k].what, got, gq, rules[k].want);
+        }
+    }
+    printf("D-STAR encoder: the review's input sends 62, four targets beside the 62/63 midpoint on their sides, "
+           "above the top level 63, below the first 0, 1e8 63, NaN 0\n");
+}
+
+/* Near every midpoint, at every harmonic count: the shared quantizer and D-STAR's pinned decision (exactly equal
+ * where the build evaluates as written; counted elsewhere). */
+static void
+test_pinned_agrees(void) {
+    long n = 0, differ = 0;
+    for (int L = 1; L <= 56; L++) {
+        for (int c = 0; c < 63; c++) {
+            const double mid = 0.5 * ((double)table_entry(c) + (double)table_entry(c + 1));
+            /* mean_a whose target is near the midpoint: 2 mid - 0.09 - 0.5 log2 L. */
+            float m = (float)((2.0 * mid) - 0.09 - (0.5 * log2((double)L)));
+            for (int k = 0; k < 32; k++) {
+                m = nextafterf(m, -FLT_MAX);
+            }
+            for (int k = 0; k < 65; k++, m = nextafterf(m, FLT_MAX)) {
+                n++;
+                differ += shared_gain_index(m, L) != dstar_gain_index(m, L, 0.0f, NULL);
+            }
+        }
+    }
+    if (ieee_build && differ != 0) {
+        fail("the shared and the pinned decision", (int)differ, (double)differ, 0);
+    }
+    printf("D-STAR encoder: shared and pinned decisions differ on %ld of %ld targets beside the 63 midpoints "
+           "(L 1..56; %s)\n",
+           differ, n, ieee_build ? "required 0 in this build" : "counted only in this build");
+}
+
+/* +-A on a 32-bit generator's top bit, the frame the review built: s = 1664525 s + 1013904223 from 7. */
+static void
+review_frame(float* x, float a) {
+    uint32_t s = 7u;
+    for (int i = 0; i < 160; i++) {
+        s = (1664525u * s) + 1013904223u;
+        x[i] = ((s & 0x80000000u) != 0u) ? a : -a;
+    }
+}
+
+static int
+wire_b2(const char* d) {
+    return (d[6] << 5) | (d[7] << 4) | (d[8] << 3) | (d[9] << 2) | (d[42] << 1) | d[43];
+}
+
+/* The same frame several times through the public encoder; b2 of each, decoded gamma of the last. */
+static void
+encode_repeated(float a, int frames, int* b2, float* gamma) {
+    mbe_ambe2400_encoder* enc = mbe_ambe2400EncoderAlloc();
+    if (enc == NULL) {
+        fail("encoder allocation", 0, 0, 1);
+        return;
+    }
+    mbe_parms e_cur, e_prev, e_enh, d_cur, d_prev, d_enh;
+    mbe_initMbeParms(&e_cur, &e_prev, &e_enh);
+    mbe_initMbeParms(&d_cur, &d_prev, &d_enh);
+    float x[160];
+    review_frame(x, a);
+    for (int f = 0; f < frames; f++) {
+        char d[49];
+        memset(d, 0, sizeof(d));
+        const int r = mbe_encodeAmbe2400Parms(enc, x, d, &e_cur, &e_prev);
+        if (r != 0) {
+            fail("encode status", f, r, 0);
+            break;
+        }
+        const int dr = mbe_decodeAmbe2400Parms(d, &d_cur, &d_prev);
+        if (dr != 0) {
+            fail("decode status", f, dr, 0);
+            break;
+        }
+        b2[f] = wire_b2(d);
+        *gamma = d_cur.gamma;
+        mbe_moveMbeParms(&e_cur, &e_prev);
+        mbe_moveMbeParms(&d_cur, &d_prev);
+    }
+    mbe_ambe2400EncoderFree(enc);
+}
+
+/* Index 63 on the wire from public PCM well above the 62/63 midpoint; and what this build sends for the review's
+ * input, whose target lies within the builds' analysis differences of the midpoint (printed, not required). */
+static void
+test_public_index_63(void) {
+    int b2[8] = {-1, -1, -1, -1, -1, -1, -1, -1};
+    float gamma = 0.0f;
+    encode_repeated(0.1f, 8, b2, &gamma);
+    for (int f = 3; f < 8; f++) {
+        if (b2[f] != 63) {
+            fail("public input above the midpoint: wire index", f, b2[f], 63);
+        }
+    }
+    if (!float_bits_equal(gamma, expected_gamma(table_entry(63)))) {
+        fail("public input above the midpoint: decoded gamma", 63, gamma, expected_gamma(table_entry(63)));
+    }
+    int r[4] = {-1, -1, -1, -1};
+    float rg = 0.0f;
+    encode_repeated(from_bits(0x3da26c50u), 4, r, &rg);
+    printf("D-STAR encoder: +-0.1 PCM sends 63 on frames 4..8; the review's input (+-0x3da26c50, four frames) "
+           "sends %d %d %d %d in this build\n",
+           r[0], r[1], r[2], r[3]);
 }
 
 int
@@ -318,6 +569,10 @@ main(void) {
     test_decoded_gain();
     test_encoder_levels();
     test_encoder_decoder_gamma();
+    test_half_log2_table();
+    test_pinned_boundary();
+    test_pinned_agrees();
+    test_public_index_63();
     if (failures != 0) {
         printf("%d failure(s)\n", failures);
         return 1;

@@ -1355,6 +1355,10 @@ if(MBELIB_BUILD_TESTS)
             test_ambe_block_lengths
             PRIVATE MBELIB_TEST_LIBRARY_FAST_MATH=1
         )
+        target_compile_definitions(
+            test_dstar_gain_table
+            PRIVATE MBELIB_TEST_LIBRARY_FAST_MATH=1
+        )
     endif()
     if(
         CMAKE_C_COMPILER_ID MATCHES "Clang|GNU"

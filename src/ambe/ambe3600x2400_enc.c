@@ -52,6 +52,7 @@
  */
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -63,6 +64,7 @@
 #include "mbe_speech_analysis.h"
 #include "mbe_tone.h"
 #include "mbe_tone_detect.h"
+#include "mbe_validation.h"
 #include "mbelib-neo/mbelib.h"
 
 /*
@@ -360,6 +362,98 @@ ambe2400_enc_fill_parms(const struct ambe_enc_frame* q, mbe_parms* cur_mp) {
     cur_mp->gamma = q->gamma_q;
 }
 
+/*
+ * 0.5 log2(L) for L 0..56 (0 unused), as floats: glibc's log2f() of each
+ * whole L, correctly rounded, times 0.5 (test_dstar_gain_table checks the
+ * table, through mbe_ambe2400_enc_half_log2(), against 0.5f * log2f((float)L)
+ * and against the correctly rounded value). A table, so the decision below does
+ * not depend on the platform's libm.
+ */
+static const float ambe2400_half_log2_L[57] = {
+    0.0f,        0.0f,        0.5f,        0.792481244f, 1.0f,        1.16096401f, 1.2924813f,  1.40367746f,
+    1.5f,        1.58496249f, 1.66096401f, 1.72971582f,  1.7924813f,  1.85021985f, 1.90367746f, 1.95344532f,
+    2.0f,        2.04373145f, 2.08496261f, 2.12396383f,  2.16096401f, 2.19615865f, 2.22971582f, 2.26178098f,
+    2.29248118f, 2.32192802f, 2.35021996f, 2.37744379f,  2.40367746f, 2.4289906f,  2.4534452f,  2.47709823f,
+    2.5f,        2.52219701f, 2.54373145f, 2.56464148f,  2.58496261f, 2.60472679f, 2.62396383f, 2.64270115f,
+    2.66096401f, 2.67877603f, 2.69615865f, 2.71313238f,  2.72971582f, 2.74592662f, 2.76178098f, 2.7772944f,
+    2.79248118f, 2.80735493f, 2.82192802f, 2.83621264f,  2.85021996f, 2.86396027f, 2.87744379f, 2.89067984f,
+    2.90367746f};
+
+/* x stored as a float: under x87 excess precision a value's extra bits are
+ * dropped here, and under fast-math no arithmetic is reassociated across it. */
+static float
+ambe2400_stored(float x) {
+    volatile float stored = x;
+    return stored;
+}
+
+/*
+ * D-STAR's gain index, decided alike in every build for the same mean_a, L and
+ * gamma(-1). ambe_enc_quantize_gain() (shared with AMBE+2, ambe_encoder.c)
+ * compares float errors that x87 keeps in extended precision and fast-math may
+ * reorder, so at a midpoint between two levels builds have sent either
+ * neighbour (the 62/63 midpoint, new with the gain levels at odd indices,
+ * among them). Here the target is formed as that function forms it in IEEE
+ * float arithmetic, every step stored to a float, and the nearest level found
+ * by errors that are exact in binary64 (the difference of two floats in the
+ * table's range), ties to the lower index as the shared loop's strict < has
+ * it. Decided by rule on the target's bit pattern: a NaN gives index 0 (the
+ * shared loop in an IEEE build: no error compares lower than its start); a
+ * negative target, -0 included, index 0; one above the last level, +infinity
+ * included, 63 (the nearest level). The public encoder cannot form a NaN or
+ * an infinite target: it rejects non-finite samples and a history beyond
+ * +-2^20, and its log2 magnitudes are bounded. mean_a itself comes out of an
+ * analysis whose floats can differ in their last places between builds, so a
+ * frame within those differences of a midpoint can still go out as either
+ * neighbour; this pins the decision, not its input.
+ */
+static int
+ambe2400_enc_pinned_gain_index(float mean_a, int L, float prev_gamma) {
+    const struct ambe_enc_tables* t = &ambe2400_enc_tables;
+    const int count = mbe_clamp_harmonic_count(L);
+    const float gamma_raw = ambe2400_stored(mean_a + ambe2400_half_log2_L[count]);
+    const float base = ambe2400_stored(t->dg_offset + ambe2400_stored(t->dg_history * prev_gamma));
+    const float target = ambe2400_stored(ambe2400_stored(gamma_raw - base) / t->dg_scale);
+    uint32_t bits;
+    memcpy(&bits, &target, sizeof(bits));
+    if ((bits & 0x7FFFFFFFu) > 0x7F800000u || (bits & 0x80000000u) != 0u) {
+        return 0; /* a NaN; a negative target */
+    }
+    const double x = (double)target;
+    if ((bits >= 0x7F800000u) || x >= (double)t->dg[t->dg_count - 1]) {
+        return t->dg_count - 1;
+    }
+    int best = 0;
+    double best_err = x - (double)t->dg[0];
+    for (int c = 1; c < t->dg_count; c++) {
+        const double d = (double)t->dg[c] - x;
+        const double err = (d < 0.0) ? -d : d;
+        if (err < best_err) {
+            best_err = err;
+            best = c;
+        }
+    }
+    return best;
+}
+
+float
+mbe_ambe2400_enc_half_log2(int L) {
+    return ambe2400_half_log2_L[mbe_clamp_harmonic_count(L)];
+}
+
+void
+mbe_ambe2400_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* prev_mp) {
+    const float mean_a = q->mean_a;
+    ambe_enc_quantize_gain(q, &ambe2400_enc_tables, prev_mp);
+    const int pinned = ambe2400_enc_pinned_gain_index(mean_a, q->L, prev_mp->gamma);
+    if (pinned != q->b[2]) {
+        /* gamma_q as ambe_enc_quantize_gain() forms it, from the pinned index. */
+        const float base = ambe2400_enc_tables.dg_offset + (ambe2400_enc_tables.dg_history * prev_mp->gamma);
+        q->b[2] = pinned;
+        q->gamma_q = (ambe2400_enc_tables.dg_scale * ambe2400_enc_tables.dg[pinned]) + base;
+    }
+}
+
 /* Quantize an analysed voice frame, reconstruct its predictor state, and pack
  * 49 bits. */
 static int
@@ -376,7 +470,7 @@ ambe2400_encode_voice(mbe_ambe2400_encoder* enc, struct mbe_analysis_result* res
     ambe2400_enc_voicing(&q, &enc->fe.analysis, res, columns);
     ambe2400_enc_unvoiced_grid(&enc->fe, &q, res);
     ambe2400_enc_magnitudes(&q, res);
-    ambe_enc_quantize_gain(&q, &ambe2400_enc_tables, &prediction_prev);
+    mbe_ambe2400_enc_quantize_gain(&q, &prediction_prev);
     ambe_enc_prediction(&q, &ambe2400_enc_tables, &prediction_prev);
     ambe_enc_quantize_residual(&q, &ambe2400_enc_tables);
     ambe2400_enc_reconstruct_coefficients(&q);
