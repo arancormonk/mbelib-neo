@@ -3653,7 +3653,12 @@ mark `MBE_FRAME_MARK_TONE`, which makes the mid-frame model the frame's own
 again; the repeat limit's reset clears it. A word counts only if the decode's own test, run again
 on the model it sits in, gives exactly that word: the model at the pitch its code decodes to (w0 by
 its bits, L and K) and `imbe_tone_word()` on the model's voicing and decoded magnitudes, before the
-enhancement, equal to the word. A decode's own word passes on its frame and on every repeat of it;
+enhancement, equal to the word. A decode's own word of one amplitude (DTMF, KNOX, single) passes on
+its frame and on every repeat of it; a decode's own call-progress word plays its tone only where the
+frame's stored magnitudes lie inside the take test's range (below), and plays as the speech it is
+outside it: three clean frames from an initialised state decode on the third to the word of code 92's
+row, harmonics 4 and 5 (`0x015c0504`), with tone magnitudes of about 1,227,240 and 2,183,160, over
+2^20, and play as speech, as before the change set (`test_decoded_progress_word_past_the_range`);
 any other word a caller's state holds plays as no tone (code 1's word in a code-2 tone frame's
 history, of the same L, K and harmonics, included). Only the synthesis of a frame that plays the tone model
 marks it `MBE_FRAME_MARK_TONE`: no decoder sets the mark, so the data path clears one it finds on
@@ -3678,7 +3683,7 @@ nine DTMF vectors whose tones are separated by short runs of voiced frames, `dtm
 0.958002, `dtmf4r` 0.975960 → 0.957983, `dtmf8` 0.976287 → 0.958612, `dtmf8r` 0.976167 → 0.958474,
 `dtmf15n` 0.975668 → 0.957455, `dtmf15p` 0.975671 → 0.957472, `dtmf25` 0.979041 → 0.966247,
 `dtmf50` 0.978554 → 0.965838, `dtmf100` 0.978554 → 0.965838, and on `cp31`, 0.792907 → 0.707768 (a
-call-progress vector P25 plays as decoded speech); by millionths on `dtmf60` (-0.000003) and
+call-progress vector P25 then played as decoded speech; since P25's tone path it plays its tone frames as tone models); by millionths on `dtmf60` (-0.000003) and
 `dtmf180` (-0.000001). On the nine DTMF vectors the voice frame after a tone model takes the floored
 parabola between the tone's pitch and its own at mid-frame, which moves the pulse train's phase into
 the next tone run (the change is rule 2's alone: with the grid and the geometric mean `dtmf4` is at
@@ -3892,11 +3897,11 @@ No form fits `cp0`'s balance (0.150 to 0.154 dB on the scoreboard in every form,
 scratch runs had 0.134 to 0.138); the same vector's level goes 0.188 → 0.020 dB, its frequency error
 0.00289 → 0.00008 (0.002886 → 0.00007615; the final scoring's figure). `mbe_imbe4400_tone_model()`
 leaves a call-progress model's two levels free in their ratio but not in what playback can leave:
-each in [2^-64, 2^30] by its bits (the take test below puts every rendered level in about [2^-23.5,
-2^22.2]), so a caller's state with such a pair is the state of a stream that played that
-call-progress tone at those levels, and one with a level outside it (`{FLT_MIN, FLT_MAX}` among them,
-which the predicate accepted at `9b7ffdd` and which changed 111 of the next frame's 160 samples) is
-no tone model; the predicate's other conditions (the mark, the word, a row for the word's code and
+each in [2^-64, 2^30] by its bits (the take test below puts every rendered level in about [2^-23.3,
+2^21.9]). The implication runs one way: every model the player leaves passes, but not everything that
+passes can be played (`{2^-64, 2^30}` passes and no playback leaves it); a state with a level outside
+the range (`{FLT_MIN, FLT_MAX}` among them, which the predicate accepted at `9b7ffdd` and which changed
+111 of the next frame's 160 samples) is no tone model; the predicate's other conditions (the mark, the word, a row for the word's code and
 harmonics, the model at that code's pitch, L and K, the structure, finite `log2Ml`) stand.
 
 **The call-progress take test** (the fix round after review). At `9b7ffdd` a call-progress tone was
@@ -3914,16 +3919,26 @@ now decides on the stored values, by bit pattern, before any arithmetic (`imbe_p
 `src/imbe/imbe7200x4400.c`): `log2Ml[1..L]` finite (every row); the two tone magnitudes in [2^-20,
 2^20]; every other magnitude 1..L +0 or positive normal and at most 2^20; every harmonic's voicing 0
 or 1 and its band's as the voicing word reads it (`imbe_band_voiced()`, which the level calculation
-reads too). The range is derived from every factor between a stored magnitude M and a rendered level:
-the enhancement's weight in [0.5, 1.2] (1 where 8 l <= L), its energy scale in [1/1.2, 2] and the
-high-band shelf in [1, 1.2589] (E / M in [0.4167, 3.0214]); the level 0.988 and the droop in [0.8528,
-1] for l <= 56; across the unvoiced factor a reciprocal in [1, 1.511] at the call-progress groups'
-codes: a taken level lies in [0.351 M, 4.513 M], [2^-21.5, 2^22.2], inside the level calculation's own
-binary64 check ([2^-30, 2^30], before the one cast) with 2^8 to spare, no square or sum of the
-enhancement leaving float's range; the 1e9 guard on a model's sum of magnitudes (P25 renders under
-`MBE_AMPLITUDE_LIMIT_NONE`) never reached (at most 9.6e6), so smoothing's scale is 1; the quiet-frame
-gain in [1/4, 1]: a rendered call-progress level lies in about [2^-23.5, 2^22.2], 2^40 above and
-2^7.8 under the predicate's range. On DVSI's vectors the 506 frames that play call-progress tone
+reads too). The range is derived, in the source's comment, from every factor between a stored
+magnitude M and a rendered level at the call-progress rows' harmonics (4 to 7) and codes (the groups
+of 92, 143, 186 and 189; f0 at most 121.7 Hz, so the tone harmonics lie under 852 Hz): the
+enhancement's weight in [0.5, 1.2] (1 where 8 l <= L) and energy scale in [1/1.2, 2], the high-band
+shelf (1.25892541 from 2500 Hz) not reaching the tone harmonics (E / M in [0.4167, 2.4]); the level
+0.988 and the droop, 0.99754 to 0.99920 at harmonics 4 to 7 (0.85216027 at l = 56, which no
+call-progress row reaches); across the unvoiced factor a reciprocal of 1 for a harmonic the word
+voices and 1.141 to 1.511 for one it does not: a taken level lies in [0.4107 M, 3.5796 M], [2^-21.3,
+2^21.9], compared in at least binary64 precision (the 32-bit Release build compares the product from
+the x87 register, unrounded) against [2^-30, 2^30] before its one cast, with 2^8.7 and 2^8.2 to
+spare, on which the check rests, not on its precision; no sum or square of the enhancement overflows,
+and a tiny other magnitude's square can underflow (`FLT_MIN` squared is 2^-252, raising
+`FE_UNDERFLOW` in the scalar path), which contributes nothing; the 1e9 guard on a model's sum of
+magnitudes (P25 renders under `MBE_AMPLITUDE_LIMIT_NONE`) is not reached by the two levels (at most
+7.6e6), so smoothing's scale is 1; the quiet-frame gain in [1/4, 1]: a rendered call-progress level
+lies in about [9.8e-8, 3.75e6], 2^-23.3 to 2^21.9, 2^40.7 above and 2^8.2 under the predicate's range.
+(A one-amplitude tone can pass the guard by a rounding: equal magnitudes of bits `0x50001027` at code
+53 render as 500,414,304 and 499,585,728, a sum of 1,000,000,032; smoothing scales both by one float
+factor, and the ratio stays within the 2^-20 the predicate allows: equal magnitudes of bits
+`0x50038efe` leave it 1.608e-7 off the player's, above 2^-23.) On DVSI's vectors the 506 frames that play call-progress tone
 models have tone magnitudes of 0.886 to 5924 and other magnitudes of at most 3113: none near a bound,
 and every P25 decode of the 103 non-held-out vectors (the soft-decision channel vectors decoded as
 soft) is the same by hash as at `9b7ffdd` and at `edc36e0`, the build scored, and every D-STAR and
@@ -10352,7 +10367,7 @@ established; against DVSI's decode +0.0468, standard error 0.0049, interval +0.0
 25 up). Not measured again for the second candidate.
 
 **Tones.** All 52 P25 tone decodes change (the D-STAR and rate-33 ones do not). The detector's
-agreement moves on one vector, `cp31` (a call-progress vector P25 plays as decoded speech: one
+agreement moves on one vector, `cp31` (a call-progress vector P25 then played as decoded speech: one
 steady window of 37 lost, 0.973 → 0.946); the level error 0.0967 → 0.0953 dB in the mean over the 49
 vectors that measure it (`cp31` -0.044, `cp2` -0.024), the balance error 0.0158 → 0.0161 dB over 48
 (`cp2` +0.041, `cp31` -0.028), the frequency error 0.00023 → 0.00024 over 49 (`cp31` +0.00018), the
@@ -11704,8 +11719,9 @@ development, validation and tone vectors', in sample.
 **Other modes and the encoders.** The differential harness (a scratch program, outside the
 repository, of the public API, built against `7c6a506` and the change set in each of the ten local
 configurations) compares, line for line, the pitch and harmonic count of every D-STAR, P25 and rate-33
-code, 17 protected streams (D-STAR and rate 33 data and frame paths, float and 16-bit, hard and soft,
-ProVoice's four frame paths and its data path with the flag) of 12,048 calls each on forged states
+code, 18 protected streams (six each: D-STAR's and rate 33's data and frame paths, float and 16-bit,
+hard and soft; ProVoice's four frame paths and its data path with the flag, float and 16-bit) of 12,048
+calls each on forged states
 (the quiet frames' harness's 24 mark and word cases and six whole tone states: a DTMF 1 tone model the
 predicate accepts, the same with its levels apart, call-progress models at code 143 and at 141 of its
 group with free levels, the dial tone's word on a code-141 model of other harmonics, a DTMF word at a
@@ -11717,8 +11733,18 @@ library `44b5180` in all ten). It
 leaves out MSVC and macOS, caller states outside its classes, tone states at codes other than those
 six, concurrent threads, the dump, ECC and layout functions on their own, the rest of the TETRA API,
 and treats P25's paths, the P25 parameter decoder and the IMBE encoder's returned model (which carries
-the public decoder's tone word) as changed. No golden PCM hash moves: no golden sequence holds a tone
-model or a frame after one.
+the public decoder's tone word) as changed. Its coverage line as first published counted what was
+forged, not what was delivered (the pitch index after a whole tone state had overwritten the pitch,
+dial's harmonics 4 and 5 as a voicing class whose generator voices others, magnitudes a later log
+class overwrote, P25 frames labelled by the mark alone); the fix round's run counts a forged tone
+state only where the predicate accepts the model that reaches the call: of 86,328 tone states forged
+into the streams' slots, 10,968 are tone models as delivered (of 3,829 forged outside the streams, 485) (3 of the 9 tone cases: the DTMF 1
+model, the dial model at 143 and at 141 of its group; the other six are impossible states by design),
+and of the 72,288 calls of P25's six paths, 67,468 play a frame, 927 of them after a last model the
+predicate accepts and 2 playing a tone model; on every frame played the returned tone mark and the
+predicate agree (the 569 calls with a status error that leave a forged mark the predicate refuses
+write nothing, as the stream contract says). At the change set's scoring no golden PCM hash moved: no
+golden sequence held a tone model or a frame after one; the fix round adds one (below).
 
 **Cost.** The tone test now scans the rows of a code's group of four, its own code's and the
 call-progress rows of the group; a frame whose group holds no row returns after one lookup, as a code
@@ -11730,22 +11756,68 @@ seven alternating invocations pinned to CPU 6, a portable Release build with SIM
 (5.387 to 5.745), -1.3%. The one-minute load stood at 4.9 to 6.4 (another job on the machine) and the
 ranges overlap: no cost is resolved.
 
-**Mutations**, each failing a named test (a scratch list outside the repository, applied to the head
-and built in Debug): the frame-after rule on the mark alone (`test_waveform_through_changes`' caller
-tone marks), in every rendering, in D-STAR's, in rate 33's, not in `mbe_advance_subframes()`, not on a
-frame with no voiced band, not after a repeat (`test_frame_after_tone_model`, and
-`test_p25_tone_model_forgeries` for the first two); a call-progress row at one amplitude
-(`test_tone_models_and_the_quiet_gain`), its limit at the dual tones' (`test_call_progress_rows`), the
-group for a DTMF row, one code wider below or above, the word holding the row's code, the pitch played
-the row's code's (`test_call_progress_groups`); the call-progress model exempt from the quiet gain and
-the one-amplitude models taking it (`test_tone_models_and_the_quiet_gain`); the unvoiced factor left
-out (`test_call_progress_rows`) and the enhancement of the two harmonics alone
-(`test_tone_models_and_the_quiet_gain`): 19 of 19.
+**Mutations** (a scratch list outside the repository, each applied to a git archive and built in
+Debug): 34, of which 32 fail a named test (one, negative other magnitudes allowed, only in a fast-math
+LTO build) and 2 survive, the binary64 check of a level and the post-render check, which no known input
+reaches; each with the test it fails in docs/testing.md, "P25's tone path". The list first published
+here said 19 of 19 where its log holds 18, and it predates the fix round.
 
 **Notes on the gate declarations**, which stand as made: their descriptions name four rules, of which
 the fourth was dropped after the declaration, and say nothing of the quiet-frame gain on call-progress
 models, decided after the first scoring; the tone set's description expects the decoded-magnitude form
-to fail the balance check, and the check fails on the form shipped too, on `cp0`.
+to fail the balance check, and the check fails on the form shipped too, on `cp0`. Why no amplitude form
+moves it (the review's reading, which the library's figures bear out): both dial harmonics lie under
+the enhancement's weighting cut-off (`8 l <= L`), so every form scales them by one common factor,
+which cancels in their ratio; the frame-by-frame fit puts DVSI's upper component 0.175 dB above the
+library's against the lower.
+
+**The fix round after review** (`9b7ffdd..` the head; library code in `47b62f0` and `2acf94f`, the
+rest tests and documents). The review held the push on the call-progress path on untrusted state: a
+take decision on computed levels against a floor (build-dependent), a mark the predicate could refuse,
+a predicate range wider than playback can leave, and a caller's `PREVIOUS_HELD` read before the
+previous-tone test. The contract as built: the take test on stored values ("The call-progress take
+test" above), the mark kept only on a model the predicate accepts after the frame's synthesis, the
+predicate's range for call-progress levels [2^-64, 2^30], and in P25's rendering the previous-tone test
+before the current model's marks. The review's inputs (findings 1, 2, 3 three times, 4, 5 three times,
+through the public P25 data path; a scratch program built against `9b7ffdd` and the head in the ten
+local configurations): at `9b7ffdd` the decisions split by build (the ring history at `0x0186f74d` a
+tone in the three 64-bit scalar Debug builds and speech in the other seven, the 32-bit Debug build among them; the negative magnitudes a tone in
+GCC's fast-math LTO build alone), and at the head every input plays as the speech it is, unmarked,
+sample for sample as the same state without its word (the `{FLT_MIN, FLT_MAX}` model no tone model,
+the next frame as unmarked; the forged hold after a DTMF model playing as `PITCH_ABSENT` does), the
+decisions, marks and words identical by bits in all ten configurations, the samples by hash within
+each group of builds whose floats agree (the three scalar Debug builds; the two SIMD Debug builds).
+Every P25 decode of DVSI's 103 non-held-out vectors (hard decisions, the four soft-decision channel
+vectors as soft) is the same by hash as at `9b7ffdd` and as at `edc36e0`, so the scoring of `edc36e0`
+stands for the head; every D-STAR and rate-33 decode (106 each) is the same as at `7c6a506`. A golden
+sequence now holds a genuine P25 tone (`imbe-tone`: quiet voice, eight dial-tone frames at code 141 of
+the dial row's group under a quiet-frame gain of about 0.53, voice), its hashes from the scalar, SSE2
+and AVX2 Debug builds, checked under glibc 2.39 (an `ubuntu:24.04` container), its 16-bit hash the
+same under x87; the P25 sequences' exact hashes are selected by a measured evaluation method (the
+declared `FLT_EVAL_METHOD` and two probes on volatile operands agreeing: 0 the standard hashes, 2 the
+x87 one where it differs, the loud sequence's 16-bit hash, anything else, -1 under GCC's
+`-mfpmath=sse,387` or MSVC's `/fp:fast`, no exact hash) and are checked under glibc only, the sanity
+bounds elsewhere (the tone sequence's hashes move with the platform's `cosf`); a GCC `-m32 -msse2
+-mfpmath=sse` Debug build measures 0 and passes, the two x87 builds 2, an x86-64 `-mfpmath=sse,387`
+build -1; no other golden hash moved. What ran, by commit: both preflights failed on `4734a76` (Lizard, clang-tidy and scan-build;
+the report of the change set said otherwise) and passed on `9b7ffdd`, where Gitleaks, run in a
+container that cannot see a worktree's git directory, scanned no commit; in the fix round both passed
+with `--base 7c6a506` on `49db59d` (a separate Gitleaks run with the main repository's git directory
+mounted scanned the branch's 22 commits, no leak), and on the last code round's head `df66b7f` after
+an include fix (both failed once on `6968ed9`, include-what-you-use asking for
+`<features.h>`); after the merge both passed with `--base c62d1e7` on `48dda74` and `05d7fbb`. The ten
+configurations' suites, both 32-bit builds under `qemu-i386` and valgrind on the three changed tests
+(two "possibly lost" thread-local transform-plan blocks, as before the change set; nothing lost
+definitely, no invalid access) ran on `f536c29`, the harness in ten configurations against `7c6a506`
+there too; after the merge the suites, `qemu-i386` and the harness against `c62d1e7` on `48dda74`.
+The mutation list (a scratch script, each mutation applied to a git archive and built in Debug,
+`test_p25_tones`, `test_subframe_synthesis` and `test_golden_pcm` run) is in docs/testing.md, "P25's
+tone path".
+
+Not changed here: a caller's negative magnitudes in a repeated history reach the spectral
+enhancement's square root on the speech path of every codec (silence in nine of the ten builds, noise
+in GCC's fast-math Release build), as before this change set, which only stops such a state from
+playing a tone; it wants a hardening change of its own.
 
 ### Scoring history
 
