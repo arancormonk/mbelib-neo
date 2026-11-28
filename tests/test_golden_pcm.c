@@ -117,11 +117,12 @@
 struct golden_ambe_expect {
     uint32_t ambe2450_f32, ambe2450_s16, ambe2400_f32, ambe2400_s16;
     uint32_t imbe_loud_f32, imbe_loud_s16, imbe_quiet_f32, imbe_quiet_s16, provoice_quiet_f32, provoice_quiet_s16;
+    uint32_t imbe_tone_f32, imbe_tone_s16;
 };
 
 static struct golden_ambe_expect
 golden_ambe_expected(int isa) {
-    struct golden_ambe_expect e = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    struct golden_ambe_expect e = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
         e.ambe2450_f32 = 0xAE5328B0u;
@@ -131,6 +132,7 @@ golden_ambe_expected(int isa) {
         e.imbe_loud_f32 = 0x0AEBE54Fu;
         e.imbe_quiet_f32 = 0x0EB8EE64u;
         e.provoice_quiet_f32 = 0xE8B7AA45u;
+        e.imbe_tone_f32 = 0x441625C9u;
     } else {
         e.ambe2450_f32 = 0x77F99B90u;
         e.ambe2450_s16 = 0xD2EB6902u;
@@ -139,6 +141,7 @@ golden_ambe_expected(int isa) {
         e.imbe_loud_f32 = 0x5CCDC192u;
         e.imbe_quiet_f32 = 0x28546228u;
         e.provoice_quiet_f32 = 0xF356E69Cu;
+        e.imbe_tone_f32 = 0x38BFE8B1u;
     }
     e.imbe_loud_s16 = 0xA081D020u;
 #if defined(MBE_ARCH_X86_32)
@@ -149,6 +152,7 @@ golden_ambe_expected(int isa) {
 #endif
     e.imbe_quiet_s16 = 0x6D04AF5Du;
     e.provoice_quiet_s16 = 0xDBC888BCu;
+    e.imbe_tone_s16 = 0x29F78940u;
     return e;
 }
 
@@ -203,8 +207,11 @@ check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, ui
     struct golden_hashes first;
     struct golden_hashes second;
 
-    if (golden_hash_imbe_voice_sequence(seed, quiet, provoice, &first) != 0
-        || golden_hash_imbe_voice_sequence(seed, quiet, provoice, &second) != 0) {
+    /* quiet < 0: the sequence with a call-progress tone (golden_hash_imbe_tone_sequence()). */
+    if ((quiet < 0)
+            ? (golden_hash_imbe_tone_sequence(seed, &first) != 0 || golden_hash_imbe_tone_sequence(seed, &second) != 0)
+            : (golden_hash_imbe_voice_sequence(seed, quiet, provoice, &first) != 0
+               || golden_hash_imbe_voice_sequence(seed, quiet, provoice, &second) != 0)) {
         fprintf(stderr, "%s: sequence decode failed\n", name);
         return 1;
     }
@@ -275,7 +282,8 @@ main(int argc, char** argv) {
         || check_imbe_sequence("imbe-loud", GOLDEN_IMBE_LOUD_SEED, 0, 0, ambe.imbe_loud_f32, ambe.imbe_loud_s16)
         || check_imbe_sequence("imbe-quiet", GOLDEN_IMBE_QUIET_SEED, 1, 0, ambe.imbe_quiet_f32, ambe.imbe_quiet_s16)
         || check_imbe_sequence("provoice-quiet", GOLDEN_IMBE_QUIET_SEED, 1, 1, ambe.provoice_quiet_f32,
-                               ambe.provoice_quiet_s16)) {
+                               ambe.provoice_quiet_s16)
+        || check_imbe_sequence("imbe-tone", GOLDEN_IMBE_TONE_SEED, -1, 0, ambe.imbe_tone_f32, ambe.imbe_tone_s16)) {
         return 1;
     }
 
