@@ -7335,6 +7335,8 @@ enum tone_forgery {
     TONE_SHORTER,       /* L one less (b0 53: 21 -> 20), K kept */
     TONE_MARK_ALONE,    /* the mark, Vl[0] 0 */
     TONE_WORD_ALONE,    /* the word, no mark */
+    TONE_ON_SPEECH,     /* the mark alone on a speech model (b0 80, word 111110000, as decoded) */
+    TONE_EXTRA_VOICED,  /* a harmonic the word does not name voiced (harmonic 10, at 0) */
     TONE_FORGERIES
 };
 
@@ -7427,6 +7429,14 @@ forge_tone(mbe_parms* mp, enum tone_forgery kind) {
         case TONE_SHORTER: mp->L -= 1; break;
         case TONE_MARK_ALONE: mp->Vl[0] = 0; break;
         case TONE_WORD_ALONE: mbe_set_frame_mark(mp, MBE_FRAME_MARK_NONE); break;
+        case TONE_ON_SPEECH: {
+            const mbe_parms keep = *mp;
+            p25_frame(mp, 80, "111110000");
+            memcpy(mp->noiseOverlap, keep.noiseOverlap, sizeof(mp->noiseOverlap));
+            mp->Vl[0] = 0;
+            break;
+        }
+        case TONE_EXTRA_VOICED: mp->Vl[10] = 1; break;
         default: break;
     }
     if (kind != TONE_WORD_ALONE) {
@@ -7452,12 +7462,17 @@ tone_forgery_next(enum row17_path path, const mbe_parms s[3], const struct row17
  * that state (enum tone_forgery: the review's, which changed 133 of the next
  * frame's 160 samples before the check, and one per condition dropped: among
  * them the levels 1 and 100, the ratio off the player's by 1e-3 and by 2e-6,
- * a NaN and both infinities in log2Ml, L one less with K kept) plays exactly
+ * a NaN and both infinities in log2Ml, L one less with K kept, the mark alone
+ * on a speech model, a harmonic the word does not name voiced) plays exactly
  * as the same history without it (the mark cleared and Vl[0] 0): the samples
- * and all three returned states alike. The real state acts (the samples differ
- * from those without its mark and word), and so do two states the test
- * accepts as what stays free: the ratio off by 2e-7 (inside the 2^-20
- * allowed) and a subnormal log2Ml (finite). ProVoice (its own
+ * and all three returned states alike, and the next frame's mid-frame model
+ * in P25's rendering the one built after that history, not the frame's own.
+ * The real state acts (the samples differ from those without its mark and
+ * word, and the next frame takes its own model at mid-frame, the frame after a
+ * tone model), and so do two states the test accepts as what stays free: the
+ * ratio off by 2e-7 (inside the 2^-20 allowed) and a subnormal log2Ml (finite):
+ * a caller's state that passes the decoder's own test is the state of a stream
+ * that played that tone model, and plays as one. ProVoice (its own
  * entry point, mbe_processImbe7100x4400Framef(), and the data path with its
  * flag), D-STAR's and rate 33's data paths, given the same forged state in
  * prev_mp_enhanced (in their own streams), play every case, the real one
@@ -7515,6 +7530,18 @@ test_p25_tone_model_forgeries(void) {
             }
             tone_forgery_next(path, forged, &next, forged_out, forged_after);
             tone_forgery_next(path, plain, &next, plain_out, plain_after);
+            if (path == ROW17_P25) {
+                /* The next frame's mid-frame model as P25's rendering builds it
+                 * after the forged last frame: the frame's own model where that
+                 * state is a tone model, and otherwise the one it builds after
+                 * the same state without the forgery's mark and word. */
+                struct mbe_subframe_model mid_forged, mid_plain, own;
+                mbe_subframe_mid_model(&forged[2], &forged_after[2], 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid_forged);
+                mbe_subframe_mid_model(&plain[2], &forged_after[2], 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid_plain);
+                mbe_subframe_rendered_own_model(&forged_after[2], MBE_VOICED_SYNTHESIS_DVSI_IMBE, &own);
+                assert(same_model(&mid_forged, accepted ? &own : &mid_plain));
+                assert(!same_model(&mid_plain, &own));
+            }
             const int acts = path == ROW17_P25 && accepted;
             assert(same_bits(forged_out, plain_out, 160) == !acts);
             if (!acts) {

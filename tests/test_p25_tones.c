@@ -1060,8 +1060,179 @@ test_tone_levels_decided_once(void) {
            refused);
 }
 
+/* Whether the mid-frame model P25's rendering builds for `cur` after `prev`
+ * (the last frame played) is cur's own model, as P25's rendering renders it. */
+static int
+mid_is_own(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced_synthesis rendering) {
+    struct mbe_subframe_model mid, own;
+    mbe_subframe_mid_model(prev, cur, 0, rendering, &mid);
+    mbe_subframe_rendered_own_model(cur, rendering, &own);
+    return same_subframe_model(&mid, &own);
+}
+
+/* Two mid-frame models of `cur`, after `a` and after `b`, alike by their bits. */
+static int
+same_mid_model(const mbe_parms* a, const mbe_parms* b, const mbe_parms* cur, enum mbe_voiced_synthesis rendering) {
+    struct mbe_subframe_model x, y;
+    mbe_subframe_mid_model(a, cur, 0, rendering, &x);
+    mbe_subframe_mid_model(b, cur, 0, rendering, &y);
+    return same_subframe_model(&x, &y);
+}
+
+/* Rendering `cur` after `prev` and advancing it unrendered leave the same
+ * train, pulsed state, low-cut slots, phases and generator (in P25's
+ * rendering), and so does the state the stream left (`played`, the frame as
+ * the data path rendered or advanced it). */
+static void
+assert_advance_as_render(const mbe_parms* prev, const mbe_parms* cur, const mbe_parms* played) {
+    mbe_parms rendered = *cur, advanced = *cur;
+    float scratch[160] = {0.0f};
+    mbe_synthesize_subframes(scratch, &rendered, prev, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+    mbe_advance_subframes(&advanced, prev, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+    for (int i = 0; i < 96; ++i) {
+        assert(same_float(rendered.noiseOverlap[i], advanced.noiseOverlap[i]));
+        assert(same_float(rendered.noiseOverlap[i], played->noiseOverlap[i]));
+    }
+    for (int l = 0; l <= 56; ++l) {
+        assert(same_float(rendered.PSIl[l], advanced.PSIl[l]) && same_float(rendered.PHIl[l], advanced.PHIl[l]));
+    }
+    assert(same_float(rendered.noiseSeed, advanced.noiseSeed));
+}
+
+/* One frame of a stream at pitch code b0, voicing word `word`, log2 amplitude
+ * `rest` at every harmonic (a loud voiced or unvoiced frame, above the quiet
+ * gain's knee), with the result `result` (NULL: a clean frame); returns the
+ * result's flags. */
+static unsigned
+play_frame(struct stream* s, int b0, unsigned word, float rest, mbe_process_result* result) {
+    char imbe_d[88];
+    float logm[57], out[160];
+    int K;
+    tone_amplitudes(logm, harmonics_of(b0, &K), 0, 0, 0.0f, rest);
+    build_frame(imbe_d, b0, word, logm, &s->prev);
+    mbe_process_result clean;
+    mbe_process_result* r = result ? result : &clean;
+    if (result == NULL) {
+        mbe_initProcessResult(&clean);
+    }
+    const int rc = mbe_processImbe4400Dataf(out, r, imbe_d, &s->cur, &s->prev, &s->enhanced);
+    assert(rc >= 0);
+    (void)rc;
+    return r->flags;
+}
+
+/*
+ * The frame after a P25 tone model takes its own model at mid-frame, in P25's
+ * rendering (as a tone frame takes its own: DVSI's decoder plays the frame's
+ * own model from mid-frame on, the tone fading out under it over the first
+ * subframe). A stream plays a real DTMF 1 frame (b0 53, harmonics 4 and 7),
+ * whose last frame played is then a tone model by the decoder's own test, and
+ * then, through the P25 data path, one frame of each kind that can follow it:
+ * a voiced frame (b0 80, word 111110000), a frame with no voiced band at a
+ * code that lacks a pitch (b0 25, marked MBE_FRAME_MARK_PITCH_ABSENT, whose
+ * columns' hold would otherwise keep the tone's bands to mid-frame), a frame
+ * with no voiced band at a reserved code (b0 150, the pulsed state, read: the
+ * validity counter the tone model left at 0 rises to 1, the code read), and a
+ * voiced frame the error rate mutes (advanced unrendered). For each, the
+ * mid-frame model the rendering builds after the tone model is the frame's own
+ * model, bit for bit; after the same state with the tone's mark and word
+ * cleared (no tone model) it is the ordinary one, which for the voiced frame
+ * differs from it; in D-STAR's, rate 33's and ProVoice's renderings the tone
+ * state changes nothing (the same mid-frame model as after the cleared state);
+ * rendering the frame and advancing it leave the same state, and so does the
+ * data path (the muted frame's advance included). The frame after those (a
+ * voiced frame at b0 86) takes the ordinary mid-frame model, not its own.
+ * Another tone frame and the lost frames that repeat the tone (the first
+ * three played, the fourth muted and advanced) are tone frames themselves and
+ * take their own model by their mark; the repeat limit's reset model after
+ * them (the fifth lost frame, its word cleared) follows the tone model the
+ * fourth left and takes its own model at mid-frame too.
+ */
+static void
+test_frame_after_tone_model(void) {
+    struct kind {
+        int b0;
+        unsigned word;
+        int muted;
+    };
+    static const struct kind kinds[] = {{80, 0x1F0u, 0}, {25, 0u, 0}, {150, 0u, 0}, {80, 0x1F0u, 1}};
+
+    static const enum mbe_voiced_synthesis others[] = {MBE_VOICED_SYNTHESIS_DVSI, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
+                                                       MBE_VOICED_SYNTHESIS_DVSI_PROVOICE};
+
+    for (size_t k = 0; k < sizeof(kinds) / sizeof(kinds[0]); ++k) {
+        struct stream s;
+        stream_after_tone(&s);
+        const mbe_parms tone = s.enhanced;
+        assert(mbe_imbe4400_tone_model(&tone));
+        mbe_parms plain = tone;
+        mbe_set_frame_mark(&plain, MBE_FRAME_MARK_NONE);
+        plain.Vl[0] = 0;
+        assert(!mbe_imbe4400_tone_model(&plain));
+
+        mbe_process_result result;
+        mbe_initProcessResult(&result);
+        if (kinds[k].muted) {
+            /* A clean frame (C0 decoded, no repeat) on a history whose error
+             * rate (caller state) is past the muting threshold. */
+            result.flags |= MBE_PROCESS_FLAG_C0_VALID;
+            s.prev.errorRate = 0.2f;
+        }
+        const unsigned flags = play_frame(&s, kinds[k].b0, kinds[k].word, 3.0f, &result);
+        assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (kinds[k].muted != 0));
+        assert((flags & MBE_PROCESS_FLAG_REPEAT) == 0u);
+        const mbe_parms after = s.enhanced;
+        assert(mbe_frame_mark(&after) != MBE_FRAME_MARK_TONE);
+        assert(mid_is_own(&tone, &after, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
+        assert(kinds[k].b0 != 80 || !mid_is_own(&plain, &after, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
+        assert(kinds[k].b0 != 25 || mbe_frame_mark(&after) == MBE_FRAME_MARK_PITCH_ABSENT);
+        for (size_t r = 0; r < sizeof(others) / sizeof(others[0]); ++r) {
+            assert(same_mid_model(&tone, &plain, &after, others[r]));
+        }
+        assert_advance_as_render(&tone, &after, &after);
+        if (kinds[k].b0 == 150) {
+            assert(same_float(after.noiseOverlap[MBE_PULSED_READ_SLOT], MBE_PULSED_READ));
+            assert(same_float(after.noiseOverlap[MBE_PULSED_COUNT_SLOT], 1.0f));
+        }
+        /* The frame after it: the ordinary mid-frame model. */
+        (void)play_frame(&s, 86, 0x3C0u, 3.0f, NULL);
+        assert(!mid_is_own(&after, &s.enhanced, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
+    }
+
+    /* Another tone frame: its own model by its mark (and after a tone model). */
+    struct stream s;
+    char imbe_d[88];
+    float logm[57], out[160];
+    int K;
+    stream_after_tone(&s);
+    mbe_parms before = s.enhanced;
+    tone_amplitudes(logm, harmonics_of(53, &K), 4, 7, 11.0f, 2.0f);
+    build_frame(imbe_d, 53, 0x70u, logm, &s.prev);
+    play(out, &s, imbe_d, 0);
+    assert(mbe_imbe4400_tone_model(&s.enhanced) && mid_is_own(&before, &s.enhanced, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
+
+    /* The lost frames: three repeats play the tone model, the fourth mutes, the
+     * fifth is the repeat limit's reset model. */
+    for (int r = 1; r <= 5; ++r) {
+        before = s.enhanced;
+        mbe_process_result result;
+        mbe_initProcessResult(&result);
+        special_frame(imbe_d);
+        const int rc = mbe_processImbe4400Dataf(out, &result, imbe_d, &s.cur, &s.prev, &s.enhanced);
+        assert(rc >= 0 && (result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
+        (void)rc;
+        assert(mbe_imbe4400_tone_model(&before));
+        assert(mid_is_own(&before, &s.enhanced, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
+        assert(mbe_imbe4400_tone_model(&s.enhanced) == (r <= 4));
+        assert(r <= 4 || (s.enhanced.Vl[0] == 0 && mbe_frame_mark(&s.enhanced) == MBE_FRAME_MARK_NONE));
+        assert_advance_as_render(&before, &s.enhanced, &s.enhanced);
+    }
+    puts("p25 tones: the frame after a tone model takes its own model at mid-frame, each kind of frame");
+}
+
 int
 main(void) {
+    test_frame_after_tone_model();
     test_tone_levels_decided_once();
     test_tone_test();
     test_tone_model();
