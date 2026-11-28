@@ -770,6 +770,60 @@ The CTest suite includes:
   entries shifted by 1/4096 (`test_ambe2400_encoder`, `test_golden_pcm`); the gain offset -0.072
   (`test_ambe2400_encoder`, `test_params`, `test_golden_pcm`); the encoder on a copy of the old table
   with the decoder on the new (`test_ambe2400_encoder`, `test_ambe_block_lengths`).
+- rate 33's gain cap (`test_ambe2450_gain_cap`, `test_ambe2450_encoder`; [DVSI
+  parity](dvsi-parity.md#rate-33-the-gain-cap)): through the public decoder, repeated frames at the top
+  gain index rise to 13.0 exactly (by bits) from the fifth frame and stay, the frames before it the
+  uncapped recursion `Dg[31] + 0.5 gamma(-1)` computed in the test in float, bit for bit; the frame
+  after a capped one decodes `Dg[k] + 6.5` (capped) for k 0, 5, 16 and 31, the test's own copy of the
+  levels; the boundary (a history of 30.0 with `Dg[0] = -2` gives exactly 13.0, kept; one float step
+  more gives 13 + 2^-20, capped to 13; one less 13 - 2^-20, kept); an untrusted history (+infinity,
+  1e30 and `FLT_MAX` capped to 13; a NaN staying a NaN; -infinity, -1e30 and -3 the uncapped sum); a
+  band-grid row (18) and a silence frame (b0 124) capped alike; the played value pinned with the
+  test's own reference (`test_played_ceiling`: a frame whose sum lies between 13.0 and 13.125, from a
+  history of 12.4, plays its log2 magnitudes 13.0 less an uncapped frame's sum above that frame's, and
+  its magnitudes by 2 to that power, each error within 1e-4 by a comparison a NaN fails, in every
+  build, 6.2e-8 seen in the Debug build);
+  through the two data paths and the four frame paths (float and 16-bit, hard and soft), a stream of 16
+  frames at the top index holds 13.0 in its history and its next frame plays sample for sample as from
+  the same state with the history set by hand to the uncapped recursion's fixed point (13.748992),
+  both storing 13.0, and otherwise than from a history of 12.0. The encoder: its gain step equals the
+  shared quantizer's on 10,005 targets from histories at or under the edge (12.251009 printed, its two
+  float neighbours among them) and picks the nearest played level on 10,005 beyond it, against every
+  level the decoder plays; the review's frame of `lvl.pcm` (frame 24: history 13, target 12.819135)
+  sends 31 where the shared quantizer sends 30; a steady 100 Hz square wave of amplitude 2.18 holds
+  index 31 at 13.0 on every one of the 75 frames after it first reaches 13; the gain step's
+  `gamma_q` is the level the decoder plays for the index sent, by bits, on 3,222 gains from nine
+  histories (6 to 40, 12.0 under the edge, 20 among them); from a history of 40, where every index
+  plays 13, a frame of L 16 and gain 14 keeps its envelope and sends 0, and the public encoder's first
+  frame of a square wave of amplitude 8 sends the same b3 and b4 from histories of 30 and 40; mean_a of
+  +-2^60 at L 9 sends 31 and 0; at the last history whose top sum is exactly 13 (12.251008987426758,
+  L 16, mean_a 3.9394750595092773) the step is the shared one, index 2, and one history float above
+  it, at mean_a 3.9394755363464355, the exact tie between levels 1 and 2 sends 1 (ties low, not
+  continuity at a tie); an input at twice full scale drives index 31 (32 of 60 frames), the model
+  reaches 13.0 and then alternates between 13.0 and 12.277581, on 27 frames 13.0 and never more, every
+  frame is a voice frame, and encoder and decoder predict alike frame by frame (gamma, w0, L, log2Ml, Ml and
+  voicing by their bits). The encoders' reachable-history test asks rate 33's peak frame for a log2
+  magnitude of 29 (29.6 under the cap, 30.3 before), D-STAR's and IMBE's for 30 as before, and the low
+  cut's smoothed silence frame (`test_low_cut_r33_smoothed`) takes vector indices whose weakest band
+  still passes the voicing threshold at a gain of 13. No rate-33 golden sequence reaches a gain of 13
+  (its gain peaks at 10.14, the review's reading): no golden hash moved. Mutations, each built in Debug with
+  `test_ambe2450_gain_cap`, `test_ambe2450_encoder`, `test_ambe2450_frame_types`,
+  `test_dstar_gain_table` and `test_golden_pcm` run (the function whose assertion fails in brackets):
+  the cap removed and the cap on the played gain with the history uncapped (`test_recursion`; the
+  encoder test), the history capped but the played gain not and a played ceiling of 13.125 with 13.0
+  stored (`test_played_ceiling`), a cap of 12.5 (`test_recursion`; the encoder test;
+  `test_limit_mute_over_speech`) and of 13.5 (`test_recursion`; the encoder test), a NaN in harmonic
+  1 whenever the sum lies between 13 and 13.125 (`test_played_ceiling`; the encoder test, a frame
+  that is not a voice frame), and in the encoder's gain step (each caught by `test_gain_cap_step`,
+  some by `test_gain_cap_decision` too): the shared quantizer called where the cap is in reach, the
+  encoder's cap at 13.5, ties to the upper index, `gamma_q` left at the shared step's uncapped level
+  when the two choose one index, the floor fit against the uncapped lowest level (b3, b4 322, 95 from
+  a history of 30 and 87, 78 from 40), the cap's guard removed (index 1 at the edge, where the shared
+  step sends 2) and the ends not decided first (mean_a of 2^60 sends 0);
+  surviving, by construction: the comparison on the unrounded sum (in the Debug and the 32-bit Release
+  builds: a sum that rounds to 13.0f, exactly representable, gives 13.0f on either branch, so the two
+  forms store the same value), and a cap added to D-STAR's gain (absolute, at most 10.752, so no input
+  reaches it).
 - the AMBE mid-frame model and played fundamentals (`test_subframe_synthesis`, `test_params`,
   `test_ambe2400_encoder`, `test_golden_pcm`; [DVSI parity](dvsi-parity.md#synthesis-in-subframes),
   [Rate 33: pitch](dvsi-parity.md#rate-33-pitch), [D-STAR pitch](dvsi-parity.md#d-star-pitch),

@@ -1420,6 +1420,122 @@ read them within 0.10).
 | 119 | 4254 | C |  |  | 4253.99 +- 0.09 (64 of 77) | 4253.86 +- 0.08 | -3.01 / -16.23; -3.51 / -7.44 |
 
 
+### Rate 33: the gain cap
+
+TIA-102.BABA-1 decodes a voice frame's gain by the recursion `gamma(0) = Dg[b2] + 0.5 gamma(-1)`
+(`Dg` its 32 gain levels, `AmbeDg[]`), which has no bound: a run of high gain indices takes it towards
+twice the top level, 13.749 at b2 31. DVSI's rate-33 decoder plays the recursion capped at 13 and
+carries the capped value: `gamma(0) = min(13, Dg[b2] + 0.5 gamma(-1))`. What its decoder computes is
+not known; that is what its output shows.
+
+How it was found (a scratch copy of the library at `d8667d8`, the cap behind an environment switch,
+outside the repository; with the switch off every decode equal to `d8667d8`'s by hash). At the top
+of the stack `lvl` was rate 33's worst vector by far (whole-file correlation with DVSI's decode at lag
+0, 0.991793; 74.5% of rate 33's residual energy pooled over the 22 loud vectors, 0.00622 of 0.00835 of
+DVSI's energy), and DVSI's decode plays its overloaded stretches lower than the library's. The deficit
+has memory: through a burst (`lvl` frames 884 to 892) DVSI's level over the library's goes, half-frame
+by half-frame, 0.99, 0.96, 0.91, 0.84, 0.76, 0.69, 0.64, 0.63, 0.61, 0.58, 0.58 and then recovers 0.64,
+0.72, 0.80, 0.86, 0.89, 0.92 while the frame's own magnitudes have long fallen (a frame summing 76,000
+in the recovery, 891, plays at 0.80 and 0.86; one of 70,000 in the attack, 885, at 0.96 and 0.91), so
+no ceiling on a frame's magnitudes explains it; in log2 the deficit of the second halves about halves
+from frame to frame once the overload ends (889 to 892: -0.781, -0.477, -0.227, -0.123; the capped
+recursion predicts -0.703, -0.445, -0.233, -0.120), the memory of the gain recursion.
+
+- **The measure.** Per half-frame (80 samples): the rms of DVSI's decode over the rms of the
+  library's over the samples where the library's lies under 31,000 and DVSI's under 32,700 in
+  magnitude (both under their own clip levels), at least 30 such samples, their correlation 0.9 or
+  more, the library's energy over them at least 30 x 300^2. The prediction, from the library's dump of
+  DVSI's bits: the deficit `d(f) = gamma_D(f) - gamma(f)` in log2 of amplitude, `gamma_D` the capped
+  recursion run beside the library's; the first half of frame f at `0.75 d(f-1) + 0.25 d(f)`, the
+  second at `0.25 d(f-1) + 0.75 d(f)` (the own models at the frames' ends, the mid-frame model their
+  log mean, each subframe crossfading).
+- **The fit.** 523 measured half-frames with a decoded gamma of 12.0 or more (`lvl` 425, `dam_10ov`
+  98; no other development or validation vector has one). Rms error of the log2 level: 0.2562 with no
+  rule; 0.0462 at a cap of 12.99, the least of a 0.01 grid (0.0464 at 12.98, 0.0466 at 13.00, 0.0477
+  at 13.01, 0.0513 at 12.95, 0.0718 at 13.10). On the half-frames with a predicted deficit over 0.02
+  the residual's rms is 0.0324 and its median -0.0028 at 12.99 (243 half-frames: `lvl` 226,
+  `dam_10ov` 17) and 0.0341 and -0.0106 at 13.00 (235), where those 235 measure 0.3773 rms without the
+  rule; the 288 half-frames with no predicted deficit at 13.00 scatter by 0.0549 (the measure's own
+  floor; median -0.0069). The residual against the predicted deficit has a slope of +0.027 (played
+  1:1), no trend over the harmonic count (medians -0.0034, -0.0103, -0.0005, -0.0014 for L 9..19,
+  20..27, 28..33, 34..56), and is alike in both halves.
+- **Variants ruled out** (the same half-frames, the best constant of each): the cap on the played gain
+  only, the recursion uncapped, 0.0760 (at 12.95); the history alone capped, 0.0962 (at 12.70). Rules
+  on the frame's magnitudes, on another measure and selection (the median of DVSI's sample over the
+  library's across the 160 samples centred on the frame's own point, samples of the library's between
+  3,000 and 20,000, the 205 frames of `lvl`, `dam_10ov`, `t03` and `t04` with a sum of rendered
+  magnitudes of 40,000 or more; rms error of the natural log): 0.227 with no rule, 0.147 for the best
+  common scale `T / sum` (T 56,000), 0.194 for the best cap on each harmonic, 0.116 for a scale against
+  the geometric mean with the previous frame's sum; none comes near.
+- **Whole files** (the scratch copy). At a cap of 13.0 `lvl` rises from 0.991793 to 0.997149 and
+  `dam_10ov` from 0.998395 to 0.998660, no other development or validation decode changing; the
+  development mean from 0.998241 to 0.998522, validation unchanged. By cap, `lvl` +0.005215 (12.90),
+  +0.005357 (12.95), +0.005356 (13.00), +0.005245 (13.05), +0.005039 (13.10): flat from 12.95 to 13.00.
+  The constant is 13.0: the level fit's 12.99 and the correlation's plateau both hold it, and it was
+  not tuned further; the two recordings tell 13 from 12.9 and 13.1 (the review's own measure over the
+  same 523 half-frames: 0.0726 at 12.9, 0.0432 at 13.0, 0.0659 at 13.1), not an exact constant. No
+  hard-decision channel-error (4), DTX (3) or tone (52) decode changes there: gamma never passes 13 on
+  them.
+- **Outside the two recordings.** `grbge`, a DVSI vector outside the scoreboard's partitions, which was
+  not used to find the rule, passes 13 at frame 7 and reaches 13.749 (386 of its 484 frames over 13 on
+  the base, 381 of them with no voiced band; the review found eight of those on V/UV rows 18, 29 and
+  30). On the library its decode changes in 65,314 samples of 431 frames and its whole-file
+  correlation with DVSI's decode rises from 0.975437 to 0.989703; on the review's measure, over 770
+  overloaded half-frames, the median level of DVSI's decode over the library's moves from 0.609 to
+  1.020. It is the one piece of evidence for the rule outside the recordings it was read on.
+- **Not excluded.** A limiter with an attack and a release chosen to fit could look the same on these
+  files. A cap on `gamma - 0.5 log2 L` or on the decoder's whole `BigGamma` fits worse (about 0.115 on
+  the measure above, the review's), and a ceiling on the sum of magnitudes (about 0.147) or on each
+  harmonic (about 0.21) worse still. D-STAR and P25 show no such deficit in the same bursts.
+- **Extrapolation.** No permitted file passes 13 on a silence frame; the band-grid rows are covered by
+  `grbge`'s eight frames alone. The rule applies to every frame that decodes a gain all the same.
+
+The library (`ambe2450_capped_gain()` in `src/ambe/ambe3600x2450.c`) rounds the recursion's sum to
+float and decides on the stored float's bit pattern, so that fast-math cannot fold the test and x87
+cannot compare an unrounded sum: a positive value above 13.0f, +infinity included, becomes 13.0f; a
+NaN and every value at or under 13.0, negative values and -infinity included, stay as they are, so an
+untrusted history does what it did before but for values above 13. Every frame that decodes a gain
+takes it: the ordinary voice rows, the band-grid rows 18 to 31 and silence frames (which are not
+committed to the history); tone frames decode none. `mbe_decodeAmbe2450Parms()` returns the capped
+gain, and the rate-33 encoder, which takes its state from that decoder, carries the capped history.
+
+The encoder's gain index follows the cap too (the fix round after review: the shared quantizer prices
+every index at its uncapped level, so from a history of 13 it priced index 31 at 13.374 where the
+decoder plays 13.0, and could send the farther of two playable levels: at frame 24 of `lvl.pcm`,
+target 12.819135, it sent 30, which plays 12.277581, where 31 plays 13.0; 19 such choices on `lvl`,
+one on `dam_10ov`). Rate 33's own gain step (`mbe_ambe2450_enc_quantize_gain()` in
+`src/ambe/ambe3600x2450_enc.c`) runs the shared quantizer, and nothing else, where the cap is out of
+reach (the top level's sum `Dg[31] + 0.5 gamma(-1)` comes back from the decoder's own
+`mbe_ambe2450_capped_gain()` unchanged by its bits: a history at or under 12.251008987426758, or a
+NaN). Where it is in reach the shared quantizer is not called (the second review: patching its result
+kept its uncapped `gamma_q` whenever both searches chose one index, 13.15182495 at `lvl` frame 22, and
+its floor fit flattened the envelope against an uncapped lowest level the decoder cannot play): the
+index is decided among the levels the decoder plays, `P[i] = min(13, Dg[i] + 0.5 gamma(-1))`, the
+frame's gain x formed with every step stored to a float; the ends first (a NaN gain 0; x at or above
+`P[31]` the lowest index that plays it; x at or under `P[0]` 0), otherwise the nearest, ties to the
+lower index, the differences of floats in [4.125, 13] exact in binary64, so that the decision is the
+same in every build for the same stored inputs; `gamma_q` is the played level of the index sent; the
+envelope is flattened only under `P[0]`, toward the mean that level plays. Index i is capped from a
+history above `2 (13 - Dg[i])`: 31 above 12.251009, 30 above 14.444838, 29 above 15.347064, every
+index above 30 (from a history of 14 only 31). The shared quantizer and everything D-STAR's encoder runs are unchanged. The library's encoder
+follows its own rule here, the nearest level its decoder plays. DVSI's bits lean the same way, as a
+scratch measurement outside the repository shows and does not establish: DVSI's rate-33 bit streams of
+the three overloaded inputs (`lvl`, `dam_10ov`, `grbge`), decoded with the cap; for each voice frame
+x, the library encoder's own gain target of the same input frame (a scratch dump; the library's frame
+f is DVSI's f + 1) less half of DVSI's capped history; among the frames where DVSI sent 30 or 31, the
+boundary between the two by a logistic fit lies at x = 6.445 with the cap out of reach (a history of
+10.5 to 12.25; 346 frames: `lvl` 176, `dam_10ov` 158, `grbge` 12; bootstrap 2.5% to 97.5%, 6.405 to
+6.510) and at 6.295 with a history of exactly 13.0 (468 frames: `grbge` 385, `lvl` 78, `dam_10ov` 5;
+6.230 to 6.390), a difference of -0.150 (bootstrap median -0.130, 2.5% to 97.5% -0.225 to -0.030).
+An encoder that prices index 31 uncapped has both boundaries at one place (a difference of 0); one that
+prices the level its decoder plays has the second 0.187 lower. The interval excludes 0 and holds
+-0.187 (76% of the resamples lie nearer -0.187 than 0), so DVSI's bits favour the played level; they
+do not establish it: the target is a proxy from another encoder's analysis, and the two groups come
+mostly from different recordings (`grbge` against `lvl` and `dam_10ov`), so a difference of the
+proxy's bias between them is not excluded.
+D-STAR's gain is absolute and tops out at 10.752 (`2 Dg[63] - 0.09`), so the question does not arise
+there; P25 has no such recursion.
+
 ### Rate 33: error counts and repeats
 
 The decoder counts C0 and C1 errors as clause 5.5 does: every bit of the received codeword,
@@ -6944,6 +7060,7 @@ point under either decoder; that is not this change's to correct.
 | P25 pitch | eq 46: `w0 = 4 pi / (b0 + 39.5)`; the synthesis of eq 127-141 has no mid-frame model | eq 46's fundamental cut to a grid of 2^-19 cycle per sample, `floor(2^21 / (2 b0 + 79)) / 2^19` (0 to 2.26e-4 under eq 46), for speech and tones alike; between two voiced models a mid-frame pitch from a floored quadratic for the square root of the product of the two fundamentals (the interpolating parabola and a fitted excess), and each subframe between two voiced models on the grid and no octave step apart (on their whole numbers of steps) advancing the pulse train by its two ends' mean fundamental floored to the grid | DVSI ([P25 pitch](#p25-pitch)) |
 | P25 tones sent as voice frames | TIA-102.BABA has no tone frames: every voice frame plays its decoded harmonics at eq 46's pitch | a voice frame whose pitch code and voicing word are those its encoder sends for a DTMF, KNOX or single tone, and whose tone harmonics dominate, plays a tone model: the tone's harmonics at one level, the others at least 27 dB down, eq 46's fundamental cut to a 2^-19 grid; call-progress tones, which DVSI's decoder does not play as equal-amplitude tone models, are left as decoded | DVSI, by a test with two measured limits ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames)) |
 | Rate-33 harmonic count, b0 17 | Annex A: 11 | 12 | DVSI |
+| Rate-33 gain | the gain recursion `gamma(0) = Dg[b2] + 0.5 gamma(-1)`, unbounded | `min(13, Dg[b2] + 0.5 gamma(-1))`, the capped value carried | DVSI ([Rate 33: the gain cap](#rate-33-the-gain-cap)) |
 | Rate-33 repeat | eq 57-58: `eps_0 >= 4`, or `eps_0 >= 2` and `eps_T >= 6` | `eps_0 >= 4` | DVSI |
 | P25 output under channel errors | eq 112-116 | attenuates progressively | specification |
 | Unvoiced synthesis (P25, and rate 33, whose synthesis TIA-102.BABA-1 takes from TIA-102.BABA) | eq 117-126: the 11.2 noise generator, one 256-sample window per frame | a 16-bit generator, `x <- 173 x + 13849`, and 10 ms subframes under a square-root triangular window | DVSI ([Unvoiced synthesis](#unvoiced-synthesis)) |
@@ -11587,7 +11704,13 @@ within +-0.2% (`bench_encode`, three invocations each, checksums equal). The fix
 regenerate the mid-frame phases once (the AMBE renderings' first pass no longer calls the kernel)
 kept every output the same and shows no reduction at this precision (the first round's run, at a
 lower load: rate 33 +9.8%, its invocation medians apart; D-STAR +8.3%, 7.458 to 10.035 against
-8.053 to 9.633, overlapping); the cost was not examined further.
+8.053 to 9.633, overlapping); the cost was not examined further. **Timed again on a quiet machine**
+(a scratch measurement outside the repository, superseding the loaded figures above): Release builds
+(SIMD, fast-math, LTO, not native) of `ea9cc05` and `c62d1e7`, `bench_replay hard <codec> 60 5` on
+DVSI's `dam` frames, 18 alternating invocations per codec pinned to one core, load average 1.0 to 1.5:
+the rate-33 decode 7.649 -> 8.334 us a frame (+9.0%; the two rounds of nine +7.7% and +8.8%), D-STAR
+7.136 -> 7.605 us (+6.6%; +6.7% in both rounds), the ranges apart in both; IMBE 8.057 -> 8.038 us
+(-0.2%, ranges overlapping, checksums equal).
 
 **The first scoring** (for the record; superseded by the scoring above). The four sets were scored
 first on a build of `git archive 969a1c8`, a commit of this branch since amended into `8a9d44a`:
