@@ -633,6 +633,22 @@ pulsed_mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voi
     return 1;
 }
 
+/* D-STAR's mid-frame pitch between two voiced frames of different pitch a and
+ * b (each positive and normal; docs/dvsi-parity.md, "D-STAR: mid-frame
+ * pitch"): their geometric mean times 1 + MBE_DSTAR_MID_PITCH_EXCESS
+ * (mbe_subframe.h), formed in double from the stored floats and rounded to
+ * float once. Its range: the product of two floats is exact in double and the
+ * mean lies between a and b, so it is finite, positive and normal as they are;
+ * times 1 + the excess it stays above FLT_MIN, and a mean so near FLT_MAX that
+ * the product passes it gives 0, no pitch, which the caller rejects
+ * (positive_normal()) as it rejects every pitch that is not positive and
+ * normal (the conversion of a double past the float range is not defined). */
+static float
+dstar_mid_pitch(float a, float b) {
+    const double pitch = sqrt((double)a * (double)b) * (1.0 + MBE_DSTAR_MID_PITCH_EXCESS);
+    return (pitch <= (double)FLT_MAX) ? (float)pitch : 0.0f;
+}
+
 /* The mid-frame pitch: between the two frames' when both are pitched speech
  * or neither is, the voiced frame's when only one has a voiced band, unless
  * the unvoiced frame before a voiced one is marked as carrying its pitch
@@ -642,8 +658,12 @@ pulsed_mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voi
  * Between two voiced frames of different pitch, the rate-33 rendering plays
  * the floored parabola for the geometric mean (ambe2450_mid_pitch();
  * docs/dvsi-parity.md, "Rate 33: mid-frame pitch"), read on DVSI's rate-33
- * pulse-train vectors, and between two voiced frames of one pitch that pitch.
- * Both pitches are positive and normal here (mbe_subframe_mid_model()). */
+ * pulse-train vectors, and between two voiced frames of one pitch that pitch;
+ * D-STAR's rendering (and every rendering that is neither rate 33's nor one of
+ * the IMBE renderings, which keep the geometric mean in float) the geometric
+ * mean times one fitted constant (dstar_mid_pitch()), and between two voiced
+ * frames of one pitch that pitch. Both pitches are positive and normal here
+ * (mbe_subframe_mid_model()). */
 static float
 mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voiced_synthesis rendering) {
     const int prev_voiced = model_has_voiced_band(prev_mp);
@@ -658,8 +678,12 @@ mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voiced_syn
     if (!prev_voiced && !cur_voiced && pulsed_mid_pitch(prev_mp, cur_mp, rendering, &pulsed)) {
         return pulsed;
     }
-    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450 && prev_voiced && cur_voiced) {
-        return same_pitch(&prev_mp->w0, &cur_mp->w0) ? cur_mp->w0 : ambe2450_mid_pitch(prev_mp->w0, cur_mp->w0);
+    if (prev_voiced && cur_voiced && !imbe_rendering(rendering)) {
+        if (same_pitch(&prev_mp->w0, &cur_mp->w0)) {
+            return cur_mp->w0;
+        }
+        return (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) ? ambe2450_mid_pitch(prev_mp->w0, cur_mp->w0)
+                                                                 : dstar_mid_pitch(prev_mp->w0, cur_mp->w0);
     }
     return sqrtf(prev_mp->w0 * cur_mp->w0);
 }

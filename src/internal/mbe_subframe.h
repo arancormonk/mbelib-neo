@@ -155,6 +155,19 @@ struct mbe_subframe_model {
  */
 void mbe_subframe_own_model(const mbe_parms* mp, struct mbe_subframe_model* model);
 
+/* D-STAR's mid-frame pitch between two voiced frames of different pitch: the
+ * geometric mean of the two pitches times 1 plus this (docs/dvsi-parity.md,
+ * "D-STAR: mid-frame pitch"). One constant, fitted with the mid-frame model's
+ * reading by position and the played fundamentals in: the whole-file
+ * correlation with DVSI's decodes of the development vectors is a parabola in
+ * it with its vertex at 6.7e-5 (+3.29e-4 of correlation at 5.0e-5, +3.52e-4 at
+ * the vertex); DVSI's pulse-train vectors, but for the two stretches of
+ * ptrain12 that need about three times as much, prefer 2.9e-5 to 3.5e-5, and
+ * their excess differs between pairs of codes; the validation vectors, which
+ * the fit did not see, have their vertex at 7.0e-5. 5.0e-5 is a value both
+ * sets support. What DVSI's decoder computes is not known. */
+#define MBE_DSTAR_MID_PITCH_EXCESS 5.0e-5
+
 /**
  * @brief The mid-frame model between two frames.
  *
@@ -176,8 +189,11 @@ void mbe_subframe_own_model(const mbe_parms* mp, struct mbe_subframe_model* mode
  * take the quadratic for the square root of the product of their fundamentals
  * (the parabola through sqrt(y) at 1, 1.5 and 2 on the product's mantissa y),
  * floored to the grid of 2^-19 cycle per sample, in double, rounded to float
- * once (docs/dvsi-parity.md, "Rate 33: mid-frame pitch"); two voiced frames of
- * one pitch take that pitch; no other case changes.
+ * once (docs/dvsi-parity.md, "Rate 33: mid-frame pitch"); in D-STAR's
+ * (MBE_VOICED_SYNTHESIS_DVSI, and any value that is neither rate 33's nor one
+ * of the IMBE renderings) the geometric mean times 1 +
+ * MBE_DSTAR_MID_PITCH_EXCESS, in double, rounded once; in both, two voiced
+ * frames of one pitch take that pitch; no other case changes.
  * In D-STAR's and P25's renderings (MBE_VOICED_SYNTHESIS_DVSI,
  * MBE_VOICED_SYNTHESIS_DVSI_IMBE) a band's voicing comes from 500 Hz columns
  * (docs/dvsi-parity.md, "D-STAR and P25: mid-frame voicing by columns"): a

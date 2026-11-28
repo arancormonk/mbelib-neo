@@ -99,13 +99,13 @@ golden_ambe_expected(int isa) {
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
         e.ambe2450_f32 = 0xA94D78EDu;
         e.ambe2450_s16 = 0x93807CBCu;
-        e.ambe2400_f32 = 0x2979D2C0u;
-        e.ambe2400_s16 = 0x16A15004u;
+        e.ambe2400_f32 = 0x284DB14Cu;
+        e.ambe2400_s16 = 0xE5DC06F1u;
     } else {
         e.ambe2450_f32 = 0x3E4E0E53u;
         e.ambe2450_s16 = 0x93807CBCu;
-        e.ambe2400_f32 = 0x022FD1FFu;
-        e.ambe2400_s16 = 0x16A15004u;
+        e.ambe2400_f32 = 0xAD731E46u;
+        e.ambe2400_s16 = 0xE5DC06F1u;
     }
     return e;
 }
