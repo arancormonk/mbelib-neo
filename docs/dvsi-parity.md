@@ -11711,10 +11711,11 @@ equal, P25's included (the two `max 0` counters, on D-STAR's and rate 33's decod
 encoder rows, read 0). P25's correlation with DVSI's decode stands at 0.997955 in both runs (`irstia`
 0.998109, `mark` 0.997800), its distance from DVSI's decode at 0.781181 dB; D-STAR's and rate 33's at
 0.998601 and 0.995566, as the branch below left them. The declared prediction (no harm on two
-recordings no build of the change had seen, no gain required) held; the two recordings hold no frame
-the rules touch (no P25 tone model, no call-progress frame at a code of a row's group, no frame after
-one), so the held-out partition shows no harm and cannot show the gain: the change's evidence is the
-development, validation and tone vectors', in sample.
+recordings no build of the change had seen, no gain required) held; no decode changes, so the rules
+change no sample of either recording (which frames the two recordings hold was not read), and the
+held-out partition shows no harm and cannot show the gain: the change's evidence is the development,
+validation and tone vectors', in sample. The change set is pull request #211 (on `fix/ambe-mid-frame`,
+#210).
 
 **Other modes and the encoders.** The differential harness (a scratch program, outside the
 repository, of the public API, built against `7c6a506` and the change set in each of the ten local
