@@ -1688,6 +1688,43 @@ p25_octave_steps(long na, long nb) {
     return (8 * nb < 5 * na && 5 * na < 12 * nb) || (2 * nb < 5 * na && 5 * na < 3 * nb);
 }
 
+/*
+ * The octave step's tie in P25's rendering (docs/dvsi-parity.md, "The pulse
+ * train across an octave"), for an interval between two voiced models on the
+ * grid that takes the train an octave (p25_octave_steps(), n_a and n_b
+ * steps): the step takes the train's phase as of one sample before it, so
+ * that a pulse launched within the last sample before the step counts as not
+ * yet launched. In the train's own arithmetic, with f the old rate (the stored
+ * pitch over 2 pi, as advance_interval() forms it) and phi the phase: one
+ * sample back the phase is phi - f, modulo one; the step halves or doubles
+ * that, modulo one, and one sample of the new rate is added back. At a
+ * halving, a phase of at least f is left as it is (phi - f + f), and one above
+ * 0 and under f (a pulse launched within the last sample) becomes phi + 1,
+ * which octave_step() then halves to (phi + 1) / 2: the halving keeps the
+ * pulse that comes one old period after it, where it would otherwise keep the
+ * one after that. At a doubling the tie changes nothing (2 (phi + 1) and
+ * 2 phi are one phase modulo a cycle), so a doubling is left as it was, bit
+ * for bit. A phase of exactly 0 is a pulse not yet launched (the interval
+ * launches it at its start) and is left as it is. Measured on one change
+ * from tone to tone (pitch code 80 to 164) in two of DVSI's tone vectors of
+ * one tone sequence (dtmf50, dtmf100), where a pulse launched less than a
+ * quarter of a sample before the step and the halving keeps the other one of
+ * every two pulses than DVSI's decoder does; the tie is bracketed between a
+ * quarter of a sample and two samples (a D-STAR speech step goes wrong at
+ * two), and one sample is the library's choice inside the bracket. P25's
+ * rendering only, and only on the grid (every interval between two decoded
+ * P25 models, a tone model's included); D-STAR's, rate 33's and ProVoice's
+ * renderings keep the step as it was. A function of P25's own, so that the
+ * shared static functions keep their bodies and call sites.
+ */
+static void
+p25_octave_tie(struct pulse_train* train, float w0, long na, long nb) {
+    const double from = (double)w0 / (2.0 * M_PI);
+    if (8 * nb < 5 * na && 5 * na < 12 * nb && train->phase > 0.0 && train->phase < from) {
+        train->phase += 1.0;
+    }
+}
+
 /* The pulses of a floored interval from `start`: cycles `first` to `last` of
  * the train (the whole numbers its exact phase crosses, decided by the caller
  * in integers), each at the time the linear sweep from `from` to `to` cycles
@@ -1772,14 +1809,19 @@ p25_floored_pulses(struct pulse_train* train, float start, double from, double t
  * count taken at a fixed sample can differ by the one pulse on that sample. Every other interval (an onset, an offset, no voiced
  * model, an octave step, a pitch off the grid, a caller's) is
  * advance_interval()'s, as before, where the rates are the stored floats over 2
- * pi: the measurement says nothing of them.
+ * pi: the measurement says nothing of them; an octave step between two models
+ * on the grid first takes the train's phase as of one sample before the step
+ * (p25_octave_tie()), through the one call of advance_interval() here.
  */
 static void
 p25_advance_interval(struct pulse_train* train, float start, const struct mbe_subframe_model* a,
                      const struct mbe_subframe_model* b) {
     long na = 0, nb = 0;
-    if (!a->any_voiced || !b->any_voiced || !p25_grid_steps(a->w0, &na) || !p25_grid_steps(b->w0, &nb)
-        || p25_octave_steps(na, nb)) {
+    const int on_grid = a->any_voiced && b->any_voiced && p25_grid_steps(a->w0, &na) && p25_grid_steps(b->w0, &nb);
+    if (!on_grid || p25_octave_steps(na, nb)) {
+        if (on_grid) {
+            p25_octave_tie(train, a->w0, na, nb);
+        }
         advance_interval(train, start, a, b);
         return;
     }
