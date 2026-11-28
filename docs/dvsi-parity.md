@@ -186,8 +186,11 @@ appear here.
   partitions is out of sample for it; the call-progress amplitude form and the quiet-frame gain on
   call-progress tone models were measured afterwards on the library's decodes of the same vectors.
   The change was measured and gated on the development, validation, tone and channel partitions
-  ([November 2026: P25's tone path](#november-2026-p25s-tone-path)); the final partition has not been
-  scored for it.
+  ([November 2026: P25's tone path](#november-2026-p25s-tone-path)); the final partition was scored
+  once for it, on 2026-11-28, after the two reviews, their fix rounds and the merge, against
+  `p25-tone-path-final` (the build of `git archive c62d1e7` against the build of `05d7fbb`): passed,
+  11 of 11 checks, no decode of `irstia` or `mark` changing in any mode, so it shows no harm and cannot
+  show the gain.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -11660,6 +11663,7 @@ could be evaluated; the three that ask for a change fail there, as they must). S
 | `p25-tone-path-validation` | passes all 12 checks |
 | `p25-tone-path-tones` | fails 1 of 10 checks: `tone.balance_abs_error_db all_no_increase` 0.08, `cp0` +0.08506 dB; the other 9 pass |
 | `p25-tone-path-channel` | passes all 31 checks |
+| `p25-tone-path-final` (held out; scored once, below) | passes all 11 checks |
 
 64 of 65 checks pass. The failing check stands as declared, nothing tuned to it: every amplitude form
 measured gives `cp0` 0.150 to 0.154 dB on the library ("Call-progress tones" above), where the study's
@@ -11681,6 +11685,21 @@ hash in both reports, every one equal; D-STAR's and rate 33's 52 tone and 8 chan
 equal, P25's 19 tone decodes differ and its 8 channel decodes are equal. On the merged code D-STAR's
 and rate 33's decodes of the 212 permitted files and all three encoders' rows on the 95 permitted
 inputs equal `c62d1e7`'s by hash, and P25's decodes of the 103 permitted files equal `df66b7f`'s.
+
+**The held-out partition** was scored once, on 2026-11-28, after the two reviews, their fix rounds and
+the merge: the build of `git archive c62d1e7` (`build/baseline-tools-merged`) against the build of
+`05d7fbb` (`build/tools-final`), both aligning freely first and then at their joint lags, against the
+gate set declared in `2406528`, `p25-tone-path-final`: passed, 11 of 11 checks. Every paired check's
+change is exactly 0 on both vectors: no decode of `irstia` or `mark` changes, in any mode. All six
+entries (three modes, two vectors) carry a PCM hash and an encoder-row hash in both reports, every one
+equal, P25's included (the two `max 0` counters, on D-STAR's and rate 33's decodes and on every mode's
+encoder rows, read 0). P25's correlation with DVSI's decode stands at 0.997955 in both runs (`irstia`
+0.998109, `mark` 0.997800), its distance from DVSI's decode at 0.781181 dB; D-STAR's and rate 33's at
+0.998601 and 0.995566, as the branch below left them. The declared prediction (no harm on two
+recordings no build of the change had seen, no gain required) held; the two recordings hold no frame
+the rules touch (no P25 tone model, no call-progress frame at a code of a row's group, no frame after
+one), so the held-out partition shows no harm and cannot show the gain: the change's evidence is the
+development, validation and tone vectors', in sample.
 
 **Other modes and the encoders.** The differential harness (a scratch program, outside the
 repository, of the public API, built against `7c6a506` and the change set in each of the ten local
