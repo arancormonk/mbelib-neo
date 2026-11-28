@@ -172,9 +172,11 @@ appear here.
   measures too, before the gate sets were declared, in the branch's first commit, `fd7f645`, before any
   build of the branch was scored, so none of those partitions is out of sample for it, and the constant
   was fitted on the development and validation vectors together. The change was measured and gated on
-  the development, validation, tone and channel partitions (76 of 76 checks); the final partition, against
-  `dstar-gain-levels-final`, is to be scored once, after the review ([November 2026: D-STAR's gain levels
-  at odd indices](#november-2026-d-stars-gain-levels-at-odd-indices)).
+  the development, validation, tone and channel partitions (76 of 76 checks); the final partition was
+  scored once for it, on 2026-11-28, after the review and its fix round, against `dstar-gain-levels-final`
+  (the build of `git archive 7c6a506` against the build of `858535f`): passed, 13 of 13 checks, D-STAR's
+  correlation 0.995211 → 0.995915 ([November 2026: D-STAR's gain levels at odd
+  indices](#november-2026-d-stars-gain-levels-at-odd-indices)).
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -10017,7 +10019,7 @@ rows change on every vector, so no identity counter guards D-STAR here.
 | `dstar-gain-levels-validation` | passes all 15 checks | the same on the five validation vectors (in sample for the constant too): correlation +0.000386 (asked 0.0001, interval +0.00009 to +0.00094; the least +0.000024), distance from DVSI's decode -0.0185 (asked 0.008, interval -0.037 to -0.0076; the least fall 0.0052), envelope +0.000103, distance from the input -0.0002, level -0.1393, the encoder's distances -0.0025 and -0.0091, its envelope -0.00002, its level -0.0931 |
 | `dstar-gain-levels-tones` | passes all 14 checks | P25's and rate 33's speech and tone decodes unchanged; the encoders' tone frames (rate 33's agreement, extra tones and AD; D-STAR's agreement and extra tones) unchanged on every vector; D-STAR's tone frequency error within its bound on every vector measured, its level error down in the mean (-0.0117 dB), its balance within its bound (+0.00001), no wrong tone, the detector's agreement unchanged; not that the voice frames around the tones are nearer DVSI's |
 | `dstar-gain-levels-channel` | passes all 32 checks | P25's and rate 33's speech and channel-error decodes and encoder rows unchanged; the eight mute statistics unchanged in every mode (per-vector rates); D-STAR's mean distance from DVSI's decode on the loud frames neither run nor DVSI mutes down by 0.0213 (hard) and 0.0223 dB (soft), coverage 1.000 and 0.937 at the least; it allows `dam_e2_hd`'s run, whose frames 441 to 451 rise from 0.809 to 1.614 dB in their mean per-frame distance while that vector's common-frame distance falls from 0.920 to 0.907 dB |
-| `dstar-gain-levels-final` | not scored here | on `irstia` and `mark`, held out: a prediction requiring the gain on both vectors (correlation up, distance from DVSI's decode down, each with its interval past zero), to be scored once, after the review |
+| `dstar-gain-levels-final` | passes all 13 checks, scored once (below) | on `irstia` and `mark`, held out: a prediction requiring the gain on both vectors (correlation up, distance from DVSI's decode down, each with its interval past zero): both found; P25's and rate 33's decodes and encoder rows unchanged |
 
 The descriptions in the gate file stand as declared, with these notes on what they say and what the
 rules enforce. They say the scratch build was measured on the development, validation, tone, channel and
@@ -10112,6 +10114,44 @@ PASS dstar/channel channel.hd.lsd_common_db no_increase: mean delta=-0.02135 ci9
 PASS dstar/channel channel.sd.lsd_common_db no_increase: mean delta=-0.02231 ci95=None worst=('dam_e1_sd', -0.032840915321517006) coverage=0.937
 gate set dstar-gain-levels-channel: PASS
 ```
+
+**The final partition**, scored once, on 2026-11-28 at 10:58, after the review and its fix round, by
+`build/score-final.sh` (outside the repository) with its defaults: the build of `git archive 7c6a506`
+(`build/baseline-tools`) against the build of `858535f` (`build/tools-final`, the head), both aligning
+freely first, then at their joint lags, both runs' encodings decoded by the candidate's decoder, gate set
+`dstar-gain-levels-final` (declared in `fd7f645` with the four in-sample sets):
+
+```
+PASS p25/final speech.pcm_changed_vectors max: value=0
+PASS r33/final speech.pcm_changed_vectors max: value=0
+PASS p25/final encoder.rows_changed_vectors max: value=0
+PASS r33/final encoder.rows_changed_vectors max: value=0
+PASS dstar/final vs_dvsi.waveform_corr_unshifted increase: mean delta=+0.0007041 ci95=(0.0006403166054341769, 0.0007678190317697009) worst=('irstia', 0.0007678190317697009)
+PASS dstar/final vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+0.0007041 ci95=(0.0006403166054341769, 0.0007678190317697009) worst=('irstia', 0.0007678190317697009) min=+0.0006403
+PASS dstar/final vs_dvsi.lsd_db decrease: mean delta=-0.02493 ci95=(-0.03129538053874281, -0.018562211248944527) worst=('mark', -0.03129538053874281)
+PASS dstar/final vs_dvsi.lsd_db all_no_increase: mean delta=-0.02493 ci95=(-0.03129538053874281, -0.018562211248944527) worst=('mark', -0.03129538053874281) max=-0.01856
+PASS dstar/final vs_dvsi.env_corr no_decrease: mean delta=+0.0001971 ci95=(0.0001310853458791339, 0.0002630475863668602) worst=('irstia', 0.0002630475863668602)
+PASS dstar/final ours.lsd_db no_increase: mean delta=+0.007797 ci95=(0.005129216901161193, 0.010464075899521141) worst=('mark', 0.010464075899521141)
+PASS dstar/final vs_dvsi.level_offset_db abs_delta_max: mean delta=-0.2135 ci95=(-0.23753622342841485, -0.1895198287432921) worst=('mark', -0.23753622342841485)
+PASS dstar/final encoder.lsd_db no_increase: mean delta=-0.007581 ci95=(-0.00805408919801831, -0.007108473966217943) worst=('mark', -0.00805408919801831)
+PASS dstar/final encoder.vs_dvsi_bits.lsd_db no_increase: mean delta=+0.004703 ci95=(-0.005124566383329032, 0.014531240970743653) worst=('mark', 0.014531240970743653)
+gate set dstar-gain-levels-final: PASS
+```
+
+Passed, 13 of 13 checks. D-STAR: the correlation with DVSI's decode 0.995211 → 0.995915 (+0.000704;
+`irstia` 0.994501 → 0.995269, +0.000768; `mark` 0.995921 → 0.996561, +0.000640), the rise the set requires
+on both vectors; the distance from DVSI's decode 0.908307 → 0.883378 dB (-0.024929; `irstia` 0.924860 →
+0.906298, `mark` 0.891753 → 0.860458); the envelope correlation +0.000197 (`irstia` +0.000263, `mark`
++0.000131); the distance from the input 5.520772 → 5.528569 dB (+0.007797; `irstia` +0.005129, `mark`
++0.010464), a rise on both where development fell by 0.021 and validation by 0.0002: within the 0.02 the
+set allows, a cost on these two recordings; the level against DVSI's decode +0.123529 → -0.089999 dB
+(-0.213528; `irstia` +0.0831 → -0.1064, `mark` +0.1639 → -0.0736), falling by 0.19 and 0.24 dB (0.25
+allowed) and ending nearer zero in magnitude on both. The encoder: the distance of the decoded encoding
+from the input 5.379275 → 5.371694 dB (-0.007581, both falling), from DVSI's decoded encoding 5.461379 →
+5.466082 (+0.004703; `irstia` -0.005125, `mark` +0.014531). P25 and rate 33: every measurement equal,
+their four speech PCM hashes (`ours.pcm_fnv1a`) and four encoder-row hashes equal; D-STAR's two PCM
+hashes and two encoder-row hashes differ, as they must. All six entries carry both hashes in both reports.
+Later commits change documents only.
 
 ### Scoring history
 
