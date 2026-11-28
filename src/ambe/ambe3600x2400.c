@@ -198,18 +198,26 @@ ambe2400_special_frame(const char* ambe_d, int b0) {
 
 /*
  * The fundamental each voice pitch code plays (docs/dvsi-parity.md, "D-STAR
- * pitch"), in steps of 2^-19 cycle per sample, 0 for a code with no
- * measurement: DVSI's D-STAR decoder advances its pulse train between two
- * frames of one code by a whole number of these steps, which scatter about any
- * log-linear law by up to 4 steps and follow no law of that family found. Each
- * entry's provenance, by code (the comments' letters): A read on a run of 20 or
- * more frames of the one code in DVSI's pulse-train vectors, whole within 0.08
- * step; B read by one regression of the pulse train's delay on each code's
- * exposure over those vectors, within 0.2 step of a whole number; C the
- * nearest whole number of an estimate from speech (frames between two voice
- * frames of one code, on the development and validation vectors); D no
- * measurement (0 here): the code keeps the pitch law's value, unchanged (an
- * interpolation between measured neighbours measured worse on speech).
+ * pitch"), in steps of 2^-19 cycle per sample, 0 for a code with no entry:
+ * the pitch the decoder stores, the law (mbe_ambe2400_f0()) staying each
+ * code's nominal pitch, which the harmonic count, the decoded voicing and the
+ * encoder read. The comments' letters say what evidence stands behind each
+ * value: A, a run reading (DVSI's mean fundamental over runs of 20 or more
+ * frames of the one code in DVSI's pulse-train vectors, from the slope of its
+ * train's delay against the library's: within 0.052 step of the entry, code
+ * 57 reading 11589.949); B, one regression of the train's delay at each
+ * frame's end on each code's exposure over every voiced stretch of the 13
+ * vectors, within 0.2 step of the entry in that fit but codes 12, 48 and 55
+ * (+0.33, +0.61, +0.29; 48 occurs in ptrain12 alone); C, a speech estimate
+ * (frames between two voice frames of one code, development and validation
+ * vectors), each entry the nearest whole number to the library's estimate
+ * (from -0.37 to +0.49 step of it), code 54 moved from 12128 to 12129 where
+ * the estimate, 12129.15 +- 0.27, and the correlation one step up agreed; D, no
+ * measurement at all (0 here): the code keeps the law's pitch, which is not on
+ * the grid (an interpolation between measured neighbours measured worse on
+ * speech). No log-linear law comes within 3.2 steps of all 99 entries (the
+ * least largest absolute step error; minimising the largest log error instead
+ * leaves 3.45 steps).
  */
 static const unsigned short ambe2400_played_steps[124] = {
     0,     0,     0,     0,     0,     0,     0,     0,     0,     0,     /*   0 DDDDDDDDDD */
@@ -217,7 +225,7 @@ static const unsigned short ambe2400_played_steps[124] = {
     0,     0,     0,     19362, 0,     0,     18502, 18231, 17954, 17688, /*  20 DDDCDDCCCC */
     17421, 17159, 16902, 16648, 16404, 16155, 15910, 15675, 15437, 15210, /*  30 ACCCCCCCCC */
     14979, 14758, 14535, 14315, 14104, 0,     13687, 13478, 13280, 13079, /*  40 CCCCCDCCBC */
-    12880, 12690, 12499, 12313, 12128, 11949, 11769, 11590, 11418, 11246, /*  50 BBBACBBABA */
+    12880, 12690, 12499, 12313, 12129, 11949, 11769, 11590, 11418, 11246, /*  50 BBBACBBABA */
     11079, 10912, 10747, 10588, 10428, 10275, 10118, 9970,  9818,  9671,  /*  60 BBABAABBAA */
     9527,  9383,  9244,  9105,  8970,  8834,  8701,  8572,  8443,  8318,  /*  70 ABABBAAABB */
     8193,  8071,  7949,  7829,  7713,  7597,  7484,  7371,  7262,  7152,  /*  80 AABABAABBA */

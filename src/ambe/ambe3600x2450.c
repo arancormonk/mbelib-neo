@@ -612,23 +612,28 @@ ambe2450_set_silence_model(mbe_parms* cur_mp, int* L, float* f0, int* silence) {
 
 /*
  * The fundamental each voice pitch code plays (docs/dvsi-parity.md, "Rate 33:
- * pitch"), in steps of 2^-19 cycle per sample: DVSI's rate-33 decoder advances
- * its pulse train between two frames of one code by a whole number of these
- * steps, which scatter about any log-linear law by up to 1.5 steps. The law
- * (mbe_ambe2450_f0()) stays each code's nominal pitch, which the harmonic
- * count, the decoded voicing of each harmonic and the encoder read; the table
- * is what the decoder stores and so plays. Each entry's provenance, by code
- * (the comments' letters): A read on a run of 20 or more frames of the one
- * code in DVSI's pulse-train vectors, whole within 0.08 step; B read by one
- * regression of the pulse train's delay on each code's exposure over those
- * vectors, within 0.2 step of a whole number; C the nearest whole number of an
- * estimate from speech (frames between two voice frames of one code, on the
- * development and validation vectors); D no measurement, the value of the
- * series law floor(2^19 2^-(I+1) T5(u ln 2) + 0.62), u = 1 - r / 4096,
- * I 4096 + r = round(17705.62 + 90.2838 b0), T5 the series of e^x cut after
- * x^5, which gives every entry of the table but codes 78 and 116 (7957 and 4453
- * for the 7956 and 4452 played): a description of the values found by
- * scanning, not DVSI's arithmetic.
+ * pitch"), in steps of 2^-19 cycle per sample, the pitch the decoder stores;
+ * the law (mbe_ambe2450_f0()) stays each code's nominal pitch, which the
+ * harmonic count, the decoded voicing of each harmonic and the encoder read.
+ * Every entry is the value of the series law floor(2^19 2^-(I+1) T5(u ln 2) +
+ * 0.62), u = 1 - r / 4096, I 4096 + r = round(17705.62 + 90.2838 b0), T5 the
+ * series of e^x cut after x^5 (a description of the values found by scanning,
+ * not DVSI's arithmetic), but codes 78 and 116 (7956 and 4452 where the law
+ * gives 7957 and 4453). The comments' letters say what evidence stands behind
+ * each value, not how it was chosen: A, a run reading (DVSI's mean
+ * fundamental over runs of 20 or more frames of the one code in DVSI's
+ * pulse-train vectors, from the slope of its train's delay against the
+ * library's: within 0.083 step of the entry, code 53 reading 11658.082, every
+ * other within 0.022); B, one regression of the train's delay at each frame's
+ * end on each code's exposure over every voiced stretch of the 13 vectors,
+ * within 0.2 step of a whole number in that fit; C, a speech estimate (frames
+ * between two voice frames of one code, development and validation vectors)
+ * within about a step: on the library's decode the estimates lie from -0.65
+ * (code 41) to +0.73 (code 16) step of the entries, which are not all the
+ * nearest whole numbers to them, and one step either way by correlation
+ * changed none; D, no measurement at all. No log-linear law comes within 1.8
+ * steps of all 95 entries of classes A to C (the least largest absolute step
+ * error; minimising the largest log error instead leaves 3.08 steps).
  */
 static const unsigned short ambe2450_played_steps[MBE_AMBE2450_PITCH_CODES] = {
     26199, 25803, 25413, 25029, 24647, 24274, 23907, 23542, 23186, 22836, /*   0 DDDDDDDDDA */
