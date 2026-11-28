@@ -87,8 +87,14 @@
  * for the branch point's encodings under the same decoder, +0.0292 under the
  * branch point's own); the change moved it by -0.0029 dB, under the scale's
  * precision, and the scale stays.
+ * Re-derived (from 1.075) with D-STAR's gain levels at odd indices
+ * (docs/dvsi-parity.md, "D-STAR gain"), which this encoder quantizes against:
+ * on the decoder with those levels, decoding both encodings, the development
+ * median was +0.2244 dB at 1.075, and -0.0316, +0.0004 and +0.0321 dB at
+ * 1.040, 1.045 and 1.050 (the scoreboard's encoder.vs_dvsi_bits.level_offset_db,
+ * the 20 development vectors, aligned freely); 1.045 puts it nearest 0.
  */
-#define AMBE2400_ENC_MAG_SCALE 1.075f
+#define AMBE2400_ENC_MAG_SCALE 1.045f
 
 /* Caller-owned encoder state: one context per stream. The analysis tables
  * are computed once at allocation and kept across resets. */
