@@ -759,9 +759,12 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
  * 13.0f, +infinity included, becomes 13.0f; a NaN (either sign) and every value
  * at or under 13.0, negative values and -infinity included, stay as they are,
  * as before the cap (an untrusted prev_mp->gamma otherwise does what it did).
+ * Not inlined: the rate-33 encoder's gain decision calls this one body for the
+ * levels the decoder plays (ambe3600x2450_enc.c), so the two cannot drift
+ * apart.
  */
-static float
-ambe2450_capped_gain(float sum) {
+MBE_NOINLINE float
+mbe_ambe2450_capped_gain(float sum) {
     const float gamma = mbe_round_to_float(sum);
     uint32_t bits;
     memcpy(&bits, &gamma, sizeof(bits));
@@ -819,7 +822,7 @@ mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms
     b2 = ambe2450_field(ambe_d, 2);
 
     deltaGamma = AmbeDg[b2];
-    cur_mp->gamma = ambe2450_capped_gain(deltaGamma + ((float)0.5 * prev_mp->gamma));
+    cur_mp->gamma = mbe_ambe2450_capped_gain(deltaGamma + ((float)0.5 * prev_mp->gamma));
 #ifdef AMBE_DEBUG
     fprintf(stderr, "b2: %i, deltaGamma: %f gamma: %f gamma-1: %f\n", b2, deltaGamma, cur_mp->gamma, prev_mp->gamma);
 #endif

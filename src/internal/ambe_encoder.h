@@ -59,7 +59,10 @@ void ambe_enc_mean_amplitude(struct ambe_enc_frame* q);
  * gamma - gamma(-1) / 2, TIA-102.BABA-1 eqs 9-10), and gamma_q. With
  * fit_floor_gain, a frame whose target lies below the lowest level has its
  * envelope flattened toward the level that level can play
- * (mbe_encoder_fit_floor()).
+ * (mbe_encoder_fit_floor()). Every index is priced at its uncapped level:
+ * rate 33's step (mbe_ambe2450_enc_quantize_gain()) decides again where its
+ * decoder's gain cap reaches a candidate, and D-STAR's
+ * (mbe_ambe2400_enc_quantize_gain()) pins the decision for every build.
  */
 void ambe_enc_quantize_gain(struct ambe_enc_frame* q, const struct ambe_enc_tables* t, const mbe_parms* prev_mp);
 
@@ -133,6 +136,12 @@ const struct ambe_enc_tables* mbe_ambe2450_enc_tables(void);
 void mbe_ambe2400_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* prev_mp);
 /* The 0.5 log2(L) the decision above reads (L clamped to 1..56), for the tests. */
 float mbe_ambe2400_enc_half_log2(int L);
+
+/* Rate 33's gain step (ambe3600x2450_enc.c): ambe_enc_quantize_gain() with
+ * rate 33's tables, then, where the decoder's cap reaches a candidate level,
+ * b2 decided again among the levels the decoder plays (the gain cap), and
+ * gamma_q that level; otherwise the shared choice as it is. */
+void mbe_ambe2450_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* prev_mp);
 
 int mbe_ambe2450_quantize_vuv(int b0, const float m[57], const unsigned char bands[12]);
 void mbe_ambe2450_quantize_amplitudes(int b0, int b1, const float a[57], const mbe_parms* prev_mp, char ambe_d[49]);

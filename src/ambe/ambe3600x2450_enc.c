@@ -37,6 +37,7 @@
  */
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -174,6 +175,79 @@ ambe2450_enc_log_amplitudes(int b0, int b1, const float m[57], float a[57]) {
     }
 }
 
+/* x stored as a float: under x87 excess precision a value's extra bits are
+ * dropped here, and under fast-math no arithmetic is reassociated across it. */
+static float
+ambe2450_stored(float x) {
+    volatile float stored = x;
+    return stored;
+}
+
+static uint32_t
+ambe2450_bits(float x) {
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return bits;
+}
+
+/*
+ * Rate 33's gain index under the decoder's cap (docs/dvsi-parity.md, "Rate 33:
+ * the gain cap"): the decoder plays min(13, Dg[i] + 0.5 gamma(-1))
+ * (mbe_ambe2450_capped_gain(), the decoder's own function), which the shared
+ * quantizer, pricing every index at its uncapped level, does not know. Where
+ * no candidate is capped (the top level's sum Dg[31] + 0.5 gamma(-1), formed
+ * as the decoder forms it, comes back from the cap unchanged by its bits: a
+ * history at or under 12.251008, or a NaN) the shared choice `shared` is
+ * returned as it is. Otherwise the index is the one whose played level is
+ * nearest the frame's gain, gamma_raw = mean_a + 0.5 log2 L formed with every
+ * step stored to a float (0.5 log2 L from D-STAR's table of correctly rounded
+ * values, mbe_ambe2400_enc_half_log2(), so that the platform's log2f() does not
+ * enter), the errors exact in binary64, ties to the lower index; a NaN gain
+ * gives index 0, as the shared loop does in an IEEE build. From a history at
+ * or under 13 only index 31 can be capped (Dg[30] + 6.5 is 12.277581); from a
+ * larger history in caller state several are, and of the indices that play
+ * 13.0 the lowest is sent. The library's encoder follows its own rule here,
+ * the nearest level its decoder plays; what DVSI's encoder does is not known.
+ */
+static int
+ambe2450_enc_capped_gain_index(float mean_a, int L, float prev_gamma, int shared) {
+    const struct ambe_enc_tables* t = &ambe2450_enc_tables;
+    const float half = ambe2450_stored(0.5f * prev_gamma);
+    const float top = ambe2450_stored(t->dg[t->dg_count - 1] + half);
+    if (ambe2450_bits(mbe_ambe2450_capped_gain(top)) == ambe2450_bits(top)) {
+        return shared;
+    }
+    const float gamma_raw = ambe2450_stored(mean_a + mbe_ambe2400_enc_half_log2(L));
+    if ((ambe2450_bits(gamma_raw) & 0x7FFFFFFFu) > 0x7F800000u) {
+        return 0;
+    }
+    const double x = (double)gamma_raw;
+    int best = 0;
+    double best_err = 0.0;
+    for (int c = 0; c < t->dg_count; c++) {
+        const double level = (double)mbe_ambe2450_capped_gain(ambe2450_stored(t->dg[c] + half));
+        const double d = level - x;
+        const double err = (d < 0.0) ? -d : d;
+        if (c == 0 || err < best_err) {
+            best_err = err;
+            best = c;
+        }
+    }
+    return best;
+}
+
+void
+mbe_ambe2450_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* prev_mp) {
+    const float mean_a = q->mean_a;
+    ambe_enc_quantize_gain(q, &ambe2450_enc_tables, prev_mp);
+    const int index = ambe2450_enc_capped_gain_index(mean_a, q->L, prev_mp->gamma, q->b[2]);
+    if (index != q->b[2]) {
+        q->b[2] = index;
+        q->gamma_q = mbe_ambe2450_capped_gain(
+            ambe2450_stored(ambe2450_enc_tables.dg[index] + ambe2450_stored(0.5f * prev_mp->gamma)));
+    }
+}
+
 void
 mbe_ambe2450_quantize_amplitudes(int b0, int b1, const float a[57], const mbe_parms* prev_mp, char ambe_d[49]) {
     struct ambe_enc_frame q = {0};
@@ -184,7 +258,7 @@ mbe_ambe2450_quantize_amplitudes(int b0, int b1, const float a[57], const mbe_pa
     q.L = mbe_ambe2450_harmonic_count(b0);
     memcpy(q.a, a, sizeof(q.a));
     ambe_enc_mean_amplitude(&q);
-    ambe_enc_quantize_gain(&q, &ambe2450_enc_tables, prev_mp);
+    mbe_ambe2450_enc_quantize_gain(&q, prev_mp);
     ambe_enc_prediction(&q, &ambe2450_enc_tables, prev_mp);
     ambe_enc_quantize_residual(&q, &ambe2450_enc_tables);
     mbe_ambe2450_pack(q.b, ambe_d);
