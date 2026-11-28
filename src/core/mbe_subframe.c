@@ -310,11 +310,16 @@ log2_magnitude_at(const mbe_parms* mp, const double log2_magnitude[57], float w)
  * L or more (a position at or past L) harmonic L, and a remainder of 0 (a
  * whole position) that harmonic's value itself, with no neighbour blended in at
  * weight 0 (the neighbour may not exist, or may hold a value that is not
- * finite). The weight is one division of two small whole numbers in double;
- * the divisor is read through a volatile, so that no build shares a rounded
- * reciprocal of it between divisions, and every build forms the correctly
- * rounded quotient (the readings through the frequency, log2_magnitude_at(),
- * keep their float quotient). DVSI's D-STAR and rate-33 decoders read so,
+ * finite). The index, the end cases and the whole positions are exact in
+ * every build. The weight is one division of two small whole numbers; the
+ * divisor is read through a volatile, which keeps a build from reusing one
+ * rounded reciprocal across divisions, but does not make the weight alike in
+ * every build: the fast-math builds divide directly, the 32-bit Debug build
+ * stores the quotient as a double, and the 32-bit Release build carries the
+ * extended-precision quotient into the multiply and add that follow, so a
+ * fractional weight, and the blend, may differ there in their last bits (the
+ * readings through the frequency, log2_magnitude_at(), keep their float
+ * quotient). DVSI's D-STAR and rate-33 decoders read so,
  * measured on their decodes; P25's reads by frequency (it measured worse by
  * position), and ProVoice, which has no DVSI material, keeps P25's.
  */

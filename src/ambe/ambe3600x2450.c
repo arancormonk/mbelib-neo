@@ -631,7 +631,9 @@ ambe2450_set_silence_model(mbe_parms* cur_mp, int* L, float* f0, int* silence) {
  * within about a step: on the library's decode the estimates lie from -0.66
  * (code 41) to +0.73 (code 16) step of the entries, which are not all the
  * nearest whole numbers to them, and one step either way by correlation
- * changed none; D, no measurement at all. No log-linear law comes within 1.8
+ * changed none; D, the series law's value, no measurement deciding it (the
+ * speech estimator reads six of them, 19 to 22, 29 and 42, and by the class C
+ * rule none changes: docs/dvsi-parity.md, "Rate 33: pitch"). No log-linear law comes within 1.8
  * steps of all 95 entries of classes A to C (the least largest absolute step
  * error; minimising the largest log error instead leaves 3.08 steps).
  */

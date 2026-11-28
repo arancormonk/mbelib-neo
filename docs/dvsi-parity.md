@@ -596,8 +596,9 @@ or on its speech):
   the library's estimate (within 0.50 step of it; on the merged code b0 26 lies furthest, +0.48).
   The estimator's own calibration on the 69 A and B codes it reads, on the merged code: bias +0.057
   step, spread 0.243, at most 1.25 off (b0 117, 8 pairs).
-- **D**, 25 codes (0 to 11, 14 to 18, 20 to 22, 24, 25, 45, 121, 122): no measurement at all; they
-  keep the law's pitch (an interpolation between measured neighbours measured worse on speech than
+- **D**, 25 codes (0 to 11, 14 to 18, 20 to 22, 24, 25, 45, 121, 122): no measurement that decides
+  them (on the merged code the speech estimator reads none of them: at most 7 pairs of frames of one
+  such code, under its 8); they keep the law's pitch (an interpolation between measured neighbours measured worse on speech than
   the law). D-STAR's values follow no law of rate 33's family found (the best misses 14 of the 43 A
   codes).
 
@@ -619,11 +620,14 @@ taken before the block lengths were in, on a decode of every frame of 20 harmoni
 the prediction carries into the frames after: there b0 54 read 12129.15 +- 0.27 on 19 of 40 pairs
 kept and +47.49 / +12.09 millionths one step up, so it moved to 12129; with the block lengths its
 estimate takes 45 of 52 pairs and lands where the other two readings put it, the study's own
-estimate, 12127.82 +- 0.11 on 51 pairs (on the study's decode, which held the annex's block lengths
-too and the stack's other pending changes, and the law's pitch for every code), and the all-vector
+estimate, 12127.82 +- 0.11 (its saved reading, on the study's decode, which held the annex's block
+lengths and the stack's other pending changes and played code 54 at 12127.99961 steps: the pairs'
+residual gives 12127.89805, 12127.81805 after the study's 0.08-step correction, its standard error
+from the 45 of 51 pairs kept; a separate study reading, with code 54 at 12128.42851 steps, had 52
+pairs), and the all-vector
 regression, 12127.55 +- 0.03 from 11 half-frames of exposure in the pulse trains (on the tag
 `ambsd50` build, before the block lengths; the pulse trains' frames at b0 54 are few). Elsewhere the
-fix round's table differed from this one in the one-step changes (beyond 54's, by up to 21.7
+fix round's table differed from this one in the one-step changes (beyond 54's, by up to 21.8
 millionths, 39's validation one step up, +50.40 then and +28.67 now) and in the correlation's
 preferred neighbour at 47, 49 and 123 (then one step up, now none); its estimates moved by under 0.1
 step but at 46 (13687.49 then, 13687.14 now) and 54, and no decision but 54's differs. On the merged
@@ -700,42 +704,44 @@ rejection; both builds before the AMBE block lengths, so the run and regression 
 codes of 19 to 21 harmonics, b0 51 to 60, say "before the block lengths" and were not taken again;
 speech estimates and the one-step comparison on the merged code, tag `c3base` (b0 54's one-step
 changes from `scan54.py`, against 12128), the estimate with its pairs kept of pairs; the study's
-estimate on its own decode for class C, before the block lengths):
+estimate on its own decode for class C, before the block lengths, at the pitch that decode played
+each code at, its pairs' residual less the study's 0.08-step correction, the standard error from the
+pairs kept, kept of pairs):
 
 | b0 | N | class | run reading (DVSI's mean, steps; frames in the runs) | regression, all 13 vectors: DVSI's less N (se; half-frame exposure before rejection) | speech estimate +- se (pairs kept of pairs), library | study's estimate (class C) | one step down / up, correlation change, development / validation (1e-6) |
 |---|---|---|---|---|---|---|---|
 | 12 | 22856 | B |  | +0.33 (0.01; 55.0) |  |  |  |
 | 13 | 22519 | A | 22518.997; 334 | -0.00 (0.00; 558.5) |  |  |  |
-| 19 | 20566 | C |  |  | 20565.63 +- 0.27 (7 of 8) | 20565.59 +- 0.27 (8 pairs) | +0.68 / +0.67; -2.06 / -0.97 |
-| 23 | 19362 | C |  |  | 19362.33 +- 0.30 (13 of 23) | 19362.26 +- 0.30 (23 pairs) | -1.42 / +1.57; -6.74 / -4.58 |
-| 26 | 18502 | C |  |  | 18502.48 +- 0.18 (14 of 18) | 18502.42 +- 0.19 (18 pairs) | -0.56 / -8.38; -2.66 / +7.02 |
-| 27 | 18231 | C |  |  | 18230.96 +- 0.21 (25 of 30) | 18230.87 +- 0.21 (30 pairs) | +2.75 / -0.40; -9.50 / -0.73 |
-| 28 | 17954 | C |  |  | 17953.89 +- 0.34 (10 of 12) | 17954.05 +- 0.31 (12 pairs) | +2.39 / -0.66; -4.36 / +0.01 |
-| 29 | 17688 | C |  |  | 17688.21 +- 0.18 (22 of 28) | 17688.14 +- 0.18 (28 pairs) | -1.43 / -9.20; -1.13 / +7.10 |
+| 19 | 20566 | C |  |  | 20565.63 +- 0.27 (7 of 8) | 20565.59 +- 0.27 (7 of 8) | +0.68 / +0.67; -2.06 / -0.97 |
+| 23 | 19362 | C |  |  | 19362.33 +- 0.30 (13 of 23) | 19362.26 +- 0.30 (13 of 23) | -1.42 / +1.57; -6.74 / -4.58 |
+| 26 | 18502 | C |  |  | 18502.48 +- 0.18 (14 of 18) | 18502.42 +- 0.19 (14 of 18) | -0.56 / -8.38; -2.66 / +7.02 |
+| 27 | 18231 | C |  |  | 18230.96 +- 0.21 (25 of 30) | 18230.87 +- 0.21 (25 of 30) | +2.75 / -0.40; -9.50 / -0.73 |
+| 28 | 17954 | C |  |  | 17953.89 +- 0.34 (10 of 12) | 17954.05 +- 0.31 (9 of 12) | +2.39 / -0.66; -4.36 / +0.01 |
+| 29 | 17688 | C |  |  | 17688.21 +- 0.18 (22 of 28) | 17688.14 +- 0.18 (22 of 28) | -1.43 / -9.20; -1.13 / +7.10 |
 | 30 | 17421 | A | 17421.000; 75 | -0.01 (0.00; 75.0) | 17420.98 +- 0.12 (60 of 77) |  |  |
-| 31 | 17159 | C |  |  | 17158.76 +- 0.16 (35 of 52) | 17158.68 +- 0.16 (52 pairs) | +0.98 / -29.25; -28.47 / +18.45 |
-| 32 | 16902 | C |  |  | 16902.25 +- 0.49 (6 of 13) | 16902.20 +- 0.49 (13 pairs) | -3.50 / -11.29; +1.50 / +7.55 |
-| 33 | 16648 | C |  |  | 16647.71 +- 0.18 (31 of 44) | 16647.64 +- 0.18 (44 pairs) | -7.44 / -21.46; +1.59 / +9.54 |
-| 34 | 16404 | C |  |  | 16404.42 +- 0.10 (89 of 129) | 16404.37 +- 0.10 (129 pairs) | -8.77 / -44.77; -15.52 / +26.18 |
-| 35 | 16155 | C |  |  | 16155.24 +- 0.09 (64 of 77) | 16155.15 +- 0.09 (77 pairs) | -18.30 / -46.54; -1.19 / +28.80 |
-| 36 | 15910 | C |  |  | 15909.82 +- 0.27 (10 of 14) | 15909.83 +- 0.26 (13 pairs) | -9.46 / -17.13; +5.18 / +11.96 |
-| 37 | 15675 | C |  |  | 15674.95 +- 0.15 (12 of 15) | 15674.83 +- 0.15 (15 pairs) | -11.28 / -31.46; +6.45 / +22.85 |
-| 38 | 15437 | C |  |  | 15437.15 +- 0.09 (115 of 152) | 15437.03 +- 0.09 (151 pairs) | -29.22 / -50.74; +3.42 / +25.88 |
-| 39 | 15210 | C |  | +1.75 (0.05; 24.0) | 15210.14 +- 0.08 (135 of 164) | 15210.09 +- 0.08 (163 pairs) | -33.32 / -62.12; +4.11 / +28.67 |
-| 40 | 14979 | C |  | -0.17 (0.02; 53.0) | 14979.18 +- 0.19 (19 of 25) | 14979.1 +- 0.2 (25 pairs); the 39/40 stretch of ptrain12 is flat with 14980 and the geometric mean | -9.82 / -13.65; +2.08 / +9.69 |
-| 41 | 14758 | C |  |  | 14757.96 +- 0.15 (34 of 44) | 14757.89 +- 0.14 (44 pairs) | -21.61 / -9.18; +7.12 / +5.15 |
-| 42 | 14535 | C |  |  | 14535.07 +- 0.16 (41 of 67) | 14534.95 +- 0.16 (66 pairs) | -16.29 / -11.69; -4.66 / +3.54 |
-| 43 | 14315 | C |  |  | 14314.90 +- 0.09 (115 of 138) | 14314.83 +- 0.09 (138 pairs) | -9.92 / -17.49; -21.72 / -2.32 |
-| 44 | 14104 | C |  |  | 14103.87 +- 0.13 (57 of 74) | 14103.80 +- 0.13 (74 pairs) | -16.72 / -8.46; -19.37 / +3.83 |
-| 46 | 13687 | C |  |  | 13687.14 +- 0.26 (17 of 19) | 13686.98 +- 0.26 (19 pairs) | -1.48 / -4.79; -5.37 / +0.55 |
-| 47 | 13478 | C |  |  | 13478.08 +- 0.10 (63 of 79) | 13478.02 +- 0.10 (79 pairs) | -7.35 / -8.97; -13.10 / +0.89 |
+| 31 | 17159 | C |  |  | 17158.76 +- 0.16 (35 of 52) | 17158.68 +- 0.16 (35 of 52) | +0.98 / -29.25; -28.47 / +18.45 |
+| 32 | 16902 | C |  |  | 16902.25 +- 0.49 (6 of 13) | 16902.20 +- 0.49 (6 of 13) | -3.50 / -11.29; +1.50 / +7.55 |
+| 33 | 16648 | C |  |  | 16647.71 +- 0.18 (31 of 44) | 16647.64 +- 0.18 (31 of 44) | -7.44 / -21.46; +1.59 / +9.54 |
+| 34 | 16404 | C |  |  | 16404.42 +- 0.10 (89 of 129) | 16404.37 +- 0.10 (88 of 129) | -8.77 / -44.77; -15.52 / +26.18 |
+| 35 | 16155 | C |  |  | 16155.24 +- 0.09 (64 of 77) | 16155.15 +- 0.09 (64 of 77) | -18.30 / -46.54; -1.19 / +28.80 |
+| 36 | 15910 | C |  |  | 15909.82 +- 0.27 (10 of 14) | 15909.83 +- 0.26 (10 of 13) | -9.46 / -17.13; +5.18 / +11.96 |
+| 37 | 15675 | C |  |  | 15674.95 +- 0.15 (12 of 15) | 15674.83 +- 0.15 (12 of 15) | -11.28 / -31.46; +6.45 / +22.85 |
+| 38 | 15437 | C |  |  | 15437.15 +- 0.09 (115 of 152) | 15437.03 +- 0.09 (115 of 151) | -29.22 / -50.74; +3.42 / +25.88 |
+| 39 | 15210 | C |  | +1.75 (0.05; 24.0) | 15210.14 +- 0.08 (135 of 164) | 15210.09 +- 0.08 (135 of 163) | -33.32 / -62.12; +4.11 / +28.67 |
+| 40 | 14979 | C |  | -0.17 (0.02; 53.0) | 14979.18 +- 0.19 (19 of 25) | 14979.13 +- 0.19 (19 of 25); the 39/40 stretch of ptrain12 is flat with 14980 and the geometric mean | -9.82 / -13.65; +2.08 / +9.69 |
+| 41 | 14758 | C |  |  | 14757.96 +- 0.15 (34 of 44) | 14757.89 +- 0.14 (34 of 44) | -21.61 / -9.18; +7.12 / +5.15 |
+| 42 | 14535 | C |  |  | 14535.07 +- 0.16 (41 of 67) | 14534.95 +- 0.16 (42 of 66) | -16.29 / -11.69; -4.66 / +3.54 |
+| 43 | 14315 | C |  |  | 14314.90 +- 0.09 (115 of 138) | 14314.83 +- 0.09 (115 of 138) | -9.92 / -17.49; -21.72 / -2.32 |
+| 44 | 14104 | C |  |  | 14103.87 +- 0.13 (57 of 74) | 14103.80 +- 0.13 (57 of 74) | -16.72 / -8.46; -19.37 / +3.83 |
+| 46 | 13687 | C |  |  | 13687.14 +- 0.26 (17 of 19) | 13686.98 +- 0.26 (17 of 19) | -1.48 / -4.79; -5.37 / +0.55 |
+| 47 | 13478 | C |  |  | 13478.08 +- 0.10 (63 of 79) | 13478.02 +- 0.10 (63 of 79) | -7.35 / -8.97; -13.10 / +0.89 |
 | 48 | 13280 | B |  | +0.61 (0.02; 64.0) | 13279.97 +- 0.06 (133 of 152) |  |  |
-| 49 | 13079 | C |  | -0.38 (0.07; 23.5) | 13079.31 +- 0.10 (33 of 40) | 13079.25 +- 0.10 (40 pairs) | -7.68 / -0.95; -0.51 / -1.26 |
+| 49 | 13079 | C |  | -0.38 (0.07; 23.5) | 13079.31 +- 0.10 (33 of 40) | 13079.25 +- 0.10 (33 of 40) | -7.68 / -0.95; -0.51 / -1.26 |
 | 50 | 12880 | B |  | +0.20 (0.02; 15.0) | 12880.11 +- 0.08 (67 of 70) |  |  |
 | 51 | 12690 | B |  | +0.02 (0.02; 12.0; before the block lengths) | 12690.05 +- 0.08 (57 of 69) |  |  |
 | 52 | 12499 | B |  | +0.17 (0.02; 13.0; before the block lengths) | 12499.66 +- 0.19 (17 of 18) |  |  |
 | 53 | 12313 | A | 12312.997; 28; before the block lengths | +0.00 (0.01; 28.0; before the block lengths) | 12313.17 +- 0.10 (86 of 98) |  |  |
-| 54 | 12128 | C |  | -0.45 (0.03; 11.0; before the block lengths) | 12127.90 +- 0.11 (45 of 52) | 12127.82 +- 0.11 (51 pairs) | -18.44 / -8.97; +1.14 / -0.80 |
+| 54 | 12128 | C |  | -0.45 (0.03; 11.0; before the block lengths) | 12127.90 +- 0.11 (45 of 52) | 12127.82 +- 0.11 (45 of 51) | -18.44 / -8.97; +1.14 / -0.80 |
 | 55 | 11949 | B |  | +0.29 (0.02; 16.0; before the block lengths) | 11948.77 +- 0.11 (50 of 58) |  |  |
 | 56 | 11769 | B |  | -0.13 (0.01; 20.0; before the block lengths) | 11768.86 +- 0.11 (36 of 45) |  |  |
 | 57 | 11590 | A | 11589.949; 77; before the block lengths | -0.03 (0.01; 91.0; before the block lengths) | 11589.94 +- 0.08 (48 of 50) |  |  |
@@ -802,7 +808,7 @@ estimate on its own decode for class C, before the block lengths):
 | 118 | 4617 | B |  | -0.00 (0.00; 37.0) |  |  |  |
 | 119 | 4549 | B | 4549.011; 27 | -0.01 (0.00; 41.0) |  |  |  |
 | 120 | 4480 | B |  | -0.01 (0.00; 47.0) |  |  |  |
-| 123 | 4281 | C |  |  | 4281.07 +- 0.06 (77 of 77) | 4281.00 +- 0.06 (77 pairs) | -3.20 / -34.97; -1.96 / +5.10 |
+| 123 | 4281 | C |  |  | 4281.07 +- 0.06 (77 of 77) | 4281.00 +- 0.06 (77 of 77) | -3.20 / -34.97; -1.96 / +5.10 |
 
 
 ### D-STAR voicing bands
@@ -986,8 +992,10 @@ behind each value, not how it was chosen:
   the 69 A and B codes with a bias of +0.125 step and a spread of 0.149, at most 0.47 off (b0 105)
   on the merged code (before the block lengths +0.101, 0.182 and 0.61, b0 53, a code of 20
   harmonics).
-- **D**, 25 codes (0 to 8, 10 to 15, 17 to 22, 29, 42, 117, 118): no measurement at all; the series
-  law's value.
+- **D**, 25 codes (0 to 8, 10 to 15, 17 to 22, 29, 42, 117, 118): the series law's value, with no
+  measurement that decides it. The speech estimator reads six of them on the merged code (19 to 22,
+  29 and 42, listed in the readings below), and they were read by the class C rule (below): none
+  changes.
 
 **The class C entries checked again** (on the merged code, tag `c3base`, with the AMBE block
 lengths at 20 harmonics below this branch: each entry's speech estimate, and the whole-file
@@ -995,15 +1003,23 @@ correlation with DVSI's decode on development and, separately, validation with t
 down and one up, as the change from the entry). An entry changes only where both readings prefer the
 same neighbour (the estimate beyond the half step by more than two standard errors; development's
 correlation higher at that neighbour, validation's not lower). None does: the estimates of 16 (+0.73
-+- 0.31), 25 (+0.70 +- 0.22) and 41 (-0.65 +- 0.21) lie within two standard errors of the half step,
++- 0.31), 25 (+0.70 +- 0.22) and 41 (-0.65 +- 0.21) cross the half step, none by more than two
+standard errors,
 and 16's and 25's correlations prefer the step down (+1.47 / +1.74 and +2.58 / +2.93 millionths)
 where their estimates point up. Eight entries gain on development one step down (16, 23 to 25, 33,
 37, 39 and 43, by 0.62 to 3.72 millionths), none one step up. No entry changed. The fix round's
 table was taken before the block lengths were in (no rate-33 class C code has 19 to 21 harmonics,
-those are b0 48 to 56); it differed from this one in the one-step changes (by up to 27.0 millionths,
+those are b0 48 to 56); it differed from this one in the one-step changes (by up to 27.1 millionths,
 44's development one step up, -2.94 then and -29.99 now) and in the correlation's preferred
 neighbour at 33 and 37 (none then, one step down now), its estimates within 0.11 step of these
-(43, +0.107), and in no decision.
+(43, +0.107), and in no decision. The six class D entries with a speech estimate, read alike (tag
+`c4base`, the same library code as `c3base`; `cscan4.py`): 19, 20, 21, 22 and 42 lie within the half
+step (-0.19, -0.01, -0.03, -0.07, -0.18); 29's estimate, 16823.15 +- 0.26 on 10 of 21 pairs, lies
+1.15 above its entry, beyond the half step by more than two standard errors, but one step up lowers
+the correlation (-7.42 / -2.94 millionths) and one step down raises development only (+1.59 /
+-4.87): kept. 20, 21 and 22 gain on development one step down with validation not lower (+2.43 /
++0.12, +3.28 / +0.05, +3.58 / +3.22) where their estimates do not leave the half step; 19 and 42
+gain on development one step down and lose on validation. No class D entry changes.
 
 The table (N in steps of 2^-19 cycle per sample, the class after it):
 
@@ -1090,12 +1106,17 @@ read them within 0.10).
 |---|---|---|---|---|---|---|---|
 | 9 | 22836 | A | 22836.000; 614 | +0.00 (0.00; 612.5) |  |  |  |
 | 16 | 20520 | C |  |  | 20520.73 +- 0.31 (7 of 8) | 20520.37 +- 0.24 | +1.47 / +1.74; -1.67 / -2.04 |
+| 19 | 19600 | D |  |  | 19599.82 +- 0.29 (9 of 10) |  | +1.28 / -0.11; -3.54 / -0.48 |
+| 20 | 19304 | D |  |  | 19303.99 +- 0.30 (5 of 8) |  | +2.43 / +0.12; -8.06 / -0.23 |
+| 21 | 19009 | D |  |  | 19008.97 +- 0.33 (8 of 9) |  | +3.28 / +0.05; -4.05 / -0.20 |
+| 22 | 18721 | D |  |  | 18720.93 +- 0.39 (8 of 9) |  | +3.58 / +3.22; -4.81 / -1.34 |
 | 23 | 18438 | C |  |  | 18438.30 +- 0.25 (19 of 28) | 18438.15 +- 0.24 | +3.72 / +0.77; -12.73 / -4.46 |
 | 24 | 18160 | C |  |  | 18160.45 +- 0.24 (15 of 18) | 18160.30 +- 0.25 | +3.13 / +0.84; -8.59 / -1.99 |
 | 25 | 17882 | C |  |  | 17882.70 +- 0.22 (23 of 34) | 17882.59 +- 0.22 | +2.58 / +2.93; -7.68 / -1.92 |
 | 26 | 17612 | C |  |  | 17612.47 +- 0.16 (35 of 41) | 17612.34 +- 0.16 | -0.28 / -4.05; -1.32 / -1.87 |
 | 27 | 17346 | A | 17346.000; 74 | -0.02 (0.00; 74.0) | 17346.17 +- 0.12 (61 of 82) |  |  |
 | 28 | 17081 | C |  |  | 17081.23 +- 0.16 (34 of 48) | 17081.12 +- 0.16 | -2.18 / +2.62; -25.72 / -10.17 |
+| 29 | 16822 | D |  |  | 16823.15 +- 0.26 (10 of 21) |  | +1.59 / -4.87; -7.42 / -2.94 |
 | 30 | 16568 | C |  |  | 16568.39 +- 0.12 (67 of 92) | 16568.25 +- 0.12 | -0.83 / -9.49; -9.95 / -10.29 |
 | 31 | 16316 | C |  |  | 16316.26 +- 0.10 (90 of 124) | 16316.11 +- 0.10 | -3.84 / -3.02; -35.15 / -11.71 |
 | 32 | 16067 | C |  |  | 16067.15 +- 0.15 (27 of 35) | 16066.99 +- 0.13 | -1.00 / -1.11; -8.94 / -14.46 |
@@ -1108,6 +1129,7 @@ read them within 0.10).
 | 39 | 14438 | C |  |  | 14438.13 +- 0.10 (93 of 123) | 14438.04 +- 0.10 | +2.14 / -6.47; -21.90 / -19.95 |
 | 40 | 14220 | C |  |  | 14220.21 +- 0.10 (87 of 117) | 14220.09 +- 0.10 | -7.92 / -0.36; -37.64 / -6.44 |
 | 41 | 14005 | C |  |  | 14004.35 +- 0.21 (17 of 33) | 14004.20 +- 0.21 | -1.47 / +2.02; -10.46 / -4.38 |
+| 42 | 13791 | D |  |  | 13790.82 +- 0.28 (4 of 12) |  | +1.74 / -0.37; -9.07 / -3.41 |
 | 43 | 13583 | C |  |  | 13583.34 +- 0.14 (45 of 53) | 13583.21 +- 0.13 | +1.27 / -0.44; -17.45 / -4.65 |
 | 44 | 13377 | C |  |  | 13377.18 +- 0.07 (106 of 121) | 13377.06 +- 0.07 | -1.08 / +0.27; -29.99 / -12.51 |
 | 45 | 13175 | A | 13175.001; 76 | +0.25 (0.00; 84.5) | 13175.31 +- 0.08 (88 of 111) |  |  |
@@ -2555,9 +2577,13 @@ the two counts), and so is the voicing, which reads the frames' band states at t
 nearest by frequency (`nearest_harmonic()`, the columns). In the library the harmonic below the
 position and the upper one's weight are decided in integers
 (`log2_magnitude_by_position()` in `mbe_subframe.c`): l L_frame divided by L_mid, the quotient the
-harmonic below and the remainder over L_mid the weight, one division through a volatile divisor so
-that no build shares a rounded reciprocal; a whole position reads that harmonic's own value, a
-position under 1 harmonic 1 and one at or past L_frame harmonic L_frame. The first form rounded the
+harmonic below and the remainder over L_mid the weight, one division through a volatile divisor,
+which keeps a build from reusing one rounded reciprocal; a whole position reads that harmonic's own
+value, a position under 1 harmonic 1 and one at or past L_frame harmonic L_frame. The index, the end
+cases and the whole positions are exact in every build; a fractional weight is not formed alike in
+every build (the fast-math builds divide directly, the 32-bit Debug build stores the quotient as a
+double, the 32-bit Release build carries the extended-precision quotient into the multiply and add
+that follow), so the blend at a fractional position may differ there in its last bits. The first form rounded the
 quotient to float, and where the position is a whole number the fast-math builds, which multiply by a
 rounded reciprocal, landed just under it and read the harmonic below (D-STAR 81 -> 123 and rate 33
 77 -> 118 at mid-frame harmonic 41; DVSI's own `clean`, frames 2089 -> 2090, at harmonic 2); the
@@ -4370,7 +4396,9 @@ each pair. Since the AMBE mid-frame change D-STAR's rendering plays the geometri
 (`dstar_mid_pitch()` in `mbe_subframe.c`; a mean so near `FLT_MAX` that the excess takes it past
 gives no pitch); between two voiced frames of one pitch it plays that pitch, without the excess.
 `MBE_FRAME_MARK_PITCH_CARRIES`, the pulsed state's mid-frame pitch and the other early returns are
-untouched, and so are rate 33's floored parabola and P25's geometric mean.
+untouched, and so is rate 33's floored parabola; P25's rendering takes `imbe_mid_pitch()`, its floored
+parabola with the excess, between any two voiced frames, at equal pitch too, and ProVoice's the plain
+geometric mean.
 
 **The cumulative advance.** On the pulse-train vectors (`ptmodel_dstar.py`, scratch, on the
 library's decode with the table in and the plain geometric mean; a candidate's cumulative advance
@@ -4430,8 +4458,8 @@ values than with 48 a step either way ([D-STAR pitch](#d-star-pitch)). What DVSI
 is not known: one constant is a fit, where these bins and the cumulative advance above show the
 excess differing between pairs of codes.
 
-**The constant.** 5.0e-5 came from the study's brief, as a value between what speech prefers and
-what the pulse-train vectors prefer; it is not a fit to development (the declared gate set's
+**The constant.** 5.0e-5 came from the study's brief, as one value among the readings below; it is
+not a fit to development (the declared gate set's
 description says it was fitted there, which is wrong: see the results). Measured on the library
 with the reading by position and the played fundamentals in (a scratch copy with the excess as an
 environment switch, every other switch unset, whose decodes equal the library's), the whole-file
@@ -4450,7 +4478,9 @@ Parabolas fitted by least squares over the nine sampled excesses from 0 to 1e-4 
 (1e-6)^2, peak +3.52e-4), on validation at 7.03e-5; over the pulse trains at 5.73e-5 with all 13
 (`ptrain12` pulling it up: it rises to 0.9877 at 1.4e-4) and at 2.71e-5 without `ptrain12`, the best
 sampled value 3.5e-5 in both, `ptrain11` the most sensitive (0.957 at 3.5e-5, 0.767 at 5.0e-5).
-5.0e-5 lies between speech's vertices and the pulse trains': development keeps 93% of the largest
+5.0e-5 lies under both speech vertices and the fit over all 13 pulse trains, and above the trains'
+best sampled value (3.5e-5) and their fit without `ptrain12` (2.71e-5); these are whole-file
+measurements, which identify no excess for a single pair of codes. Development keeps 93% of the largest
 gain sampled (at 7.0e-5), validation 91%, and the pulse trains 85% of theirs (all 13); at the
 bracket's ends development keeps 83% of that gain at 4.0e-5 and 76% at 3.5e-5, and the pulse trains
 55% of theirs at 7.0e-5. At 5.0e-5
@@ -6402,7 +6432,7 @@ point under either decoder; that is not this change's to correct.
 |---|---|---|---|
 | Rate-33 u3 bits 8-5 | Table 8: b3(0), b4(2), b4(1), b4(0) | b4(2), b4(1), b4(0), b3(0) | DVSI |
 | AMBE block lengths at L = 20 (rate 33; D-STAR, which no TIA text covers, shares rate 33's table) | Annex C: 4, 4, 6, 6 | 4, 5, 5, 6 in its decoders, and in its encoders as inferred from its decodes of its own bits against the input speech | DVSI ([AMBE block lengths at 20 harmonics](#ambe-block-lengths-at-20-harmonics)) |
-| Rate-33 pitch | Annex A table | the played fundamentals' table (whole steps of 2^-19 cycle per sample, the values of a series law that describes DVSI's played fundamentals, read on DVSI's decodes for 95 codes, not measured for 25), the smooth log2 law the nominal pitch that L, the voicing and the encoder read | DVSI |
+| Rate-33 pitch | Annex A table | the played fundamentals' table (whole steps of 2^-19 cycle per sample, the values of a series law that describes DVSI's played fundamentals at every code but 78 and 116, read on DVSI's decodes for 95 codes, not measured for 25; rows 18 to 31 on the band grid), the smooth log2 law the nominal pitch that L, the voicing and the encoder read | DVSI |
 | P25 pitch | eq 46: `w0 = 4 pi / (b0 + 39.5)`; the synthesis of eq 127-141 has no mid-frame model | eq 46's fundamental cut to a grid of 2^-19 cycle per sample, `floor(2^21 / (2 b0 + 79)) / 2^19` (0 to 2.26e-4 under eq 46), for speech and tones alike; between two voiced models a mid-frame pitch from a floored quadratic for the square root of the product of the two fundamentals (the interpolating parabola and a fitted excess), and each subframe between two voiced models on the grid and no octave step apart (on their whole numbers of steps) advancing the pulse train by its two ends' mean fundamental floored to the grid | DVSI ([P25 pitch](#p25-pitch)) |
 | P25 tones sent as voice frames | TIA-102.BABA has no tone frames: every voice frame plays its decoded harmonics at eq 46's pitch | a voice frame whose pitch code and voicing word are those its encoder sends for a DTMF, KNOX or single tone, and whose tone harmonics dominate, plays a tone model: the tone's harmonics at one level, the others at least 27 dB down, eq 46's fundamental cut to a 2^-19 grid; call-progress tones, which DVSI's decoder does not play as equal-amplitude tone models, are left as decoded | DVSI, by a test with two measured limits ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames)) |
 | Rate-33 harmonic count, b0 17 | Annex A: 11 | 12 | DVSI |
@@ -6733,12 +6763,14 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   law with log2 f0 rounded to a 2^-12 grid explains part of rate 33's difference (0.0074% to 0.0048%
   rms; its slope then comes out at 1 / 45.368) but gains 0.0007 of waveform correlation only, and a
   2^-11 grid for D-STAR measured worse; neither is adopted. (Those figures are the laws'; since the
-  AMBE mid-frame change both AMBE decoders play each code's fundamental from a table of whole steps
-  of 2^-19 cycle per sample, read on DVSI's pulse trains and checked against speech for most codes
-  and not measured for 25 of each codec's: [Rate 33:
+  AMBE mid-frame change both AMBE decoders play a voice code's fundamental from a table of whole
+  steps of 2^-19 cycle per sample, read on DVSI's pulse trains and checked against speech for most
+  codes, but D-STAR's 25 class D codes, which keep the law's pitch, and rate 33's rows 18 to 31, which
+  keep the band grid (rate 33's class D entries take the series law's value): [Rate 33:
   pitch](#rate-33-pitch), [D-STAR pitch](#d-star-pitch). What is left there: the class C entries,
   checked by speech estimates within about a step, where the estimator can sit a step off; the class D
-  entries, not measured (rate 33's take the series law, D-STAR's the law); D-STAR's excess, one
+  entries, which no measurement decides (rate 33's take the series law, six of them read by the speech
+  estimator and kept; D-STAR's the law, none read); D-STAR's excess, one
   constant where the pulse trains show it differing between pairs of codes, and two stretches of
   `ptrain12` that want more; and the arithmetic that generates either table, which is not known.)
 - What is left of the waveform difference. On the development vectors our decode of DVSI's bits
@@ -10376,7 +10408,8 @@ with the study on 55,087 differing frames, which leaves out frame 0 of each file
 Four rules for DVSI's D-STAR and rate-33 decoders, committed one rule a commit: the mid-frame
 model's magnitudes and phase envelope read by position among each frame's harmonics ([Synthesis in
 subframes](#synthesis-in-subframes)); each pitch code's fundamental from a table of whole steps of
-2^-19 cycle per sample ([Rate 33: pitch](#rate-33-pitch), [D-STAR pitch](#d-star-pitch)); rate 33's
+2^-19 cycle per sample, but D-STAR's 25 class D codes, which keep the law's pitch, and rate 33's rows
+18 to 31, which keep the band grid ([Rate 33: pitch](#rate-33-pitch), [D-STAR pitch](#d-star-pitch)); rate 33's
 mid-frame pitch the floored parabola ([Rate 33: mid-frame pitch](#rate-33-mid-frame-pitch)); D-STAR's
 the geometric mean times `1 + 5.0e-5` ([D-STAR: mid-frame pitch](#d-star-mid-frame-pitch)). After a
 review, a fix round decided the by-position reading's harmonic in integers (a float quotient read
@@ -10390,8 +10423,9 @@ encoder's bits are unchanged. The gate sets `ambe-mid-frame-development`, `-vali
 was scored, after the study's scratch build had been measured on the development, validation, tone,
 channel and pulse-train vectors (so none of those is out of sample). The tables' A and B entries come
 from the pulse-train vectors alone and their C entries from development and validation speech
-together; D-STAR's constant came from the study's brief, between what speech prefers (its vertices on
-development and validation) and what the pulse trains prefer, so validation is in sample for it too.
+together; D-STAR's constant came from the study's brief, one value among the speech and pulse-train
+readings (under both speech vertices and the all-train fit, above the trains' best sampled value and
+their fit without `ptrain12`), so validation is in sample for it too.
 The declared descriptions say otherwise in places (that the constant was fitted on development
 alone): the file stays as declared.
 
@@ -10415,7 +10449,7 @@ encodings decoded by the candidate's decoder): the baseline a clean build of `gi
 (`build/baseline-tools-merged`), the candidate a clean build of `git archive a73fa7c` (the merged
 code with 54 at 12128; the later commits change documents, tests and comments only). All four sets
 pass, 99 of 99 checks, the same checks that passed before the merge. Both reports hold 255 vector
-records and carry 75 encoder-row hashes (all equal), 75 speech PCM hashes, 156 tone and 24 channel
+records and carry 75 encoder-row hashes (50 AMBE and 25 P25, all equal), 75 speech PCM hashes, 156 tone and 24 channel
 PCM hashes; P25's PCM hashes are equal on every vector (25 speech, 52 tone, 8 channel), D-STAR's and
 rate 33's differ on every vector but the same four D-STAR tone vectors. Means of the change against
 `7c6a506` (bootstrap 95% interval over recordings), D-STAR / rate 33, which is the gain on top of the
@@ -10430,7 +10464,7 @@ From 0.995722 to 0.998479 (D-STAR) and 0.995169 to 0.998244 (rate 33) on develop
 0.998725 and 0.995049 to 0.997680 on validation; the least gain on a vector +0.000907 / +0.001084
 (development) and +0.000736 / +0.000553 (validation). Against the input: the distance rises on 15
 and 19 of 20 development vectors and 4 and 5 of 5 validation ones, at most +0.0120 dB (D-STAR
-`clean`) and +0.0137 (rate 33 `dam80`); the waveform correlation with the input moves by -0.000288 /
+`clean`) and +0.0138 (rate 33 `dam80`); the waveform correlation with the input moves by -0.000288 /
 -0.000064 on development (12 and 12 of 20 falling) and +0.000687 / -0.000212 on validation (1 and 2
 of 5 falling); PESQ was not measured again. Tones: no encoder measure moves; D-STAR's frequency
 error -1.15e-5 in the mean, its level error -0.00027 (`knox_16` -0.0111 dB) and balance error
@@ -10441,7 +10475,7 @@ before (1.000 / 0.750 hard, 0.937 / 0.991 soft). Decode identities outside the s
 `irstia` or `mark`): all 103 permitted P25 bit files (4 of them soft-decision, decoded as soft)
 decode to the same 16-bit PCM and parameter dumps (SHA-256) with the merged code as with `7c6a506`.
 The differential harness, built against a clean `7c6a506` and the merged head in the ten
-configurations, gives its 4,315 protected lines identically in each (P25's float and 16-bit paths,
+configurations, gives its 4,314 protected lines (and its coverage line) identically in each (P25's float and 16-bit paths,
 its frames, ProVoice, TETRA, `mbe_synthesizeSpeechf()`, every encoder's bits, packed frames and
 returned models but the fields the record says differ). And so that neither family is shown to run
 what the other's change set altered only through its own protected lines, a second run compares

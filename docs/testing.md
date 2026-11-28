@@ -683,7 +683,9 @@ The CTest suite includes:
   weight; P25's and ProVoice's at the frequency, the position a float and the harmonic below on its
   bit pattern; the phases through the library's kernel, named), bit for bit where the build lets
   the test form them as the library does and within 1e-6 (magnitudes) and 1e-5 rad (phases)
-  elsewhere, every value finite by its bits first; where both frames' positions are whole numbers
+  elsewhere (the weight at a fractional position is not formed alike in every build: the 32-bit
+  Release build carries its extended-precision quotient into the blend; the index and the whole
+  positions are exact everywhere), every value finite by its bits first; where both frames' positions are whole numbers
   the reading by frequency also lands on, D-STAR's magnitude equals that reading's. Whole positions
   exactly in every build (`test_mid_whole_positions`): the review's pairs D-STAR 81 -> 123 and rate
   33 77 -> 118 at mid-frame harmonic 41 (position 30 in the frame before, every magnitude 1 but its
@@ -713,7 +715,8 @@ The CTest suite includes:
   float of a reserved one; in `test_ambe2400_encoder` a check of the D-STAR decoder's stored pitch at
   six codes (the encoder's own stored model is compared with the decoder's by bit pattern, `w0`
   included, in its state parity test); the two AMBE encoders' bits on a fixed synthetic input of
-  11,000 frames pinned where the build gives an x86-64 IEEE build's arithmetic
+  11,000 frames pinned where the build gives an x86-64 IEEE build's arithmetic (every call asserted, in
+  every build, to succeed and to write only 0s and 1s before its bits are read)
   (`test_encoder_bits_pinned`; the branch below, `7c6a506`, gives the same hashes, which its block
   lengths at 20 harmonics moved from the base's; its last 8,000 frames mix voiced
   harmonics and high-passed noise so that rate 33's encoder with its unvoiced offset read 4e-5 above
@@ -759,7 +762,8 @@ The CTest suite includes:
   `test_p25_rendering_copies` (from below) compares P25's copy of the filler with the shared one run
   with its phases. Mutations (a scratch runner, not committed; each mutation built
   into a Debug build of the merged head and run through ten tests, `test_p25_rendering_copies` and
-  `test_ambe_block_lengths` added; the counts from its logs): 65 run, 58 failing a test: the reading by position on the amplitudes only (the phases by frequency), on the
+  `test_ambe_block_lengths` added; the counts from its logs): 65 runs of 64 distinct mutations (the
+  floor lowered to -1001 ran twice), 57 failing a test: the reading by position on the amplitudes only (the phases by frequency), on the
   phase envelope only (the magnitudes by frequency), in P25's rendering, in ProVoice's, in every
   rendering, with L_frame / L_mid inverted, on this frame's count, the same index for both frames,
   with the position formed in float as before the fix round, a position at or past L read at the

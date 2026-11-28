@@ -1446,7 +1446,8 @@ pinned_frame(struct pinned_input* in, int f, float x[160]) {
 
 /* The bits the encoder emits for the pinned input (pinned_frame(), 11,000
  * frames) from the encoder's reset state, FNV-1a over each frame's 49 bits and
- * status. Pinned at the change set that tabulates the AMBE decoders' played
+ * status, each call asserted to succeed and to write 0s and 1s before its bits
+ * are read. Pinned at the change set that tabulates the AMBE decoders' played
  * fundamentals, whose tables are the decoders' alone: the encoder's analysis,
  * pitch decision and bits read the code's nominal pitch (the law), so the hash
  * must not move: the branch below this change set (7c6a506, with the AMBE
@@ -1463,8 +1464,14 @@ pinned_bits_hash(int (*encode)(void*, const float*, char*, mbe_parms*, mbe_parms
         float x[160];
         char bits[49];
         pinned_frame(&in, f, x);
+        memset(bits, 0x5A, sizeof(bits));
         const int rc = encode(enc, x, bits, &cur, &prev);
+        /* Every frame of the input is valid, so every call succeeds, in every
+         * configuration (an error may leave the bits unwritten: they are read
+         * only after the status says they were written), and each bit is 0 or 1. */
+        assert(rc == 0);
         for (int i = 0; i < 49; ++i) {
+            assert(bits[i] == 0 || bits[i] == 1);
             h = (h ^ (uint64_t)(unsigned char)bits[i]) * 1099511628211ull;
         }
         h = (h ^ (uint64_t)(unsigned)rc) * 1099511628211ull;
