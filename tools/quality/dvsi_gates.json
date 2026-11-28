@@ -10539,5 +10539,413 @@
         "every_vector": true
       }
     ]
+  },
+  "p25-tone-path-development": {
+    "description": "P25's tone path: this change set is to play the P25 (IMBE 7200x4400) voice frames DVSI's encoder sends for a tone, and the frames after them, as DVSI's P25 decoder plays them on its own vectors, by four rules of P25's tone test and P25's rendering. (1) A frame after a frame the synthesis played as a P25 tone model takes its own model at mid-frame, as a tone frame already takes its own; the previous model is caller state, so it counts as a tone model only by the decoder's own test of one, never by its frame mark alone. (2) The four call-progress tones (indices 160 to 163) join the tone table with the pitch codes, voicing words and harmonics DVSI's encoder sends; a frame that passes a call-progress row plays a tone model whose two harmonics keep amplitudes of their own rather than one common amplitude, the form to be chosen by the scoreboard's tone balance and level measures on the call-progress vectors, not by waveform correlation, every other harmonic silent, the pitch that of the frame's own code, under a dominance limit of its own. (3) A call-progress row passes at any pitch code of its group of four (the codes of one harmonic count and one band count), with the row's own voicing word, the word the frame carries holding the frame's code; the DTMF, KNOX and single-tone rows keep their own code. (4) In P25's rendering only, the pulse train's octave step takes the train's phase as of one sample before the step, so that a pulse launched within the last sample before the step counts as not yet launched. ProVoice (which runs P25's data path, has no DVSI material and is excluded by its flag), D-STAR, rate 33, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder are to stay byte for byte as they are. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of its 52 tone vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository, other pending P25 changes in its base): voiced runs out of line with DVSI's decode, which hold much of what is left of P25's difference from it, were traced in short windows to the one frame in which the lag between the two decodes builds up, and the frame before it is one DVSI's decoder plays as a tone model (two harmonics, the other harmonics and the noise silent), after which it plays the frame's own model at mid-frame; DVSI's decoder plays call-progress frames, and speech frames at a code of a call-progress row's group with the row's word, as tone models at their own two amplitudes, which a test of the earlier tone path for one common amplitude did not see; the single frames were tested by forcing one frame at a time to a tone model, far from any other forced frame, on a base in line with DVSI's decode before it; and with the first rule in, one change from tone to tone in DVSI's tone vectors launches a pulse just before an octave step, where DVSI's decoder keeps the other one of each two pulses than the halving does. The tie at one sample is the library's choice within what that measurement allows. What DVSI's decoder computes is not known; each rule is what its output shows. That scratch build was measured on the development, validation, tone and channel vectors, with the scoreboard's own measures too, before this set was declared, so none of those partitions is out of sample for the rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, development vectors (in sample: the rules were found on them). The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. The scoreboard's other encoder measures compare the two runs' encodings decoded by the candidate's decoder and are not checked here. It says nothing of other inputs. The max 0 check on speech.pcm_changed_vectors says that no D-STAR or rate-33 decode of DVSI's bits of the run's speech vectors changes (the hash of each decode; a vector without a hash in either run counts as changed): those decoders must not change at all; it is a count over the speech vectors of the run, whichever partition the set judges. P25, decoding DVSI's bits: the rules touch few frames in a few vectors and most vectors not at all, so the gain is asked for on the mean and no vector may lose more than a hair. A no_decrease or no_increase check with a negative limit asks for a change of at least that size in the stated direction on the mean, without an interval. The waveform correlation with DVSI's decode, sample against sample at lag 0 (vs_dvsi.waveform_corr_unshifted), is to rise by at least 0.0002 in the mean, and no vector's may fall by more than 0.0001 (all_no_decrease); the log-spectral distance from DVSI's decode (vs_dvsi.lsd_db) may not rise in the mean and may rise by no more than 0.005 dB on any vector; the envelope correlation with DVSI's decode may fall by no more than 0.0002 in the mean; the log-spectral distance from the input speech (ours.lsd_db) may rise by no more than 0.005 dB in the mean; the level against DVSI's decode (vs_dvsi.level_offset_db) may move by no more than 0.01 dB in the mean and 0.02 dB on any vector (the worst vector's change bounds every vector). Every paired check requires a measurement on every vector of the partition (every_vector), which makes a check need the figure everywhere and does not turn a limit on the mean into one on each vector; an all_no_decrease or all_no_increase check bounds each vector's change. The measures are the scoreboard's, on the frames it measures and over whole files; they do not say which frames moved, nor that any one rule is right on any one frame, nor anything of ProVoice, which no DVSI vector holds. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely, and again at its own lags against itself through the scoreboard's compare() and check_gates()) before this set was declared: every paired metric checked here is measured in P25 on all 20 vectors of the partition, all 20 vectors carry an encoder-row hash in each mode, and every speech vector of the run carries a PCM hash in D-STAR and rate 33; every check could be evaluated there, the one that asks for a rise on the mean failing, as a check asking for a change must when the baseline is paired with itself, and every other passing.",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "no_decrease",
+        "value": -0.0002,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 0.0001,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0002,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.01,
+        "worst": 0.02,
+        "every_vector": true
+      }
+    ]
+  },
+  "p25-tone-path-validation": {
+    "description": "P25's tone path: this change set is to play the P25 (IMBE 7200x4400) voice frames DVSI's encoder sends for a tone, and the frames after them, as DVSI's P25 decoder plays them on its own vectors, by four rules of P25's tone test and P25's rendering. (1) A frame after a frame the synthesis played as a P25 tone model takes its own model at mid-frame, as a tone frame already takes its own; the previous model is caller state, so it counts as a tone model only by the decoder's own test of one, never by its frame mark alone. (2) The four call-progress tones (indices 160 to 163) join the tone table with the pitch codes, voicing words and harmonics DVSI's encoder sends; a frame that passes a call-progress row plays a tone model whose two harmonics keep amplitudes of their own rather than one common amplitude, the form to be chosen by the scoreboard's tone balance and level measures on the call-progress vectors, not by waveform correlation, every other harmonic silent, the pitch that of the frame's own code, under a dominance limit of its own. (3) A call-progress row passes at any pitch code of its group of four (the codes of one harmonic count and one band count), with the row's own voicing word, the word the frame carries holding the frame's code; the DTMF, KNOX and single-tone rows keep their own code. (4) In P25's rendering only, the pulse train's octave step takes the train's phase as of one sample before the step, so that a pulse launched within the last sample before the step counts as not yet launched. ProVoice (which runs P25's data path, has no DVSI material and is excluded by its flag), D-STAR, rate 33, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder are to stay byte for byte as they are. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of its 52 tone vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository, other pending P25 changes in its base): voiced runs out of line with DVSI's decode, which hold much of what is left of P25's difference from it, were traced in short windows to the one frame in which the lag between the two decodes builds up, and the frame before it is one DVSI's decoder plays as a tone model (two harmonics, the other harmonics and the noise silent), after which it plays the frame's own model at mid-frame; DVSI's decoder plays call-progress frames, and speech frames at a code of a call-progress row's group with the row's word, as tone models at their own two amplitudes, which a test of the earlier tone path for one common amplitude did not see; the single frames were tested by forcing one frame at a time to a tone model, far from any other forced frame, on a base in line with DVSI's decode before it; and with the first rule in, one change from tone to tone in DVSI's tone vectors launches a pulse just before an octave step, where DVSI's decoder keeps the other one of each two pulses than the halving does. The tie at one sample is the library's choice within what that measurement allows. What DVSI's decoder computes is not known; each rule is what its output shows. That scratch build was measured on the development, validation, tone and channel vectors, with the scoreboard's own measures too, before this set was declared, so none of those partitions is out of sample for the rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, validation vectors (in sample: the rules were found on them). The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. The scoreboard's other encoder measures compare the two runs' encodings decoded by the candidate's decoder and are not checked here. It says nothing of other inputs. The max 0 check on speech.pcm_changed_vectors says that no D-STAR or rate-33 decode of DVSI's bits of the run's speech vectors changes (the hash of each decode; a vector without a hash in either run counts as changed): those decoders must not change at all; it is a count over the speech vectors of the run, whichever partition the set judges. P25, decoding DVSI's bits: the rules touch few frames in a few vectors and most vectors not at all, so the gain is asked for on the mean and no vector may lose more than a hair. A no_decrease or no_increase check with a negative limit asks for a change of at least that size in the stated direction on the mean, without an interval. The waveform correlation with DVSI's decode, sample against sample at lag 0 (vs_dvsi.waveform_corr_unshifted), is to rise by at least 0.0005 in the mean, and no vector's may fall by more than 0.0001 (all_no_decrease); the log-spectral distance from DVSI's decode (vs_dvsi.lsd_db) may not rise in the mean and may rise by no more than 0.005 dB on any vector; the envelope correlation with DVSI's decode may fall by no more than 0.0002 in the mean; the log-spectral distance from the input speech (ours.lsd_db) may rise by no more than 0.005 dB in the mean; the level against DVSI's decode (vs_dvsi.level_offset_db) may move by no more than 0.01 dB in the mean and 0.02 dB on any vector (the worst vector's change bounds every vector). Every paired check requires a measurement on every vector of the partition (every_vector), which makes a check need the figure everywhere and does not turn a limit on the mean into one on each vector; an all_no_decrease or all_no_increase check bounds each vector's change. The measures are the scoreboard's, on the frames it measures and over whole files; they do not say which frames moved, nor that any one rule is right on any one frame, nor anything of ProVoice, which no DVSI vector holds. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely, and again at its own lags against itself through the scoreboard's compare() and check_gates()) before this set was declared: every paired metric checked here is measured in P25 on all 5 vectors of the partition, all 5 vectors carry an encoder-row hash in each mode, and every speech vector of the run carries a PCM hash in D-STAR and rate 33; every check could be evaluated there, the one that asks for a rise on the mean failing, as a check asking for a change must when the baseline is paired with itself, and every other passing.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "no_decrease",
+        "value": -0.0005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 0.0001,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0002,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.01,
+        "worst": 0.02,
+        "every_vector": true
+      }
+    ]
+  },
+  "p25-tone-path-tones": {
+    "description": "P25's tone path: this change set is to play the P25 (IMBE 7200x4400) voice frames DVSI's encoder sends for a tone, and the frames after them, as DVSI's P25 decoder plays them on its own vectors, by four rules of P25's tone test and P25's rendering. (1) A frame after a frame the synthesis played as a P25 tone model takes its own model at mid-frame, as a tone frame already takes its own; the previous model is caller state, so it counts as a tone model only by the decoder's own test of one, never by its frame mark alone. (2) The four call-progress tones (indices 160 to 163) join the tone table with the pitch codes, voicing words and harmonics DVSI's encoder sends; a frame that passes a call-progress row plays a tone model whose two harmonics keep amplitudes of their own rather than one common amplitude, the form to be chosen by the scoreboard's tone balance and level measures on the call-progress vectors, not by waveform correlation, every other harmonic silent, the pitch that of the frame's own code, under a dominance limit of its own. (3) A call-progress row passes at any pitch code of its group of four (the codes of one harmonic count and one band count), with the row's own voicing word, the word the frame carries holding the frame's code; the DTMF, KNOX and single-tone rows keep their own code. (4) In P25's rendering only, the pulse train's octave step takes the train's phase as of one sample before the step, so that a pulse launched within the last sample before the step counts as not yet launched. ProVoice (which runs P25's data path, has no DVSI material and is excluded by its flag), D-STAR, rate 33, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder are to stay byte for byte as they are. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of its 52 tone vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository, other pending P25 changes in its base): voiced runs out of line with DVSI's decode, which hold much of what is left of P25's difference from it, were traced in short windows to the one frame in which the lag between the two decodes builds up, and the frame before it is one DVSI's decoder plays as a tone model (two harmonics, the other harmonics and the noise silent), after which it plays the frame's own model at mid-frame; DVSI's decoder plays call-progress frames, and speech frames at a code of a call-progress row's group with the row's word, as tone models at their own two amplitudes, which a test of the earlier tone path for one common amplitude did not see; the single frames were tested by forcing one frame at a time to a tone model, far from any other forced frame, on a base in line with DVSI's decode before it; and with the first rule in, one change from tone to tone in DVSI's tone vectors launches a pulse just before an octave step, where DVSI's decoder keeps the other one of each two pulses than the halving does. The tie at one sample is the library's choice within what that measurement allows. What DVSI's decoder computes is not known; each rule is what its output shows. That scratch build was measured on the development, validation, tone and channel vectors, with the scoreboard's own measures too, before this set was declared, so none of those partitions is out of sample for the rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, tone partition. The max 0 check on tone.pcm_changed_vectors says that no D-STAR or rate-33 decode of the 52 tone vectors changes (the hash of each decode; a vector without a hash in either run counts as changed). P25: A no_decrease or no_increase check with a negative limit asks for a change of at least that size in the stated direction on the mean, without an interval. The played frequencies are to come nearer DVSI's: the relative frequency error (tone.freq_rel_error) is to fall by at least 0.0001 in the mean and may rise by no more than 0.00005 on any vector. Neither the balance of a dual tone's two components (tone.balance_abs_error_db) nor the tone's level (tone.level_abs_error_db) may get worse in the mean, and they may get worse by no more than 0.08 dB and 0.06 dB on any vector; a call-progress row played at its decoded magnitudes times the tone level and the droop is expected to fail the balance check (the scratch build's), and is meant to: the check chooses the amplitude form. The share of windows playing a wrong tone may rise on no vector, and the detector's agreement may fall on no vector, a measurement on every vector required. The frequency, level, balance and wrong-tone measures see only the windows where both decodes hold a tone the scoreboard's detector recognises (per vector the median over those windows, or the share of them), and the agreement every window whose classification in DVSI's decode equals its two neighbours', with or without a tone, so it also sees some of the frames around the tones: the checks constrain the detector's results on those windows, not the voiced frames between tone runs that the first and fourth rules move, nor the frames after a tone; a check that does not require every vector passes on a vector that neither run measures and fails on one that only one run measures (unpaired); no check here bounds the distance from the input. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely, and again at its own lags against itself through the scoreboard's compare() and check_gates()) before this set was declared: the detector's agreement is measured in P25 on all 52 tone vectors, the frequency, level and wrong-tone measures on 49 (none for cp1, cpvbad and dtmfvbad) and the balance on 48 (none for alert, a single tone, either): a vector of those that the candidate measures and the baseline does not fails a check on it as unpaired; every tone vector carries a decode hash in D-STAR and rate 33; every check could be evaluated there, the one that asks for a fall on the mean failing, as a check asking for a change must when the baseline is paired with itself, and every other passing.",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "p25",
+        "metric": "tone.freq_rel_error",
+        "rule": "no_increase",
+        "value": -0.0001
+      },
+      {
+        "mode": "p25",
+        "metric": "tone.freq_rel_error",
+        "rule": "all_no_increase",
+        "value": 5e-05
+      },
+      {
+        "mode": "p25",
+        "metric": "tone.balance_abs_error_db",
+        "rule": "no_increase",
+        "value": 0.0
+      },
+      {
+        "mode": "p25",
+        "metric": "tone.balance_abs_error_db",
+        "rule": "all_no_increase",
+        "value": 0.08
+      },
+      {
+        "mode": "p25",
+        "metric": "tone.level_abs_error_db",
+        "rule": "no_increase",
+        "value": 0.0
+      },
+      {
+        "mode": "p25",
+        "metric": "tone.level_abs_error_db",
+        "rule": "all_no_increase",
+        "value": 0.06
+      },
+      {
+        "mode": "p25",
+        "metric": "tone.wrong_tone_fraction",
+        "rule": "all_no_increase",
+        "value": 0.0
+      },
+      {
+        "mode": "p25",
+        "metric": "tone.detector_agreement",
+        "rule": "all_no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      }
+    ]
+  },
+  "p25-tone-path-channel": {
+    "description": "P25's tone path: this change set is to play the P25 (IMBE 7200x4400) voice frames DVSI's encoder sends for a tone, and the frames after them, as DVSI's P25 decoder plays them on its own vectors, by four rules of P25's tone test and P25's rendering. (1) A frame after a frame the synthesis played as a P25 tone model takes its own model at mid-frame, as a tone frame already takes its own; the previous model is caller state, so it counts as a tone model only by the decoder's own test of one, never by its frame mark alone. (2) The four call-progress tones (indices 160 to 163) join the tone table with the pitch codes, voicing words and harmonics DVSI's encoder sends; a frame that passes a call-progress row plays a tone model whose two harmonics keep amplitudes of their own rather than one common amplitude, the form to be chosen by the scoreboard's tone balance and level measures on the call-progress vectors, not by waveform correlation, every other harmonic silent, the pitch that of the frame's own code, under a dominance limit of its own. (3) A call-progress row passes at any pitch code of its group of four (the codes of one harmonic count and one band count), with the row's own voicing word, the word the frame carries holding the frame's code; the DTMF, KNOX and single-tone rows keep their own code. (4) In P25's rendering only, the pulse train's octave step takes the train's phase as of one sample before the step, so that a pulse launched within the last sample before the step counts as not yet launched. ProVoice (which runs P25's data path, has no DVSI material and is excluded by its flag), D-STAR, rate 33, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder are to stay byte for byte as they are. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of its 52 tone vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository, other pending P25 changes in its base): voiced runs out of line with DVSI's decode, which hold much of what is left of P25's difference from it, were traced in short windows to the one frame in which the lag between the two decodes builds up, and the frame before it is one DVSI's decoder plays as a tone model (two harmonics, the other harmonics and the noise silent), after which it plays the frame's own model at mid-frame; DVSI's decoder plays call-progress frames, and speech frames at a code of a call-progress row's group with the row's word, as tone models at their own two amplitudes, which a test of the earlier tone path for one common amplitude did not see; the single frames were tested by forcing one frame at a time to a tone model, far from any other forced frame, on a base in line with DVSI's decode before it; and with the first rule in, one change from tone to tone in DVSI's tone vectors launches a pulse just before an octave step, where DVSI's decoder keeps the other one of each two pulses than the halving does. The tie at one sample is the library's choice within what that measurement allows. What DVSI's decoder computes is not known; each rule is what its output shows. That scratch build was measured on the development, validation, tone and channel vectors, with the scoreboard's own measures too, before this set was declared, so none of those partitions is out of sample for the rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change, channel partition (dam's bits with channel errors, hard and 4-bit soft decisions). The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. The scoreboard's other encoder measures compare the two runs' encodings decoded by the candidate's decoder and are not checked here. It says nothing of other inputs. The max 0 check on channel.pcm_changed_vectors says that no D-STAR or rate-33 decode of the 8 channel-error vectors changes (the hash of each decode; a vector without a hash in either run counts as changed). The eight mute statistics (mute agreement, mute rate, false and missed mute rates, hard and soft decisions) must not move in any mode: per-vector statistics, they do not by themselves say that no frame's mute decision changed. In P25 the log-spectral distance from DVSI's decode on the loud frames that DVSI leaves unmuted and that no run mutes, nor mutes a frame next to (channel.hd.lsd_common_db and channel.sd.lsd_common_db), may rise by no more than 0.002 dB in the mean, on at least a tenth of them (min_coverage: the scorer's coverage is the share, of all the loud frames DVSI leaves unmuted, that every run measures with no muted frame at or next to it): nothing here is to get worse; whether the channel vectors hold a frame the rules act on is not assumed, and these checks say that the change costs nothing on those frames, not that frames played as tone models under channel errors (repeated, muted or smoothed) come nearer DVSI's; no check here bounds the distance from the input. Coverage, read on the baseline's own scoreboard of the development, validation, tone and channel partitions (a build of git archive 7c6a506 scoring itself, aligned freely, and again at its own lags against itself through the scoreboard's compare() and check_gates()) before this set was declared: the hard-decision measures are measured on the 4 hard-decision vectors and the soft-decision ones on the 4 soft-decision vectors in each mode, and every channel-error vector carries a decode hash in D-STAR and rate 33; encoder.rows_changed_vectors counts the speech vectors of the run (the development and validation vectors of the combined run), since the channel vectors are not encoded; every check could be evaluated there and passes.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.false_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.missed_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.false_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.missed_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0
+      },
+      {
+        "mode": "p25",
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.002,
+        "min_coverage": 0.1
+      },
+      {
+        "mode": "p25",
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.002,
+        "min_coverage": 0.1
+      }
+    ]
+  },
+  "p25-tone-path-final": {
+    "description": "P25's tone path: this change set is to play the P25 (IMBE 7200x4400) voice frames DVSI's encoder sends for a tone, and the frames after them, as DVSI's P25 decoder plays them on its own vectors, by four rules of P25's tone test and P25's rendering. (1) A frame after a frame the synthesis played as a P25 tone model takes its own model at mid-frame, as a tone frame already takes its own; the previous model is caller state, so it counts as a tone model only by the decoder's own test of one, never by its frame mark alone. (2) The four call-progress tones (indices 160 to 163) join the tone table with the pitch codes, voicing words and harmonics DVSI's encoder sends; a frame that passes a call-progress row plays a tone model whose two harmonics keep amplitudes of their own rather than one common amplitude, the form to be chosen by the scoreboard's tone balance and level measures on the call-progress vectors, not by waveform correlation, every other harmonic silent, the pitch that of the frame's own code, under a dominance limit of its own. (3) A call-progress row passes at any pitch code of its group of four (the codes of one harmonic count and one band count), with the row's own voicing word, the word the frame carries holding the frame's code; the DTMF, KNOX and single-tone rows keep their own code. (4) In P25's rendering only, the pulse train's octave step takes the train's phase as of one sample before the step, so that a pulse launched within the last sample before the step counts as not yet launched. ProVoice (which runs P25's data path, has no DVSI material and is excluded by its flag), D-STAR, rate 33, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf() and every encoder are to stay byte for byte as they are. How it was found: on DVSI's decodes of the 20 development and 5 validation vectors and of its 52 tone vectors, by a scratch build of the library (a worktree at 47d8cf3 with environment switches, outside the repository, other pending P25 changes in its base): voiced runs out of line with DVSI's decode, which hold much of what is left of P25's difference from it, were traced in short windows to the one frame in which the lag between the two decodes builds up, and the frame before it is one DVSI's decoder plays as a tone model (two harmonics, the other harmonics and the noise silent), after which it plays the frame's own model at mid-frame; DVSI's decoder plays call-progress frames, and speech frames at a code of a call-progress row's group with the row's word, as tone models at their own two amplitudes, which a test of the earlier tone path for one common amplitude did not see; the single frames were tested by forcing one frame at a time to a tone model, far from any other forced frame, on a base in line with DVSI's decode before it; and with the first rule in, one change from tone to tone in DVSI's tone vectors launches a pulse just before an octave step, where DVSI's decoder keeps the other one of each two pulses than the halving does. The tie at one sample is the library's choice within what that measurement allows. What DVSI's decoder computes is not known; each rule is what its output shows. That scratch build was measured on the development, validation, tone and channel vectors, with the scoreboard's own measures too, before this set was declared, so none of those partitions is out of sample for the rules, and the limits below were set knowing those results; no build of this change was measured on the held-out partition (irstia and mark). The baseline is the head of the branch below, fix/p25-quiet-frames (7c6a506). The baseline against the change on irstia and mark, held out: a prediction of no harm on two recordings no build of this change has seen, to be scored once, after the review. Whether they hold a frame the rules touch is not known, so no gain is required. The max 0 check on encoder.rows_changed_vectors says that no encoder row of the run's speech vectors changes in any mode (the hashes of the bits each encoder emits; this counter skips a vector whose baseline holds no row hash, so 'no encoder row changes' rests on every speech vector carrying a row hash in both runs, which is to be counted in both reports and stated with the result): the encoders' bits must not change at all. The scoreboard's other encoder measures compare the two runs' encodings decoded by the candidate's decoder and are not checked here. It says nothing of other inputs. The max 0 check on speech.pcm_changed_vectors says that no D-STAR or rate-33 decode of DVSI's bits of the run's speech vectors changes (the hash of each decode; a vector without a hash in either run counts as changed): those decoders must not change at all; it is a count over the speech vectors of the run, whichever partition the set judges. P25, decoding DVSI's bits: the waveform correlation with DVSI's decode at lag 0 may not fall in the mean, and no vector's may fall by more than 0.0002; the log-spectral distance from DVSI's decode may rise by no more than 0.002 dB in the mean; the envelope correlation may fall by no more than 0.0005 and the log-spectral distance from the input speech rise by no more than 0.005 dB in the mean; the level against DVSI's decode may move by no more than 0.02 dB in the mean. Every paired check requires a measurement on both vectors (every_vector); only the all_no_decrease check bounds each vector's change. The coverage of these metrics on the held-out vectors was not read for this declaration (no build reads them before the scoring); the same metrics were measured in every mode on both vectors in the held-out scoring of the branch below.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 0.0002,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "no_increase",
+        "value": 0.002,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "ours.lsd_db",
+        "rule": "no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.02,
+        "every_vector": true
+      }
+    ]
   }
 }
