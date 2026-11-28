@@ -211,8 +211,9 @@ ambe2400_special_frame(const char* ambe_d, int b0) {
  * (+0.33, +0.61, +0.29; 48 occurs in ptrain12 alone); C, a speech estimate
  * (frames between two voice frames of one code, development and validation
  * vectors), each entry the nearest whole number to the library's estimate
- * (within 0.50 step of it), code 54 moved from 12128 to 12129 where
- * the estimate, 12129.15 +- 0.27, and the correlation one step up agreed; D, no
+ * (within 0.50 step of it; code 54, at 12129 for a while on a reading taken
+ * before the AMBE block lengths at 20 harmonics, is back at 12128, where the
+ * estimate on the decode with them, 12127.90 +- 0.11, puts it); D, no
  * measurement at all (0 here): the code keeps the law's pitch, which is not on
  * the grid (an interpolation between measured neighbours measured worse on
  * speech). No log-linear law comes within 3.2 steps of all 99 entries (the
@@ -225,7 +226,7 @@ static const unsigned short ambe2400_played_steps[124] = {
     0,     0,     0,     19362, 0,     0,     18502, 18231, 17954, 17688, /*  20 DDDCDDCCCC */
     17421, 17159, 16902, 16648, 16404, 16155, 15910, 15675, 15437, 15210, /*  30 ACCCCCCCCC */
     14979, 14758, 14535, 14315, 14104, 0,     13687, 13478, 13280, 13079, /*  40 CCCCCDCCBC */
-    12880, 12690, 12499, 12313, 12129, 11949, 11769, 11590, 11418, 11246, /*  50 BBBACBBABA */
+    12880, 12690, 12499, 12313, 12128, 11949, 11769, 11590, 11418, 11246, /*  50 BBBACBBABA */
     11079, 10912, 10747, 10588, 10428, 10275, 10118, 9970,  9818,  9671,  /*  60 BBABAABBAA */
     9527,  9383,  9244,  9105,  8970,  8834,  8701,  8572,  8443,  8318,  /*  70 ABABBAAABB */
     8193,  8071,  7949,  7829,  7713,  7597,  7484,  7371,  7262,  7152,  /*  80 AABABAABBA */

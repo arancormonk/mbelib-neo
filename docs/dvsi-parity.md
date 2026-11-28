@@ -580,7 +580,7 @@ or on its speech):
 - **A**, 43 codes: a run reading, DVSI's mean fundamental over the code's runs of 20 or more frames,
   from the slope of its pulse train's delay against the library's; a mean over each run, which does
   not read each frame. Every entry lies within 0.052 step of its reading (the largest b0 57,
-  11589.949; then b0 64, +0.030).
+  11589.949, a code of 20 harmonics read before the AMBE block lengths were in; then b0 64, +0.030).
 - **B**, 31 codes: one regression of the train's delay at each frame's end on each code's exposure,
   over every voiced stretch of the 13 vectors (59 stretches, 10,217 readings, 9,386 kept, residual
   sd 0.336 step; the readings column below is that fit's). It puts every B entry within 0.2 step
@@ -593,35 +593,53 @@ or on its speech):
   delay at the two frame ends (160-sample windows), over the development and validation vectors
   together (so that validation is in sample for these entries), the mean of the pairs within 2 steps
   of the median and its standard error from those kept. Each entry is the nearest whole number to
-  the library's estimate (within 0.50 step of it). The estimator's own calibration on the 69 A and
-  B codes it reads: bias +0.056 step, spread 0.239, at most 1.25 off (b0 117, 8 pairs).
+  the library's estimate (within 0.50 step of it; on the merged code b0 26 lies furthest, +0.48).
+  The estimator's own calibration on the 69 A and B codes it reads, on the merged code: bias +0.057
+  step, spread 0.243, at most 1.25 off (b0 117, 8 pairs).
 - **D**, 25 codes (0 to 11, 14 to 18, 20 to 22, 24, 25, 45, 121, 122): no measurement at all; they
   keep the law's pitch (an interpolation between measured neighbours measured worse on speech than
   the law). D-STAR's values follow no law of rate 33's family found (the best misses 14 of the 43 A
   codes).
 
-**The class C entries checked again** (the fix round: on the library after the integer reading, every
-class C entry's speech estimate, and the whole-file correlation with DVSI's decode on development and,
-separately, validation with the entry one step down and one up, as the change from the entry). An
-entry was changed only where both readings prefer the same neighbour: the estimate beyond the half
-step by more than two standard errors, and development's correlation higher at that neighbour with
-validation's not lower. That holds for b0 54 alone, which moved from 12128 to 12129 (estimate
-12129.15 +- 0.27 on 19 of 40 pairs kept, 1.15 above 12128; correlation +47.49 / +12.09 millionths
-one step up). Two other readings disagree with that move: the study's own estimate on its decode,
-12127.82 +- 0.11, and the all-vector regression, which reads 12127.55 +- 0.03 from 11 half-frames of
-exposure in the pulse trains; the record keeps both. Of the others, 12 entries gain on development
-one step up (32, 33, 36 to 41, 47, 49, 54 and 123, by 1.95 to 47.50 millionths) and 4 one step down
-(19, 27, 28 and 31, by 0.22 to 2.68), where the speech estimates do not lie beyond the half step:
-with the excess under the development vertex (5.0e-5 against 6.69e-5) a higher fundamental per code
-may stand in for part of a larger excess (a reading, not tested). Traced directly (the delay of
-DVSI's train at each frame's end, cycles, on the change set's earlier build): through `ptrain12`'s
-frames 79 to 155 (codes 39, 24 frames, and 40, 53 frames) it moves -0.00015 cycle a frame with the
-table's values, -0.00006 with 39 at 15211, +0.00006 with 40 at 14980, and -0.00024 and -0.00036 a
-step down; through its frames 157 to 233 (48, 63 frames, and 49, 14 frames) -0.00003 with the table's
-values, -0.00028 and +0.00022 with 48 a step down and up, -0.00008 and +0.00002 with 49: with the
-table's 48 the stretch moves less than with 48 a step either way (49 a step up moves it less still),
-so the regression's +0.61 for 48 is not what this trace reads; the 39/40 stretch moves less with
-either one step higher, and the trace, a sum over the stretch, cannot tell the two apart.
+**The class C entries checked again** (on the merged code, tag `c3base`: this branch with the AMBE
+block lengths at 20 harmonics, the four rules of DVSI's P25 decoder and P25's quiet frames below it;
+every class C entry's speech estimate, and the whole-file correlation with DVSI's decode on
+development and, separately, validation with the entry one step down and one up, as the change from
+the entry). An entry changes only where both readings prefer the same neighbour: the estimate beyond
+the half step by more than two standard errors, and development's correlation higher at that
+neighbour with validation's not lower. None does, and b0 54 is back at 12128: on the merged code,
+with the entry at 12129, its estimate is 12127.90 +- 0.11 (45 of 52 pairs kept, 1.10 below 12129,
+0.10 below 12128) and one step down changes the correlation by -1.14 / +0.80 millionths; from 12128
+the estimate lies within the half step and one step up reads +1.14 / -0.80, one step down -18.44 /
+-8.97, two up -14.46 / -11.34, three -46.40 / -31.60, four -94.86 / -61.47 (`scan54.py`). The
+coordinator's scratch build with the block lengths in read the same scan as -18 / -9 (12127), +2 / -1
+(12129), -14 / -11 (12130), -46 / -32 (12131) and -94 / -61 (12132). The fix round's table was
+taken before the block lengths were in, on a decode of every frame of 20 harmonics (D-STAR b0 54 to
+57) with the annex's 4, 4, 6, 6, whose shape error of about 2 dB on those frames' strong harmonics
+the prediction carries into the frames after: there b0 54 read 12129.15 +- 0.27 on 19 of 40 pairs
+kept and +47.49 / +12.09 millionths one step up, so it moved to 12129; with the block lengths its
+estimate takes 45 of 52 pairs and lands where the other two readings put it, the study's own
+estimate, 12127.82 +- 0.11 on 51 pairs (on the study's decode, which held the annex's block lengths
+too and the stack's other pending changes, and the law's pitch for every code), and the all-vector
+regression, 12127.55 +- 0.03 from 11 half-frames of exposure in the pulse trains (on the tag
+`ambsd50` build, before the block lengths; the pulse trains' frames at b0 54 are few). Elsewhere the
+fix round's table differed from this one in the one-step changes (beyond 54's, by up to 21.7
+millionths, 39's validation one step up, +50.40 then and +28.67 now) and in the correlation's
+preferred neighbour at 47, 49 and 123 (then one step up, now none); its estimates moved by under 0.1
+step but at 46 (13687.49 then, 13687.14 now) and 54, and no decision but 54's differs. On the merged
+code 8 entries gain on development one step up (32, 33 and 36 to 41, by 1.50 to 7.12 millionths)
+and 4 one step down (19, 27, 28 and 31, by 0.68 to 2.75), where the speech estimates do not lie
+beyond the half step: with the excess under the development vertex (5.0e-5 against 6.69e-5) a
+higher fundamental per code may stand in for part of a larger excess (a reading, not tested). Traced
+directly (the delay of DVSI's train at each frame's end, cycles, on the change set's earlier build,
+before the block lengths): through `ptrain12`'s frames 79 to 155 (codes 39, 24 frames, and 40, 53
+frames) it moves -0.00015 cycle a frame with the table's values, -0.00006 with 39 at 15211, +0.00006
+with 40 at 14980, and -0.00024 and -0.00036 a step down; through its frames 157 to 233 (48, 63
+frames, and 49, 14 frames) -0.00003 with the table's values, -0.00028 and +0.00022 with 48 a step
+down and up, -0.00008 and +0.00002 with 49: with the table's 48 the stretch moves less than with 48 a
+step either way (49 a step up moves it less still), so the regression's +0.61 for 48 is not what this
+trace reads; the 39/40 stretch moves less with either one step higher, and the trace, a sum over the
+stretch, cannot tell the two apart.
 
 **What reads the played pitch.** Every decision of the decode reads the nominal pitch, and the
 synthesis reads the stored one. The pulsed state's lookup inverts the law and compares the bits of
@@ -636,8 +654,8 @@ sampled is the same and the columns' rule voices the harmonic by its own column 
 wherever band 3 changes; the positions lie at least 1.22e-4 of a column from a whole number (b0 80,
 harmonic 4) and 2.0e-5 from a half (b0 122, harmonic 49, a code that plays the law; 1.81198e-5 in
 the fast-math and x87 builds, which round the law there otherwise) (`test_dstar_column_edges`).
-The harmonic count's quotient at the played pitch lies at least 6.6e-4 from a whole number (b0 54
-after its move), so no code's L moves.
+The harmonic count's quotient at the played pitch lies at least 1.18e-3 from a whole number (b0
+47), so no code's L moves.
 
 The table (N in steps of 2^-19 cycle per sample, "law" for class D, the class after it):
 
@@ -656,7 +674,7 @@ The table (N in steps of 2^-19 cycle per sample, "law" for class D, the class af
 | 40 | 14979 | C | 41 | 14758 | C | 42 | 14535 | C | 43 | 14315 | C |
 | 44 | 14104 | C | 45 | law | D | 46 | 13687 | C | 47 | 13478 | C |
 | 48 | 13280 | B | 49 | 13079 | C | 50 | 12880 | B | 51 | 12690 | B |
-| 52 | 12499 | B | 53 | 12313 | A | 54 | 12129 | C | 55 | 11949 | B |
+| 52 | 12499 | B | 53 | 12313 | A | 54 | 12128 | C | 55 | 11949 | B |
 | 56 | 11769 | B | 57 | 11590 | A | 58 | 11418 | B | 59 | 11246 | A |
 | 60 | 11079 | B | 61 | 10912 | B | 62 | 10747 | A | 63 | 10588 | B |
 | 64 | 10428 | A | 65 | 10275 | A | 66 | 10118 | B | 67 | 9970 | B |
@@ -678,70 +696,72 @@ The table (N in steps of 2^-19 cycle per sample, "law" for class D, the class af
 The readings (A and B codes: run readings on the build with the reading by position and the tables
 in, tag `ambr12w`; the regression over all 13 vectors on the build with the four rules and the
 excess at 5.0e-5, tag `ambsd50`, its "exposure" a code's half-frame exposure before residual
-rejection; speech estimates and the one-step comparison on the library after the integer reading,
-tag `c2base`, the estimate with its pairs kept of pairs; the study's estimate on its own decode for
-class C):
+rejection; both builds before the AMBE block lengths, so the run and regression readings of the
+codes of 19 to 21 harmonics, b0 51 to 60, say "before the block lengths" and were not taken again;
+speech estimates and the one-step comparison on the merged code, tag `c3base` (b0 54's one-step
+changes from `scan54.py`, against 12128), the estimate with its pairs kept of pairs; the study's
+estimate on its own decode for class C, before the block lengths):
 
 | b0 | N | class | run reading (DVSI's mean, steps; frames in the runs) | regression, all 13 vectors: DVSI's less N (se; half-frame exposure before rejection) | speech estimate +- se (pairs kept of pairs), library | study's estimate (class C) | one step down / up, correlation change, development / validation (1e-6) |
 |---|---|---|---|---|---|---|---|
 | 12 | 22856 | B |  | +0.33 (0.01; 55.0) |  |  |  |
 | 13 | 22519 | A | 22518.997; 334 | -0.00 (0.00; 558.5) |  |  |  |
-| 19 | 20566 | C |  |  | 20565.63 +- 0.27 (7 of 8) | 20565.59 +- 0.27 (8 pairs) | +0.23 / +0.56; -1.61 / -0.88 |
-| 23 | 19362 | C |  |  | 19362.33 +- 0.30 (13 of 23) | 19362.26 +- 0.30 (23 pairs) | -1.75 / +1.19; -6.41 / -4.22 |
-| 26 | 18502 | C |  |  | 18502.48 +- 0.18 (14 of 18) | 18502.42 +- 0.19 (18 pairs) | -0.92 / -8.40; -2.30 / +7.04 |
-| 27 | 18231 | C |  |  | 18230.94 +- 0.22 (25 of 30) | 18230.87 +- 0.21 (30 pairs) | +2.67 / -0.47; -9.43 / -0.67 |
-| 28 | 17954 | C |  |  | 17953.89 +- 0.34 (10 of 12) | 17954.05 +- 0.31 (12 pairs) | +2.30 / -0.65; -4.26 / -0.00 |
-| 29 | 17688 | C |  |  | 17688.21 +- 0.18 (22 of 28) | 17688.14 +- 0.18 (28 pairs) | -1.43 / -9.33; -1.13 / +7.23 |
+| 19 | 20566 | C |  |  | 20565.63 +- 0.27 (7 of 8) | 20565.59 +- 0.27 (8 pairs) | +0.68 / +0.67; -2.06 / -0.97 |
+| 23 | 19362 | C |  |  | 19362.33 +- 0.30 (13 of 23) | 19362.26 +- 0.30 (23 pairs) | -1.42 / +1.57; -6.74 / -4.58 |
+| 26 | 18502 | C |  |  | 18502.48 +- 0.18 (14 of 18) | 18502.42 +- 0.19 (18 pairs) | -0.56 / -8.38; -2.66 / +7.02 |
+| 27 | 18231 | C |  |  | 18230.96 +- 0.21 (25 of 30) | 18230.87 +- 0.21 (30 pairs) | +2.75 / -0.40; -9.50 / -0.73 |
+| 28 | 17954 | C |  |  | 17953.89 +- 0.34 (10 of 12) | 17954.05 +- 0.31 (12 pairs) | +2.39 / -0.66; -4.36 / +0.01 |
+| 29 | 17688 | C |  |  | 17688.21 +- 0.18 (22 of 28) | 17688.14 +- 0.18 (28 pairs) | -1.43 / -9.20; -1.13 / +7.10 |
 | 30 | 17421 | A | 17421.000; 75 | -0.01 (0.00; 75.0) | 17420.98 +- 0.12 (60 of 77) |  |  |
-| 31 | 17159 | C |  |  | 17158.78 +- 0.16 (34 of 51) | 17158.68 +- 0.16 (52 pairs) | +0.68 / -29.71; -28.20 / +18.91 |
-| 32 | 16902 | C |  |  | 16902.25 +- 0.49 (6 of 13) | 16902.20 +- 0.49 (13 pairs) | -8.43 / -11.78; +6.41 / +8.04 |
-| 33 | 16648 | C |  |  | 16647.79 +- 0.18 (30 of 44) | 16647.64 +- 0.18 (44 pairs) | -13.16 / -21.88; +7.35 / +9.96 |
-| 34 | 16404 | C |  |  | 16404.42 +- 0.10 (89 of 129) | 16404.37 +- 0.10 (129 pairs) | -9.21 / -44.87; -15.05 / +26.27 |
-| 35 | 16155 | C |  |  | 16155.24 +- 0.09 (64 of 77) | 16155.15 +- 0.09 (77 pairs) | -19.20 / -46.89; -0.32 / +29.16 |
-| 36 | 15910 | C |  |  | 15909.82 +- 0.27 (10 of 14) | 15909.83 +- 0.26 (13 pairs) | -10.17 / -18.01; +5.90 / +12.85 |
-| 37 | 15675 | C |  |  | 15674.95 +- 0.15 (12 of 15) | 15674.83 +- 0.15 (15 pairs) | -12.45 / -32.02; +7.45 / +23.41 |
-| 38 | 15437 | C |  |  | 15437.14 +- 0.09 (114 of 152) | 15437.03 +- 0.09 (151 pairs) | -39.49 / -53.23; +13.85 / +28.40 |
-| 39 | 15210 | C |  | +1.75 (0.05; 24.0) | 15210.14 +- 0.08 (135 of 164) | 15210.09 +- 0.08 (163 pairs) | -35.13 / -83.23; +5.91 / +50.40 |
-| 40 | 14979 | C |  | -0.17 (0.02; 53.0) | 14979.18 +- 0.19 (19 of 25) | 14979.1 +- 0.2 (25 pairs); the 39/40 stretch of ptrain12 is flat with 14980 and the geometric mean | -10.32 / -18.50; +2.60 / +14.56 |
-| 41 | 14758 | C |  |  | 14757.96 +- 0.15 (34 of 44) | 14757.89 +- 0.14 (44 pairs) | -24.63 / -15.54; +10.09 / +11.54 |
-| 42 | 14535 | C |  |  | 14535.08 +- 0.16 (41 of 67) | 14534.95 +- 0.16 (66 pairs) | -20.13 / -25.77; -0.77 / +17.85 |
-| 43 | 14315 | C |  |  | 14314.88 +- 0.09 (111 of 138) | 14314.83 +- 0.09 (138 pairs) | -25.09 / -28.48; -6.55 / +8.95 |
-| 44 | 14104 | C |  |  | 14103.87 +- 0.13 (57 of 74) | 14103.80 +- 0.13 (74 pairs) | -28.26 / -21.07; -7.42 / +16.64 |
-| 46 | 13687 | C |  |  | 13687.49 +- 0.22 (13 of 19) | 13686.98 +- 0.26 (19 pairs) | -6.34 / -11.87; -0.49 / +7.62 |
-| 47 | 13478 | C |  |  | 13478.08 +- 0.11 (63 of 79) | 13478.02 +- 0.10 (79 pairs) | -23.15 / -26.56; +2.19 / +18.78 |
-| 48 | 13280 | B |  | +0.61 (0.02; 64.0) | 13279.98 +- 0.06 (131 of 152) |  |  |
-| 49 | 13079 | C |  | -0.38 (0.07; 23.5) | 13079.29 +- 0.12 (33 of 40) | 13079.25 +- 0.10 (40 pairs) | -17.02 / -4.23; +8.57 / +2.03 |
-| 50 | 12880 | B |  | +0.20 (0.02; 15.0) | 12880.08 +- 0.09 (67 of 70) |  |  |
-| 51 | 12690 | B |  | +0.02 (0.02; 12.0) | 12689.96 +- 0.09 (56 of 69) |  |  |
-| 52 | 12499 | B |  | +0.17 (0.02; 13.0) | 12499.39 +- 0.18 (17 of 18) |  |  |
-| 53 | 12313 | A | 12312.997; 28 | +0.00 (0.01; 28.0) | 12313.15 +- 0.11 (70 of 99) |  |  |
-| 54 | 12129 | C |  | -1.45 (0.03; 11.0) | 12129.15 +- 0.27 (19 of 40) | 12127.82 +- 0.11 (51 pairs) | -64.33 / -21.70; +47.49 / +12.09 |
-| 55 | 11949 | B |  | +0.29 (0.02; 16.0) | 11949.39 +- 0.23 (21 of 46) |  |  |
-| 56 | 11769 | B |  | -0.13 (0.01; 20.0) | 11769.33 +- 0.20 (21 of 37) |  |  |
-| 57 | 11590 | A | 11589.949; 77 | -0.03 (0.01; 91.0) | 11590.09 +- 0.24 (15 of 40) |  |  |
-| 58 | 11418 | B |  | +0.10 (0.01; 16.0) | 11418.03 +- 0.18 (16 of 21) |  |  |
-| 59 | 11246 | A | 11246.000; 26 | -0.04 (0.01; 30.0) | 11245.81 +- 0.11 (72 of 99) |  |  |
-| 60 | 11079 | B |  | -0.11 (0.02; 12.0) | 11078.97 +- 0.13 (32 of 39) |  |  |
-| 61 | 10912 | B |  | +0.10 (0.01; 15.0) | 10911.85 +- 0.11 (39 of 44) |  |  |
-| 62 | 10747 | A | 10746.999; 20 | -0.07 (0.01; 24.0) | 10747.12 +- 0.13 (48 of 58) |  |  |
-| 63 | 10588 | B |  | +0.16 (0.01; 17.0) | 10587.92 +- 0.12 (37 of 42) |  |  |
-| 64 | 10428 | A | 10428.030; 77 | -0.20 (0.01; 89.0) | 10428.11 +- 0.15 (29 of 30) |  |  |
-| 65 | 10275 | A | 10274.998; 33 | +0.03 (0.00; 33.0) | 10275.02 +- 0.08 (88 of 95) |  |  |
-| 66 | 10118 | B |  | -0.00 (0.01; 21.0) | 10118.25 +- 0.11 (54 of 58) |  |  |
-| 67 | 9970 | B |  | +0.02 (0.01; 12.0) | 9969.88 +- 0.15 (23 of 25) |  |  |
+| 31 | 17159 | C |  |  | 17158.76 +- 0.16 (35 of 52) | 17158.68 +- 0.16 (52 pairs) | +0.98 / -29.25; -28.47 / +18.45 |
+| 32 | 16902 | C |  |  | 16902.25 +- 0.49 (6 of 13) | 16902.20 +- 0.49 (13 pairs) | -3.50 / -11.29; +1.50 / +7.55 |
+| 33 | 16648 | C |  |  | 16647.71 +- 0.18 (31 of 44) | 16647.64 +- 0.18 (44 pairs) | -7.44 / -21.46; +1.59 / +9.54 |
+| 34 | 16404 | C |  |  | 16404.42 +- 0.10 (89 of 129) | 16404.37 +- 0.10 (129 pairs) | -8.77 / -44.77; -15.52 / +26.18 |
+| 35 | 16155 | C |  |  | 16155.24 +- 0.09 (64 of 77) | 16155.15 +- 0.09 (77 pairs) | -18.30 / -46.54; -1.19 / +28.80 |
+| 36 | 15910 | C |  |  | 15909.82 +- 0.27 (10 of 14) | 15909.83 +- 0.26 (13 pairs) | -9.46 / -17.13; +5.18 / +11.96 |
+| 37 | 15675 | C |  |  | 15674.95 +- 0.15 (12 of 15) | 15674.83 +- 0.15 (15 pairs) | -11.28 / -31.46; +6.45 / +22.85 |
+| 38 | 15437 | C |  |  | 15437.15 +- 0.09 (115 of 152) | 15437.03 +- 0.09 (151 pairs) | -29.22 / -50.74; +3.42 / +25.88 |
+| 39 | 15210 | C |  | +1.75 (0.05; 24.0) | 15210.14 +- 0.08 (135 of 164) | 15210.09 +- 0.08 (163 pairs) | -33.32 / -62.12; +4.11 / +28.67 |
+| 40 | 14979 | C |  | -0.17 (0.02; 53.0) | 14979.18 +- 0.19 (19 of 25) | 14979.1 +- 0.2 (25 pairs); the 39/40 stretch of ptrain12 is flat with 14980 and the geometric mean | -9.82 / -13.65; +2.08 / +9.69 |
+| 41 | 14758 | C |  |  | 14757.96 +- 0.15 (34 of 44) | 14757.89 +- 0.14 (44 pairs) | -21.61 / -9.18; +7.12 / +5.15 |
+| 42 | 14535 | C |  |  | 14535.07 +- 0.16 (41 of 67) | 14534.95 +- 0.16 (66 pairs) | -16.29 / -11.69; -4.66 / +3.54 |
+| 43 | 14315 | C |  |  | 14314.90 +- 0.09 (115 of 138) | 14314.83 +- 0.09 (138 pairs) | -9.92 / -17.49; -21.72 / -2.32 |
+| 44 | 14104 | C |  |  | 14103.87 +- 0.13 (57 of 74) | 14103.80 +- 0.13 (74 pairs) | -16.72 / -8.46; -19.37 / +3.83 |
+| 46 | 13687 | C |  |  | 13687.14 +- 0.26 (17 of 19) | 13686.98 +- 0.26 (19 pairs) | -1.48 / -4.79; -5.37 / +0.55 |
+| 47 | 13478 | C |  |  | 13478.08 +- 0.10 (63 of 79) | 13478.02 +- 0.10 (79 pairs) | -7.35 / -8.97; -13.10 / +0.89 |
+| 48 | 13280 | B |  | +0.61 (0.02; 64.0) | 13279.97 +- 0.06 (133 of 152) |  |  |
+| 49 | 13079 | C |  | -0.38 (0.07; 23.5) | 13079.31 +- 0.10 (33 of 40) | 13079.25 +- 0.10 (40 pairs) | -7.68 / -0.95; -0.51 / -1.26 |
+| 50 | 12880 | B |  | +0.20 (0.02; 15.0) | 12880.11 +- 0.08 (67 of 70) |  |  |
+| 51 | 12690 | B |  | +0.02 (0.02; 12.0; before the block lengths) | 12690.05 +- 0.08 (57 of 69) |  |  |
+| 52 | 12499 | B |  | +0.17 (0.02; 13.0; before the block lengths) | 12499.66 +- 0.19 (17 of 18) |  |  |
+| 53 | 12313 | A | 12312.997; 28; before the block lengths | +0.00 (0.01; 28.0; before the block lengths) | 12313.17 +- 0.10 (86 of 98) |  |  |
+| 54 | 12128 | C |  | -0.45 (0.03; 11.0; before the block lengths) | 12127.90 +- 0.11 (45 of 52) | 12127.82 +- 0.11 (51 pairs) | -18.44 / -8.97; +1.14 / -0.80 |
+| 55 | 11949 | B |  | +0.29 (0.02; 16.0; before the block lengths) | 11948.77 +- 0.11 (50 of 58) |  |  |
+| 56 | 11769 | B |  | -0.13 (0.01; 20.0; before the block lengths) | 11768.86 +- 0.11 (36 of 45) |  |  |
+| 57 | 11590 | A | 11589.949; 77; before the block lengths | -0.03 (0.01; 91.0; before the block lengths) | 11589.94 +- 0.08 (48 of 50) |  |  |
+| 58 | 11418 | B |  | +0.10 (0.01; 16.0; before the block lengths) | 11418.24 +- 0.12 (19 of 21) |  |  |
+| 59 | 11246 | A | 11246.000; 26; before the block lengths | -0.04 (0.01; 30.0; before the block lengths) | 11246.04 +- 0.09 (78 of 99) |  |  |
+| 60 | 11079 | B |  | -0.11 (0.02; 12.0; before the block lengths) | 11079.03 +- 0.14 (34 of 39) |  |  |
+| 61 | 10912 | B |  | +0.10 (0.01; 15.0) | 10912.06 +- 0.10 (41 of 44) |  |  |
+| 62 | 10747 | A | 10746.999; 20 | -0.07 (0.01; 24.0) | 10747.12 +- 0.11 (51 of 58) |  |  |
+| 63 | 10588 | B |  | +0.16 (0.01; 17.0) | 10587.98 +- 0.11 (40 of 42) |  |  |
+| 64 | 10428 | A | 10428.030; 77 | -0.20 (0.01; 89.0) | 10428.02 +- 0.15 (27 of 30) |  |  |
+| 65 | 10275 | A | 10274.998; 33 | +0.03 (0.00; 33.0) | 10275.10 +- 0.08 (88 of 95) |  |  |
+| 66 | 10118 | B |  | -0.00 (0.01; 21.0) | 10118.33 +- 0.10 (54 of 58) |  |  |
+| 67 | 9970 | B |  | +0.02 (0.01; 12.0) | 9969.90 +- 0.15 (23 of 25) |  |  |
 | 68 | 9818 | A | 9817.989; 22 | +0.00 (0.01; 23.0) | 9818.19 +- 0.09 (56 of 58) |  |  |
-| 69 | 9671 | A | 9671.011; 22 | -0.01 (0.01; 23.0) | 9670.99 +- 0.09 (56 of 60) |  |  |
+| 69 | 9671 | A | 9671.011; 22 | -0.01 (0.01; 23.0) | 9670.99 +- 0.08 (56 of 60) |  |  |
 | 70 | 9527 | A | 9526.999; 77 | +0.07 (0.00; 94.0) | 9526.82 +- 0.10 (19 of 20) |  |  |
 | 71 | 9383 | B |  | +0.04 (0.01; 24.5) | 9383.03 +- 0.17 (26 of 31) |  |  |
-| 72 | 9244 | A | 9244.000; 34 | +0.02 (0.00; 59.0) | 9244.16 +- 0.08 (80 of 84) |  |  |
+| 72 | 9244 | A | 9244.000; 34 | +0.02 (0.00; 59.0) | 9244.17 +- 0.08 (80 of 84) |  |  |
 | 73 | 9105 | B |  | +0.10 (0.01; 53.0) | 9105.08 +- 0.11 (32 of 33) |  |  |
 | 74 | 8970 | B |  | -0.10 (0.01; 63.0) | 8970.37 +- 0.22 (14 of 18) |  |  |
 | 75 | 8834 | A | 8833.994; 26 | +0.05 (0.00; 111.0) | 8833.97 +- 0.11 (54 of 56) |  |  |
-| 76 | 8701 | A | 8701.002; 5971 | -0.00 (0.00; 6046.0) | 8700.93 +- 0.09 (62 of 66) |  |  |
-| 77 | 8572 | A | 8572.004; 27 | -0.06 (0.00; 104.0) | 8572.17 +- 0.11 (72 of 75) |  |  |
+| 76 | 8701 | A | 8701.002; 5971 | -0.00 (0.00; 6046.0) | 8700.94 +- 0.09 (62 of 66) |  |  |
+| 77 | 8572 | A | 8572.004; 27 | -0.06 (0.00; 104.0) | 8572.18 +- 0.11 (72 of 75) |  |  |
 | 78 | 8443 | B |  | -0.04 (0.01; 70.5) | 8442.84 +- 0.12 (36 of 37) |  |  |
-| 79 | 8318 | B |  | +0.03 (0.01; 50.0) | 8318.14 +- 0.07 (43 of 43) |  |  |
-| 80 | 8193 | A | 8193.001; 33 | -0.07 (0.00; 55.5) | 8192.98 +- 0.05 (93 of 100) |  |  |
+| 79 | 8318 | B |  | +0.03 (0.01; 50.0) | 8318.16 +- 0.07 (43 of 43) |  |  |
+| 80 | 8193 | A | 8193.001; 33 | -0.07 (0.00; 55.5) | 8193.01 +- 0.06 (94 of 100) |  |  |
 | 81 | 8071 | A | 8071.001; 71 | -0.02 (0.00; 94.0) | 8070.83 +- 0.17 (20 of 21) |  |  |
 | 82 | 7949 | B |  | -0.02 (0.01; 18.0) | 7948.97 +- 0.11 (22 of 24) |  |  |
 | 83 | 7829 | A | 7829.000; 34 | -0.00 (0.00; 35.0) | 7828.97 +- 0.09 (48 of 50) |  |  |
@@ -753,15 +773,15 @@ class C):
 | 89 | 7152 | A | 7151.999; 42 | +0.02 (0.00; 49.0) | 7152.18 +- 0.08 (79 of 83) |  |  |
 | 90 | 7044 | B |  | -0.05 (0.01; 22.0) | 7044.14 +- 0.11 (28 of 28) |  |  |
 | 91 | 6940 | B |  | +0.10 (0.01; 23.0) | 6940.41 +- 0.12 (21 of 22) |  |  |
-| 92 | 6835 | A | 6835.020; 27 | -0.05 (0.00; 33.0) | 6835.08 +- 0.08 (43 of 47) |  |  |
+| 92 | 6835 | A | 6835.020; 27 | -0.05 (0.00; 33.0) | 6835.07 +- 0.08 (43 of 47) |  |  |
 | 93 | 6734 | A | 6734.006; 28 | -0.04 (0.00; 33.0) | 6734.08 +- 0.06 (88 of 96) |  |  |
 | 94 | 6632 | A | 6632.009; 28 | +0.05 (0.00; 29.0) | 6632.25 +- 0.07 (56 of 61) |  |  |
 | 95 | 6532 | A | 6532.000; 27 | -0.07 (0.00; 30.0) | 6532.08 +- 0.09 (32 of 34) |  |  |
 | 96 | 6436 | A | 6435.990; 34 | -0.03 (0.00; 37.0) | 6436.34 +- 0.13 (31 of 36) |  |  |
-| 97 | 6338 | A | 6337.996; 21 | -0.01 (0.01; 24.0) | 6338.33 +- 0.17 (21 of 25) |  |  |
+| 97 | 6338 | A | 6337.996; 21 | -0.01 (0.01; 24.0) | 6338.34 +- 0.17 (21 of 25) |  |  |
 | 98 | 6245 | B |  | -0.07 (0.01; 22.0) | 6245.30 +- 0.14 (26 of 27) |  |  |
-| 99 | 6150 | A | 6149.999; 50 | -0.01 (0.00; 57.0) | 6149.81 +- 0.08 (72 of 76) |  |  |
-| 100 | 6060 | A | 6059.997; 28 | -0.06 (0.00; 30.0) | 6059.98 +- 0.08 (35 of 36) |  |  |
+| 99 | 6150 | A | 6149.999; 50 | -0.01 (0.00; 57.0) | 6149.82 +- 0.08 (72 of 76) |  |  |
+| 100 | 6060 | A | 6059.997; 28 | -0.06 (0.00; 30.0) | 6060.01 +- 0.08 (35 of 36) |  |  |
 | 101 | 5968 | B |  | +0.03 (0.01; 26.0) | 5968.02 +- 0.16 (15 of 21) |  |  |
 | 102 | 5877 | A | 5877.002; 27 | -0.05 (0.00; 37.0) | 5877.04 +- 0.15 (23 of 25) |  |  |
 | 103 | 5791 | A | 5790.996; 21 | -0.08 (0.00; 34.0) | 5790.85 +- 0.22 (10 of 12) |  |  |
@@ -771,10 +791,10 @@ class C):
 | 107 | 5452 | A | 5451.999; 29 | -0.00 (0.00; 35.0) | 5452.07 +- 0.07 (42 of 42) |  |  |
 | 108 | 5369 | A | 5369.004; 32 | +0.16 (0.00; 40.0) | 5369.15 +- 0.11 (33 of 33) |  |  |
 | 109 | 5288 | A | 5288.013; 20 | -0.18 (0.01; 28.0) | 5288.53 +- 0.16 (18 of 19) |  |  |
-| 110 | 5210 | A | 5209.992; 25 | +0.01 (0.00; 37.0) | 5210.13 +- 0.22 (10 of 10) |  |  |
-| 111 | 5131 | A | 5131.000; 670 | +0.00 (0.00; 678.0) | 5131.21 +- 0.16 (33 of 34) |  |  |
+| 110 | 5210 | A | 5209.992; 25 | +0.01 (0.00; 37.0) | 5210.10 +- 0.23 (10 of 10) |  |  |
+| 111 | 5131 | A | 5131.000; 670 | +0.00 (0.00; 678.0) | 5131.22 +- 0.16 (33 of 34) |  |  |
 | 112 | 5056 | A | 5056.010; 25 | +0.02 (0.00; 36.0) | 5055.89 +- 0.13 (37 of 41) |  |  |
-| 113 | 4979 | A | 4978.991; 30 | -0.06 (0.00; 37.0) | 4979.16 +- 0.21 (18 of 18) |  |  |
+| 113 | 4979 | A | 4978.991; 30 | -0.06 (0.00; 37.0) | 4979.17 +- 0.21 (18 of 18) |  |  |
 | 114 | 4905 | A | 4904.995; 30 | +0.01 (0.00; 42.0) | 4905.02 +- 0.15 (22 of 22) |  |  |
 | 115 | 4831 | B | 4830.996; 20 | +0.12 (0.00; 39.0) | 4831.19 +- 0.36 (7 of 8) |  |  |
 | 116 | 4758 | B | 4757.992; 26 | -0.07 (0.00; 36.0) | 4757.55 +- 0.21 (9 of 9) |  |  |
@@ -782,7 +802,7 @@ class C):
 | 118 | 4617 | B |  | -0.00 (0.00; 37.0) |  |  |  |
 | 119 | 4549 | B | 4549.011; 27 | -0.01 (0.00; 41.0) |  |  |  |
 | 120 | 4480 | B |  | -0.01 (0.00; 47.0) |  |  |  |
-| 123 | 4281 | C |  |  | 4281.07 +- 0.06 (77 of 77) | 4281.00 +- 0.06 (77 pairs) | -7.04 / -34.98; +1.96 / +5.10 |
+| 123 | 4281 | C |  |  | 4281.07 +- 0.06 (77 of 77) | 4281.00 +- 0.06 (77 pairs) | -3.20 / -34.97; -1.96 / +5.10 |
 
 
 ### D-STAR voicing bands
@@ -949,7 +969,8 @@ behind each value, not how it was chosen:
   synthetic pulse-train vectors (`ptrain0` to `ptrain12`, in no scoreboard partition): DVSI's mean
   fundamental over the run, from the slope of its pulse train's delay against the library's, a mean
   over each run that does not read each frame. Every entry lies within 0.083 step of its reading (b0 53 reads
-  11658.082 on a run of 76 frames; every other within 0.022).
+  11658.082 on a run of 76 frames, a code of 20 harmonics read before the AMBE block lengths were in;
+  every other within 0.022).
 - **B**, 21 codes: one regression of the pulse train's delay at each frame's end, over every stretch
   of consecutive voiced frames of the 13 vectors, on each code's exposure (frame f adds half the
   offsets of the codes of frames f - 1 and f; an intercept per stretch): within 0.2 step of a whole
@@ -959,22 +980,30 @@ behind each value, not how it was chosen:
   checked by a speech estimate within about a step (frames between two voice frames of one code,
   DVSI's advance over the frame less the library's from the delay at the two frame ends, 160-sample
   windows, over the development and validation vectors together, so that validation is in sample
-  for these entries): on the library's decode the estimates lie from 0.66 step below an entry (b0
-  41, 14004.35 +- 0.21 on 17 of 33 pairs kept) to 0.73 above (b0 16), so the entries are not all
-  the nearest whole numbers to them (25 and 41 are not). The estimator reads the 69 A and B codes
-  with a bias of +0.101 step and a spread of 0.182, at most 0.61 off (b0 53).
+  for these entries): on the library's decode (the merged code) the estimates lie from 0.66 step
+  below an entry (b0 41, 14004.35 +- 0.21 on 17 of 33 pairs kept) to 0.73 above (b0 16), so the
+  entries are not all the nearest whole numbers to them (16, 25 and 41 are not). The estimator reads
+  the 69 A and B codes with a bias of +0.125 step and a spread of 0.149, at most 0.47 off (b0 105)
+  on the merged code (before the block lengths +0.101, 0.182 and 0.61, b0 53, a code of 20
+  harmonics).
 - **D**, 25 codes (0 to 8, 10 to 15, 17 to 22, 29, 42, 117, 118): no measurement at all; the series
   law's value.
 
-**The class C entries checked again** (the fix round, on the library after the integer reading: each
-entry's speech estimate, and the whole-file correlation with DVSI's decode on development and,
-separately, validation with the entry one step down and one up, as the change from the entry). An
-entry was to change only where both readings prefer the same neighbour (the estimate beyond the half
-step by more than two standard errors; development's correlation higher at that neighbour,
-validation's not lower). None does: the estimates of 25 (+0.70 +- 0.22) and 41 (-0.65 +- 0.21) lie
-within two standard errors of the half step, and 25's correlation prefers the step down (+2.29 /
-+2.74 millionths) where its estimate points up. Four entries gain on development one step down (16,
-23, 24 and 25, by 0.94 to 3.47 millionths), none one step up. No entry changed.
+**The class C entries checked again** (on the merged code, tag `c3base`, with the AMBE block
+lengths at 20 harmonics below this branch: each entry's speech estimate, and the whole-file
+correlation with DVSI's decode on development and, separately, validation with the entry one step
+down and one up, as the change from the entry). An entry changes only where both readings prefer the
+same neighbour (the estimate beyond the half step by more than two standard errors; development's
+correlation higher at that neighbour, validation's not lower). None does: the estimates of 16 (+0.73
++- 0.31), 25 (+0.70 +- 0.22) and 41 (-0.65 +- 0.21) lie within two standard errors of the half step,
+and 16's and 25's correlations prefer the step down (+1.47 / +1.74 and +2.58 / +2.93 millionths)
+where their estimates point up. Eight entries gain on development one step down (16, 23 to 25, 33,
+37, 39 and 43, by 0.62 to 3.72 millionths), none one step up. No entry changed. The fix round's
+table was taken before the block lengths were in (no rate-33 class C code has 19 to 21 harmonics,
+those are b0 48 to 56); it differed from this one in the one-step changes (by up to 27.0 millionths,
+44's development one step up, -2.94 then and -29.99 now) and in the correlation's preferred
+neighbour at 33 and 37 (none then, one step down now), its estimates within 0.11 step of these
+(43, +0.107), and in no decision.
 
 The table (N in steps of 2^-19 cycle per sample, the class after it):
 
@@ -1046,8 +1075,11 @@ build with the reading by position, the table and the floored mid-frame parabola
 `ptdrift_ambe10.py`; runs of 20 frames or more, the first three frames of a run left out, DVSI's
 frame level over 100 rms; and the regression on the same build, `ptexpo10.py`, 59 stretches, 10,316
 readings, 9,672 kept, residual sd 0.278 step, its "exposure" a code's half-frame exposure before
-residual rejection), class C as above (tag `c2base`, the estimate with its pairs kept of pairs), and
-the study's own estimate on its decode beside it. Every A run reading lies within 0.083 step of its
+residual rejection; that build before the AMBE block lengths, so the run and regression readings of
+the codes of 19 to 21 harmonics, b0 48 to 56, say "before the block lengths" and were not taken
+again), the speech estimates of every code and class C's one-step comparison on the merged code (tag
+`c3base`, the estimate with its pairs kept of pairs), and the study's own estimate on its decode
+beside it. Every A run reading lies within 0.083 step of its
 entry, and the three class B codes that have a run of 20 frames within 0.015. The regression puts
 every code within 0.10 of its entry but the A codes 45 (+0.25, 84 half-frames of exposure) and 60
 (-0.27, 85), whose runs read them within 0.001 and 0.004 step: not adjusted (on the study's decode,
@@ -1057,67 +1089,67 @@ read them within 0.10).
 | b0 | N | class | run reading (DVSI's mean, steps; frames in the runs) | regression, all 13 vectors: DVSI's less N (se; half-frame exposure before rejection) | speech estimate +- se (pairs kept of pairs), library | study's estimate (class C) | one step down / up, correlation change, development / validation (1e-6) |
 |---|---|---|---|---|---|---|---|
 | 9 | 22836 | A | 22836.000; 614 | +0.00 (0.00; 612.5) |  |  |  |
-| 16 | 20520 | C |  |  | 20520.73 +- 0.31 (7 of 8) | 20520.37 +- 0.24 | +0.95 / +1.64; -1.36 / -1.95 |
-| 23 | 18438 | C |  |  | 18438.30 +- 0.25 (19 of 28) | 18438.15 +- 0.24 | +3.47 / +0.74; -12.31 / -4.32 |
-| 24 | 18160 | C |  |  | 18160.45 +- 0.24 (15 of 18) | 18160.30 +- 0.25 | +2.89 / +0.80; -8.19 / -1.95 |
-| 25 | 17882 | C |  |  | 17882.70 +- 0.22 (23 of 34) | 17882.59 +- 0.22 | +2.29 / +2.74; -7.41 / -1.83 |
-| 26 | 17612 | C |  |  | 17612.47 +- 0.16 (35 of 42) | 17612.34 +- 0.16 | -0.30 / -4.09; -1.27 / -1.82 |
-| 27 | 17346 | A | 17346.000; 74 | -0.02 (0.00; 74.0) | 17346.18 +- 0.12 (60 of 82) |  |  |
-| 28 | 17081 | C |  |  | 17081.24 +- 0.16 (34 of 48) | 17081.12 +- 0.16 | -5.76 / +1.74; -22.24 / -9.35 |
-| 30 | 16568 | C |  |  | 16568.39 +- 0.12 (66 of 91) | 16568.25 +- 0.12 | -1.34 / -10.25; -9.39 / -9.98 |
-| 31 | 16316 | C |  |  | 16316.26 +- 0.10 (90 of 124) | 16316.11 +- 0.10 | -6.35 / -3.05; -32.54 / -11.67 |
-| 32 | 16067 | C |  |  | 16067.18 +- 0.15 (27 of 35) | 16066.99 +- 0.13 | -5.62 / -1.37; -4.96 / -14.17 |
-| 33 | 15824 | C |  |  | 15824.31 +- 0.19 (20 of 24) | 15824.21 +- 0.19 | -0.22 / +0.87; -4.16 / -6.41 |
-| 34 | 15585 | C |  |  | 15585.31 +- 0.12 (45 of 56) | 15585.21 +- 0.13 | -6.94 / -3.86; -9.88 / -3.22 |
-| 35 | 15347 | C |  |  | 15347.10 +- 0.06 (177 of 229) | 15347.01 +- 0.06 | -7.25 / -21.35; -19.03 / -17.09 |
+| 16 | 20520 | C |  |  | 20520.73 +- 0.31 (7 of 8) | 20520.37 +- 0.24 | +1.47 / +1.74; -1.67 / -2.04 |
+| 23 | 18438 | C |  |  | 18438.30 +- 0.25 (19 of 28) | 18438.15 +- 0.24 | +3.72 / +0.77; -12.73 / -4.46 |
+| 24 | 18160 | C |  |  | 18160.45 +- 0.24 (15 of 18) | 18160.30 +- 0.25 | +3.13 / +0.84; -8.59 / -1.99 |
+| 25 | 17882 | C |  |  | 17882.70 +- 0.22 (23 of 34) | 17882.59 +- 0.22 | +2.58 / +2.93; -7.68 / -1.92 |
+| 26 | 17612 | C |  |  | 17612.47 +- 0.16 (35 of 41) | 17612.34 +- 0.16 | -0.28 / -4.05; -1.32 / -1.87 |
+| 27 | 17346 | A | 17346.000; 74 | -0.02 (0.00; 74.0) | 17346.17 +- 0.12 (61 of 82) |  |  |
+| 28 | 17081 | C |  |  | 17081.23 +- 0.16 (34 of 48) | 17081.12 +- 0.16 | -2.18 / +2.62; -25.72 / -10.17 |
+| 30 | 16568 | C |  |  | 16568.39 +- 0.12 (67 of 92) | 16568.25 +- 0.12 | -0.83 / -9.49; -9.95 / -10.29 |
+| 31 | 16316 | C |  |  | 16316.26 +- 0.10 (90 of 124) | 16316.11 +- 0.10 | -3.84 / -3.02; -35.15 / -11.71 |
+| 32 | 16067 | C |  |  | 16067.15 +- 0.15 (27 of 35) | 16066.99 +- 0.13 | -1.00 / -1.11; -8.94 / -14.46 |
+| 33 | 15824 | C |  |  | 15824.31 +- 0.19 (20 of 24) | 15824.21 +- 0.19 | +0.62 / +2.19; -4.78 / -7.37 |
+| 34 | 15585 | C |  |  | 15585.30 +- 0.13 (45 of 56) | 15585.21 +- 0.13 | -5.05 / -2.62; -11.40 / -3.98 |
+| 35 | 15347 | C |  |  | 15347.08 +- 0.06 (179 of 229) | 15347.01 +- 0.06 | -6.34 / -14.91; -19.39 / -23.48 |
 | 36 | 15115 | A | 15115.000; 76 | -0.10 (0.00; 76.0) | 15115.22 +- 0.11 (60 of 70) |  |  |
-| 37 | 14887 | C |  |  | 14887.09 +- 0.19 (22 of 29) | 14886.96 +- 0.19 | -0.62 / -6.12; -11.30 / -4.19 |
-| 38 | 14662 | C |  |  | 14661.88 +- 0.13 (39 of 52) | 14661.73 +- 0.13 | -4.29 / -7.26; -19.93 / +1.90 |
-| 39 | 14438 | C |  |  | 14438.09 +- 0.10 (92 of 123) | 14438.04 +- 0.10 | -2.92 / -16.20; -16.89 / -4.69 |
-| 40 | 14220 | C |  |  | 14220.21 +- 0.10 (87 of 117) | 14220.09 +- 0.10 | -14.96 / -4.05; -25.44 / -2.35 |
-| 41 | 14005 | C |  |  | 14004.35 +- 0.21 (17 of 33) | 14004.20 +- 0.21 | -5.26 / +0.89; -4.82 / -3.00 |
-| 43 | 13583 | C |  |  | 13583.23 +- 0.14 (45 of 53) | 13583.21 +- 0.13 | -4.22 / -6.48; -12.25 / +1.96 |
-| 44 | 13377 | C |  |  | 13377.19 +- 0.07 (106 of 121) | 13377.06 +- 0.07 | -15.26 / -6.80; -2.94 / -0.19 |
-| 45 | 13175 | A | 13175.001; 76 | +0.25 (0.00; 84.5) | 13175.30 +- 0.08 (85 of 111) |  |  |
-| 46 | 12974 | B |  | +0.01 (0.02; 10.0) | 12974.29 +- 0.11 (31 of 38) |  |  |
-| 47 | 12778 | B |  | +0.02 (0.03; 13.0) | 12778.13 +- 0.08 (83 of 91) |  |  |
-| 48 | 12585 | B |  | +0.09 (0.04; 16.0) | 12584.75 +- 0.12 (34 of 41) |  |  |
-| 49 | 12392 | B |  | -0.10 (0.02; 19.0) | 12392.07 +- 0.15 (33 of 38) |  |  |
-| 50 | 12205 | A | 12205.006; 23 | +0.02 (0.01; 23.0) | 12204.86 +- 0.10 (77 of 89) |  |  |
-| 51 | 12021 | B |  | -0.08 (0.03; 10.0) | 12020.87 +- 0.22 (19 of 35) |  |  |
-| 52 | 11839 | B |  | +0.06 (0.03; 20.0) | 11838.87 +- 0.35 (15 of 37) |  |  |
-| 53 | 11658 | A | 11658.082; 76 | -0.01 (0.00; 95.0) | 11658.60 +- 0.23 (28 of 60) |  |  |
-| 54 | 11482 | B |  | -0.19 (0.05; 12.0) | 11481.70 +- 0.20 (20 of 28) |  |  |
-| 55 | 11308 | A | 11307.998; 28 | +0.01 (0.01; 28.0) | 11308.41 +- 0.10 (53 of 72) |  |  |
-| 56 | 11136 | B |  | -0.04 (0.01; 18.0) | 11136.03 +- 0.08 (46 of 54) |  |  |
-| 57 | 10967 | B |  | +0.02 (0.02; 13.0) | 10966.96 +- 0.14 (41 of 43) |  |  |
-| 58 | 10801 | A | 10801.009; 22 | -0.12 (0.02; 23.0) | 10800.85 +- 0.14 (42 of 49) |  |  |
-| 59 | 10638 | B |  | +0.10 (0.01; 19.0) | 10638.01 +- 0.12 (36 of 41) |  |  |
-| 60 | 10476 | A | 10475.996; 22 | -0.27 (0.00; 85.0) | 10475.92 +- 0.10 (56 of 62) |  |  |
-| 61 | 10317 | A | 10317.005; 26 | +0.04 (0.00; 31.0) | 10317.21 +- 0.09 (60 of 71) |  |  |
-| 62 | 10161 | A | 10161.015; 27 | -0.02 (0.00; 27.0) | 10161.29 +- 0.10 (64 of 71) |  |  |
+| 37 | 14887 | C |  |  | 14887.08 +- 0.19 (22 of 29) | 14886.96 +- 0.19 | +2.55 / +0.95; -17.31 / -8.23 |
+| 38 | 14662 | C |  |  | 14661.87 +- 0.13 (39 of 52) | 14661.73 +- 0.13 | -2.87 / +0.41; -22.95 / -10.60 |
+| 39 | 14438 | C |  |  | 14438.13 +- 0.10 (93 of 123) | 14438.04 +- 0.10 | +2.14 / -6.47; -21.90 / -19.95 |
+| 40 | 14220 | C |  |  | 14220.21 +- 0.10 (87 of 117) | 14220.09 +- 0.10 | -7.92 / -0.36; -37.64 / -6.44 |
+| 41 | 14005 | C |  |  | 14004.35 +- 0.21 (17 of 33) | 14004.20 +- 0.21 | -1.47 / +2.02; -10.46 / -4.38 |
+| 43 | 13583 | C |  |  | 13583.34 +- 0.14 (45 of 53) | 13583.21 +- 0.13 | +1.27 / -0.44; -17.45 / -4.65 |
+| 44 | 13377 | C |  |  | 13377.18 +- 0.07 (106 of 121) | 13377.06 +- 0.07 | -1.08 / +0.27; -29.99 / -12.51 |
+| 45 | 13175 | A | 13175.001; 76 | +0.25 (0.00; 84.5) | 13175.31 +- 0.08 (88 of 111) |  |  |
+| 46 | 12974 | B |  | +0.01 (0.02; 10.0) | 12974.27 +- 0.10 (31 of 38) |  |  |
+| 47 | 12778 | B |  | +0.02 (0.03; 13.0) | 12778.16 +- 0.08 (83 of 91) |  |  |
+| 48 | 12585 | B |  | +0.09 (0.04; 16.0; before the block lengths) | 12584.91 +- 0.11 (34 of 41) |  |  |
+| 49 | 12392 | B |  | -0.10 (0.02; 19.0; before the block lengths) | 12392.04 +- 0.15 (34 of 38) |  |  |
+| 50 | 12205 | A | 12205.006; 23; before the block lengths | +0.02 (0.01; 23.0; before the block lengths) | 12205.19 +- 0.10 (79 of 89) |  |  |
+| 51 | 12021 | B |  | -0.08 (0.03; 10.0; before the block lengths) | 12021.08 +- 0.12 (36 of 41) |  |  |
+| 52 | 11839 | B |  | +0.06 (0.03; 20.0; before the block lengths) | 11839.16 +- 0.14 (43 of 48) |  |  |
+| 53 | 11658 | A | 11658.082; 76; before the block lengths | -0.01 (0.00; 95.0; before the block lengths) | 11658.11 +- 0.08 (71 of 78) |  |  |
+| 54 | 11482 | B |  | -0.19 (0.05; 12.0; before the block lengths) | 11482.21 +- 0.14 (24 of 28) |  |  |
+| 55 | 11308 | A | 11307.998; 28; before the block lengths | +0.01 (0.01; 28.0; before the block lengths) | 11308.44 +- 0.11 (58 of 71) |  |  |
+| 56 | 11136 | B |  | -0.04 (0.01; 18.0; before the block lengths) | 11136.24 +- 0.09 (45 of 54) |  |  |
+| 57 | 10967 | B |  | +0.02 (0.02; 13.0) | 10967.14 +- 0.12 (42 of 43) |  |  |
+| 58 | 10801 | A | 10801.009; 22 | -0.12 (0.02; 23.0) | 10801.03 +- 0.14 (45 of 49) |  |  |
+| 59 | 10638 | B |  | +0.10 (0.01; 19.0) | 10638.10 +- 0.11 (35 of 41) |  |  |
+| 60 | 10476 | A | 10475.996; 22 | -0.27 (0.00; 85.0) | 10475.91 +- 0.09 (55 of 62) |  |  |
+| 61 | 10317 | A | 10317.005; 26 | +0.04 (0.00; 31.0) | 10317.20 +- 0.09 (59 of 71) |  |  |
+| 62 | 10161 | A | 10161.015; 27 | -0.02 (0.00; 27.0) | 10161.33 +- 0.10 (64 of 71) |  |  |
 | 63 | 10008 | B |  | +0.07 (0.01; 12.0) | 10008.15 +- 0.12 (29 of 33) |  |  |
 | 64 | 9855 | B |  | +0.02 (0.01; 20.0) | 9855.14 +- 0.07 (61 of 65) |  |  |
-| 65 | 9706 | A | 9706.004; 28 | +0.00 (0.00; 28.0) | 9706.04 +- 0.11 (43 of 54) |  |  |
+| 65 | 9706 | A | 9706.004; 28 | +0.00 (0.00; 28.0) | 9706.03 +- 0.11 (43 of 54) |  |  |
 | 66 | 9559 | A | 9558.998; 58 | +0.05 (0.00; 91.0) | 9559.23 +- 0.14 (31 of 33) |  |  |
 | 67 | 9413 | B |  | -0.09 (0.01; 20.0) | 9412.92 +- 0.14 (40 of 42) |  |  |
 | 68 | 9271 | A | 9271.000; 28 | -0.00 (0.00; 39.0) | 9271.22 +- 0.09 (62 of 65) |  |  |
-| 69 | 9131 | A | 9131.003; 21 | -0.01 (0.01; 61.5) | 9131.06 +- 0.07 (64 of 68) |  |  |
-| 70 | 8993 | A | 8993.004; 20 | +0.05 (0.01; 77.5) | 8993.23 +- 0.11 (27 of 34) |  |  |
+| 69 | 9131 | A | 9131.003; 21 | -0.01 (0.01; 61.5) | 9131.06 +- 0.08 (64 of 68) |  |  |
+| 70 | 8993 | A | 8993.004; 20 | +0.05 (0.01; 77.5) | 8993.22 +- 0.10 (27 of 34) |  |  |
 | 71 | 8855 | A | 8855.003; 26 | +0.03 (0.00; 95.0) | 8854.98 +- 0.12 (43 of 47) |  |  |
-| 72 | 8721 | A | 8721.000; 6064 | -0.00 (0.00; 6124.0) | 8720.94 +- 0.09 (71 of 76) |  |  |
+| 72 | 8721 | A | 8721.000; 6064 | -0.00 (0.00; 6124.0) | 8720.95 +- 0.09 (71 of 76) |  |  |
 | 73 | 8590 | A | 8590.002; 29 | -0.01 (0.00; 117.0) | 8590.19 +- 0.09 (70 of 77) |  |  |
 | 74 | 8458 | B |  | -0.02 (0.01; 95.5) | 8458.17 +- 0.11 (46 of 58) |  |  |
-| 75 | 8331 | B |  | -0.03 (0.01; 61.0) | 8331.26 +- 0.10 (53 of 57) |  |  |
+| 75 | 8331 | B |  | -0.03 (0.01; 61.0) | 8331.27 +- 0.10 (53 of 57) |  |  |
 | 76 | 8205 | A | 8204.998; 36 | +0.00 (0.00; 49.5) | 8205.08 +- 0.08 (85 of 91) |  |  |
 | 77 | 8080 | A | 8079.999; 94 | -0.00 (0.00; 92.5) | 8080.05 +- 0.10 (37 of 41) |  |  |
 | 78 | 7956 | B |  | -0.09 (0.00; 19.0) | 7956.18 +- 0.17 (20 of 22) |  |  |
 | 79 | 7836 | A | 7835.998; 31 | -0.03 (0.00; 33.0) | 7836.10 +- 0.10 (46 of 50) |  |  |
 | 80 | 7718 | A | 7717.999; 22 | -0.01 (0.01; 22.0) | 7718.33 +- 0.16 (32 of 35) |  |  |
 | 81 | 7600 | A | 7599.988; 27 | +0.01 (0.00; 29.0) | 7599.91 +- 0.12 (47 of 54) |  |  |
-| 82 | 7485 | A | 7485.012; 29 | +0.02 (0.00; 30.0) | 7485.13 +- 0.08 (77 of 83) |  |  |
+| 82 | 7485 | A | 7485.012; 29 | +0.02 (0.00; 30.0) | 7485.14 +- 0.08 (77 of 83) |  |  |
 | 83 | 7372 | B |  | -0.02 (0.01; 19.0) | 7372.09 +- 0.16 (22 of 25) |  |  |
-| 84 | 7261 | A | 7260.994; 26 | +0.00 (0.00; 26.0) | 7261.16 +- 0.12 (46 of 52) |  |  |
+| 84 | 7261 | A | 7260.994; 26 | +0.00 (0.00; 26.0) | 7261.17 +- 0.12 (46 of 52) |  |  |
 | 85 | 7150 | A | 7149.996; 47 | +0.01 (0.00; 47.0) | 7150.39 +- 0.11 (62 of 71) |  |  |
 | 86 | 7042 | B |  | +0.03 (0.01; 20.0) | 7042.30 +- 0.12 (25 of 29) |  |  |
 | 87 | 6935 | A | 6934.979; 23 | +0.05 (0.00; 27.0) | 6935.29 +- 0.11 (36 of 38) |  |  |
@@ -1128,8 +1160,8 @@ read them within 0.10).
 | 92 | 6425 | A | 6424.991; 34 | -0.01 (0.00; 37.0) | 6425.34 +- 0.12 (34 of 40) |  |  |
 | 93 | 6328 | A | 6328.022; 22 | +0.05 (0.00; 23.0) | 6328.38 +- 0.23 (15 of 19) |  |  |
 | 94 | 6232 | A | 6232.001; 28 | -0.03 (0.00; 29.0) | 6231.97 +- 0.10 (45 of 49) |  |  |
-| 95 | 6137 | A | 6136.999; 55 | -0.01 (0.00; 57.0) | 6137.07 +- 0.09 (62 of 68) |  |  |
-| 96 | 6044 | A | 6044.006; 30 | -0.02 (0.00; 30.0) | 6044.04 +- 0.12 (30 of 30) |  |  |
+| 95 | 6137 | A | 6136.999; 55 | -0.01 (0.00; 57.0) | 6137.06 +- 0.09 (62 of 68) |  |  |
+| 96 | 6044 | A | 6044.006; 30 | -0.02 (0.00; 30.0) | 6044.07 +- 0.12 (30 of 30) |  |  |
 | 97 | 5953 | A | 5952.989; 24 | +0.02 (0.00; 25.0) | 5953.26 +- 0.14 (34 of 36) |  |  |
 | 98 | 5863 | A | 5863.003; 32 | +0.02 (0.00; 38.0) | 5863.28 +- 0.14 (22 of 24) |  |  |
 | 99 | 5773 | A | 5772.999; 34 | -0.01 (0.00; 35.0) | 5773.14 +- 0.18 (18 of 24) |  |  |
@@ -1137,9 +1169,9 @@ read them within 0.10).
 | 101 | 5600 | A | 5599.997; 30 | +0.00 (0.00; 36.0) | 5599.86 +- 0.13 (33 of 34) |  |  |
 | 102 | 5514 | A | 5513.999; 37 | -0.01 (0.00; 38.0) | 5513.96 +- 0.15 (15 of 16) |  |  |
 | 103 | 5431 | A | 5430.997; 34 | -0.01 (0.00; 36.0) | 5431.03 +- 0.09 (35 of 42) |  |  |
-| 104 | 5349 | A | 5349.005; 37 | +0.01 (0.00; 40.0) | 5348.84 +- 0.10 (39 of 41) |  |  |
+| 104 | 5349 | A | 5349.005; 37 | +0.01 (0.00; 40.0) | 5348.82 +- 0.11 (39 of 41) |  |  |
 | 105 | 5268 | A | 5268.014; 27 | +0.02 (0.00; 31.0) | 5268.46 +- 0.21 (20 of 23) |  |  |
-| 106 | 5188 | A | 5188.001; 34 | -0.03 (0.00; 38.0) | 5188.13 +- 0.15 (21 of 25) |  |  |
+| 106 | 5188 | A | 5188.001; 34 | -0.03 (0.00; 38.0) | 5188.14 +- 0.15 (21 of 25) |  |  |
 | 107 | 5109 | A | 5109.000; 675 | +0.00 (0.00; 679.0) | 5109.17 +- 0.14 (45 of 54) |  |  |
 | 108 | 5032 | B | 5031.985; 22 | -0.07 (0.00; 31.0) | 5031.85 +- 0.13 (36 of 40) |  |  |
 | 109 | 4955 | B | 4954.988; 25 | +0.00 (0.00; 43.0) | 4954.94 +- 0.23 (13 of 16) |  |  |
@@ -1150,7 +1182,7 @@ read them within 0.10).
 | 114 | 4591 | A | 4590.996; 35 | -0.00 (0.00; 43.0) |  |  |  |
 | 115 | 4522 | A | 4522.007; 40 | -0.03 (0.00; 47.0) |  |  |  |
 | 116 | 4452 | B | 4452.002; 29 | -0.03 (0.00; 28.5) |  |  |  |
-| 119 | 4254 | C |  |  | 4253.99 +- 0.09 (64 of 77) | 4253.86 +- 0.08 | -5.32 / -16.21; -1.13 / -7.43 |
+| 119 | 4254 | C |  |  | 4253.99 +- 0.09 (64 of 77) | 4253.86 +- 0.08 | -3.01 / -16.23; -3.51 / -7.44 |
 
 
 ### Rate 33: error counts and repeats
