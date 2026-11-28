@@ -347,16 +347,16 @@ round_pcm_sample(float sample) {
 }
 
 /* The 16-bit samples a codec's short entry points return for its float output:
- * the D-STAR and AMBE 3600x2450 paths round to nearest, the IMBE paths
- * truncate as mbe_floattoshort() does. Returns how many samples differ from
- * truncation. */
+ * the D-STAR, AMBE 3600x2450 and P25 (IMBE 7200x4400) paths round to nearest,
+ * the ProVoice (IMBE 7100x4400) paths truncate as mbe_floattoshort() does.
+ * Returns how many samples differ from truncation. */
 static int
 short_from_float(enum fixture_mode mode, const float* pcm, short* out) {
     short truncated[160];
     int differ = 0;
     mbe_floattoshort(pcm, truncated);
     for (int i = 0; i < 160; ++i) {
-        out[i] = (mode == IMBE7200 || mode == IMBE7100) ? truncated[i] : round_pcm_sample(pcm[i]);
+        out[i] = (mode == IMBE7100) ? truncated[i] : round_pcm_sample(pcm[i]);
         differ += out[i] != truncated[i];
     }
     return differ;
@@ -642,8 +642,8 @@ assert_override_flags(enum fixture_mode mode, int n, const mbe_process_result* r
                 }                                                                                                      \
             }                                                                                                          \
         }                                                                                                              \
-        /* The fixture tells rounding from truncation on the AMBE paths. */                                            \
-        assert(((MODE) == IMBE7200 || (MODE) == IMBE7100) ? rounded == 0 : rounded > 0);                               \
+        /* The fixture tells rounding from truncation on the rounding paths. */                                        \
+        assert(((MODE) == IMBE7100) ? rounded == 0 : rounded > 0);                                                     \
     }
 
 DEFINE_FRAME_EQUIVALENCE(test_imbe7200_equivalence, IMBE7200, 23, mbe_processImbe7200x4400, mbe_processImbe4400)
@@ -652,22 +652,10 @@ DEFINE_FRAME_EQUIVALENCE(test_ambe2450_equivalence, AMBE2450, 24, mbe_processAmb
 DEFINE_FRAME_EQUIVALENCE(test_ambe2400_equivalence, AMBE2400, 24, mbe_processAmbe3600x2400, mbe_processAmbe2400)
 #undef DEFINE_FRAME_EQUIVALENCE
 
-/* The relative offset g of the pitch DVSI's P25 decoder plays for code b0
- * (imbe7200x4400.c, imbe_dvsi_pitch_offset()), in double. */
-static double
-imbe_dvsi_offset(int b0) {
-    const double t = 4.0 * M_PI * log2(((double)b0 + 39.5) / 2.0);
-    return -1.980564e-4 + 1.263798e-4 * cos(t) + 4.835086e-4 * sin(t) + 2.352386e-5 * cos(2.0 * t)
-           + 7.623621e-5 * sin(2.0 * t);
-}
-
-/* The law's largest |g| over b0 0..207 is 7.056e-4 (b0 127): no P25 pitch is
- * further than that from the nominal one. */
-#define IMBE_DVSI_OFFSET_MAX 7.06e-4
-
 /* TIA-102.BABA eq 46's fundamental for P25 pitch code b0, as the decoder
- * computes it, in float; and the pitch the P25 decoder stores for it, that
- * float times 1 + g, rounded to float once. */
+ * computes it, in float; and the pitch the P25 decoder stores for it, eq 46's
+ * f0 floored to a grid of 2^-19 cycle per sample, as w0, in double and
+ * rounded to float once (imbe7200x4400.c, imbe_grid_fundamental()). */
 static float
 imbe_nominal_w0(int b0) {
     return (float)(4 * M_PI) / (float)((float)b0 + 39.5);
@@ -675,8 +663,14 @@ imbe_nominal_w0(int b0) {
 
 static float
 imbe_p25_w0(int b0) {
-    return (float)((double)imbe_nominal_w0(b0) * (1.0 + imbe_dvsi_offset(b0)));
+    const double steps = floor(2097152.0 / (double)((2 * b0) + 79));
+    return (float)(2.0 * M_PI * steps / 524288.0);
 }
+
+/* The grid's largest relative deficit from eq 46 over b0 0..207 is 2.26e-4
+ * (b0 201): no P25 pitch is further than that below the nominal one, and none
+ * above it. */
+#define IMBE_GRID_DEFICIT_MAX 2.26e-4
 
 /* Whether a lies within an ulp of float of b (not bit for bit: a fast-math
  * build may evaluate the library's expressions otherwise than this test). */
@@ -773,12 +767,14 @@ test_imbe_fundamental_roundtrip(void) {
             if (b0 > 207) {
                 assert(float_array_equal_exact(&p25.w0, &prev.w0, 1));
             } else {
-                /* ProVoice: eq 46's pitch in float. P25: that times 1 + g, so
-                 * no further from it than the law's largest |g|. */
+                /* ProVoice: eq 46's pitch in float. P25: eq 46 on the 2^-19
+                 * grid, at or below it by no more than the grid's largest
+                 * deficit. */
                 const float nominal = imbe_nominal_w0((int)b0);
                 assert(within_an_ulp(prev.w0, nominal));
                 assert(within_an_ulp(p25.w0, imbe_p25_w0((int)b0)));
-                assert(fabs((double)p25.w0 / (double)nominal - 1.0) <= IMBE_DVSI_OFFSET_MAX);
+                const double ratio = (double)p25.w0 / (4.0 * M_PI / ((double)b0 + 39.5));
+                assert(ratio <= 1.0 + 1.0e-7 && 1.0 - ratio <= IMBE_GRID_DEFICIT_MAX * (1.0 + 1.0e-4));
             }
         }
     }
@@ -788,7 +784,7 @@ test_imbe_fundamental_roundtrip(void) {
  * A repeat plays the repeated model's pitch: a ProVoice stream that repeats
  * its own history (frames with no valid pitch code after ProVoice voice
  * frames) plays and keeps eq 46's nominal pitch, a P25 stream DVSI's. At b0
- * 127, where the two lie furthest apart.
+ * 127, where the two lie 1.19e-4 apart.
  */
 static void
 test_imbe_repeat_keeps_its_pitch(void) {
@@ -1322,6 +1318,97 @@ test_muted_short_noise(const struct muted_short_path* path) {
     assert(plus > 0.13 && plus < 0.20);
 }
 
+/*
+ * P25's 16-bit entry points on frames that repeat and frames that mute: a
+ * stream of four voice frames, then four lost frames (b0 255: repeats 1 to 3,
+ * the 4th muted, the TIA-102.BABA 7.8 noise), through the
+ * data path, the hard frame path and the soft frame path, each with and
+ * without a result pointer. The 16-bit twin runs on its own states with the
+ * thread's generator seeded alike before each call; every sample must be the
+ * rounding to nearest of the float twin's, and the repeats and the muted
+ * frames must each hold samples that rounding and truncation tell apart.
+ */
+static void
+test_imbe7200_short_on_repeats_and_mutes(void) {
+    char data[8][88], frames[8][184];
+    for (int n = 0; n < 8; ++n) {
+        if (n < 4) {
+            tagged_data(data[n], 88, 0x51u + (unsigned)n);
+            memset(data[n], 0, 6);
+        } else {
+            memset(data[n], 0, 88);
+            memset(data[n], 1, 6);
+            data[n][85] = 1;
+            data[n][86] = 1;
+        }
+        assert_status(mbe_quality_frame_from_data("imbe7200", data[n], 88, frames[n], sizeof(frames[n])), 184);
+    }
+    int cases = 0;
+    for (int path = 0; path < 3; ++path) {
+        for (int with_result = 0; with_result < 2; ++with_result) {
+            mbe_parms fc, fp, fe, sc, sp, se;
+            mbe_initMbeParms(&fc, &fp, &fe);
+            mbe_initMbeParms(&sc, &sp, &se);
+            int repeat_tells = 0, mute_tells = 0, repeats = 0, mutes = 0;
+            for (int n = 0; n < 8; ++n) {
+                float pcm[160];
+                short pcm_s[160], want[160];
+                char decoded[88];
+                mbe_soft_bit soft[184];
+                mbe_process_result rf, rs;
+                mbe_process_result* const res_f = with_result ? &rf : NULL;
+                mbe_process_result* const res_s = with_result ? &rs : NULL;
+                mbe_initProcessResult(&rf);
+                mbe_initProcessResult(&rs);
+                soft_from_bits(frames[n], soft, 184);
+                int ret_f, ret_s;
+                mbe_setThreadRngSeed(0x7100u + (uint32_t)n);
+                if (path == 0) {
+                    ret_f = mbe_processImbe4400Dataf(pcm, res_f, data[n], &fc, &fp, &fe);
+                } else if (path == 1) {
+                    ret_f = mbe_processImbe7200x4400Framef(pcm, res_f, (const char (*)[23])frames[n], decoded, &fc, &fp,
+                                                           &fe);
+                } else {
+                    ret_f = mbe_processImbe7200x4400SoftFramef(pcm, res_f, (const mbe_soft_bit(*)[23])soft, decoded,
+                                                               &fc, &fp, &fe);
+                }
+                mbe_setThreadRngSeed(0x7100u + (uint32_t)n);
+                if (path == 0) {
+                    ret_s = mbe_processImbe4400Data(pcm_s, res_s, data[n], &sc, &sp, &se);
+                } else if (path == 1) {
+                    ret_s = mbe_processImbe7200x4400Frame(pcm_s, res_s, (const char (*)[23])frames[n], decoded, &sc,
+                                                          &sp, &se);
+                } else {
+                    ret_s = mbe_processImbe7200x4400SoftFrame(pcm_s, res_s, (const mbe_soft_bit(*)[23])soft, decoded,
+                                                              &sc, &sp, &se);
+                }
+                assert(ret_f >= 0 && ret_f == ret_s);
+                /* The events by the stream's own accounting: the float twin's flags where it has a result. */
+                const int repeat = n >= 4 && n < 7, mute = n == 7;
+                if (with_result) {
+                    assert(rf.flags == rs.flags);
+                    assert(((rf.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == (n >= 4));
+                    assert(((rf.flags & MBE_PROCESS_FLAG_MUTE) != 0u) == mute);
+                }
+                const int tells = short_from_float(IMBE7200, pcm, want);
+                for (int i = 0; i < 160; ++i) {
+                    assert(pcm_s[i] == want[i]);
+                }
+                repeats += repeat;
+                mutes += mute;
+                repeat_tells += repeat ? tells : 0;
+                mute_tells += mute ? tells : 0;
+            }
+            assert(repeats == 3 && mutes == 1 && repeat_tells > 0 && mute_tells > 0);
+            ++cases;
+        }
+    }
+    printf(
+        "P25 16-bit entry points on repeats and mutes: %d cases (data, hard and soft frame paths, with and without a "
+        "result), every sample the rounding of the float twin's, rounding told from truncation in both\n",
+        cases);
+}
+
 int
 main(void) {
     test_ambe2450_ecc_alias();
@@ -1339,6 +1426,7 @@ main(void) {
     test_ambe2400_equivalence();
     test_imbe_fundamental_roundtrip();
     test_imbe_repeat_keeps_its_pitch();
+    test_imbe7200_short_on_repeats_and_mutes();
     test_ambe2400_accepted_tones();
     static const struct muted_short_path dstar = {
         "ambe2400", AMBE2400, mbe_processAmbe2400Dataf, mbe_processAmbe2400Data, 7, 0.75f,

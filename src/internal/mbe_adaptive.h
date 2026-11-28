@@ -170,10 +170,16 @@ enum mbe_voiced_synthesis {
      * allows (mbe_pulsed.h; docs/dvsi-parity.md, "D-STAR and P25: the pulsed
      * state"). The P25 data path. */
     MBE_VOICED_SYNTHESIS_DVSI_IMBE,
-    /** MBE_VOICED_SYNTHESIS_DVSI_IMBE without the pulsed state: the ProVoice
-     * (IMBE 7100x4400) frames of the shared IMBE 4400 data path, which has no
-     * DVSI reference for them (MBE_PROCESS_FLAG_PROVOICE). Everything else is
-     * P25's rendering, so ProVoice plays as it did before the pulsed state. */
+    /** The ProVoice (IMBE 7100x4400) frames of the shared IMBE 4400 data
+     * path, which has no DVSI reference for them (MBE_PROCESS_FLAG_PROVOICE):
+     * P25's rendering as it stood before the pulsed state and before the four
+     * rules of DVSI's P25 decoder (docs/dvsi-parity.md), so that ProVoice
+     * plays as it did. It shares P25's mid-frame voicing by the columns (P25's
+     * samples, of the decoded voicing), the marking of the model it renders
+     * and the marks it honours; it has no pulsed state and no DVSI low band
+     * (the second-order filter at 100 Hz, mbe_low_band.h), its mid-frame pitch
+     * between two voiced models is the geometric mean, its phase kernel reads
+     * every band as decoded and its own models keep their decoded voicing. */
     MBE_VOICED_SYNTHESIS_DVSI_PROVOICE,
 };
 
@@ -445,6 +451,26 @@ void mbe_regenerate_phases_log2(const float log2_amplitude[57], int L, float phi
 void mbe_synthesizeSpeechWithPreEnhRm0f(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0,
                                         enum mbe_mute_noise mute_noise, enum mbe_voiced_synthesis voiced,
                                         enum mbe_amplitude_limit limit);
+
+/**
+ * @brief mbe_synthesizeSpeechWithPreEnhRm0f() with every magnitude the frame
+ *        renders multiplied by a gain (P25's quiet frames: imbe7200x4400.c,
+ *        mbe_imbe4400_quiet_gain()).
+ *
+ * The gain applies after adaptive smoothing and before the mute decision, to
+ * the magnitudes smoothing left (voiced, unvoiced and pulsed bands alike), so
+ * a frame the core mutes advances the scaled model as rendering would leave
+ * it; each product is one stored binary64 multiplication, then rounded to
+ * float (mbelib.c, mbe_scale_rendered_magnitudes()). Of the model itself it
+ * changes Ml only (log2Ml, the voicing and every other field are as the same
+ * call without the gain leaves them); the samples it renders and the
+ * synthesis state it leaves (previousUw, the overlap) are those of the scaled
+ * magnitudes.
+ * @param magnitude_gain The gain; the caller passes a positive finite value.
+ */
+void mbe_synthesizeSpeechScaledf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0,
+                                 double magnitude_gain, enum mbe_mute_noise mute_noise,
+                                 enum mbe_voiced_synthesis voiced, enum mbe_amplitude_limit limit);
 
 /**
  * @brief mbe_synthesizeSpeechWithPreEnhRm0f() with the way its rendering starts
