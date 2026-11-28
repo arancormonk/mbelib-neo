@@ -779,7 +779,7 @@ mbe_eccImbe7200x4400Data(char imbe_fr[8][23], char* imbe_d) {
 #define IMBE_TONE_PROGRESS 1
 
 struct imbe_tone_row {
-    unsigned char b0;
+    unsigned short b0; /* as wide as b1, so that the row has no padding but its tail's */
     unsigned short b1;
     unsigned char l1;
     unsigned char l2;
@@ -1015,6 +1015,8 @@ static int
 imbe_tone_scan(int b0, unsigned* first, unsigned* end) {
     int lo = (IMBE_TONE_GROUP * imbe_tone_group(b0)) - 40;
     int hi = lo + IMBE_TONE_GROUP;
+    lo = (lo < 0) ? 0 : lo; /* b0 is a code, 0..207, so lo is 0 or more: for the analyzers */
+    hi = (hi < 0) ? 0 : hi;
     lo = (lo > IMBE_TONE_LAST_CODE + 1) ? IMBE_TONE_LAST_CODE + 1 : lo;
     hi = (hi > IMBE_TONE_LAST_CODE + 1) ? IMBE_TONE_LAST_CODE + 1 : hi;
     *first = imbe_tone_first_row[lo];
@@ -1043,6 +1045,27 @@ imbe_tone_scan(int b0, unsigned* first, unsigned* end) {
  * runs on the same model give the same word in every build (fast-math or x87
  * could round an inlined copy otherwise).
  */
+/* The dominance limit of a row: its kind's, a call-progress row's
+ * (IMBE_TONE_SHARE_PROGRESS), a single tone's (IMBE_TONE_SHARE_SINGLE) or a
+ * dual tone's (IMBE_TONE_SHARE_DUAL). */
+static double
+imbe_tone_limit(const struct imbe_tone_row* row) {
+    if (row->kind == IMBE_TONE_PROGRESS) {
+        return IMBE_TONE_SHARE_PROGRESS;
+    }
+    return (row->l1 == row->l2) ? IMBE_TONE_SHARE_SINGLE : IMBE_TONE_SHARE_DUAL;
+}
+
+/* Whether a row is one the frame at pitch code b0 with voicing word `word`
+ * can pass: tested at that code (imbe_tone_row_tested()), of that word, its
+ * harmonics within L and their decoded magnitudes positive, finite and
+ * normal. */
+static int
+imbe_tone_row_fits(const struct imbe_tone_row* row, const mbe_parms* mp, int b0, unsigned word) {
+    return imbe_tone_row_tested(row, b0) && row->b1 == word && row->l2 <= mp->L
+           && imbe_positive_normal(&mp->Ml[row->l1]) && imbe_positive_normal(&mp->Ml[row->l2]);
+}
+
 static MBE_NOINLINE int
 imbe_tone_word(const mbe_parms* mp, int b0) {
     unsigned first, end;
@@ -1054,13 +1077,10 @@ imbe_tone_word(const mbe_parms* mp, int b0) {
     int found = 0;
     for (unsigned i = first; i < end; i++) {
         const struct imbe_tone_row* row = &imbe_tone_rows[i];
-        if (!imbe_tone_row_tested(row, b0) || row->b1 != word || row->l2 > mp->L
-            || !imbe_positive_normal(&mp->Ml[row->l1]) || !imbe_positive_normal(&mp->Ml[row->l2])) {
+        if (!imbe_tone_row_fits(row, mp, b0, word)) {
             continue;
         }
-        const double limit = (row->kind == IMBE_TONE_PROGRESS) ? IMBE_TONE_SHARE_PROGRESS
-                             : (row->l1 == row->l2)            ? IMBE_TONE_SHARE_SINGLE
-                                                               : IMBE_TONE_SHARE_DUAL;
+        const double limit = imbe_tone_limit(row);
         const double share = imbe_tone_share2(mp, row->l1, row->l2);
         if (share >= 0.0 && share < limit * limit && (found == 0 || share < best)) {
             best = share;
