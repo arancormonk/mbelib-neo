@@ -14,6 +14,7 @@
 #include "ambe3600x2450_internal.h"
 #include "ambe_common.h"
 #include "mbe_adaptive.h"
+#include "mbe_compiler.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
 #include "mbe_pulsed.h"
@@ -216,6 +217,33 @@ harmonic_at(const mbe_parms* mp, float w) {
 static double
 log2_magnitude_at(const mbe_parms* mp, const double log2_magnitude[57], float w) {
     const float position = w / mp->w0;
+    int within;
+    const int below = harmonic_below(position, mp->L, &within);
+    if (!within) {
+        return log2_magnitude[below];
+    }
+    const double t = (double)position - (double)below;
+    return log2_magnitude[below] + (t * (log2_magnitude[below + 1] - log2_magnitude[below]));
+}
+
+/*
+ * The AMBE renderings' reading of a frame for the mid-frame model's harmonic l
+ * of mid_L (docs/dvsi-parity.md, "Synthesis in subframes"): the frame's log2
+ * magnitude at the same position among its L harmonics, l L / mid_L, linear
+ * between the two harmonics around it, the first harmonic's under 1 and the
+ * last's from L on. The position is the quotient of two whole numbers (l L at
+ * most 56 x 56, exact in float) rounded to float once (also under x87 excess
+ * precision), and from there the arithmetic is log2_magnitude_at()'s: the
+ * harmonic below it on its bit pattern (harmonic_below()), the fraction in
+ * double. Where that float equals the quotient log2_magnitude_at() forms, w /
+ * w0, rounded to float (an IEEE build rounds it so; x87 excess precision may
+ * keep it wider), the two readings are the same number. DVSI's D-STAR and rate-33 decoders
+ * read so, measured on their decodes; P25's reads by frequency (it measured
+ * worse by position), and ProVoice, which has no DVSI material, keeps P25's.
+ */
+static double
+log2_magnitude_by_position(const mbe_parms* mp, const double log2_magnitude[57], int l, int mid_L) {
+    const float position = mbe_round_to_float((float)(l * mp->L) / (float)mid_L);
     int within;
     const int below = harmonic_below(position, mp->L, &within);
     if (!within) {
@@ -925,8 +953,10 @@ row_voices(const int row[8], const struct mbe_subframe_model* model, int l) {
     return mbe_ambe2450_harmonic_voiced(row, l, model->w0 / (2.0f * (float)M_PI));
 }
 
-/* The mid-frame model's voicing, magnitudes and phases, its pitch and harmonic
- * count being set: each band's state by the columns (`columns`, column_rule())
+/* The mid-frame model's voicing, magnitudes and phases (D-STAR's and rate
+ * 33's renderings then read the magnitudes and phases again by position:
+ * read_mid_bands_by_position()), its pitch
+ * and harmonic count being set: each band's state by the columns (`columns`, column_rule())
  * or, where they do not apply, that of the frame whose voicing stands at
  * mid-frame (`voicing`) at the band's frequency, and the
  * two frames' magnitudes at the band's frequency, met in the log domain. A late
@@ -977,6 +1007,42 @@ fill_mid_bands(const mbe_parms* prev_mp, const mbe_parms* cur_mp, const mbe_parm
     mbe_regenerate_phases_log2(envelope, model->L, model->phase);
 }
 
+/* The mid-frame model's magnitudes and phases as D-STAR's and rate 33's
+ * renderings read the two frames, its band states set (fill_mid_bands()):
+ * each frame's magnitude and phase source for band l at its position among the
+ * frame's harmonics (log2_magnitude_by_position()), met in the log domain as
+ * fill_mid_bands() meets the frequency readings, which they replace. A second
+ * pass, not a second copy of fill_mid_bands(), and not inlined: with that loop
+ * in two bodies GCC's code for the 32-bit Release build (x87 excess precision)
+ * outlined the band states' functions and moved P25's and ProVoice's samples,
+ * which this change set leaves byte for byte. */
+static MBE_NOINLINE void
+read_mid_bands_by_position(const mbe_parms* prev_mp, const mbe_parms* cur_mp, struct mbe_subframe_model* model) {
+    const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)model->w0));
+    double prev_log2[57], cur_log2[57], prev_phase_log2[57], cur_phase_log2[57];
+    float envelope[57] = {0};
+
+    common_log2_magnitudes(prev_mp, prev_log2);
+    common_log2_magnitudes(cur_mp, cur_log2);
+    phase_log2_amplitudes(prev_mp, prev_phase_log2);
+    phase_log2_amplitudes(cur_mp, cur_phase_log2);
+    for (int l = 1; l <= model->L; l++) {
+        const double mean = 0.5
+                            * (log2_magnitude_by_position(prev_mp, prev_log2, l, model->L)
+                               + log2_magnitude_by_position(cur_mp, cur_log2, l, model->L));
+        model->magnitude[l] = 0.0f;
+        if (mean > LOG2_FLOOR) {
+            /* Limited before it narrows: a caller's state can put it past what a float holds. */
+            const double magnitude = exp2(mean + ((model->voiced[l] == BAND_UNVOICED) ? unvoiced : 0.0));
+            model->magnitude[l] = (magnitude < (double)MAGNITUDE_LIMIT) ? (float)magnitude : MAGNITUDE_LIMIT;
+        }
+        envelope[l] = (float)(0.5
+                              * (log2_magnitude_by_position(prev_mp, prev_phase_log2, l, model->L)
+                                 + log2_magnitude_by_position(cur_mp, cur_phase_log2, l, model->L)));
+    }
+    mbe_regenerate_phases_log2(envelope, model->L, model->phase);
+}
+
 /* The mid-frame model's bands (fill_mid_bands()), its pitch and harmonic count
  * being set: by the columns where they apply (column_rule()), else by the
  * voicing of the frame that stands at mid-frame, this frame's but in the
@@ -990,6 +1056,9 @@ voice_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int late_onse
     const int held = (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) && rate33_voicing_holds(prev_mp, cur_mp);
     fill_mid_bands(prev_mp, cur_mp, held ? prev_mp : cur_mp, late_onset, by_columns ? &columns : NULL,
                    mid_row(cur_mp, rendering), model);
+    if (!imbe_rendering(rendering)) {
+        read_mid_bands_by_position(prev_mp, cur_mp, model);
+    }
 }
 
 void
