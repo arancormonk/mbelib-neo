@@ -1051,10 +1051,12 @@ row_voices(const int row[8], const struct mbe_subframe_model* model, int l) {
  * factor (an AMBE decoder builds an ordinary voice frame's unvoiced band as
  * Ml = MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt(w0) times 2^log2Ml; Ml then also
  * carries what log2Ml does not, such as rate 33's further silence scale and
- * spectral enhancement). */
+ * spectral enhancement). It regenerates the phases only where `phases` is
+ * set: the AMBE renderings pass 0, their second pass
+ * (read_mid_bands_by_position()) regenerating them from its own reading. */
 static void
 fill_mid_bands(const mbe_parms* prev_mp, const mbe_parms* cur_mp, const mbe_parms* voicing, int late_onset,
-               const struct column_rule* columns, const int* row, struct mbe_subframe_model* model) {
+               const struct column_rule* columns, const int* row, int phases, struct mbe_subframe_model* model) {
     const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)model->w0));
     double prev_log2[57], cur_log2[57], prev_phase_log2[57], cur_phase_log2[57];
     float envelope[57] = {0};
@@ -1085,7 +1087,9 @@ fill_mid_bands(const mbe_parms* prev_mp, const mbe_parms* cur_mp, const mbe_parm
                     * (log2_magnitude_at(prev_mp, prev_phase_log2, w) + log2_magnitude_at(cur_mp, cur_phase_log2, w)));
     }
     note_voiced(model);
-    mbe_regenerate_phases_log2(envelope, model->L, model->phase);
+    if (phases) {
+        mbe_regenerate_phases_log2(envelope, model->L, model->phase);
+    }
 }
 
 /* The mid-frame model's magnitudes and phases as D-STAR's and rate 33's
@@ -1136,7 +1140,7 @@ voice_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int late_onse
     const int by_columns = column_rule(prev_mp, cur_mp, rendering, &columns);
     const int held = (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) && rate33_voicing_holds(prev_mp, cur_mp);
     fill_mid_bands(prev_mp, cur_mp, held ? prev_mp : cur_mp, late_onset, by_columns ? &columns : NULL,
-                   mid_row(cur_mp, rendering), model);
+                   mid_row(cur_mp, rendering), imbe_rendering(rendering), model);
     if (!imbe_rendering(rendering)) {
         read_mid_bands_by_position(prev_mp, cur_mp, model);
     }
