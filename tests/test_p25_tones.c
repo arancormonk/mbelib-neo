@@ -302,7 +302,7 @@ test_tone_model(void) {
         if (tone) {
             assert(fabs((double)model->Ml[l] / (0.988 * rms * droop(l)) - 1.0) < 1e-6);
         } else {
-            assert(model->Ml[l] == 0.0f);
+            assert(same_float(model->Ml[l], 0.0f));
         }
         assert(same_float(model->log2Ml[l], decoded.log2Ml[l]));
     }
@@ -1111,7 +1111,11 @@ same_mid_model(const mbe_parms* a, const mbe_parms* b, const mbe_parms* cur, enu
  * the data path rendered or advanced it). */
 static void
 assert_advance_as_render(const mbe_parms* prev, const mbe_parms* cur, const mbe_parms* played) {
+    /* The state the data path hands the synthesis: the frame's model, its
+     * generator where the frame before left it. */
     mbe_parms rendered = *cur, advanced = *cur;
+    rendered.noiseSeed = prev->noiseSeed;
+    advanced.noiseSeed = prev->noiseSeed;
     float scratch[160] = {0.0f};
     mbe_synthesize_subframes(scratch, &rendered, prev, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
     mbe_advance_subframes(&advanced, prev, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
@@ -1122,7 +1126,7 @@ assert_advance_as_render(const mbe_parms* prev, const mbe_parms* cur, const mbe_
     for (int l = 0; l <= 56; ++l) {
         assert(same_float(rendered.PSIl[l], advanced.PSIl[l]) && same_float(rendered.PHIl[l], advanced.PHIl[l]));
     }
-    assert(same_float(rendered.noiseSeed, advanced.noiseSeed));
+    assert(same_float(rendered.noiseSeed, advanced.noiseSeed) && same_float(rendered.noiseSeed, played->noiseSeed));
 }
 
 /* One frame of a stream at pitch code b0, voicing word `word`, log2 amplitude
@@ -1329,7 +1333,8 @@ test_call_progress_rows(void) {
         logm[l2] = 10.2f;
         mbe_parms frame = settled(imbe_d, b0, (unsigned)b1, logm);
         assert(frame.Vl[0] == tone_word(b0, l1, l2));
-        assert(settled(imbe_d, b0, (unsigned)b1 ^ 1u, logm).Vl[0] == 0);
+        const mbe_parms off_band = settled(imbe_d, b0, (unsigned)b1 ^ 1u, logm);
+        assert(off_band.Vl[0] == 0);
 
         /* The share: the other harmonics raised together past where it crosses 0.33. */
         double highest_pass = 0.0, lowest_fail = 1.0e9;
@@ -1360,18 +1365,23 @@ test_call_progress_rows(void) {
         for (int l = 1; l <= model->L; ++l) {
             const int tone = l == l1 || l == l2;
             assert(model->Vl[l] == tone);
-            assert(tone ? level_matches(model->Ml[l], progress_level(&decoded, l)) : model->Ml[l] == 0.0f);
+            assert(tone ? level_matches(model->Ml[l], progress_level(&decoded, l)) : same_float(model->Ml[l], 0.0f));
         }
         const double ratio = ((double)model->Ml[l2] / (double)model->Ml[l1]) / (droop(l2) / droop(l1));
         assert(fabs(ratio - 1.0) > 0.01);
         assert(mbe_imbe4400_tone_model(model));
-        /* What the predicate leaves free on a call-progress model: its two
-         * levels (any two positive normal floats: the state of a stream that
-         * played the tone at those levels); a level 0, subnormal, negative or
-         * not a number is no tone model. */
-        static const uint32_t free_levels[][2] = {
-            {0x00800000u, 0x7F7FFFFFu}, {0x41F00000u, 0x428C0000u}, {0x3F800000u, 0x3F800000u}};
-        static const uint32_t no_level[] = {0x00000000u, 0x00000001u, 0xBF800000u, 0x7FC00000u, 0x7F800000u};
+        /* What the predicate leaves free on a call-progress model: the ratio
+         * of its two levels, each anywhere in [2^-64, 2^30] (the range every
+         * played level lies inside: the state of a stream that played the tone
+         * at those levels); a level outside it (FLT_MIN, 2^-64 less an ulp,
+         * 2^30 plus an ulp, FLT_MAX), 0, subnormal, negative, infinite or not
+         * a number is no tone model. */
+        static const uint32_t free_levels[][2] = {{0x1F800000u, 0x4E800000u},
+                                                  {0x41F00000u, 0x428C0000u},
+                                                  {0x3F800000u, 0x3F800000u},
+                                                  {0x4E800000u, 0x1F800000u}};
+        static const uint32_t no_level[] = {0x00000000u, 0x00000001u, 0xBF800000u, 0x7FC00000u, 0x7F800000u,
+                                            0x00800000u, 0x1F7FFFFFu, 0x4E800001u, 0x7F7FFFFFu};
         for (size_t k = 0; k < sizeof(free_levels) / sizeof(free_levels[0]); ++k) {
             mbe_parms forged = *model;
             memcpy(&forged.Ml[l1], &free_levels[k][0], sizeof(float));
@@ -1441,11 +1451,13 @@ test_call_progress_groups(void) {
             const int L = harmonics_of(code, &K);
             const int inside = code >= first && code <= first + 3;
             assert(!inside || (L == L0 && K == K0));
-            assert(passes_at(code, (unsigned)b1, l1, l2, imbe_d) == inside);
+            const int passes = passes_at(code, (unsigned)b1, l1, l2, imbe_d);
+            assert(passes == inside);
             if (!inside) {
                 continue;
             }
-            assert(!passes_at(code, (unsigned)b1 ^ 1u, l1, l2, imbe_d));
+            const int passes_off = passes_at(code, (unsigned)b1 ^ 1u, l1, l2, imbe_d);
+            assert(!passes_off);
             struct stream s;
             float logm[57], out[160];
             stream_init(&s);
@@ -1462,7 +1474,8 @@ test_call_progress_groups(void) {
         }
     }
     for (int code = 52; code <= 55; ++code) {
-        assert(passes_at(code, 0x70u, 4, 7, imbe_d) == (code == 53));
+        const int passes = passes_at(code, 0x70u, 4, 7, imbe_d);
+        assert(passes == (code == 53));
     }
 
     /* Words the decode's own test does not give on the model they sit in. */
@@ -1517,7 +1530,8 @@ test_tone_models_and_the_quiet_gain(void) {
         }
         const mbe_parms decoded = s.prev, model = s.enhanced;
         double gain = 1.0;
-        assert(mbe_imbe4400_quiet_gain(&decoded, &gain) == 1 && gain < 0.9);
+        const int quiet = mbe_imbe4400_quiet_gain(&decoded, &gain);
+        assert(quiet == 1 && gain < 0.9);
         assert(decoded.Vl[0] == tone_word(tones[t].b0, tones[t].l1, tones[t].l2));
         assert(mbe_frame_mark(&model) == MBE_FRAME_MARK_TONE && mbe_imbe4400_tone_model(&model));
         const double rms = sqrt(0.5
@@ -1538,8 +1552,249 @@ test_tone_models_and_the_quiet_gain(void) {
     puts("p25 tones: a call-progress tone model takes the quiet-frame gain, a tone of one amplitude does not");
 }
 
+/* A stream whose history (prev_mp) is a real decoded call-progress or tone
+ * frame of pitch code b0, word `word`, harmonics l1 and l2, with every magnitude
+ * 1..L set from `ml` (by bits), every log2Ml to `log2m`, and its last frame
+ * played the decoded one. */
+static void
+history_with(struct stream* s, int b0, unsigned word, int l1, int l2, const uint32_t ml[57], float log2m) {
+    stream_after_frame(s, b0, word, l1, l2, 11.0f, 2.0f);
+    for (int l = 1; l <= s->prev.L; ++l) {
+        memcpy(&s->prev.Ml[l], &ml[l], sizeof(float));
+        s->prev.log2Ml[l] = log2m;
+    }
+}
+
+/* Whether a repeat of `s` plays a tone model: the last frame played marked as
+ * one; and then that the mark and the decoder's own test agree. */
+static int
+repeat_plays_tone(struct stream* s, float out[160]) {
+    play_repeat(out, s, 0);
+    const int marked = mbe_frame_mark(&s->enhanced) == MBE_FRAME_MARK_TONE;
+    assert(marked == mbe_imbe4400_tone_model(&s->enhanced));
+    return marked;
+}
+
+/* The repeat of `s` against the repeat of the same history with its word
+ * cleared: the samples bit for bit alike (the frame plays as the speech it
+ * is). */
+static void
+assert_repeat_is_speech(const struct stream* s) {
+    struct stream with = *s, without = *s;
+    float a[160], b[160];
+    without.prev.Vl[0] = 0;
+    const int tone = repeat_plays_tone(&with, a);
+    assert(!tone);
+    play_repeat(b, &without, 0);
+    assert(same_samples(a, b, 160));
+}
+
+/*
+ * The call-progress path on untrusted state: the review's inputs, through the
+ * public repeat path. Taking a call-progress tone is decided on the history's
+ * stored values: each of these plays as the speech it is, unmarked, sample for
+ * sample as the same history without its word, in every build: a ring
+ * history (b0 186, harmonics 6 and 7) with harmonic 6 at bits 0x0186f74d,
+ * under 2^-20 (the scalar Debug build played it as a tone and four others as
+ * speech when the decision was on computed levels); a dial history (b0 143,
+ * 4 and 5) with 2^34 and 2^-120 (which smoothing and the quiet gain left
+ * subnormal, a marked model the predicate refused), with levels 10 and 20 and
+ * log2Ml[1] a NaN, with harmonic 5's own voicing cleared in a band the word
+ * reads as voiced, with other magnitudes of -0.2, with another magnitude at
+ * 2^20 and an ulp and one subnormal; a ring history with FLT_MAX at harmonic 6.
+ * The same dial history with levels 10 and 20 and nothing else changed plays
+ * the tone. A genuine dial model in the last frame played with its levels
+ * replaced by FLT_MIN and FLT_MAX is no tone model: the next frame plays as
+ * after the same state with its mark and word cleared.
+ */
+static void
+test_untrusted_call_progress_states(void) {
+    uint32_t ml[57];
+    float out[160];
+    struct stream s;
+    /* The ring history: 0.1 at multiples of three, 0 elsewhere. */
+    for (int l = 0; l < 57; ++l) {
+        ml[l] = (l % 3 == 0) ? 0x3DCCCCCDu : 0u;
+    }
+    ml[6] = 0x0186f74du;
+    ml[7] = 0x41A00000u; /* 20 */
+    history_with(&s, 186, 0x3C0u, 6, 7, ml, -4.0f);
+    assert_repeat_is_speech(&s);
+    ml[6] = 0x7F7FFFFFu; /* FLT_MAX */
+    ml[7] = 0x42480000u; /* 50 */
+    for (int l = 1; l < 57; ++l) {
+        ml[l] = (l == 6 || l == 7) ? ml[l] : 0u;
+    }
+    history_with(&s, 186, 0x3C0u, 6, 7, ml, -4.0f);
+    assert_repeat_is_speech(&s);
+
+    /* The dial history. */
+    memset(ml, 0, sizeof(ml));
+    ml[4] = 0x50800000u; /* 2^34 */
+    ml[5] = 0x03800000u; /* 2^-120 */
+    history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+    assert_repeat_is_speech(&s);
+    ml[4] = 0x41200000u; /* 10 */
+    ml[5] = 0x41A00000u; /* 20 */
+    history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+    struct stream good = s;
+    const int tone = repeat_plays_tone(&good, out);
+    assert(tone);
+    s.prev.log2Ml[1] = NAN;
+    assert_repeat_is_speech(&s);
+    history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+    assert(s.prev.Vl[4] == 1 && s.prev.Vl[5] == 1);
+    s.prev.Vl[5] = 0;
+    assert_repeat_is_speech(&s);
+    for (int l = 1; l < 57; ++l) {
+        if (l != 4 && l != 5) {
+            ml[l] = (l % 3 == 0) ? 0xBE4CCCCDu : 0u; /* -0.2 */
+        }
+    }
+    history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+    assert_repeat_is_speech(&s);
+    static const uint32_t others[] = {0x49800001u /* 2^20 and an ulp */, 0x00000001u /* subnormal */};
+    for (size_t k = 0; k < sizeof(others) / sizeof(others[0]); ++k) {
+        for (int l = 1; l < 57; ++l) {
+            if (l != 4 && l != 5) {
+                ml[l] = (l == 9) ? others[k] : 0u;
+            }
+        }
+        history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+        assert_repeat_is_speech(&s);
+    }
+
+    /* A genuine dial model, its levels replaced by FLT_MIN and FLT_MAX. */
+    struct stream forged = good, plain = good;
+    forged.enhanced.Ml[4] = FLT_MIN;
+    forged.enhanced.Ml[5] = FLT_MAX;
+    assert(!mbe_imbe4400_tone_model(&forged.enhanced));
+    plain.enhanced = forged.enhanced;
+    mbe_set_frame_mark(&plain.enhanced, MBE_FRAME_MARK_NONE);
+    plain.enhanced.Vl[0] = 0;
+    float a[160], b[160];
+    char imbe_d[88];
+    float logm[57];
+    int K;
+    tone_amplitudes(logm, harmonics_of(80, &K), 0, 0, 0.0f, 3.0f);
+    build_frame(imbe_d, 80, 0x1F0u, logm, &forged.prev);
+    play(a, &forged, imbe_d, 0);
+    play(b, &plain, imbe_d, 0);
+    assert(same_samples(a, b, 160));
+    puts("p25 tones: a call-progress tone is taken on its stored values; the mark and the predicate agree");
+}
+
+/*
+ * The levels a call-progress tone is taken at, and the model it leaves: for
+ * each of the four call-progress rows, its two decoded magnitudes set to
+ * different values of a ladder across the stored range [2^-20, 2^20] (2^-21,
+ * 2^-20, 2^-19, 2^-5, 1, 2^7, 2^19, 2^20, 2^21, each against another value
+ * three rungs on), every other magnitude 0, and every log2Ml at 0 (no quiet
+ * gain), -2 (an intermediate gain) and -4 (the gain's floor, 1/4): the repeat
+ * plays the tone exactly when both magnitudes lie in the range, and every
+ * model that leaves the data path marked passes the decoder's own test, as the
+ * frame played and as the next frame's previous model, whose own model then
+ * stands at mid-frame.
+ */
+static void
+test_progress_levels_ladder(void) {
+    static const uint32_t ladder[] = {0x35000000u, 0x35800000u, 0x36000000u, 0x3D000000u, 0x3F800000u,
+                                      0x43000000u, 0x49000000u, 0x49800000u, 0x4A000000u};
+    static const float logs[] = {0.0f, -2.0f, -4.0f};
+    const size_t rungs = sizeof(ladder) / sizeof(ladder[0]);
+    int i = 0, b0, b1, l1, l2, taken = 0, refused = 0;
+    while (mbe_imbe4400_tone_row(i, &b0, &b1, &l1, &l2)) {
+        if (mbe_imbe4400_tone_row_progress(i++) != 1) {
+            continue;
+        }
+        for (size_t r = 0; r < rungs; ++r) {
+            for (size_t g = 0; g < sizeof(logs) / sizeof(logs[0]); ++g) {
+                uint32_t ml[57] = {0};
+                ml[l1] = ladder[r];
+                ml[l2] = ladder[(r + 3) % rungs];
+                struct stream s;
+                float out[160];
+                history_with(&s, b0, (unsigned)b1, l1, l2, ml, logs[g]);
+                const int inside =
+                    ml[l1] >= 0x35800000u && ml[l1] <= 0x49800000u && ml[l2] >= 0x35800000u && ml[l2] <= 0x49800000u;
+                const int tone = repeat_plays_tone(&s, out);
+                assert(tone == inside);
+                taken += tone;
+                refused += !tone;
+                if (tone) {
+                    const mbe_parms last = s.enhanced;
+                    (void)play_frame(&s, 80, 0x1F0u, 3.0f, NULL);
+                    assert(mid_is_own(&last, &s.enhanced, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
+                }
+            }
+        }
+    }
+    assert(taken > 0 && refused > 0);
+    printf("p25 tones: call-progress levels across the stored range (%d taken, %d refused)\n", taken, refused);
+}
+
+/*
+ * After a genuine tone model, the current model's marks in P25's rendering: a
+ * frame with no voiced band (b0 25's model) marked MBE_FRAME_MARK_PREVIOUS_HELD,
+ * MBE_FRAME_MARK_PITCH_ABSENT, MBE_FRAME_MARK_PITCH_CARRIES or
+ * MBE_FRAME_MARK_TONE takes its own model at mid-frame (the previous-tone
+ * test comes first), and renders bit for bit as with no mark, the pulse train
+ * and the generator alike; in D-STAR's, rate 33's and ProVoice's renderings
+ * the marks act as before: PREVIOUS_HELD holds the tone model at mid-frame,
+ * TONE takes the frame's own, and the others the ordinary mid-frame model
+ * (which a previous model the decoder takes for a tone does not change).
+ */
+static void
+test_current_marks_after_tone_model(void) {
+    static const enum mbe_frame_mark marks[] = {MBE_FRAME_MARK_PREVIOUS_HELD, MBE_FRAME_MARK_PITCH_ABSENT,
+                                                MBE_FRAME_MARK_PITCH_CARRIES, MBE_FRAME_MARK_TONE};
+
+    static const enum mbe_voiced_synthesis others[] = {MBE_VOICED_SYNTHESIS_DVSI, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
+                                                       MBE_VOICED_SYNTHESIS_DVSI_PROVOICE};
+    struct stream s;
+    stream_after_tone(&s);
+    const mbe_parms tone = s.enhanced;
+    (void)play_frame(&s, 25, 0u, 3.0f, NULL);
+    const mbe_parms frame = s.enhanced;
+    for (size_t m = 0; m < sizeof(marks) / sizeof(marks[0]); ++m) {
+        mbe_parms marked = frame, plain = frame;
+        mbe_set_frame_mark(&marked, marks[m]);
+        mbe_set_frame_mark(&plain, MBE_FRAME_MARK_NONE);
+        assert(mid_is_own(&tone, &marked, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
+        float a[160] = {0.0f}, b[160] = {0.0f};
+        mbe_synthesize_subframes(a, &marked, &tone, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+        mbe_synthesize_subframes(b, &plain, &tone, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+        assert(same_samples(a, b, 160));
+        for (int k = 0; k < 96; ++k) {
+            assert(same_float(marked.noiseOverlap[k], plain.noiseOverlap[k]));
+        }
+        assert(same_float(marked.noiseSeed, plain.noiseSeed));
+        for (size_t r = 0; r < sizeof(others) / sizeof(others[0]); ++r) {
+            mbe_parms m2 = frame;
+            mbe_set_frame_mark(&m2, marks[m]);
+            struct mbe_subframe_model mid, want;
+            mbe_subframe_mid_model(&tone, &m2, 0, others[r], &mid);
+            if (marks[m] == MBE_FRAME_MARK_PREVIOUS_HELD) {
+                mbe_subframe_rendered_own_model(&tone, others[r], &want);
+            } else if (marks[m] == MBE_FRAME_MARK_TONE) {
+                mbe_subframe_rendered_own_model(&m2, others[r], &want);
+            } else {
+                mbe_parms untone = tone;
+                mbe_set_frame_mark(&untone, MBE_FRAME_MARK_NONE);
+                untone.Vl[0] = 0;
+                mbe_subframe_mid_model(&untone, &m2, 0, others[r], &want);
+            }
+            assert(same_subframe_model(&mid, &want));
+        }
+    }
+    puts("p25 tones: after a tone model the current model's marks do not hold it at mid-frame");
+}
+
 int
 main(void) {
+    test_untrusted_call_progress_states();
+    test_progress_levels_ladder();
+    test_current_marks_after_tone_model();
     test_tone_models_and_the_quiet_gain();
     test_call_progress_groups();
     test_call_progress_rows();
