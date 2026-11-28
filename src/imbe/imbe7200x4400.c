@@ -1400,6 +1400,7 @@ struct imbe_tone {
     int l2;
     float level1; /* the magnitudes imbe4400_play_tone() writes at l1 and l2 (imbe4400_take_tone(): */
     float level2; /* one amplitude times the droop, or a call-progress tone's own two) */
+    int progress; /* a call-progress tone (IMBE_TONE_PROGRESS), which takes the quiet-frame gain */
 };
 
 /* sinc^2(pi l / 256), sinc(x) = sin(x) / x: the droop of DVSI's synthesis
@@ -1464,7 +1465,13 @@ imbe_tone_row_kind(int b0, int l1, int l2) {
  * the enhancement run on the two harmonics alone misses cp31's level; by a fit
  * of the two components frame by frame, only the unvoiced factor brings cp1,
  * whose harmonic 6 lies in a band its word leaves unvoiced and which the
- * scoreboard's detector does not measure, to DVSI's balance and level.
+ * scoreboard's detector does not measure, to DVSI's balance and level. With
+ * the quiet-frame gain the synthesis then applies (imbe4400_render()), what
+ * this makes of DVSI's call-progress path, as far as its output shows it, is
+ * the speech path's magnitudes at the two tone harmonics (the enhancement over
+ * the whole spectrum, the unvoiced factor as the column reading takes it, the
+ * quiet gain), every other harmonic and the noise silent, the pitch held at the
+ * code's; how DVSI's decoder computes it is not known beyond that.
  */
 static void
 imbe_progress_levels(const mbe_parms* mp, struct imbe_tone* tone) {
@@ -1500,8 +1507,16 @@ imbe4400_take_tone(const mbe_parms* mp, struct imbe_tone* tone) {
     tone->b0 = b0;
     tone->l2 = (word >> 8) & 0xFF;
     tone->l1 = word & 0xFF;
-    if (imbe_tone_row_kind(b0, tone->l1, tone->l2) == IMBE_TONE_PROGRESS) {
+    tone->progress = imbe_tone_row_kind(b0, tone->l1, tone->l2) == IMBE_TONE_PROGRESS;
+    if (tone->progress) {
         imbe_progress_levels(mp, tone);
+        /* The synthesis then multiplies a call-progress model's magnitudes by
+         * the quiet-frame gain, 1/4 at the least (imbe4400_render()): levels of
+         * 4 FLT_MIN (2^-124) or more stay positive normal floats under it, so
+         * the model rendered, and the last model the next frame reads, pass
+         * mbe_imbe4400_tone_model() too. */
+        return imbe_positive_normal(&tone->level1) && imbe_positive_normal(&tone->level2) && tone->level1 >= 0x1p-124f
+               && tone->level2 >= 0x1p-124f;
     } else {
         const double p1 = (double)mp->Ml[tone->l1] * (double)mp->Ml[tone->l1];
         const double p2 = (double)mp->Ml[tone->l2] * (double)mp->Ml[tone->l2];
@@ -1763,8 +1778,14 @@ mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
 
 /*
  * The frame's synthesis, as DVSI's P25 decoder without eq 116's scaling, with
- * P25's quiet-frame gain where quiet_allowed (not on a tone model, whose level
- * is its own rule, nor in ProVoice): read from the decoded log2 magnitudes of
+ * P25's quiet-frame gain where quiet_allowed (not on a tone model of one
+ * amplitude, whose level is its own rule, nor in ProVoice; a call-progress tone
+ * model takes it as speech does: on the steady call-progress frames of DVSI's
+ * tone vectors whose decoded mean lies under the knee, DVSI's decode plays a
+ * median 7.6 dB under the library's without the gain and 0.3 dB over it with
+ * it, following the law bin by bin, while the one-amplitude tone models under
+ * the knee play at DVSI's level without it; docs/dvsi-parity.md, "P25 tones
+ * sent as voice frames"): read from the decoded log2 magnitudes of
  * the model the frame plays (neither the enhancement nor the tone model writes
  * log2Ml) and applied once, inside the synthesis, to the magnitudes adaptive
  * smoothing leaves. It is never stored where a model is decoded or repeated
@@ -1773,8 +1794,9 @@ mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
  * it, plays the repeated frame's magnitudes at that frame's gain, applied once
  * (the repeat limit's reset model has log2Ml 0: no gain).
  * A tone model is what imbe4400_take_tone() takes (quiet_allowed is false
- * exactly then): a tone it refuses, its levels not positive normal floats,
- * plays as speech and takes the gain as speech. The gain multiplies the
+ * exactly then, for a tone of one amplitude): a tone it refuses, its levels not
+ * positive normal floats, plays as speech and takes the gain as speech. The
+ * gain multiplies the
  * model's magnitudes before P25's rendering reads its own models by the 500
  * Hz columns (mbe_subframe.c, p25_column_voicing()), so a band whose voicing
  * the columns turn moves its scaled magnitude across the unvoiced factor;
@@ -1835,8 +1857,11 @@ imbe4400_synthesize_frame(float* aout_buf, mbe_process_result* result, enum mbe_
      * DVSI ProVoice material shows any of them). */
     const enum mbe_voiced_synthesis rendering =
         imbe4400_is_provoice(result) ? MBE_VOICED_SYNTHESIS_DVSI_PROVOICE : MBE_VOICED_SYNTHESIS_DVSI_IMBE;
+    /* P25's quiet-frame gain on speech and on a call-progress tone model, not
+     * on a tone model of one amplitude (DTMF, KNOX, single tones), nor in
+     * ProVoice. */
     imbe4400_render(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, mute_noise, rendering,
-                    !plays_tone && !imbe4400_is_provoice(result));
+                    (!plays_tone || tone.progress) && !imbe4400_is_provoice(result));
 
     if (frame_muted) {
         mbe_result_set_flag(result, MBE_PROCESS_FLAG_MUTE);

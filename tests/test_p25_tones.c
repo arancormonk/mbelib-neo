@@ -1479,8 +1479,68 @@ test_call_progress_groups(void) {
     puts("p25 tones: a call-progress row passes at every code of its group, and only there");
 }
 
+/*
+ * P25's quiet-frame gain on the tone models: a call-progress tone model takes
+ * it, a tone model of one amplitude does not. Frames built as DVSI's encoder
+ * builds a tone, quiet (the two tone harmonics at log2 5, every other at -3.5,
+ * so that the decoded mean lies under the knee and the gain, by the library's
+ * mbe_imbe4400_quiet_gain() on the decoded model, is under 1): the dial tone
+ * (b0 143, harmonics 4 and 5) plays a tone model whose two levels are the
+ * call-progress levels (progress_level()) times that gain, bit for bit where
+ * the arithmetic is exact and within 1e-6 elsewhere, and the model still
+ * passes the decoder's own test of a tone model, whose call-progress levels
+ * are free, both as the frame rendered and as the last model the next frame
+ * reads: that frame (a loud voiced one, b0 80) takes its own model at
+ * mid-frame. DTMF 1 (b0 53, harmonics 4 and 7), as quiet, plays at its one
+ * amplitude, 0.988 times the rms of its decoded tone magnitudes times each
+ * droop, with no gain, and the frame after it takes its own model at
+ * mid-frame too.
+ */
+static void
+test_tone_models_and_the_quiet_gain(void) {
+    static const struct {
+        int b0;
+        unsigned word;
+        int l1, l2, progress;
+    } tones[] = {{143, 0xE00u, 4, 5, 1}, {53, 0x70u, 4, 7, 0}};
+
+    for (size_t t = 0; t < sizeof(tones) / sizeof(tones[0]); ++t) {
+        struct stream s;
+        char imbe_d[88];
+        float logm[57], out[160];
+        int K;
+        stream_init(&s);
+        tone_amplitudes(logm, harmonics_of(tones[t].b0, &K), tones[t].l1, tones[t].l2, 5.0f, -3.5f);
+        for (int f = 0; f < 8; ++f) {
+            build_frame(imbe_d, tones[t].b0, tones[t].word, logm, &s.prev);
+            play(out, &s, imbe_d, 0);
+        }
+        const mbe_parms decoded = s.prev, model = s.enhanced;
+        double gain = 1.0;
+        assert(mbe_imbe4400_quiet_gain(&decoded, &gain) == 1 && gain < 0.9);
+        assert(decoded.Vl[0] == tone_word(tones[t].b0, tones[t].l1, tones[t].l2));
+        assert(mbe_frame_mark(&model) == MBE_FRAME_MARK_TONE && mbe_imbe4400_tone_model(&model));
+        const double rms = sqrt(0.5
+                                * (((double)decoded.Ml[tones[t].l1] * decoded.Ml[tones[t].l1])
+                                   + ((double)decoded.Ml[tones[t].l2] * decoded.Ml[tones[t].l2])));
+        for (int k = 0; k < 2; ++k) {
+            const int l = k ? tones[t].l2 : tones[t].l1;
+            if (tones[t].progress) {
+                const float want = (float)((double)progress_level(&decoded, l) * gain);
+                assert(level_matches(model.Ml[l], want));
+            } else {
+                assert(fabs((double)model.Ml[l] / (0.988 * rms * droop(l)) - 1.0) < 1e-6);
+            }
+        }
+        (void)play_frame(&s, 80, 0x1F0u, 3.0f, NULL);
+        assert(mid_is_own(&model, &s.enhanced, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
+    }
+    puts("p25 tones: a call-progress tone model takes the quiet-frame gain, a tone of one amplitude does not");
+}
+
 int
 main(void) {
+    test_tone_models_and_the_quiet_gain();
     test_call_progress_groups();
     test_call_progress_rows();
     test_frame_after_tone_model();
