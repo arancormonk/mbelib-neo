@@ -732,6 +732,42 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
     return kind;
 }
 
+/*
+ * The largest gain DVSI's rate-33 decoder plays and carries: gamma(0) =
+ * min(13, Dg[b2] + 0.5 gamma(-1)), the capped value the next frame's
+ * recursion reads (docs/dvsi-parity.md, "Rate 33: the gain cap"; a departure
+ * from TIA-102.BABA-1, whose recursion has no cap). What DVSI's decoder
+ * computes is not known; its output shows it: on DVSI's decodes of the 523
+ * measured half-frames of the development and validation vectors whose decoded
+ * gamma is 12.0 or more (`lvl` 425, `dam_10ov` 98), the level of DVSI's decode
+ * over the library's follows the deficit the capped recursion predicts, with
+ * its memory (a deficit that about halves from frame to frame once the
+ * overload ends), at an rms error of the log2 level of 0.0466 at 13.0 against
+ * 0.2562 with no cap (0.0462 at 12.99, the least of a 0.01 grid); capping the
+ * played gain alone (0.0760) or the history alone (0.0962) fits worse. Every
+ * frame that decodes a gain here takes it: the ordinary voice rows, the
+ * band-grid rows 18 to 31 and silence frames (which are not committed to the
+ * history). Tone frames decode no gain.
+ */
+#define AMBE2450_GAIN_CAP      13.0f
+#define AMBE2450_GAIN_CAP_BITS UINT32_C(0x41500000) /* 13.0f */
+
+/*
+ * The gain a frame stores, from the recursion's sum: rounded to float first
+ * (so that x87 cannot compare an unrounded sum), then decided on its bit
+ * pattern (so that fast-math cannot fold the test): a positive value above
+ * 13.0f, +infinity included, becomes 13.0f; a NaN (either sign) and every value
+ * at or under 13.0, negative values and -infinity included, stay as they are,
+ * as before the cap (an untrusted prev_mp->gamma otherwise does what it did).
+ */
+static float
+ambe2450_capped_gain(float sum) {
+    const float gamma = mbe_round_to_float(sum);
+    uint32_t bits;
+    memcpy(&bits, &gamma, sizeof(bits));
+    return (bits > AMBE2450_GAIN_CAP_BITS && bits <= UINT32_C(0x7F800000)) ? AMBE2450_GAIN_CAP : gamma;
+}
+
 /**
  * @brief Internal AMBE 2450 frame classification and parameter decode.
  *
@@ -783,7 +819,7 @@ mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms
     b2 = ambe2450_field(ambe_d, 2);
 
     deltaGamma = AmbeDg[b2];
-    cur_mp->gamma = deltaGamma + ((float)0.5 * prev_mp->gamma);
+    cur_mp->gamma = ambe2450_capped_gain(deltaGamma + ((float)0.5 * prev_mp->gamma));
 #ifdef AMBE_DEBUG
     fprintf(stderr, "b2: %i, deltaGamma: %f gamma: %f gamma-1: %f\n", b2, deltaGamma, cur_mp->gamma, prev_mp->gamma);
 #endif

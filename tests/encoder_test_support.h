@@ -849,7 +849,9 @@ enc_test_extreme_history(const struct enc_codec* c, void* enc) {
 }
 
 /* The decoder's own highest state (its peak frame repeated) encodes: no state a
- * decoder reaches is mistaken for a malformed one. */
+ * decoder reaches is mistaken for a malformed one. The peak must reach a log2
+ * magnitude of 29 for the test to mean that (rate 33's, held lower by its gain
+ * cap, reaches 29.6). */
 static inline int
 enc_test_reachable_history(const struct enc_codec* c, void* enc) {
     mbe_parms cur, prev, enhanced;
@@ -885,7 +887,7 @@ enc_test_reachable_history(const struct enc_codec* c, void* enc) {
         }
     }
     printf("%s: the decoder's highest state (log2 amplitude %.1f) encodes\n", c->name, peak);
-    return peak < 30.0;
+    return peak < 29.0;
 }
 
 /* Silent and -70 dBFS input is coded as voice frames that decode near silence. */
