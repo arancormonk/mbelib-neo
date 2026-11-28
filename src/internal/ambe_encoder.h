@@ -137,10 +137,10 @@ void mbe_ambe2400_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* p
 /* The 0.5 log2(L) the decision above reads (L clamped to 1..56), for the tests. */
 float mbe_ambe2400_enc_half_log2(int L);
 
-/* Rate 33's gain step (ambe3600x2450_enc.c): ambe_enc_quantize_gain() with
- * rate 33's tables, then, where the decoder's cap reaches a candidate level,
- * b2 decided again among the levels the decoder plays (the gain cap), and
- * gamma_q that level; otherwise the shared choice as it is. */
+/* Rate 33's gain step (ambe3600x2450_enc.c): where the decoder's gain cap is
+ * out of reach, ambe_enc_quantize_gain() with rate 33's tables; where it is in
+ * reach, rate 33's own step among the levels the decoder plays (b2, gamma_q the
+ * played level, the floor fit against the lowest played level). */
 void mbe_ambe2450_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* prev_mp);
 
 int mbe_ambe2450_quantize_vuv(int b0, const float m[57], const unsigned char bands[12]);

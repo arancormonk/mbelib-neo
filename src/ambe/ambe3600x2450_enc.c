@@ -191,61 +191,85 @@ ambe2450_bits(float x) {
 }
 
 /*
- * Rate 33's gain index under the decoder's cap (docs/dvsi-parity.md, "Rate 33:
- * the gain cap"): the decoder plays min(13, Dg[i] + 0.5 gamma(-1))
- * (mbe_ambe2450_capped_gain(), the decoder's own function), which the shared
- * quantizer, pricing every index at its uncapped level, does not know. Where
- * no candidate is capped (the top level's sum Dg[31] + 0.5 gamma(-1), formed
- * as the decoder forms it, comes back from the cap unchanged by its bits: a
- * history at or under 12.251008, or a NaN) the shared choice `shared` is
- * returned as it is. Otherwise the index is the one whose played level is
- * nearest the frame's gain, gamma_raw = mean_a + 0.5 log2 L formed with every
- * step stored to a float (0.5 log2 L from D-STAR's table of correctly rounded
- * values, mbe_ambe2400_enc_half_log2(), so that the platform's log2f() does not
- * enter), the errors exact in binary64, ties to the lower index; a NaN gain
- * gives index 0, as the shared loop does in an IEEE build. From a history at
- * or under 13 only index 31 can be capped (Dg[30] + 6.5 is 12.277581); from a
- * larger history in caller state several are, and of the indices that play
- * 13.0 the lowest is sent. The library's encoder follows its own rule here,
- * the nearest level its decoder plays; what DVSI's encoder does is not known.
+ * Rate 33's gain step under the decoder's cap (docs/dvsi-parity.md, "Rate 33:
+ * the gain cap"). The decoder plays P[i] = min(13, Dg[i] + 0.5 gamma(-1))
+ * (mbe_ambe2450_capped_gain(), the decoder's own function, on the sum formed as
+ * the decoder forms it), which the shared quantizer, pricing every index at its
+ * uncapped level, does not know.
+ *
+ * Cap out of reach: the top level's sum Dg[31] + 0.5 gamma(-1) comes back from
+ * the cap unchanged by its bits (a history at or under 12.251008987426758, or a
+ * NaN): the shared ambe_enc_quantize_gain() and nothing else, as before the cap.
+ *
+ * Cap in reach: rate 33's own step, the shared quantizer not called. Index i is
+ * capped from a history above 2 (13 - Dg[i]): 31 above 12.251009, 30 above
+ * 14.444838, 29 above 15.347064, ... 0 above 30 (from a history of 14 only 31
+ * is). The frame's gain x = mean_a + 0.5 log2 L, every step stored to a float
+ * (0.5 log2 L from D-STAR's table of correctly rounded values,
+ * mbe_ambe2400_enc_half_log2(), so that the platform's log2f() does not enter).
+ * The index: a NaN x, 0; x at or above the highest played level P[31], the
+ * lowest index that plays it; x at or under P[0], 0; otherwise the nearest
+ * played level, ties to the lower index. With the ends decided first, x and
+ * every level compared lie in [P[0], P[31]], within [4.125, 13] for every
+ * history that reaches the cap (P[0] = -2 + 0.5 gamma(-1) is at least 4.125
+ * there, and no level passes 13), where the difference of two floats is exact
+ * in binary64: the decision is the same in every build for the same stored
+ * inputs. gamma_q is the played level of the index sent, P[index], always. The
+ * envelope is flattened (mbe_encoder_fit_floor()) only when x lies under the
+ * lowest played level P[0], toward the mean that level plays, as the shared
+ * step does it against its own lowest level: with a history of 30 or more every
+ * index plays 13, and a frame whose gain is above 13 keeps its envelope. The
+ * library's encoder follows its own rule here, the nearest level its decoder
+ * plays.
  */
-static int
-ambe2450_enc_capped_gain_index(float mean_a, int L, float prev_gamma, int shared) {
+static void
+ambe2450_enc_capped_gain(struct ambe_enc_frame* q, const float played[32]) {
     const struct ambe_enc_tables* t = &ambe2450_enc_tables;
-    const float half = ambe2450_stored(0.5f * prev_gamma);
-    const float top = ambe2450_stored(t->dg[t->dg_count - 1] + half);
-    if (ambe2450_bits(mbe_ambe2450_capped_gain(top)) == ambe2450_bits(top)) {
-        return shared;
-    }
-    const float gamma_raw = ambe2450_stored(mean_a + mbe_ambe2400_enc_half_log2(L));
-    if ((ambe2450_bits(gamma_raw) & 0x7FFFFFFFu) > 0x7F800000u) {
-        return 0;
-    }
-    const double x = (double)gamma_raw;
-    int best = 0;
-    double best_err = 0.0;
-    for (int c = 0; c < t->dg_count; c++) {
-        const double level = (double)mbe_ambe2450_capped_gain(ambe2450_stored(t->dg[c] + half));
-        const double d = level - x;
-        const double err = (d < 0.0) ? -d : d;
-        if (c == 0 || err < best_err) {
-            best_err = err;
-            best = c;
+    const float x = ambe2450_stored(q->mean_a + mbe_ambe2400_enc_half_log2(q->L));
+    const int top = t->dg_count - 1;
+    int index = 0;
+    if ((ambe2450_bits(x) & 0x7FFFFFFFu) > 0x7F800000u) {
+        index = 0;
+    } else if (x >= played[top]) {
+        index = top;
+        while (index > 0 && ambe2450_bits(played[index - 1]) == ambe2450_bits(played[top])) {
+            index--;
+        }
+    } else if (x <= played[0]) {
+        index = 0;
+    } else {
+        double best_err = (double)x - (double)played[0];
+        for (int c = 1; c < t->dg_count; c++) {
+            const double d = (double)played[c] - (double)x;
+            const double err = (d < 0.0) ? -d : d;
+            if (err < best_err) {
+                best_err = err;
+                index = c;
+            }
         }
     }
-    return best;
+    q->b[2] = index;
+    q->gamma_q = played[index];
+    if (t->fit_floor_gain && x < played[0]) {
+        const float floor_mean = q->gamma_q - (0.5f * log2f((float)q->L));
+        q->mean_a = mbe_encoder_fit_floor(q->a, q->L, q->mean_a, floor_mean);
+    }
 }
 
 void
 mbe_ambe2450_enc_quantize_gain(struct ambe_enc_frame* q, const mbe_parms* prev_mp) {
-    const float mean_a = q->mean_a;
-    ambe_enc_quantize_gain(q, &ambe2450_enc_tables, prev_mp);
-    const int index = ambe2450_enc_capped_gain_index(mean_a, q->L, prev_mp->gamma, q->b[2]);
-    if (index != q->b[2]) {
-        q->b[2] = index;
-        q->gamma_q = mbe_ambe2450_capped_gain(
-            ambe2450_stored(ambe2450_enc_tables.dg[index] + ambe2450_stored(0.5f * prev_mp->gamma)));
+    const struct ambe_enc_tables* t = &ambe2450_enc_tables;
+    const float half = ambe2450_stored(0.5f * prev_mp->gamma);
+    const float top = ambe2450_stored(t->dg[t->dg_count - 1] + half);
+    if (ambe2450_bits(mbe_ambe2450_capped_gain(top)) == ambe2450_bits(top)) {
+        ambe_enc_quantize_gain(q, t, prev_mp);
+        return;
     }
+    float played[32];
+    for (int c = 0; c < t->dg_count; c++) {
+        played[c] = mbe_ambe2450_capped_gain(ambe2450_stored(t->dg[c] + half));
+    }
+    ambe2450_enc_capped_gain(q, played);
 }
 
 void
