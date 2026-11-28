@@ -12,6 +12,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+/* __GLIBC__, on a C library that has the header (glibc's own place for it). */
+#if defined(__has_include)
+#if __has_include(<features.h>)
+#include <features.h>
+#endif
+#endif
 
 #include "golden_sequences.h"
 #include "mbe_compiler.h"
