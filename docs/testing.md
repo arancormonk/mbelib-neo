@@ -379,77 +379,106 @@ The CTest suite includes:
   and several apart; the mid-frame count equal to either frame's and between them; bands the frames
   voice differently; positions under 1 and at or past a frame's last harmonic; shaped spectra whose
   rendered and decoded amplitudes differ) each rendering's magnitudes and phases against the reading
-  formed in the test in the library's arithmetic (the position a float, the harmonic below on its
-  bit pattern, the fraction in double; the phases through the library's kernel, named), D-STAR's and
-  rate 33's by position, P25's and ProVoice's by frequency, bit for bit where the build lets the test
-  form them as the library does and within 1e-6 (magnitudes) and 1e-5 rad (phases) elsewhere; where
-  both frames' two positions are the same float, D-STAR's magnitude equals the reading by frequency;
-  `test_mid_model` and `test_mid_model_phases` read by position in D-STAR's and rate 33's renderings
-  and by frequency in P25's and ProVoice's, and `test_waveform_through_changes`'s independent
-  rendering takes both from its own interpolation in double. The tables
-  (`test_ambe2450_played_pitches`, `test_dstar_played_pitches`): every voice code's stored pitch, by
-  bit pattern in every build, against 2 pi N / 2^19 formed in the test from its own copies of the
-  two tables (D-STAR's class D codes against the law's float formed in the test, by bits where the
-  build lets it form it as the library does and within 8 ulps elsewhere: GCC's fast-math LTO build
-  evaluates the law's `exp2f` up to 5 ulps otherwise); rate 33's rows 18 to 31 on the band grid; the
-  series law stated in the test giving every entry but 78 and 116, 118 codes counted; every code's
-  harmonic count (rate 33 Annex A's but at b0 17, D-STAR the base's, pinned) and the decoded voicing
-  of every harmonic of every code at every V/UV row (rate 33) and every b1 (D-STAR), pinned by a hash
-  taken at the base; the pulsed state's lookup finding every reserved D-STAR code at its stored pitch
-  and none at any other code's pitch or either neighbouring float of a reserved one; the D-STAR
-  encoder's pitch check against the table at six codes (`test_ambe2400_encoder`, whose state parity
-  compares the encoder's stored model with the decoder's by bit pattern, `w0` included); the two
-  AMBE encoders' bits on a fixed synthetic input of 3000 frames pinned at the base where the build
-  gives an x86-64 IEEE build's arithmetic (`test_encoder_bits_pinned`). Rate 33's floored parabola
-  (`test_ambe2450_mid_pitch_codes`): every ordered pair of the 120 codes, by bit pattern in every
-  build, against the parabola formed in the test (Lagrange's form, the mantissa by halving and
-  doubling), the floor's margin asserted (9.0e-5 to 9.5e-5 of a step, at b0 90 -> 98), the harmonic
-  count from that pitch, P25's sqrtf of the product; `test_ambe2450_mid_pitch`: equal pitches the
-  pitch itself, at a code and off the grid; caller pitches off the grid either way and a step of one
-  ulp, each a whole number of steps; one or no voiced frame, a pitch-carrying frame, a silence frame;
-  +0, -0, positive and negative subnormals, -1, both infinities and quiet and signalling NaNs of
-  either sign in either frame giving no pitch and no voiced band; the product's bound at 2^64 (past
-  it in either order no pitch, just under the rule's pitch), the largest pair of neighbouring floats
-  accepted (0x50C90FDA and 0x50C90FDB, in either order: the rule's pitch, a positive normal float
-  between 1e6 and 8.6e7 steps off the grid, as the narrowing to float leaves it there) and the pair
-  above it (no pitch), and a mean under one step giving none; the ends of the float range rendering
-  finite samples; all of it run in every configuration (IEEE Debug builds, the fast-math release
-  builds, the 32-bit Release build);
-  `test_r33_train_counts_steps`: a pulse train through 40 frames alternating between two codes (six
-  pairs, every band voiced, no octave step) advancing by exactly the integer sum of 40 Na + 80 Nm + 40
-  Nb steps a frame (the subframes' means unfloored), compared as a fraction of a cycle (that sum
-  modulo 2^19 steps, in 64-bit integers) with the stored pulse phase within 2e-5 cycle, where one
-  step off in one frame's mid-frame value moves it by 1.5e-4; the pairs are checked in the test to
-  tell the rule from the unfloored, rounded and 2^-20 parabolas and from floored means. D-STAR's
-  excess (`test_dstar_mid_pitch`): the constant pinned by its bits to the test's own 5.0e-5; every
-  ordered pair of the 124 codes against the geometric mean times 1 + 5.0e-5 in double rounded once
-  (bits where the build allows, an ulp elsewhere) and the harmonic count from it; equal codes the
-  code's pitch; a pitch-carrying onset, two unvoiced frames and P25's rendering the geometric mean in
-  float; the same float classes in either frame (no pitch); the largest pair of neighbouring floats
-  whose mean with the excess stays at or under `FLT_MAX` (0x7F7FFCB7 and 0x7F7FFCB8, in either order:
-  the rule's pitch), the pair above it and the two largest floats, in either order (no pitch, finite
-  samples); `test_pitch_step_keeps_the_train`, `test_octave_steps` and `test_mid_model` with
-  the excess named. Mutations (a scratch runner, not committed; each mutation rebuilt in a Debug build
-  and run through eight tests), 54 run against these tests, 45 failing a test: the reading by position
-  on the amplitudes only, on the phase envelope only, in P25's rendering, in ProVoice's, in every
-  rendering, with L_frame / L_mid inverted, on this frame's count, the same index for both frames, a
-  position outside the harmonics read at the first harmonic, the unvoiced factor on every band and on
-  none, the magnitude limit removed, the floor on the log mean raised to 0; one entry a step off
-  (classes A, C and D of each codec); the law in place of the table at one code of each codec; D-STAR's
-  class D test never or always taken; the D-STAR encoder storing the law's pitch; the pulsed lookup at
-  the law's pitch; the parabola unfloored, floored to 2^-20, rounded, applied at equal pitches, the
-  wave left in, the subframes' means floored; the product's bound removed, at 2^66 and at 2^62;
-  D-STAR's excess left out, doubled, applied at equal pitches, in rate 33's rendering, in P25's;
-  D-STAR's bound at `FLT_MAX` removed and halved; rate 33's floor in D-STAR's rendering; the mid-frame
-  rule without its condition on the frame before's voicing, without its rendering condition, and in
-  ProVoice's rendering. Not caught, 9: equivalent by construction (8), the table read for the harmonic
-  count or for the decoded voicing (either codec) and the D-STAR encoder's analysis at the played
-  pitch (no code's L, no harmonic's column, no encoder column moves at any code), the mid-frame
-  rule's condition on this frame's voicing dropped or rewritten (the case it excludes returns
-  earlier), and the floor on the log mean lowered from -200 to -1001 (every mean under -149 gives 0
-  in float either way); and one real gap, rate 33's encoder taking 4e-5 of the fundamental into its
-  unvoiced amplitudes' offset, which moves bits on DVSI's input speech but no bit of the pinned
-  synthetic input.
+  formed in the test in the library's arithmetic (D-STAR's and rate 33's at the position decided in
+  integers, the quotient of l L_frame by L_mid the harmonic below and the remainder over L_mid the
+  weight; P25's and ProVoice's at the frequency, the position a float and the harmonic below on its
+  bit pattern; the phases through the library's kernel, named), bit for bit where the build lets
+  the test form them as the library does and within 1e-6 (magnitudes) and 1e-5 rad (phases)
+  elsewhere, every value finite by its bits first; where both frames' positions are whole numbers
+  the reading by frequency also lands on, D-STAR's magnitude equals that reading's. Whole positions
+  exactly in every build (`test_mid_whole_positions`): the review's pairs D-STAR 81 -> 123 and rate
+  33 77 -> 118 at mid-frame harmonic 41 (position 30 in the frame before, every magnitude 1 but its
+  harmonic 29 at 0: the mid-frame magnitude exactly 1.0); every ordered pair of codes of different
+  pitch of both codecs, each frame in turn shaped as 2^(2 (l mod 5)), at every mid-frame harmonic
+  whose position is a whole number, the mid-frame magnitude 2^(p mod 5) by its bits; `clean`'s
+  frames 2089 -> 2090 (D-STAR 102 -> 103, rate 33 98 -> 99) reached at position 2. The floor on the
+  mid-frame log mean before an unvoiced band's factor (`test_mid_floor_before_factor`: both pitches
+  `FLT_MIN`, 2 and 3 harmonics, the review's magnitudes, mid-frame harmonic 2 at +0). The
+  independent rendering of `test_waveform_through_changes` reads by position in integers too, and
+  takes the mid-frame harmonic count from its own pitch, a count other than the one at that pitch
+  (or, in builds that may round the pitch an ulp otherwise, at either neighbouring float) failing;
+  the samples of a rate-33 stream that holds one code for four frames and then alternates between
+  two for 40 (`test_r33_alternating_waveform`, the pairs of `test_r33_train_counts_steps`) against
+  it. The tables (`test_ambe2450_played_pitches`, `test_dstar_played_pitches`): every voice code's
+  stored pitch, by bit pattern in every build, against 2 pi N / 2^19 formed in the test from its own
+  copies of the two tables; D-STAR's class D codes by bits, in every build, as the library's own
+  nominal f0 times 2 pi, and that nominal f0 the law's by bits in the 64-bit Debug builds (dev-debug,
+  asan-ubsan-debug, notones-debug, simd-debug, v3-debug) and within 8 ulps in the others (the
+  fast-math builds evaluate the law's `exp2f` otherwise, GCC's dev-release by up to 5 ulps; the
+  32-bit builds' excess precision), where a change of the law's value by under 8 ulps would pass; rate
+  33's rows 18 to 31 on the band grid; the series law stated in the test giving every entry but 78
+  and 116, 118 codes counted; every code's harmonic count (rate 33 Annex A's but at b0 17, D-STAR the
+  base's, pinned) and the decoded voicing of every harmonic of every code at every V/UV row (rate 33)
+  and every b1 (D-STAR), pinned by a hash taken at the base; the pulsed state's lookup finding every
+  reserved D-STAR code at its stored pitch and none at any other code's pitch or either neighbouring
+  float of a reserved one; in `test_ambe2400_encoder` a check of the D-STAR decoder's stored pitch at
+  six codes (the encoder's own stored model is compared with the decoder's by bit pattern, `w0`
+  included, in its state parity test); the two AMBE encoders' bits on a fixed synthetic input of
+  11,000 frames pinned where the build gives an x86-64 IEEE build's arithmetic
+  (`test_encoder_bits_pinned`; the base gives the same hashes; its last 8,000 frames mix voiced
+  harmonics and high-passed noise so that rate 33's encoder with its unvoiced offset read 4e-5 above
+  the nominal pitch, and the D-STAR encoder measuring 4e-5 above it, change its bits). Rate 33's
+  floored parabola (`test_ambe2450_mid_pitch_codes`): every ordered pair of the 120 codes, by bit
+  pattern in every build, against the parabola formed in the test (Lagrange's form, the mantissa by
+  halving and doubling), the floor's margin asserted (9.0e-5 to 9.5e-5 of a step, at b0 90 -> 98),
+  the harmonic count from that pitch, P25's sqrtf of the product; `test_ambe2450_mid_pitch`: equal
+  pitches the pitch itself, at a code and off the grid; caller pitches off the grid either way and a
+  step of one ulp, each a whole number of steps; one or no voiced frame, a pitch-carrying frame
+  before a voiced one (sqrtf) and the mark on a voiced frame (the rule, 0.14 and 0.08 rad a sample),
+  a silence frame; +0, -0, positive and negative subnormals, -1, both infinities and quiet and
+  signalling NaNs of either sign in either frame giving no pitch and no voiced band; the product's
+  bound at 2^64 (past it in either order no pitch, just under the rule's pitch), the largest pair of
+  neighbouring floats accepted (0x50C90FDA and 0x50C90FDB, in either order: the rule's pitch, a
+  positive normal float between 1e6 and 8.6e7 steps from the floored count, as the narrowing to
+  float leaves it there, though within half a step of some point of the grid, about 0.47 there) and
+  the pair above it (no pitch), and a mean under one step giving none; the ends of the float range
+  rendering finite samples; all of it run in every configuration (IEEE Debug builds, the fast-math
+  release builds, the 32-bit Release build); `test_r33_train_counts_steps`: a pulse train through 40
+  frames alternating between two codes (six pairs, every band voiced, no octave step) advancing by
+  exactly the integer sum of 40 Na + 80 Nm + 40 Nb steps a frame (the subframes' means unfloored),
+  compared as a fraction of a cycle (that sum modulo 2^19 steps, in 64-bit integers) with the stored
+  pulse phase within 2e-5 cycle, where one step off in one frame's mid-frame value moves it by
+  1.5e-4; the pairs are checked in the test to tell the rule from the unfloored, rounded and 2^-20
+  parabolas and from floored means. D-STAR's excess (`test_dstar_mid_pitch`): the constant pinned by
+  its bits to the test's own 5.0e-5; every ordered pair of the 124 codes against the geometric mean
+  times 1 + 5.0e-5 in double rounded once (bits where the build allows, an ulp elsewhere) and the
+  harmonic count from it (`count_is()`: that count, or in builds that may round the pitch an ulp
+  otherwise the count at either neighbouring float); equal codes the code's pitch; a pitch-carrying
+  onset, two unvoiced frames and P25's rendering the geometric mean in float, the mark on a voiced
+  frame the rule (0.14 and 0.08 rad a sample); the same float classes in either frame (no pitch); the
+  largest pair of neighbouring floats whose mean with the excess stays at or under `FLT_MAX`
+  (0x7F7FFCB7 and 0x7F7FFCB8, in either order: the rule's pitch), the pair above it and the two
+  largest floats, in either order (no pitch, finite samples); `test_pitch_step_keeps_the_train`,
+  `test_octave_steps` and `test_mid_model` with the excess named. Mutations (a scratch runner, not committed; each mutation built
+  into a Debug build of the head and run through eight tests; the counts from its logs): 60 run, 53
+  failing a test: the reading by position on the amplitudes only (the phases by frequency), on the
+  phase envelope only (the magnitudes by frequency), in P25's rendering, in ProVoice's, in every
+  rendering, with L_frame / L_mid inverted, on this frame's count, the same index for both frames,
+  with the position formed in float as before the fix round, a position at or past L read at the
+  first harmonic, the unvoiced factor on every band and on none, the magnitude limit removed, the
+  floor on the log mean raised to 0 and lowered to -1001 (`test_mid_floor_before_factor`); the
+  first pass's phases flag inverted; one entry a step off (classes A, C and D of each codec); the law
+  in place of the table at one code of each codec; D-STAR's class D test never or always taken; the
+  D-STAR encoder storing the law's pitch, measuring an unvoiced frame at the played pitch and
+  measuring it 4e-5 above the nominal pitch (`test_encoder_bits_pinned`); rate 33's encoder with its
+  columns and unvoiced offset 4e-5 above the nominal pitch (`test_encoder_bits_pinned`, on the
+  extended input); the pulsed lookup at the law's pitch; the parabola unfloored, floored to 2^-20,
+  rounded, applied at equal pitches, the wave left in, the subframes' means floored; the product's
+  bound removed, at 2^66 and at 2^62; D-STAR's excess left out, doubled, applied at equal pitches, in
+  rate 33's rendering, in P25's; D-STAR's bound at `FLT_MAX` removed and halved; rate 33's floor in
+  D-STAR's rendering; the mid-frame rule without its condition on the frame before's voicing,
+  without its rendering condition, in ProVoice's rendering, and with its condition on this frame's
+  voicing rewritten to exclude a voiced frame marked `MBE_FRAME_MARK_PITCH_CARRIES`. Not caught, 7,
+  each equivalent by construction: the table read for the harmonic count or for the decoded voicing,
+  in either codec (no code's L and no harmonic's decoded column moves at any code: enumerated), the
+  D-STAR encoder's column and voicing pitch (the first assignment of `q->f0q` after quantization) at
+  the played pitch (no harmonic's own column moves at any code), the mid-frame rule's condition on
+  this frame's voicing dropped (the case it excludes returns earlier), and a whole position blended
+  with its neighbour at weight 0 (both readers' values are finite and bounded, so the blend adds a
+  signed zero). The float-position mutation in the fast-math release builds: it fails
+  `test_mid_whole_positions` in Clang's fast-math LTO build (the review's pair at harmonic 41) and
+  passes in GCC's, where on the code as it stands the compiler forms the quotient exactly at every
+  whole position the test enumerates.
 - AMBE 3600x2450 frame-type handling per TIA-102.BABA-1 and as DVSI's decoder plays it: frame classification, silence history freeze, silence frames on 15 bands at their level with the previous model held to mid-frame, repeats, erasures (tone ID 255 among them, on the hard, soft and parameter-bit paths, and the all-ones frame of DVSI's DTX vectors, a tone frame with the unusable index 180), tones (including unverified tone frames; the components a tone ID plays, in 2^-19 cycle per sample, against values written out for DTMF, KNOX, call-progress and single tones, within 0.1 Hz of the nominal single tones and 20 Hz of the nominal dual ones, Table 9's nominal lookup unchanged; a tone after a voice frame starting as a fresh pulse train against an independent rendering in double, its second frame and a tone changed to another going on from the phases), muting (the mute noise level, the last frame fading out against an independent rendering, the model kept, without a row's mark after erasures, and the noise generator's single frame through every kind of mute), V/UV rows 13, 15 and 17 (each row's own voicing and its mid-frame voicing after a voiced and after an unvoiced frame, row 10 as the control; row 15 after a voiced frame leaving the pulse phase at the phase before plus 80 samples at each frame's pitch, row 17 then row 15 starting the train at mid-frame, and row 17 then row 16 launching no pulse; the pulse train running on through a row-17 frame (`test_train_through_row17`, every mid-frame voicing and pitch stated by the test itself, not read from the library's mid-frame model: after a voiced frame the row-17 frame leaving the phase before plus 160 samples at that frame's pitch; row 13, row 5 at another pitch and another row-17 frame after it launching their first pulse (1 - p) / g samples in, p the phase the row-17 frame stored and g the mid-frame pitch, and leaving p + 80 g + 40 (g + f') cycles (80 g for the row-17 frame's unvoiced end in place of the last term), each case first shown to differ from a fresh start by more than 0.01 cycle, and the pulses the row-17 frame left sounding in them, the same stream with those pulses dropped and their phase kept playing other samples before its first new pulse; row 15 after it starting a new train at mid-frame, its first pulse at sample 80, the dropped pulses changing nothing; after a tone the row-17 frame from silence launching a new train at its first sample, which the frame after it takes on; under an error-rate mute, at one pitch code, the unheard row-17 frame storing the phase before plus 160 samples at that pitch whatever its end voicing, and the frame that ends the mute starting from silence, its first pulse at its first sample (row 15: at sample 80); advancing, started from fields no frame leaves, leaving the same pulse state, `PSIl`, `PHIl` and mark as rendering, compared as the file's fast-math rule asks); a lost frame after each of them repeating the model with its own voicing through and leaving no mark, and a tone frame right after each playing as after the same frame without its mark, the speech it fades out repeating the model's own voicing; each as the first frame after a mute and after a tone through `mbe_processAmbe2450Dataf()`, its first pulse at the frame's start for rows 13 and 17 and at sample 80 for row 15, which pins what the library does; P25's onset mark in a caller's state playing as none before an erasure or a tone), the frame after a mute or a tone rendered from silence from the kept model (plus a tone's tail), and lost frames repeating a tone bit for bit until the repeat limit fades it out; a held-tone word in the caller's state that names an ID with no tone playing, frame after frame and state after state, as the word without the held tone; and the played tone table pinned (every AMBE+2 ID's and D-STAR index's components, by an FNV-1a hash that every one-unit change of a dual-tone row's fundamental or harmonics was checked to move) (`test_ambe2450_frame_types`)
 - D-STAR voicing: every b1 value at four pitches, each voiced band reaching 250 Hz into the band below (`test_ambe2400_frame_types`)
 - D-STAR frame classes outside plain voice: b0 125, tone frames without a tone and b0 127 frames repeating like error repeats through the hard, soft and parameter-bit APIs and sharing the repeat limit, the null frame and b0 120..124 as voice (b0 124 with the AMBE+2 silence model, all 16 b1 values playing alike on every API and committed to the prediction history), zero-volume tones, C0 words with four errors (every pattern of weight 4 and none lighter, hard and soft) playing as lost frames whose decode the next frame predicts from, through a lost frame or a tone after them, runs of such frames playing sample for sample as lost frames (the repeated model rendered with its own `log2Ml`: the last synthesized frame holding the repeated model's `log2Ml` and the prediction history the held one's, and the frame's phases those of the first, not the held history's nor those of the `Ml` it renders), a lost frame or a tone right after such a frame playing sample for sample as after a lost frame in its place (the speech under the tone's first frame included), the same with one state as `cur_mp` and `prev_mp_enhanced` as with three (`test_one_state_held_history`: sequences of voice, lost and uncorrectable-C0 frames, single and dual tones and the repeat-limit mute, none with channel errors, each playing sample for sample as its copy with lost frames in place of the uncorrectable ones up to the first voice frame after an uncorrectable one, every repeat after a repeat-limit frame up to the next voice or tone frame at the mute noise's level, and the prediction history, `log2Ml`, L, w0 and the voicing, the same after every frame in both arrangements; `test_repeat_limit_mute_holds`: the repeats after the repeat limit's mute at the mute noise with one state as with three), corrections repeating no frame and tones with corrections playing, lost frames after a single tone (the tail fading out, then silence) and after a dual tone (the tone going on until the repeat limit), tones muted with the error level, the repeat-limit mute (fade-out, DVSI-level noise, prediction kept), the voice after it starting from the prediction history (against a reference that takes the history's `log2Ml`, the stream's silent last frame given other `log2Ml` first; that frame alone changing; a held or initial history fading in from silence; a b0 124 or still-muted frame after it) and the error-level mute and its noise level, and the all-ones DV frame as a lost frame for runs of 1, 3 and 20, the 80-sample crossfades into and out of a tone against a stream with a lost frame in its place, a tone's volume step ramping over 80 samples before the clip while a new index starts at once, and D-STAR tones at the frequencies of the AMBE+2 tone of the same nominal pair (the DTMF row tone first, call progress 144..147 as 160..163, single tones as AMBE+2's), started as a fresh pulse train after a frame that was not a tone frame, a held-tone word in the caller's state that names an index with no tone playing as no held tone (the next tone frame, voice frame or lost frame and the frame after it bit for bit as without it), and the other codecs' frame marks in a caller's history or last frame played (P25's onset columns, rate 33's rows 13 and 17) playing as none before a lost frame and a tone's first frame and in the voice frame after, the late onset acting only after a frame with no voiced band, as before those marks (`test_foreign_marks_in_history`) (`test_ambe2400_frame_types`)
