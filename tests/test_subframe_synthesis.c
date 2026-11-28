@@ -5278,17 +5278,24 @@ test_p25_mid_columns_cases(void) {
  * number and from a half at every D-STAR pitch code the decoder plays voiced
  * (b0 0..123; b0 124's silence model has no voiced band, and the columns are
  * not read at its pitch: next to a voiced frame the mid-frame pitch is that
- * frame's), at least 6.0e-5 of a column from a whole number (6.58e-5, b0 80,
- * harmonic 4) and 1.5e-5 from a half (b0 122, harmonic 49: 2.00e-5 in IEEE
- * builds, 1.81e-5 where the decoder's stored pitch rounds an ulp otherwise,
- * with fast-math and in 32-bit x87 builds), and give
- * the columns the decoder's own f0 (mbe_ambe2400_f0()) gives, from which the
- * frame's voicing was set; so no build's arithmetic moves a harmonic to
- * another column, and the model's voicing and the columns' reading cannot
- * round apart. The pitches are the decoder's, through its own path. */
+ * frame's), at least 1.1e-4 of a column from a whole number (1.22e-4, b0 80,
+ * harmonic 4) and 1.5e-5 from a half (b0 122, harmonic 49, a code that plays
+ * the law's pitch: 2.00e-5 in IEEE builds, 1.81e-5 where the decoder's
+ * stored pitch rounds an ulp otherwise, with fast-math and in 32-bit x87
+ * builds); so no build's arithmetic moves a harmonic to another column. The
+ * stored pitch is the one the code plays (mbe_ambe2400_code_pitch()), while the
+ * decoder voiced the frame at the code's nominal pitch (mbe_ambe2400_f0()):
+ * the two give every harmonic the same own column, and the same column of 250
+ * Hz above it but at b0 23, harmonic 11 (6.49970 + 0.5 at the played pitch,
+ * 6.50003 + 0.5 at the nominal one: columns 6 and 7, both in the 1 kHz band
+ * 3, so the decoded voicing and the band the synthesis samples are the same,
+ * and the columns' rule voices that harmonic by its own column 6, M(6) being
+ * voiced wherever band 3 changes). The pitches are the decoder's, through its
+ * own path. */
 static void
 test_dstar_column_edges(void) {
     double least_whole = 1.0, least_half = 1.0;
+    int reach_apart = 0;
     for (int b0 = 0; b0 <= 123; ++b0) {
         mbe_parms mp;
         dstar_frame(&mp, b0, 0xF);
@@ -5301,13 +5308,19 @@ test_dstar_column_edges(void) {
             const volatile float decoder_above = decoder_position + 0.5f;
             const int own = (int)position, decoder_own = (int)decoder_position;
             const int reach = (int)above, decoder_reach = (int)decoder_above;
-            assert(own == decoder_own && reach == decoder_reach);
+            assert(own == decoder_own);
+            if (reach != decoder_reach) {
+                assert(b0 == 23 && l == 11 && reach == 6 && decoder_reach == 7);
+                reach_apart++;
+            }
             const double x = (double)position;
             least_whole = fmin(least_whole, fabs(x - floor(x + 0.5)));
             least_half = fmin(least_half, fabs(x + 0.5 - floor(x + 1.0)));
         }
     }
-    assert(least_whole > 6.0e-5 && least_whole < 7.0e-5);
+    assert(reach_apart == 1);
+    (void)reach_apart;
+    assert(least_whole > 1.1e-4 && least_whole < 1.3e-4);
     assert(least_half > 1.5e-5 && least_half < 2.2e-5);
 }
 

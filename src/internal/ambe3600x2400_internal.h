@@ -83,6 +83,18 @@ mbe_ambe2400_f0(int b0) {
 }
 
 /*
+ * The pitch voice code b0 (0..123) stores (ambe3600x2400.c): *f0 the code's
+ * nominal fundamental, the pitch law above, which the harmonic count, the
+ * decoded voicing and the encoder's analysis read, and *w0 the fundamental
+ * DVSI's decoder plays for it, from a table of whole steps of 2^-19 cycle per
+ * sample where the code was measured and the law's f0 2 pi where it was not
+ * (docs/dvsi-parity.md, "D-STAR pitch"). One body, not inlined: the decoder,
+ * the pulsed state's code lookup (mbe_ambe2400_pulsed_code()) and the encoder,
+ * which stores the decoder's model of the bits it emits, call it alike.
+ */
+void mbe_ambe2400_code_pitch(int b0, float* f0, float* w0);
+
+/*
  * Harmonic count for fundamental f0: every harmonic at or below 0.9254 of
  * Nyquist. The AMBE+2 L table is exactly floor(0.9254 * pi / w0) of its own w0
  * table; D-STAR's law gives a higher f0 for the same b0, and DVSI's D-STAR

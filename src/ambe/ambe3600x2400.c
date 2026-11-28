@@ -24,6 +24,7 @@
 #include "ambe_common.h"
 #include "mbe_adaptive.h"
 #include "mbe_compiler.h"
+#include "mbe_math.h"
 #include "mbe_pcm_convert.h"
 #include "mbe_pulsed.h"
 #include "mbe_repeat.h"
@@ -196,18 +197,58 @@ ambe2400_special_frame(const char* ambe_d, int b0) {
 }
 
 /*
- * The fundamental of voice pitch code b0 (0..123) as the decoder stores it:
- * f0 by the pitch law (mbe_ambe2400_f0(), cycles per sample) and w0 = f0 2 pi.
- * One body, not inlined, serves the decode and mbe_ambe2400_pulsed_code(),
- * which asks a model's pitch for its code, so that the two round alike in
- * every build (fast-math, x87 excess precision); the expression is the one the
- * decode has always used. The encoder keeps its own copy of the law
- * (ambe3600x2400_enc.c), as before.
+ * The fundamental each voice pitch code plays (docs/dvsi-parity.md, "D-STAR
+ * pitch"), in steps of 2^-19 cycle per sample, 0 for a code with no
+ * measurement: DVSI's D-STAR decoder advances its pulse train between two
+ * frames of one code by a whole number of these steps, which scatter about any
+ * log-linear law by up to 4 steps and follow no law of that family found. Each
+ * entry's provenance, by code (the comments' letters): A read on a run of 20 or
+ * more frames of the one code in DVSI's pulse-train vectors, whole within 0.08
+ * step; B read by one regression of the pulse train's delay on each code's
+ * exposure over those vectors, within 0.2 step of a whole number; C the
+ * nearest whole number of an estimate from speech (frames between two voice
+ * frames of one code, on the development and validation vectors); D no
+ * measurement (0 here): the code keeps the pitch law's value, unchanged (an
+ * interpolation between measured neighbours measured worse on speech).
  */
-static MBE_NOINLINE void
-ambe2400_code_pitch(int b0, float* f0, float* w0) {
+static const unsigned short ambe2400_played_steps[124] = {
+    0,     0,     0,     0,     0,     0,     0,     0,     0,     0,     /*   0 DDDDDDDDDD */
+    0,     0,     22856, 22519, 0,     0,     0,     0,     0,     20566, /*  10 DDBADDDDDC */
+    0,     0,     0,     19362, 0,     0,     18502, 18231, 17954, 17688, /*  20 DDDCDDCCCC */
+    17421, 17159, 16902, 16648, 16404, 16155, 15910, 15675, 15437, 15210, /*  30 ACCCCCCCCC */
+    14979, 14758, 14535, 14315, 14104, 0,     13687, 13478, 13280, 13079, /*  40 CCCCCDCCBC */
+    12880, 12690, 12499, 12313, 12128, 11949, 11769, 11590, 11418, 11246, /*  50 BBBACBBABA */
+    11079, 10912, 10747, 10588, 10428, 10275, 10118, 9970,  9818,  9671,  /*  60 BBABAABBAA */
+    9527,  9383,  9244,  9105,  8970,  8834,  8701,  8572,  8443,  8318,  /*  70 ABABBAAABB */
+    8193,  8071,  7949,  7829,  7713,  7597,  7484,  7371,  7262,  7152,  /*  80 AABABAABBA */
+    7044,  6940,  6835,  6734,  6632,  6532,  6436,  6338,  6245,  6150,  /*  90 BBAAAAAABA */
+    6060,  5968,  5877,  5791,  5703,  5619,  5534,  5452,  5369,  5288,  /* 100 ABAAAAAAAA */
+    5210,  5131,  5056,  4979,  4905,  4831,  4758,  4688,  4617,  4549,  /* 110 AAAAABBABB */
+    4480,  0,     0,     4281,                                            /* 120 BDDC */
+};
+
+/*
+ * The pitch voice code b0 (0..123) stores: *f0 the code's nominal fundamental
+ * (cycles per sample, the pitch law mbe_ambe2400_f0()), which the harmonic
+ * count and the decoded voicing read, and *w0 the one it plays: 2 pi N / 2^19
+ * for the table's N, formed in double and rounded to float once, or, for a
+ * code with no entry, f0 2 pi as the decode has always formed it. One body,
+ * not inlined, serves the decode, mbe_ambe2400_pulsed_code(), which asks a
+ * model's pitch for its code, and the encoder, which stores the decoder's
+ * model of its bits, so that the three round alike in every build (fast-math,
+ * x87 excess precision). Every entry's 2 pi N / 2^19 lies far enough from a
+ * float's rounding edge (docs/dvsi-parity.md) that any build's double
+ * arithmetic rounds it to the same float.
+ */
+MBE_NOINLINE void
+mbe_ambe2400_code_pitch(int b0, float* f0, float* w0) {
     *f0 = mbe_ambe2400_f0(b0);
-    *w0 = *f0 * (float)2 * M_PI;
+    const unsigned steps = ambe2400_played_steps[b0];
+    if (steps == 0u) {
+        *w0 = *f0 * (float)2 * M_PI;
+        return;
+    }
+    *w0 = mbe_round_to_float((float)((2.0 * M_PI * (double)steps) / 524288.0));
 }
 
 /*
@@ -228,7 +269,7 @@ ambe2400_setup_voice_model(mbe_parms* cur_mp, int b0, int* L, float* f0) {
         cur_mp->L = *L;
         return;
     }
-    ambe2400_code_pitch(b0, f0, &cur_mp->w0);
+    mbe_ambe2400_code_pitch(b0, f0, &cur_mp->w0);
     *L = mbe_ambe2400_harmonic_count(*f0);
     cur_mp->L = *L;
 }
@@ -240,20 +281,17 @@ ambe2400_setup_voice_model(mbe_parms* cur_mp, int b0, int* L, float* f0) {
 
 /*
  * The reserved code (b0 64..119) whose pitch w0 is, as mbe_pulsed.h asks: the
- * pitch ambe2400_code_pitch() gives that code, the function the decode stores
- * it with, compared by bit pattern. The one code that can match is the one
- * nearest the pitch law's inverse, (OFFSET - log2 f0) / SLOPE - 0.5, f0 =
- * w0 / 2 pi, in double: the stored pitch is the law evaluated in float and
- * rounded more than once, and its relative error against the law evaluated in
- * double with the decoder's float constants depends on the build, in size and
- * in sign (at b0 92 2.35e-7 below it in the local IEEE Debug builds, 1.29e-7
- * above it in the fast-math, LTO and 32-bit x87 ones); over the 56 codes it
- * stays within 2.4e-7 in each of the ten local builds, so the inverse lies
- * within 2e-5 of the code (1.56e-5 at most), while neighbouring codes' pitches
- * lie 1.5% apart (SLOPE = 0.0218 of log2 f0). What decides is the comparison
- * of the bits, whatever the build. w0 is
- * positive and normal, so the quotient is finite; it is bounded before it is
- * converted.
+ * pitch mbe_ambe2400_code_pitch() gives that code, the function the decode
+ * stores it with, compared by bit pattern. The one code that can match is the
+ * one nearest the pitch law's inverse, (OFFSET - log2 f0) / SLOPE - 0.5, f0 =
+ * w0 / 2 pi, in double: every reserved code plays a fundamental of the table
+ * (classes A and B), which lies off the law by up to 2.9e-4 of the law's
+ * fundamental, so that the inverse lies within 0.0192 of the code (b0 100), while
+ * neighbouring codes' pitches lie 1.5% apart (SLOPE = 0.0218 of log2 f0): the
+ * nearest code is the code (test_dstar_played_pitches in test_params.c
+ * enumerates every code). What decides is the comparison of the bits, whatever
+ * the build. w0 is positive and normal, so the quotient is finite; it is
+ * bounded before it is converted.
  */
 int
 mbe_ambe2400_pulsed_code(float w0) {
@@ -266,7 +304,7 @@ mbe_ambe2400_pulsed_code(float w0) {
     }
     const int b0 = (int)floor(position + 0.5);
     float f0, pitch;
-    ambe2400_code_pitch(b0, &f0, &pitch);
+    mbe_ambe2400_code_pitch(b0, &f0, &pitch);
     uint32_t want, have;
     memcpy(&want, &pitch, sizeof(want));
     memcpy(&have, &w0, sizeof(have));
