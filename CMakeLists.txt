@@ -1313,15 +1313,17 @@ if(MBELIB_BUILD_TESTS)
             PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FENV_OVERFLOW=1>
         )
     endif()
-    # The AMBE+2 and IMBE encoder tests, the AMBE vector search test and the AMBE
-    # block-length test drive private quantizer steps and the Hamming encoder,
-    # which the shared library does not export.
+    # The AMBE+2 and IMBE encoder tests, the AMBE vector search test, the AMBE
+    # block-length test and the D-STAR gain table test drive private quantizer
+    # steps and tables and the Hamming encoder, which the shared library does
+    # not export.
     foreach(
         _enc_test
         test_ambe2450_encoder
         test_imbe7200_encoder
         test_ambe_vector_search
         test_ambe_block_lengths
+        test_dstar_gain_table
     )
         add_executable(${_enc_test} tests/${_enc_test}.c)
         target_link_libraries(${_enc_test} PRIVATE mbe-static)
@@ -1351,6 +1353,10 @@ if(MBELIB_BUILD_TESTS)
     if(MBELIB_ENABLE_FAST_MATH)
         target_compile_definitions(
             test_ambe_block_lengths
+            PRIVATE MBELIB_TEST_LIBRARY_FAST_MATH=1
+        )
+        target_compile_definitions(
+            test_dstar_gain_table
             PRIVATE MBELIB_TEST_LIBRARY_FAST_MATH=1
         )
     endif()
@@ -2144,6 +2150,7 @@ if(MBELIB_BUILD_TESTS)
         test_imbe7200_encoder
         test_ambe_vector_search
         test_ambe_block_lengths
+        test_dstar_gain_table
         test_speech_analysis
         test_simd_numerics
         test_noise_determinism

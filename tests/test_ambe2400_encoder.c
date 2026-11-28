@@ -893,12 +893,12 @@ test_gain_quantizer(void) {
             const float level = (2.0f * AmbePlusDg[k]) - 0.09f;
             gain_frame(&q, level);
             ambe_enc_quantize_gain(&q, t, &prev);
-            /* Dg[62] == Dg[63]: the nearest-first search keeps 62. */
-            if (q.b[2] != (k == 63 ? 62 : k) || fabsf(q.gamma_q - level) > 1e-5f) {
+            /* Every level is distinct (entry 63 lies above 62), so each maps to itself. */
+            if (q.b[2] != k || fabsf(q.gamma_q - level) > 1e-5f) {
                 printf("gain quantizer: level %d (gamma(-1) %.1f) gave %d\n", k, (double)priors[h], q.b[2]);
                 return 1;
             }
-            if (k < 62) {
+            if (k < 63) {
                 const float next = (2.0f * AmbePlusDg[k + 1]) - 0.09f;
                 const float mid = 0.5f * (level + next);
                 gain_frame(&q, mid - 1e-3f);
@@ -914,7 +914,7 @@ test_gain_quantizer(void) {
         }
         gain_frame(&q, 40.0f);
         ambe_enc_quantize_gain(&q, t, &prev);
-        if (q.b[2] != 62) {
+        if (q.b[2] != 63) {
             puts("gain quantizer: a gain above the top level did not clamp");
             return 1;
         }

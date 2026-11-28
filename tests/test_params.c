@@ -1450,10 +1450,11 @@ pinned_frame(struct pinned_input* in, int f, float x[160]) {
  * are read. Pinned at the change set that tabulates the AMBE decoders' played
  * fundamentals, whose tables are the decoders' alone: the encoder's analysis,
  * pitch decision and bits read the code's nominal pitch (the law), so the hash
- * must not move: the branch below this change set (7c6a506, with the AMBE
+ * must not move: the branch below this change set (ea9cc05, with the AMBE
  * block lengths at 20 harmonics, which change the encoders' bits from
- * e345239's 0x47B8E63951440F30 and 0xD399149D6354E93B) gives the same two
- * hashes. */
+ * e345239's 0x47B8E63951440F30 and 0xD399149D6354E93B, and D-STAR's gain
+ * levels at odd indices, which change D-STAR's from 7c6a506's
+ * 0x5B8ACE73AFA58A9D) gives the same two hashes. */
 static uint64_t
 pinned_bits_hash(int (*encode)(void*, const float*, char*, mbe_parms*, mbe_parms*), void* enc) {
     mbe_parms cur, prev, enhanced;
@@ -1500,7 +1501,7 @@ test_encoder_bits_pinned(void) {
     assert(dstar != NULL && r33 != NULL);
     const uint64_t a = pinned_bits_hash(encode_ambe2400, dstar);
     const uint64_t b = pinned_bits_hash(encode_ambe2450, r33);
-    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0x5B8ACE73AFA58A9D) && b == UINT64_C(0xE49947694B92E9A0)));
+    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0xC11CD1AF0DDCCD79) && b == UINT64_C(0xE49947694B92E9A0)));
     (void)a;
     (void)b;
     mbe_ambe2400EncoderFree(dstar);
