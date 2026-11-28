@@ -3689,6 +3689,20 @@ refitted law (the class D codes, here the present law), whose mid-frame values w
 neighbour the excess also sets. The whole-file correlation of the four rules together is in the
 results below.
 
+**What reads the mid-frame pitch** (every ordered pair of different voice codes with the tables in,
+from the library's stored pitches; a scratch enumeration, outside the repository): the mid-frame
+harmonic count's quotient `0.9254 pi / w0` in float lies at least 7.3e-5 of itself from a whole
+number in rate 33 (b0 33 -> 102) and 1.1e-6 in D-STAR (b0 2 -> 106, 19.999977); the octave step's
+ratio between a frame's model and the mid-frame model lies at least 2.9e-8 of itself from a bracket's
+edge in rate 33 (b0 40 -> 107, 0.59999997 against 0.6) and 2.6e-4 in D-STAR (b0 7 -> 123, 2.39974);
+D-STAR's columns read each frame at its harmonic nearest a mid-frame band at a position at least
+1.2e-6 from a whole number (b0 46 -> 111, mid-frame harmonic 15 read in the second frame at
+24.5000012 + 0.5). That last margin is smaller than an ulp of the mid-frame pitch moves the
+position there (about 1.5e-6), so it holds only where every build rounds the mean with its excess
+to the same float, which the double's distance from a rounding edge (2.4e-12) gives a build that
+forms it in IEEE double; that a fast-math build does is not shown beyond `test_dstar_mid_pitch`,
+which compares within an ulp there.
+
 ### D-STAR and P25: mid-frame voicing by columns
 
 In D-STAR's and P25's renderings the library voices the mid-frame model ([Synthesis in
