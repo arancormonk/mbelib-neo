@@ -3915,7 +3915,7 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
      * product 2.0e-8 of itself under 2^64), and the next pair up (1.3e-7
      * over): the pitch kept is the float nearest the floored count of steps,
      * about 2^51 steps, where half a float ulp is 8.5e7 steps, so it lies off
-     * the grid by millions of steps. */
+     * the floored count by millions of steps (8.48e7 there). */
     static const uint32_t top[][2] = {{UINT32_C(0x50C90FDA), UINT32_C(0x50C90FDB)},
                                       {UINT32_C(0x50C90FDB), UINT32_C(0x50C90FDA)},
                                       {UINT32_C(0x50C90FDB), UINT32_C(0x50C90FDC)},

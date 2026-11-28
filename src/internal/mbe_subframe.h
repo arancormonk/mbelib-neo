@@ -157,15 +157,14 @@ void mbe_subframe_own_model(const mbe_parms* mp, struct mbe_subframe_model* mode
 
 /* D-STAR's mid-frame pitch between two voiced frames of different pitch: the
  * geometric mean of the two pitches times 1 plus this (docs/dvsi-parity.md,
- * "D-STAR: mid-frame pitch"). One constant, fitted with the mid-frame model's
- * reading by position and the played fundamentals in: the whole-file
- * correlation with DVSI's decodes of the development vectors is a parabola in
- * it with its vertex at 6.7e-5 (+3.29e-4 of correlation at 5.0e-5, +3.52e-4 at
- * the vertex); DVSI's pulse-train vectors, but for the two stretches of
- * ptrain12 that need about three times as much, prefer 2.9e-5 to 3.5e-5, and
- * their excess differs between pairs of codes; the validation vectors, which
- * the fit did not see, have their vertex at 7.0e-5. 5.0e-5 is a value both
- * sets support. What DVSI's decoder computes is not known. */
+ * "D-STAR: mid-frame pitch"). One constant, from the study's brief: a value
+ * between what speech prefers (the whole-file correlation with DVSI's decodes
+ * has its vertex at 6.69e-5 on the development vectors and 7.03e-5 on the
+ * validation ones, parabolas over nine sampled excesses from 0 to 1e-4) and
+ * what DVSI's pulse-train vectors prefer (5.73e-5 with all 13, 2.71e-5 without
+ * ptrain12, over the same samples; their cumulative advance shows the excess
+ * differing between pairs of codes, none on ptrain9). Not a reading of what
+ * DVSI's decoder computes, which is not known. */
 #define MBE_DSTAR_MID_PITCH_EXCESS 5.0e-5
 
 /**

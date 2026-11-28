@@ -313,8 +313,9 @@ same_pitch(const float* a, const float* b) {
  * pi times the whole number of steps over 2^19, rounded to float once. Over
  * every ordered pair of different rate-33 codes (14,280 pairs) the unfloored
  * number of steps lies at least 9.26e-5 of a step from a whole number (b0 90
- * and 98, 6225.000093 steps), 9.52e-9 of itself, and exact arithmetic
- * (decimal, 60 digits) floors every pair as the library's double arithmetic
+ * and 98, 6225.000093 steps; the least relative margin, 9.52e-9, at b0 6 and
+ * 32), and decimal arithmetic with 60 significant digits (its rounding far
+ * under that margin) floors every pair as the library's double arithmetic
  * does, so no build's double arithmetic (x87's extended one, fast-math's
  * reordering) floors a pair of codes otherwise; the floored counts are 4282 to
  * 25971 steps, where 2 pi N / 2^19 in double lies at least 4.1e-11 of itself
@@ -327,7 +328,8 @@ same_pitch(const float* a, const float* b) {
  * under 128 (half a float ulp is 0.32 step from 64 to 128, 0.64 from 128 to
  * 256, and doubles with each octave above); at the top of the range below
  * half an ulp is 1024, about 8.5e7 steps, so there the pitch is the float
- * nearest the floored grid value and may lie millions of steps off the grid.
+ * nearest the floored grid value and may lie millions of steps from it (about
+ * 8.48e7 at the top), though within half a step of some other grid point.
  * Its range. The two pitches are positive normal floats (the caller checks,
  * mbe_subframe_mid_model()); the product of the two fundamentals, P = a b /
  * (2 pi)^2 in cycles per sample squared (the codes' lie below 1/4), is
