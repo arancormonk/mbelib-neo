@@ -911,11 +911,13 @@ MBE_API int mbe_eccImbe7200x4400Data(char imbe_fr[8][23], char* imbe_d);
  * keep the nominal pitch.
  *
  * A P25 tone sent as voice frames (a frame whose pitch code and voicing word
- * are those DVSI's encoder sends for a DTMF, KNOX or single tone, and whose
+ * are those DVSI's encoder sends for a DTMF, KNOX, single or call-progress
+ * tone, a call-progress tone at any code of its row's group of four, and whose
  * tone harmonics dominate the other decoded magnitudes) leaves the decoded
  * model in `cur_mp` as for any frame, and marks it in the otherwise unused
  * `cur_mp->Vl[0]`: a flag (bit 24) with b0 in bits 16-23 and the tone's
- * harmonic numbers in bits 8-15 and 0-7. `cur_mp->Vl[0]` is 0 after every
+ * harmonic numbers in bits 8-15 and 0-7 (b0 the frame's own code).
+ * `cur_mp->Vl[0]` is 0 after every
  * other frame it decodes, a special or invalid one (return 1) included. A
  * status error (`MBE_STATUS_INVALID_ARGUMENT`, `MBE_STATUS_INVALID_BITS`) is
  * not a frame: it writes nothing, so `cur_mp` holds whatever it held. The tone
@@ -961,8 +963,10 @@ MBE_API int mbe_decodeImbe7200x4400SoftFrame(const mbe_soft_bit imbe_fr[8][23], 
  *
  * A P25 frame that mbe_decodeImbe4400Parms() marks as a tone sent as voice
  * frames (`Vl[0]`) plays as DVSI's decoder plays it: the tone's harmonics at
- * one level, at eq 46's fundamental cut to a grid of 2^-19 cycle per sample,
- * every other harmonic unvoiced at 0, and the frame's own model at mid-frame.
+ * one level (a call-progress tone's two at levels of their own, under P25's
+ * quiet-frame gain), at eq 46's fundamental cut to a grid of 2^-19 cycle per
+ * sample, every other harmonic unvoiced at 0, and the frame's own model at
+ * mid-frame; the frame after a tone model takes its own model at mid-frame too.
  * `prev_mp` keeps the decoded frame (`Vl[0]` included) as the prediction
  * history, so a repeat plays the tone again; `cur_mp` and `prev_mp_enhanced`
  * are left holding the tone model synthesized. A word in caller state counts

@@ -166,6 +166,16 @@ appear here.
   (the build of `git archive 0724a02` against the build of `a2b99c0`): passed, 10 of 10 checks, P25's
   correlation 0.99795452 → 0.99795457, the conversion's: the held-out recordings show no harm and
   cannot show the gain ([November 2026: P25's quiet frames](#november-2026-p25s-quiet-frames)).
+  P25's tone path ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames)) holds it out
+  too: the study that found it read the development and validation vectors and DVSI's tone vectors,
+  never `irstia` or `mark`; its scratch build had been measured on the development, validation, tone
+  and channel vectors, with the scoreboard's own measures too, before the gate sets were declared, in
+  the branch's first commit, `2406528`, before any build of the branch was scored, so none of those
+  partitions is out of sample for it; the call-progress amplitude form and the quiet-frame gain on
+  call-progress tone models were measured afterwards on the library's decodes of the same vectors.
+  The change was measured and gated on the development, validation, tone and channel partitions
+  ([November 2026: P25's tone path](#november-2026-p25s-tone-path)); the final partition has not been
+  scored for it.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -2724,7 +2734,10 @@ DVSI's P25 decodes of its tone vectors and of the 25 development and validation 
   droop, under 0.04) in 5,092 of 5,094 DTMF frames and 1,344 of 1,344 KNOX frames: those are tone
   frames. Of the 50 call-progress frames (160..163) none meets that test, and 25 lie within 0.1 in
   natural-log ratio of the decoded amplitude ratio: these frames are not played as equal-amplitude
-  tone models, and the library leaves them as decoded (they are not in the test). Without the
+  tone models. Until P25's tone path change set the library left them as decoded; they are tone
+  models of their own kind, each harmonic at an amplitude of its own ("Call-progress tones" below:
+  that the other harmonics and the noise are silent and the pitch held cannot be seen on a steady
+  tone whose other harmonics are small, and this test looked for one common amplitude). Without the
   condition that both tone harmonics be decoded voiced the counts are 5,482 of 5,484, 1,381 of
   1,381 and 0 of 76 (51 of the 76 within 0.1 of the decoded ratio).
 - **The voicing word is needed.** Without it nothing separates a tone from speech: 8 speech frames
@@ -2744,11 +2757,12 @@ DVSI's P25 decodes of its tone vectors and of the 25 development and validation 
   limit lies between the two groups. The library's limit is 0.0235 (`IMBE_TONE_SHARE_SINGLE`);
   98.9% of the 918 loud single-tone frames of the tone vectors lie under it (median 0.003).
 
-The library's table (`imbe_tone_rows` in `src/imbe/imbe7200x4400.c`) holds the 116 distinct rows
-of b0, b1, l1 and l2 of the DTMF, KNOX and single tones as DVSI's encoder sends them: the harmonics
-are Annex J's, the pitch codes are built from its fundamentals as above, and the voicing words were
-read from DVSI's bit streams of its tone vectors. Left out are the call-progress tones and three single tones (120..122, at b0 2 and 3)
-whose harmonic 10 lies past the frame's L of 9. Single tones on one code and word share a row's pair
+The library's table (`imbe_tone_rows` in `src/imbe/imbe7200x4400.c`) holds 120 rows: the 116
+distinct rows of b0, b1, l1 and l2 of the DTMF, KNOX and single tones as DVSI's encoder sends them
+(the harmonics Annex J's, the pitch codes built from its fundamentals as above, the voicing words read
+from DVSI's bit streams of its tone vectors), and, since P25's tone path change set, the four
+call-progress rows ("Call-progress tones" below), each row marked with its kind. Left out are three
+single tones (120..122, at b0 2 and 3) whose harmonic 10 lies past the frame's L of 9. Single tones on one code and word share a row's pair
 at several harmonics; the rows of one pair are all dual or all single tones, and of the rows a frame
 passes the one with the smallest r wins. The test reads the decoded magnitudes, before spectral
 enhancement. It runs for P25 only: ProVoice reaches the same data path but has no DVSI reference.
@@ -2777,7 +2791,8 @@ enhancement. It runs for P25 only: ProVoice reaches the same data path but has n
 
 - **Amplitude:** the tone's harmonics at one amplitude. On DVSI's decoder it is a median 2.0974
   times the rms of their decoded magnitudes on the 3,574 steady frames of the DTMF and KNOX tones
-  (2.0975 with the 143 call-progress frames, which the tone path leaves out: 3,717 frames, robust
+  (2.0975 with the 143 call-progress frames, read so before they were known to play at levels of
+  their own: 3,717 frames, robust
   spread 1.8%) and 2.108 to 2.119 times for the three single tones of `alert`, where the library
   renders a voiced harmonic at 2.1308 times its magnitude; each harmonic then times
   `sinc^2(pi l / 256)`, the droop of the synthesis table ([Tones as harmonics of a
@@ -2970,6 +2985,197 @@ the first frame followed the mid-frame model like any voiced onset (0.01, 0.03, 
 step](#november-2026-tones-and-the-octave-step) selects other frames (those the tone test passes,
 between two such frames, with DVSI's frame above a level); on that selection the median correlation
 rises from 0.388 to 0.986, which is not the comparison with the rows above.
+
+**The frame after a tone model** (P25's tone path change set). A frame the library plays as a tone
+model takes its own model at mid-frame (the `TONE` mark). DVSI's decoder gives the frame after it its
+own model at mid-frame too: its own pitch and magnitudes, its noise at full level from sample 80, the
+tone fading out under it over the first subframe. The library's ordinary mid-frame model there (the
+pitch between the tone's and the frame's, the voicing by the columns, the magnitudes by the log mean)
+runs the pulse train at another rate through the frame, by `80 (f_own - f_mid)` cycles, and leaves the
+voiced run after it out of line with DVSI's decode for its whole length. Found so: on the study's
+scratch build, half of P25's whole-file residual (0.00276 of 0.00549 of DVSI's energy, pooled over the
+25 vectors) lay in 59 voiced frames of 12 runs out of line; traced in 160-sample windows every 20
+samples, the lag of the two largest runs builds up inside one frame and then stands still as a phase
+(`noisy` from frame 2796, -0.0501 cycle, where `80 (f_own - f_mid)` for that frame is -0.0510; `t04`
+from 684, +0.0232 at the frame's end, predicted +0.0230), and in the frame before each (2795, 683)
+DVSI's decode has no noise above its voiced bands and plays two harmonics only. Those two frames are
+speech frames DVSI's decoder plays as tone models (`t04` 683 a call-progress tone at a code of its
+row's group, below; `noisy` 2795 is not explained, "Known differences"); the rule is the frame after
+any tone model. In P25's rendering only, `mbe_subframe_mid_model()` takes the frame's own rendered
+model at mid-frame when the previous model is a tone model by the decoder's own test,
+`mbe_imbe4400_tone_model()` (the one body P25's rendering already asks for the phase source and the
+column reading), never by its mark alone: the previous model is caller state, and a state that passes
+the test is the state of a stream that played that tone model. Rendering and `mbe_advance_subframes()`
+share the frame's preparation, so a frame the error rate mutes advances as it renders. Every kind of
+frame after a tone model takes it: a voiced frame, a frame with no voiced band (with the pitch-absent
+mark, whose hold the columns would otherwise give the tone's bands, or without it), a frame at a
+reserved code of the pulsed state (its mid-frame model takes the code's mid-frame pattern and the
+validity counter moves as before), the repeat limit's reset model after a tone's repeats; a tone frame
+and the lost frames that repeat a tone take their own model by their mark, as before. On DVSI's tone
+vectors the frames after a tone model are 549 voiced frames, 582 frames with no voiced band at a
+reserved code and 82 at b0 25 (the pitch-absent mark); in the speech vectors 5 voiced and 1 at a
+reserved code (the library's decodes at `7c6a506`, the frame after a played tone model). On the
+library (a scratch copy of the change set with each rule switched by an environment variable, which
+decodes all 77 P25 speech and tone vectors as the candidate and, with the rules off, as the baseline,
+by hash; whole-file correlation with DVSI's decode at lag 0, the change against the baseline), the rule
+alone: development 0.996338 → 0.996554 (`dam40` +0.004325, whose run from frame 758, listed as not
+explained before, holds a tone model at 768: residual over frames 758 to 784, of DVSI's energy there,
+0.658 → 0.292), validation 0.996758 → 0.996951 (`tambf32b` +0.000964), the other vectors within
+1e-6; the tone vectors' mean 0.921112 → 0.933388 (`alert` 0.602543 → 0.898272, `dtmf` 0.769611 →
+0.923076, the nine DTMF vectors between tone runs from 0.955-0.963 to 0.978-0.979, `alltone`
++0.001238, `dtmfvbad` -0.000119, `dtmf60` -0.000001, the KNOX and dual-tone vectors unchanged). The
+study's scratch build had `dtmf50` and `dtmf100` falling by 0.052 with this rule alone (on a base
+without P25's floored train advance); on the library they rise by 0.016 (below, "The tie, tried and
+dropped" in [The pulse train across an octave](#the-pulse-train-across-an-octave)).
+
+**Call-progress tones.** DVSI's decoder plays the four call-progress tones (160..163) its encoder
+sends as voice frames through the tone path: the other harmonics and the noise silent, the pitch held
+at the code's, the frame's own model at mid-frame, the frame after it its own too, but each of the two
+tone harmonics at an amplitude of its own. The rows, read from the steady frames (b0 and word equal to
+both neighbours') of DVSI's bit streams, 46 of each of `cp0`, `cp1`, `cp2` and `cp31` and 5 of each in
+`alltone`, the two largest decoded magnitudes the harmonics: 160 b0 143, `111000000000`, harmonics 4
+and 5; 161 b0 186, `001111000000`, 6 and 7; 162 b0 92, `0100000000`, 4 and 5; 163 b0 189,
+`111111000000`, 5 and 7. They are rows of their own kind (`IMBE_TONE_PROGRESS`) under a dominance limit
+of their own, 0.33 (`IMBE_TONE_SHARE_PROGRESS`; "The code group" below). Which amplitude each harmonic
+takes was chosen by the scoreboard's tone balance and level on DVSI's call-progress vectors (the tone
+partition, P25, freely aligned, on the change set with the first two rules in; the per-vector medians
+of the two errors, dB, and in the last row the means over the 48 and 49 vectors that measure them):
+
+| Vector | Baseline | Decoded × level × droop | Enhanced, whole spectrum | Enhanced, the two alone | The two alone × level × droop | Whole spectrum × level × droop |
+|---|---|---|---|---|---|---|
+| `cp0` balance / level | 0.069 / 0.188 | 0.154 / 0.016 | 0.150 / 0.130 | 0.150 / 0.130 | 0.154 / 0.016 | 0.154 / 0.020 |
+| `cp2` | 0.256 / 0.117 | 0.071 / 0.051 | 0.067 / 0.165 | 0.067 / 0.165 | 0.071 / 0.051 | 0.071 / 0.051 |
+| `cp31` | 0.327 / 0.422 | 1.545 / 0.087 | 0.032 / 0.104 | 0.032 / 0.033 | 0.027 / 0.090 | 0.027 / 0.017 |
+| mean | 0.01591 / 0.09359 | 0.03919 / 0.08169 | 0.00751 / 0.08687 | 0.00751 / 0.08539 | 0.00756 / 0.08176 | 0.00757 / 0.08035 |
+
+The decoded magnitudes miss the balance wherever the enhancement weights one of the two harmonics and
+not the other (`cp31`: harmonic 7 of 52 is weighted, 5 is not); the enhanced magnitudes without the
+level factor play loud where it weights neither (`cp0`, `cp2`); the enhancement of the two harmonics
+alone (the form the study expected) misses `cp31`'s level; the enhancement over the whole spectrum,
+then the level factor `IMBE_TONE_LEVEL` and the droop, fits both. The scoreboard's detector measures
+nothing on `cp1`; a least-squares fit of the two components at the frame's harmonics over each steady
+frame's second half, DVSI's decode against the library's (median of DVSI's balance less ours and of
+DVSI's level over ours, dB, 44 frames each), shows what it leaves:
+
+| Form | `cp0` | `cp1` | `cp2` | `cp31` |
+|---|---|---|---|---|
+| Baseline (played as decoded speech) | +0.226 / -0.136 | +0.005 / +0.173 | +0.166 / -0.072 | +0.231 / -0.334 |
+| Decoded × level × droop | +0.175 / -0.028 | +0.339 / +0.623 | +0.074 / -0.049 | +1.564 / +0.094 |
+| The two alone × level × droop | +0.175 / -0.028 | -1.245 / +0.624 | +0.074 / -0.049 | -0.019 / +0.095 |
+| Whole spectrum × level × droop | +0.175 / -0.035 | -1.245 / +0.610 | +0.074 / -0.049 | -0.019 / +0.029 |
+| the same, a harmonic decoded unvoiced across the unvoiced factor (the library) | +0.175 / -0.035 | -0.002 / +0.156 | +0.074 / -0.049 | -0.019 / +0.029 |
+
+`cp1`'s harmonic 6 lies in a band its word leaves unvoiced (band 2): DVSI's decoder plays it as if
+taken across the unvoiced factor `0.2046 / sqrt(w0)` into the voiced domain, as P25's rendering takes
+a band its 500 Hz columns turn voiced ([D-STAR and P25: mid-frame voicing by
+columns](#d-star-and-p25-mid-frame-voicing-by-columns)). The library takes that form
+(`imbe_progress_levels()`, in `imbe4400_take_tone()`, which decides the two levels the player writes:
+the magnitude the frame's own spectral enhancement leaves at each harmonic, run on a copy of the
+decoded model, divided by the unvoiced factor of the model's pitch where the decoded model holds the
+harmonic unvoiced, times 0.988 and the harmonic's droop, formed in double and rounded to float once).
+No form fits `cp0`'s balance (0.150 to 0.154 dB on the scoreboard in every form, where the study's
+scratch runs had 0.134 to 0.138); the same vector's level goes 0.188 → 0.020 dB, its frequency error
+0.00289 → 0.00005. `mbe_imbe4400_tone_model()` leaves a call-progress model's two levels free (any two
+positive normal floats): the player writes the two the frame's decoded magnitudes give, so a caller's
+state with any such pair is the state of a stream that played that call-progress tone at those levels;
+the predicate's other conditions (the mark, the word, a row for the word's code and harmonics, the
+model at that code's pitch, L and K, the structure, finite `log2Ml`) stand.
+
+**Call-progress tones under the knee.** P25's quiet-frame gain ([P25: quiet frames](#p25-quiet-frames))
+exempts a tone model, measured on the tone models of one amplitude; a call-progress tone model takes
+it. On the library's decodes of the 52 tone vectors (the change set's first three rules, the scratch
+copy; steady frames: the frame and both neighbours played as tone models, DVSI's frame rms at least 1;
+the level of DVSI's frame over the library's, dB, by the decoded mean x of the frame's `log2Ml`, tone
+models played without the gain):
+
+| Tone models | Frames above the knee | DVSI over the library, median (IQR) | Frames under it (x < -1.73) | DVSI over the library, median (IQR) |
+|---|---|---|---|---|
+| One amplitude (DTMF, KNOX, single) | 12,868 | +0.017 (-0.036 to +0.071) | 102 | +0.017 (-0.034 to +0.055) |
+| Call progress | 311 | -0.012 (-0.041 to +0.030) | 158 | -7.555 (-9.073 to -4.294) |
+
+The 158 are `dtmf`'s dial tone (147 frames at code 143, 3 at 140, 3 at 141, 5 at 142); by bin of x
+(0.25 wide), DVSI over the library against the gain the law gives there: -3.00, 1 frame, -11.61
+against -12.04 dB; -2.75, 25, -10.33 against -11.36; -2.50, 62, -8.22 against -8.84; -2.25, 35, -4.59
+against -4.73; -2.00, 30, -1.54 against -1.86; -1.75, 5, -1.46 against -1.58. With the gain on the
+call-progress models (a scratch switch) the 158 frames lie a median +0.333 dB from DVSI's; the `cp*`
+vectors hold no frame under the knee and do not move (`cp0` -0.034, `cp1` +0.148, `cp2` -0.052, `cp31`
++0.019 dB on their 46 steady frames each, with and without), nor do the one-amplitude models. The
+library applies the branch below's gain to a call-progress model as to speech (`mbe_imbe4400_quiet_gain()`
+on the decoded `log2Ml`, which the tone model keeps; inside the synthesis, after adaptive smoothing and
+before the mute decision, to every magnitude rendered, the two tone harmonics included) and keeps the
+one-amplitude models exempt; `imbe4400_take_tone()` takes a call-progress tone only with both levels at
+4 `FLT_MIN` or more, so that under the gain's floor of 1/4 the model rendered, and the last model the
+next frame's rule reads, still pass the predicate. As far as DVSI's output shows it, its call-progress
+path is the speech path's magnitudes at the two tone harmonics (the enhancement over the whole
+spectrum, the unvoiced factor as the column reading takes it, the quiet gain) with every other harmonic
+and the noise silent and the pitch held at the code's; how DVSI's decoder computes it is not known
+beyond that.
+
+**The code group.** DVSI's decoder plays a call-progress tone at any pitch code of its row's group of
+four, the codes with the same `floor(pi / w0 + 0.25)` for eq 46's w0, `b0` in `4k - 40 .. 4k - 37`
+(one harmonic count and one band count, so the voicing word means the same bands: the dial tone's code
+143 plays at 140 to 143), with the row's own word; the word a passing frame carries holds the frame's
+code, and the tone plays at that code's pitch (the two components lie at the frame's harmonics). The
+DTMF, KNOX and single-tone rows keep their own code. Found by forcing single frames to a tone model
+(a scratch switch): every voice frame of the 25 speech vectors whose grid fundamental lies within 8%
+of a tone's and whose other decoded magnitudes are under 0.40 (dual) or 0.04 (single) of the tone
+harmonics' rms, the frame's L equal before and after smoothing and no repeat or mute flag, the frame
+before in line in the base (residual under 0.15 of DVSI's energy there), DVSI's decode over 100 rms
+over the frame and the next, at most one hypothesis per tone kind per frame; each forced alone, at least
+24 frames from any other forced frame (one disturbed by an earlier forced frame queued again); residual
+over the frame and the next, of DVSI's energy there, base → forced; a frame plays as a tone when the
+forced residual is under half the base's and at least 0.05 lower, as speech when it is over twice the
+base's and at least 0.05 higher, unclear otherwise. The base is the library with the frame after a tone
+model taking its own model, no call-progress rows, a forced frame counted as a tone model by its mark;
+a forced call-progress frame takes the library's call-progress levels, any other one amplitude. 5,304
+candidates (the study's scratch build had 5,253). Call progress, the row's word, at the row's code or
+another of its group:
+
+| Frame | Code (row's) | Share | Base → forced | Played as |
+|---|---|---|---|---|
+| `ucarf15a` 1403 | 143 (143) | 0.228 | 0.434 → 0.009 | tone |
+| `t04` 683 | 190 (189) | 0.234 | 0.646 → 0.009 | tone |
+| `tambf22a` 1487 | 143 (143) | 0.239 | 0.548 → 0.009 | tone |
+| `noisy` 1944 | 141 (143) | 0.281 | 0.323 → 0.004 | tone |
+| `ucarf15a` 1487 | 141 (143) | 0.282 | 0.732 → 0.013 | tone |
+| `clean` 3367 | 143 (143) | 0.316 | 0.648 → 0.215 | tone |
+| `tambf22a` 1423 | 140 (143) | 0.353 | 0.002 → 0.359 | speech |
+| `ucarm20a` 2146 | 140 (143) | 0.365 | 0.001 → 0.790 | speech |
+
+The limit lies between 0.316 and 0.353 (a bracket 0.037 wide, the study's too); the library takes
+0.33, and the dual tones' 0.375 would take `tambf22a` 1423. With the row's word in another group, 0 of
+66 candidates play as tones (45 under the limit, 21 over; every one as speech); with another word, in
+the row's group or at its code, 0 of 369 (5 unclear, the others as speech). The single tones, the row's word, in the row's
+group but not at its code and under 0.0235: 9 play as tones, 1 as speech (`fambf22c` 987, b0 35 for
+the row at 34, share 0.0225: 0.002 → 0.199), 2 unclear (`t02` 1569 and 453, 0.055 → 0.021 and 0.057 →
+0.020); outside the group, 0 of 41 with the row's word (13 under the limit, every one as speech). The
+group is not applied to them (the study found no whole-file gain for it and one counter-example inside
+the group; its whole-file figure for the group on every row, development 0.994994 against 0.995077,
+was not measured again). DTMF and KNOX: one candidate of the speech vectors carries a row's word at
+another code of the row's group (`noisy` 1531, b0 45 for KNOX 133 at 44, share 0.386, over the limit
+anyway: speech, 0.001 → 1.076), and none of the tone vectors; nothing tests the group for them. The two
+harmonics of a frame that passes at another code of the group lie at that frame's harmonics, and the
+library plays the frame's own grid pitch (`imbe4400_take_tone()` finds the model at the word's code,
+the frame's). The tone vectors (598 candidates the base does not play as tones): of the call-progress
+frames with the row's word under the limit, 11 at another code of the group play as tones and 24 are
+unclear (none as speech); at the row's code 13 as tones, 70 unclear and 67 as speech, all 67 in
+`dtmf`, whose dial tone lies mostly under the knee and was forced there without the quiet-frame gain
+(above). On the library (the
+scratch copy, whole-file correlation at lag 0), the call-progress rows at their own codes after the
+first rule: development 0.996554 → 0.996561 (`ucarf15a` +0.000102, `tambf22a` +0.000039, `clean`
++0.000002), validation unchanged; the tone vectors 0.933388 → 0.978707 (`cp1` 0.526760 → 0.995653,
+`cp2` -0.608268 → 0.974184, `cp31` 0.708701 → 0.998118, `alltone` 0.836374 → 0.848627, `dtmf` 0.923076
+→ 0.926646, `cp0` +0.000001); the group then: development 0.996821 (`noisy` +0.005154, `ucarf15a`
++0.000046), validation 0.996951 → 0.998262 (`t04` +0.006559), `dtmf` +0.000004; the quiet-frame gain
+on the call-progress models then: `dtmf` 0.926650 → 0.931147 and nothing else (the library's head
+decodes all 77 as the scratch copy with the three rules and that gain, by hash). Each alone on the
+baseline: the call-progress rows development +0.000007, validation 0, tones 0.966333; with the group
+validation 0.997048 (`t04` +0.001452: the run after `t04` 683 needs the first rule). Why the
+call-progress vectors move so much: on the speech path a steady tone's mid-frame pitch is P25's floored
+quadratic, which between two frames of one code still differs from the code's pitch, and a tone held
+for seconds drifts out of phase with DVSI's (`cp2` in anti-phase); DVSI's decoder holds the pitch, as
+the tone path does. `noisy` 1944 to 1946, the dial tone at code 141 and the two frames after it:
+residual 0.869, 0.249, 0.980 → 0.011, 0.003, 0.002 (the study's scratch build kept 0.58 on 1945).
 
 ### P25: the bands that start with the frame
 
@@ -5035,6 +5241,24 @@ change, through both end models of each later interval it reaches; the step chan
 and the rate the interval starts from.
 The public `mbe_synthesizeSpeechf()` has no pulse train and is unchanged.
 
+**The tie, tried and dropped** (P25's tone path change set). The study, on a scratch base without P25's
+floored train advance, found one change from tone to tone (pitch code 80 to 164, `dtmf50` and
+`dtmf100`) where, with the frame after a tone model taking its own model at mid-frame, the train
+launched a pulse less than a quarter of a sample before an octave step and the halving kept the other
+one of every two pulses than DVSI's decoder does; taking the phase as of one sample before the step
+(in the train's arithmetic: the phase one sample back, `phi - f` modulo one, halved or doubled, one
+sample of the new rate added back; at a halving a pulse launched within the last sample counts as not
+yet launched, at a doubling nothing changes) brought both back there, -0.0520 → +0.0046, the tie
+bracketed between a quarter of a sample and two. It was committed (`f2fa4e0`, P25's rendering only, on
+the grid) and then reverted (`25f30e8`): on the library, with the floored advance, the frame-after rule
+alone takes `dtmf50` and `dtmf100` from 0.962324 to 0.978410 (0.982642 on the study's own scratch base
+with the floored advance, whose tie switch changes nothing there), and the tie changes no tone vector at
+any offset from 0.25 to 3 samples (a scratch switch on the library, the first three rules in, whole-file
+correlation at lag 0 on the 77 P25 speech and tone vectors: at 1 sample one decode moves, `t02`, by 2e-7;
+at 2 and 3 `noisy` by 1e-6 too; at 4 `alltone` falls by 0.000552; at 6 by 0.001069, `dtmfvbad` by
+0.017395; at 16 also `dtmf` by 0.010285, `dtmf25` by 0.054263, `t03` by 0.000154). The case existed only
+on the older base; nothing measured on the library asks for the tie.
+
 **Effect.** D-STAR's onsets out of line fall from 25 to 4 of 1,945 (after codes that pulse the own
 subframe 11 to 0, after codes that pulse both 9 to 0, after a plain unvoiced frame 3 to 2, after
 codes that pulse the mid-frame subframe 2 to 2). The four frames inside voiced runs come back in
@@ -5804,8 +6028,15 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   play as speech: a first frame passes the dual-tone limit with as little as a third of its energy
   in the tone's harmonics, and a tone's first frames still differ from DVSI's more than its steady
   ones (a median residual of -13.0 dB on 1,254 first tone frames, where rate 33's reach -31.6 dB).
-  Call-progress tones play as their decoded harmonics: DVSI's decoder does not play them as
-  equal-amplitude tone models (0 of 50 selected frames), and the library leaves them as decoded. Of the single tones
+  Call-progress tones ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames), "Call-progress
+  tones"): `cp0`'s balance error on the scoreboard rises 0.069 → 0.154 dB, which no amplitude form
+  measured avoids (0.150 to 0.154; by a frame-by-frame fit DVSI's upper component lies 0.175 dB above
+  the library's relative to the lower, two harmonics the enhancement weights neither), and `cp1` keeps
+  +0.156 dB of level against DVSI's by the same fit; what DVSI's call-progress path computes beyond the
+  speech path's magnitudes, the unvoiced factor and the quiet-frame gain is not known. The single tones'
+  code group: inside a single-tone row's group of four, with the row's word, forced frames of the speech
+  vectors play as tones in 9 cases and as speech in 1 (`fambf22c` 987), 2 unclear; the library keeps a
+  single-tone row at its own code. Of the single tones
   only `alert`'s 30, 46 and 57 have long runs to measure, and the single-tone limit rests on the
   isolated speech frames of the 25 development and validation vectors that pass a single-tone row
   (five below it, about 65 above). Between DVSI's phases and the regenerated ones mean offsets of
@@ -5859,28 +6090,22 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   mid-frame voicing](#november-2026-mid-frame-voicing) counts 36 its own way), three are runs of
   `noisy` whose onsets are among those 14 (the runs from frames 2795, 2620 and 1944; the lag of our
   decode against DVSI's that lines up the two frames after the onset is -4, +19 and +2 samples), and
-  one is `dam40`'s 27-frame run from frame 758. Frame 758 is a voiced onset that the study does not
-  select (the two frames after it are quiet, a standard deviation of 10.8 in DVSI's decode); the
-  run is in line (frame correlation above 0.8) for its first 11 frames, falls to 0.26 and comes
-  back to 0.80 (0.65 over the whole run): the loss is inside the run.
-- P25 voiced runs out of line with DVSI's decode after a speech frame DVSI's decoder plays as a tone
-  model: with the four rules of the P25 decoder change set, about half of P25's remaining whole-file
-  residual on the study's scratch build lay in a dozen voiced runs out of line (`noisy` from frames
-  2796 and 1946, `t04` from 684, ...); in the three examined (the others were not traced, so how much
-  of that half this cause accounts for is not known), DVSI's decoder plays the one speech frame
-  just before the run as a tone model (two harmonics, the others and the noise silent: `noisy` 2795
-  harmonics 7 and 11, `t04` 683 harmonics 5 and 7, `noisy` 1944 harmonics 4 and 5), at a pitch code
-  one or two away from a tone's own, which the library's tone test (exact rows of code and voicing
-  word) does not pass, and the frame after it takes its own pitch at mid-frame. The tone test's
-  tolerance is a later study's.
-- P25 frames between tone runs: the floored quadratic between a tone model and the voice frame after
-  it moves the pulse train's phase into the next tone, and nine DTMF vectors lose whole-file
-  correlation with DVSI's decode (0.975668-0.979041 at the baseline, 0.957455-0.966247 with the four
-  rules, 0.955060-0.962745 with the floored means and the excess); a geometric mean there brings seven
-  back and takes the other two, `alert` and `dtmf` down ([P25 tones sent as voice
-  frames](#p25-tones-sent-as-voice-frames)). `cp31`, a call-progress vector P25 plays as decoded
-  speech, falls too (0.792907 → 0.708700) and loses one steady window of the detector's; `cp1` rises
-  less with the floored means (0.406225 → 0.526759, 0.645854 with the four rules). Not explained.
+  one was `dam40`'s 27-frame run from frame 758, whose loss inside the run sat at a tone model
+  (frame 768) and which the frame after a tone model taking its own model at mid-frame explains (P25's
+  tone path change set: residual over frames 758 to 784 0.658 → 0.292 of DVSI's energy there).
+- P25 voiced runs out of line after a speech frame DVSI's decoder plays as a tone model that the
+  library's tone test does not pass: `noisy` 2795 (code 100, word `11111000000`) is played by DVSI's
+  decoder with harmonics 7 and 11 at one amplitude although the 11th decoded magnitude lies 18.5 dB under
+  the 7th (forced so on the study's scratch build, frames 2795 to 2798 go from 0.94, 1.43, 2.83, 3.00 to
+  0.015, 0.0005, 0.0002, 0.0002 of DVSI's energy, and the run to 2806 with them; on the library they stay
+  at 0.937, 1.430, 2.830, 3.007); the (7, 11) rows nearest are KNOX 159 at code 97, one group below, and
+  DTMF 132 at 106, one above, and the frame's word is theirs plus band 1. `tambf32b` 2107 (code 173,
+  word `111111000000`) is played with harmonics 6 and 7 at their own amplitudes (0.50, 0.34, 2.83 →
+  0.021, 0.008, 0.002 over frames 2107 to 2109 forced so on the scratch build; 0.502, 0.339, 2.824 on the
+  library); ring's row (6, 7) is at code 186 with another word. Both are the first voiced frame after
+  frames at reserved pitch codes; no rule tried passes them without passing hundreds of frames that play
+  as speech. The tone model's phases after a speech frame the decoder takes for a tone are the tone
+  path's (the regenerated ones), not measured on their own.
 - P25 pulse trains ([P25 pitch](#p25-pitch), "The pulse train between grid pitches"): the
   fixed-point form of DVSI's mid-frame quadratic was not found (the excess `(1 + 2 (y - 1)) 2^-15`
   is a fit, bracketed per code on 37 codes); along the swept vector `ptrain11` the delay still drifts
@@ -9590,6 +9815,133 @@ the lowest gain index: at -33.5 dBFS it sends indices 0, 1, 2 and 4 (12, 12, 12 
 read), at -53.5 and -73.5 dBFS index 0 only. The first form's record also said the commits after
 `70bbfb7` changed tests and documents only, overlooking `7f04d22`'s C edit; and it compared the library
 with the study on 55,087 differing frames, which leaves out frame 0 of each file (55,112 with it).
+
+### November 2026: P25's tone path
+
+P25's quiet frames' head (`7c6a506`) against P25's tone path ([P25 tones sent as voice
+frames](#p25-tones-sent-as-voice-frames)): the frame after a P25 tone model takes its own model at
+mid-frame (`e0079ea`); the four call-progress tones are rows of the tone table, played at levels of
+their own (`4ff15be`) and at any pitch code of their row's group of four (`1d89011`); a call-progress
+tone model takes P25's quiet-frame gain (`edc36e0`). A fourth rule of the brief, the octave step's tie,
+was committed (`f2fa4e0`) and reverted (`25f30e8`), because nothing measured on the library asks for it
+([The pulse train across an octave](#the-pulse-train-across-an-octave), "The tie, tried and dropped");
+the gate sets, declared before it was dropped, name four rules, and stand as declared. The figures
+below are the library at `edc36e0` (later commits change a comment and documents only) against
+`7c6a506`.
+
+The study that found the rules read the development and validation vectors and DVSI's tone vectors,
+never `irstia` or `mark`; its scratch build (outside the repository, a worktree at `47d8cf3` with
+environment switches, other pending P25 changes in its base) was measured on the development,
+validation, tone and channel vectors, with the scoreboard's own measures too, before the gate sets were
+declared in the branch's first commit, `2406528`, so none of those partitions is out of sample here;
+the call-progress amplitude form, the unvoiced factor and the quiet gain on call-progress models were
+then measured on the library's own decodes of the development, validation and tone vectors. The
+baseline is a build of `git archive 7c6a506`, the candidate one of `git archive edc36e0`; both aligned
+freely first and were then scored at their joint lags, both runs' encodings decoded by the candidate's
+decoder (Release, SIMD, IEEE arithmetic).
+
+**Speech**, P25, decoding DVSI's bits, on the scoreboard (partition means, the mean paired change and
+its extremes):
+
+| Partition | Waveform corr. vs DVSI | LSD vs DVSI (dB) | Envelope corr. | Level vs DVSI (dB) | LSD vs input (dB) |
+|---|---|---|---|---|---|
+| Development | 0.996338 → 0.996821 (+0.000484; `noisy` +0.005158 the most, none falling) | 0.83410 → 0.83261 (-0.00149; `ucarf15a` -0.01141 the most, none rising) | 0.99829 → 0.99831 (+0.000019) | +0.01807 → +0.01796 (-0.00011; `ucarf15a` -0.00211 the most) | 6.27626 → 6.27688 (+0.00062; `ucarf15a` +0.00517 the most, none falling) |
+| Validation | 0.996759 → 0.998263 (+0.001505; `t04` +0.006559 the most, the least -9.3e-7) | 0.71943 → 0.71679 (-0.00264; `t04` -0.01180, the most rising +0.00216) | 0.99405 → 0.99409 (+0.000046) | +0.03385 → +0.03370 (-0.00015) | 4.77448 → 4.77549 (+0.00101; `t04` +0.00358 the most) |
+
+Six development and four validation decodes change (of 25), every encoder row and every D-STAR and
+rate-33 decode the baseline's. Whole-file correlation at lag 0, rule by rule (a scratch copy of the
+change set with each rule switched by an environment variable, which decodes all 77 P25 speech and
+tone vectors as the candidate and, the rules off, as the baseline, by hash; the head decodes them as
+the copy with the three rules and the call-progress gain):
+
+| Step | Development | Validation | Tone vectors (52) |
+|---|---|---|---|
+| Baseline | 0.996338 | 0.996758 | 0.921112 |
+| The frame after a tone model | 0.996554 | 0.996951 | 0.933388 |
+| and the call-progress rows | 0.996561 | 0.996951 | 0.978707 |
+| and their code group | 0.996821 | 0.998262 | 0.978707 |
+| and the call-progress quiet gain (the head) | 0.996821 | 0.998262 | 0.978793 |
+| (dropped: the octave tie at one sample, on the line before) | 0.996821 | 0.998262 | 0.978707 |
+
+The vectors that move, baseline → head: `dam40` 0.991430 → 0.995755, `noisy` 0.959701 → 0.964855,
+`ucarf15a` 0.998940 → 0.999088, `tambf22a` 0.999152 → 0.999191, `clean` +0.000002, `t02` +0.000001;
+`t04` 0.991000 → 0.997559, `tambf32b` 0.996527 → 0.997491, `tambf32e` +0.000001, `tambf22b`
+-0.000001. The study's figures for the first three rules on its scratch base (development
++0.000477, validation +0.001494, `noisy` +0.0050, `t04` +0.0065, `ucarf15a` +0.00015) hold on the
+library to the digits given; its rule-1-alone tone figures do not (`dtmf50` and `dtmf100` fell by 0.052
+there and rise by 0.016 here, the nine DTMF vectors rose by 0.012 there and by 0.016 to 0.023 here):
+the library's P25 train advances by the floored mean on the grid, which the study's base lacked.
+
+**Tones**, P25, on the scoreboard (the tone partition at the joint lags; per vector the median over
+the windows both decodes hold a tone the detector recognises): the frequency error falls on the mean
+by 0.000155 (`cp0` 0.00289 → 0.00008, `cp2` 0.00169 → 0.00007, `cp31` 0.00325 → 0.00011; no vector
+rising by more than 1.7e-7), the balance error by 0.00834 dB (`cp31` 0.327 → 0.027, `cp2` 0.256 →
+0.071; `cp0` 0.069 → 0.154, +0.085, the one vector to rise by more than 0.00003), the level error by
+0.0133 dB (`cp31` 0.422 → 0.017, `cp0` 0.188 → 0.020, `cp2` 0.117 → 0.051, `dtmf` 0.052 → 0.041; the
+most rising +0.00033), the detector's agreement rises (`cp31` 0.946 → 1, `alltone` 0.997 → 1, `dtmf`
+0.9998 → 1, no vector falling), and no window plays a wrong tone in either run. `cp1`, `cpvbad` and
+`dtmfvbad` measure no frequency, level or wrong tone, and `alert` and those three no balance, in either
+run. 19 of the 52 P25 tone decodes change; every D-STAR and rate-33 tone decode is the baseline's.
+
+**Channel errors.** No P25 decode of the 8 channel-error vectors changes, nor any of D-STAR's or rate
+33's: no tone model and no call-progress frame there.
+
+**Gate sets**, declared in the branch's first commit, `2406528`, before any build of the branch was
+scored, each check evaluated first on the baseline's own scoreboard paired with itself (every check
+could be evaluated; the three that ask for a change fail there, as they must). Scored on `edc36e0`:
+
+| Gate set | Result |
+|---|---|
+| `p25-tone-path-development` | passes all 12 checks |
+| `p25-tone-path-validation` | passes all 12 checks |
+| `p25-tone-path-tones` | fails 1 of 10 checks: `tone.balance_abs_error_db all_no_increase` 0.08, `cp0` +0.08506 dB; the other 9 pass |
+| `p25-tone-path-channel` | passes all 31 checks |
+
+64 of 65 checks pass. The failing check stands as declared, nothing tuned to it: every amplitude form
+measured gives `cp0` 0.150 to 0.154 dB on the library ("Call-progress tones" above), where the study's
+scratch runs, from which the limit came, had 0.134 to 0.138; the same vector's level error falls 0.188 →
+0.020 dB, its frequency error 0.00289 → 0.00008, its whole-file correlation stays (0.994801 → 0.994802),
+and a frame-by-frame fit puts DVSI's upper component 0.175 dB above the library's against the lower,
+where the enhancement weights neither harmonic. Each report holds 255 vector records; all 75 speech
+entries carry a PCM hash and an encoder-row hash in both reports, and every row hash is equal in all
+three modes; D-STAR's and rate 33's 25 speech, 52 tone and 8 channel decode hashes are equal, P25's 6 +
+4 speech and 19 tone decode hashes differ and its 8 channel hashes are equal. An earlier scoring, of
+`f2fa4e0` (the tie in, no call-progress gain), gave the same 64 of 65 and the same failing line.
+
+**Other modes and the encoders.** The differential harness (a scratch program, outside the
+repository, of the public API, built against `7c6a506` and the change set in each of the ten local
+configurations) compares, line for line, the pitch and harmonic count of every D-STAR, P25 and rate-33
+code, 17 protected streams (D-STAR and rate 33 data and frame paths, float and 16-bit, hard and soft,
+ProVoice's four frame paths and its data path with the flag) of 12,048 calls each on forged states
+(the quiet frames' harness's 24 mark and word cases and six whole tone states: a DTMF 1 tone model the
+predicate accepts, the same with its levels apart, call-progress models at code 143 and at 141 of its
+group with free levels, the dial tone's word on a code-141 model of other harmonics, a DTMF word at a
+code of its group other than its own), the frame decoders, the TIA-102.BABA synthesis, the three
+encoders' bits and the D-STAR and AMBE+2 encoders' returned models over 2,000 frames, and TETRA over
+6,000: identical in all ten configurations, 4,465 lines, after each rule (rules 1 and 2 as committed,
+rule 3 in four configurations before it was stopped, the head's library `edc36e0` in all ten). It
+leaves out MSVC and macOS, caller states outside its classes, tone states at codes other than those
+six, concurrent threads, the dump, ECC and layout functions on their own, the rest of the TETRA API,
+and treats P25's paths, the P25 parameter decoder and the IMBE encoder's returned model (which carries
+the public decoder's tone word) as changed. No golden PCM hash moves: no golden sequence holds a tone
+model or a frame after one.
+
+**Mutations**, each failing a named test (a scratch list outside the repository, applied to the head
+and built in Debug): the frame-after rule on the mark alone (`test_waveform_through_changes`' caller
+tone marks), in every rendering, in D-STAR's, in rate 33's, not in `mbe_advance_subframes()`, not on a
+frame with no voiced band, not after a repeat (`test_frame_after_tone_model`, and
+`test_p25_tone_model_forgeries` for the first two); a call-progress row at one amplitude
+(`test_tone_models_and_the_quiet_gain`), its limit at the dual tones' (`test_call_progress_rows`), the
+group for a DTMF row, one code wider below or above, the word holding the row's code, the pitch played
+the row's code's (`test_call_progress_groups`); the call-progress model exempt from the quiet gain and
+the one-amplitude models taking it (`test_tone_models_and_the_quiet_gain`); the unvoiced factor left
+out (`test_call_progress_rows`) and the enhancement of the two harmonics alone
+(`test_tone_models_and_the_quiet_gain`): 19 of 19.
+
+**Notes on the gate declarations**, which stand as made: their descriptions name four rules, of which
+the fourth was dropped after the declaration, and say nothing of the quiet-frame gain on call-progress
+models, decided after the first scoring; the tone set's description expects the decoded-magnitude form
+to fail the balance check, and the check fails on the form shipped too, on `cp0`.
 
 ### Scoring history
 
