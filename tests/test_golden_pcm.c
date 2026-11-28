@@ -97,13 +97,13 @@ golden_ambe_expected(int isa) {
     struct golden_ambe_expect e = {0u, 0u, 0u, 0u};
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
-        e.ambe2450_f32 = 0xC8F92DCBu;
-        e.ambe2450_s16 = 0x0BB357F4u;
+        e.ambe2450_f32 = 0xA94D78EDu;
+        e.ambe2450_s16 = 0x93807CBCu;
         e.ambe2400_f32 = 0x2979D2C0u;
         e.ambe2400_s16 = 0x16A15004u;
     } else {
-        e.ambe2450_f32 = 0x463E25AEu;
-        e.ambe2450_s16 = 0x0BB357F4u;
+        e.ambe2450_f32 = 0x3E4E0E53u;
+        e.ambe2450_s16 = 0x93807CBCu;
         e.ambe2400_f32 = 0x022FD1FFu;
         e.ambe2400_s16 = 0x16A15004u;
     }

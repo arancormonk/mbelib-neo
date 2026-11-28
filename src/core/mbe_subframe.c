@@ -272,44 +272,73 @@ same_pitch(const float* a, const float* b) {
     return a_bits == b_bits;
 }
 
-/* The half-octave wave h(P) of rate 33's mid-frame pitch at a frame's pitch
- * w0 (positive and normal), P = 2 pi / w0 its period in samples
- * (MBE_AMBE2450_MID_PITCH_WAVE_C0, mbe_subframe.h). In double with the
- * double-precision functions, as the P25 pitch law is (imbe7200x4400.c), so
- * that the pitch does not move with a libm's single-precision ones. */
-static double
-ambe2450_mid_pitch_wave(float w0) {
-    const double t = 4.0 * M_PI * log2((2.0 * M_PI) / (double)w0);
-    return MBE_AMBE2450_MID_PITCH_WAVE_C0 + (MBE_AMBE2450_MID_PITCH_WAVE_C1 * cos(t))
-           + (MBE_AMBE2450_MID_PITCH_WAVE_S1 * sin(t));
-}
+/*
+ * Rate 33's mid-frame pitch between two voiced frames of different pitch, a
+ * and b (each positive and normal; docs/dvsi-parity.md, "Rate 33: mid-frame
+ * pitch"): not their geometric mean but a quadratic for its square root,
+ * floored to the grid of 2^-19 cycle per sample the codes' own fundamentals
+ * lie on (rate 33's table, ambe3600x2450.c). With fa fb = y 2^e the product of
+ * the two fundamentals in cycles per sample, y in [1, 2), and q(y) the
+ * parabola through sqrt(y) at y = 1, 1.5 and 2,
+ *   q(y) = sqrt(1.5) + (sqrt(2) - 1) (y - 1.5)
+ *          + 2 (sqrt(2) + 1 - 2 sqrt(1.5)) (y - 1.5)^2,
+ * the mid-frame fundamental is floor(2^19 sqrt(fa fb) q(y) / sqrt(y)) / 2^19:
+ * the geometric mean times q(y) / sqrt(y), which is 1 at the octave's ends and
+ * at y = 1.5 and reaches 1 - 1.2035e-3 at y = 1.1869 and 1 + 7.7104e-4 at
+ * y = 1.7701 between them, then floored. Read on DVSI's rate-33 pulse-train
+ * vectors from the cumulative advance of DVSI's pulse train along files that
+ * change code often, the codes' own fundamentals in (the floor told from
+ * rounding, from none and from a 2^-20 grid). P25's decoder plays the same
+ * quadratic with a small excess, and floors each subframe's mean rate too;
+ * rate 33's has no excess and its subframes' mean rates are not floored. What
+ * the decoder computes is not known beyond that output.
+ * Formed in double from the stored floats: their product is exact in double,
+ * divided by (2 pi)^2 for the fundamentals' product, its mantissa by frexp(),
+ * the square roots from libm in double, the floor in double, and the pitch, 2
+ * pi times the whole number of steps over 2^19, rounded to float once. Over
+ * every ordered pair of different rate-33 codes (14,280 pairs) the unfloored
+ * number of steps lies at least 9.26e-5 of a step from a whole number (b0 90
+ * and 98, 6225.000093 steps), 9.5e-9 of itself, and exact arithmetic
+ * (decimal, 60 digits) floors every pair as the
+ * library's double arithmetic does, so no build's double arithmetic (x87's
+ * extended one, fast-math's reordering) floors it otherwise; a caller's
+ * pitches can put the value anywhere within the range below, and each build
+ * then floors as its arithmetic gives, the pitch staying within a step.
+ * Its range. The two pitches are positive normal floats (the caller checks,
+ * mbe_subframe_mid_model()); the product of the two fundamentals, P = a b /
+ * (2 pi)^2 in cycles per sample squared (the codes' lie below 1/4), is
+ * accepted up to AMBE2450_MID_PRODUCT_MAX = 2^64, and a larger one gives no
+ * pitch (0, which the caller rejects as every pitch that is not positive and
+ * normal): two models at w0 = 2^34 or more play no mid-frame pitch and no
+ * voiced band. Within it every intermediate is the one described: a b is exact
+ * in double (two 24-bit mantissas), at least 2^-252 and at most 2^64 (2 pi)^2,
+ * so P is a normal double, from about 2^-258 to 2^64; frexp() splits it
+ * exactly into y in [1, 2) and an exponent; the square roots are of normal
+ * positive doubles; q(y) / sqrt(y) lies within 1 - 1.21e-3 .. 1 + 7.72e-4, so
+ * the step count before the floor is below 2^32 2^19 (1 + 7.72e-4) < 2^52,
+ * where a double holds every half step and floor() returns a whole number
+ * exactly; a count under 1 (P below about 2^-38, a mean under 2^-19 cycle)
+ * floors to 0, no pitch; and the pitch, 2 pi times fewer than 2^52 steps over
+ * 2^19, is below 5.5e10 and, when not 0, at least 2 pi 2^-19: a normal float
+ * either way.
+ */
+#define AMBE2450_MID_PRODUCT_MAX 18446744073709551616.0 /* 2^64 */
 
-/* Rate 33's mid-frame pitch between two voiced frames of different pitch a
- * and b (each positive and normal): their geometric mean times
- * MBE_AMBE2450_MID_PITCH_FACTOR times 1 + (h(Pa) + h(Pb)) / 2, formed in
- * double from the stored floats and rounded to float once.
- * Its range: the product of two floats is exact in double and the mean lies
- * between a and b, so it is finite, positive and normal as they are; h lies
- * within C0 -+ sqrt(C1^2 + S1^2), 4.244e-5 -+ 8.440e-4, so the two factors
- * together lie between 0.998898 and 1.000587 (cos and sin are within [-1, 1]
- * for any finite t; t is finite for every positive normal w0, log2 P lying in
- * (log2(2 pi) - 128, log2(2 pi) + 126], log2(2 pi) = 2.6515). The pitch is
- * then positive and finite in double. A mean so near FLT_MAX that the product
- * passes it gives 0, no pitch, which the caller rejects (positive_normal()) as
- * it rejects every pitch that is not positive and normal (the conversion of a
- * double past the float range is not defined): the two largest floats, in
- * either order, reach about 1.0005 FLT_MAX. At the lower end no pair falls
- * under FLT_MIN: that would take both pitches within about 0.23% of FLT_MIN,
- * where the two factors together are about 1.0005. */
 static float
 ambe2450_mid_pitch(float a, float b) {
-    /* The factor as the float it is declared, also under x87 excess
-     * precision, where its constant expression is otherwise evaluated wider. */
-    const float factor = mbe_round_to_float(MBE_AMBE2450_MID_PITCH_FACTOR);
-    const double mean = sqrt((double)a * (double)b);
-    const double wave = 0.5 * (ambe2450_mid_pitch_wave(a) + ambe2450_mid_pitch_wave(b));
-    const double pitch = mean * (double)factor * (1.0 + wave);
-    return (pitch <= (double)FLT_MAX) ? (float)pitch : 0.0f;
+    const double turn = 2.0 * M_PI;
+    const double product = ((double)a * (double)b) / (turn * turn);
+    if (!(product <= AMBE2450_MID_PRODUCT_MAX)) {
+        return 0.0f;
+    }
+    int exponent;
+    const double y = 2.0 * frexp(product, &exponent);
+    const double d = y - 1.5;
+    const double root2 = sqrt(2.0);
+    const double root15 = sqrt(1.5);
+    const double q = root15 + ((root2 - 1.0) * d) + (2.0 * (root2 + 1.0 - (2.0 * root15)) * d * d);
+    const double steps = floor(sqrt(product) * (q / sqrt(y)) * 524288.0);
+    return (float)((turn * steps) / 524288.0);
 }
 
 /* ---- the pulsed state of D-STAR and P25 ---- */
@@ -611,17 +640,10 @@ pulsed_mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voi
  * which one has a reserved code that is read, in D-STAR's and P25's
  * renderings, as pulsed_mid_pitch() says.
  * Between two voiced frames of different pitch, the rate-33 rendering plays
- * the geometric mean times MBE_AMBE2450_MID_PITCH_FACTOR times the half-octave
- * wave (ambe2450_mid_pitch(); docs/dvsi-parity.md, "Rate 33: mid-frame
- * pitch"), a fit to DVSI's rate-33 decodes (mbe_subframe.h): over a frame
- * whose pitch code steps by one to five codes from the frame before's, the
- * lag between DVSI's decode and ours read at its two boundaries changes by a
- * median of 0.040 to 0.066 samples, against 0.018 over one whose code is the
- * same (the level of everything that is not the mid-frame pitch), and a wave
- * in the two frames' periods with a period of half an octave fits that
- * change. How the decoder comes to it is not known. The same measurement's
- * grouped medians show no such jump at a step in D-STAR or P25. Both pitches
- * are positive and normal here (mbe_subframe_mid_model()). */
+ * the floored parabola for the geometric mean (ambe2450_mid_pitch();
+ * docs/dvsi-parity.md, "Rate 33: mid-frame pitch"), read on DVSI's rate-33
+ * pulse-train vectors, and between two voiced frames of one pitch that pitch.
+ * Both pitches are positive and normal here (mbe_subframe_mid_model()). */
 static float
 mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voiced_synthesis rendering) {
     const int prev_voiced = model_has_voiced_band(prev_mp);
@@ -636,9 +658,8 @@ mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voiced_syn
     if (!prev_voiced && !cur_voiced && pulsed_mid_pitch(prev_mp, cur_mp, rendering, &pulsed)) {
         return pulsed;
     }
-    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450 && prev_voiced && cur_voiced
-        && !same_pitch(&prev_mp->w0, &cur_mp->w0)) {
-        return ambe2450_mid_pitch(prev_mp->w0, cur_mp->w0);
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450 && prev_voiced && cur_voiced) {
+        return same_pitch(&prev_mp->w0, &cur_mp->w0) ? cur_mp->w0 : ambe2450_mid_pitch(prev_mp->w0, cur_mp->w0);
     }
     return sqrtf(prev_mp->w0 * cur_mp->w0);
 }

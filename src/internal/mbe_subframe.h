@@ -155,44 +155,6 @@ struct mbe_subframe_model {
  */
 void mbe_subframe_own_model(const mbe_parms* mp, struct mbe_subframe_model* model);
 
-/* The rate-33 rendering plays the mid-frame pitch between two voiced frames of
- * different pitch at the geometric mean of their pitches times this, times the
- * half-octave wave below (docs/dvsi-parity.md, "Rate 33: mid-frame pitch").
- * A measured offset, not a known mechanism: a least-squares fit of one shift
- * of DVSI's rate-33 pulse train against ours for each mid-frame pitch taken
- * between two different pitch codes gives -0.010 samples over the frame pairs
- * measured and -0.011 over those whose two code steps are of at most three
- * codes (development vectors); as a factor on the mid-frame pitch the
- * development vectors fit 1 - 2.9e-4 (1 - 3.3e-4 scored a residual energy against DVSI's
- * of 0.0564, against 0.0683 at 1). Implemented as 1 - 3.0e-4 for every step.
- * Measured later frame by frame, the offset varies with the two frames' pitch
- * codes; the wave fitted on top of this factor has a constant term of
- * +4.2e-5 (the two constant terms sum to -2.58e-4). */
-#define MBE_AMBE2450_MID_PITCH_FACTOR  (1.0f - 3.0e-4f)
-
-/* The half-octave wave of rate 33's mid-frame pitch (docs/dvsi-parity.md,
- * "Rate 33: mid-frame pitch"): between two voiced frames of different pitch,
- * with periods Pa and Pb in samples (2 pi / w0), the rate-33 rendering plays
- * the geometric mean of the two pitches times MBE_AMBE2450_MID_PITCH_FACTOR
- * times 1 + (h(Pa) + h(Pb)) / 2, where, with t = 4 pi log2(P),
- *   h(P) = C0 + C1 cos(t) + S1 sin(t),
- * a wave in the period that repeats every half octave (amplitude 8.44e-4,
- * phase 83.6 degrees). A fit to DVSI's rate-33 decodes of the development
- * vectors: least squares on the change over a frame of the lag between
- * DVSI's decode and ours, read at the frame's two boundaries (where both play
- * the frame's own pitch), on 10,045 frames between two different pitch codes
- * (the selection is in docs/dvsi-parity.md); it takes the median absolute
- * change from 0.0493 to 0.0226 samples there, and from 0.0506 to 0.0266 on
- * the 2,638 such frames of the validation vectors.
- * The P25 pitch law (imbe_dvsi_pitch_offset(), imbe7200x4400.c) is a wave in
- * the same variable with the same period (its first harmonic: amplitude
- * 5.00e-4, phase 75.4 degrees; it has a second), but there it is in the
- * pitch each code plays; here it is in the mid-frame pitch alone. What in
- * DVSI's decoder makes it is not known. */
-#define MBE_AMBE2450_MID_PITCH_WAVE_C0 4.244e-5
-#define MBE_AMBE2450_MID_PITCH_WAVE_C1 9.374e-5
-#define MBE_AMBE2450_MID_PITCH_WAVE_S1 8.388e-4
-
 /**
  * @brief The mid-frame model between two frames.
  *
@@ -210,10 +172,12 @@ void mbe_subframe_own_model(const mbe_parms* mp, struct mbe_subframe_model* mode
  * frame before's pattern does too). The model itself carries no pulsed band:
  * mbe_synthesize_subframes() gives the three models of a frame their pulsed
  * bands. In the rate-33 rendering
- * (MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) the geometric mean of two voiced
- * frames whose pitches differ is multiplied by MBE_AMBE2450_MID_PITCH_FACTOR
- * and by the half-octave wave (MBE_AMBE2450_MID_PITCH_WAVE_C0), in double,
- * rounded to float once; no other case changes.
+ * (MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) two voiced frames whose pitches differ
+ * take the quadratic for the square root of the product of their fundamentals
+ * (the parabola through sqrt(y) at 1, 1.5 and 2 on the product's mantissa y),
+ * floored to the grid of 2^-19 cycle per sample, in double, rounded to float
+ * once (docs/dvsi-parity.md, "Rate 33: mid-frame pitch"); two voiced frames of
+ * one pitch take that pitch; no other case changes.
  * In D-STAR's and P25's renderings (MBE_VOICED_SYNTHESIS_DVSI,
  * MBE_VOICED_SYNTHESIS_DVSI_IMBE) a band's voicing comes from 500 Hz columns
  * (docs/dvsi-parity.md, "D-STAR and P25: mid-frame voicing by columns"): a
