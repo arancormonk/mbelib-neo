@@ -5401,9 +5401,12 @@ test_p25_mid_columns_by_words(void) {
  * covered, so harmonic 29 (2909 Hz, column 5) sounds at mid-frame and 30 to
  * 34 (from 3009 Hz) do not; with band 11 voiced too it reads its last band,
  * column 6 is covered, and harmonics 30 to 34 sound; a frame of 36 (b0 116,
- * 103.1 Hz) reads it, and harmonic 30 (3093 Hz) sounds. A frame after a tone
- * model takes the rule as after any model (the mark of the model before is
- * caller state, and the columns' rule reads no mark of that model), and a frame
+ * 103.1 Hz) reads it, and harmonic 30 (3093 Hz) sounds. A frame after a speech
+ * model marked MBE_FRAME_MARK_TONE, which the decoder's own test refuses,
+ * takes the rule as after the same model unmarked (the mark of the model
+ * before is caller state, and the columns' rule reads no mark of that model;
+ * after a model the test accepts, P25's rendering takes the frame's own model
+ * at mid-frame instead, test_p25_tone_model_forgeries), and a frame
  * with no voiced band that does not lack a pitch holds nothing. */
 static void
 test_p25_mid_columns_cases(void) {
