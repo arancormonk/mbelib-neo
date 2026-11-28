@@ -1614,6 +1614,28 @@ Release build with SIMD, fast-math and LTO (GCC 16.2.1), `e345239` against `c521
 The ranges overlap in both rows: no cost is resolved. Every checksum differs (both streams hold quiet
 frames).
 
+### P25's tone path
+
+P25's tone path ([DVSI parity](dvsi-parity.md#november-2026-p25s-tone-path)) scans, per P25 voice
+frame, the tone rows of its code's group of four instead of its own code's; a frame whose group holds
+no row returns after one lookup. Measured with `bench_replay hard imbe7200 60 5` on DVSI's `dam`
+stream (no frame passes a row) and on its `dtmf` stream, seven alternating invocations pinned to CPU
+6, a portable Release build with SIMD, fast-math and LTO, `7c6a506` against `edc36e0` (one-minute load
+4.9 to 6.4 during the run, another job on the machine):
+
+| Complete frame decode | `7c6a506` | Tone path | Change |
+| --- | ---: | ---: | ---: |
+| IMBE, hard, `dam` | 9.054 us (8.728 to 13.977) | 8.905 us (8.727 to 14.255) | -1.6% |
+| IMBE, hard, `dtmf` | 5.582 us (5.543 to 5.878) | 5.507 us (5.387 to 5.745) | -1.3% |
+
+The ranges overlap in both rows: no cost is resolved. `dam`'s checksum is the same in both builds.
+Mutations of the change set checked to fail a named test: the frame-after rule on the mark alone, in
+every rendering, in D-STAR's, in rate 33's, not in `mbe_advance_subframes()`, not on a frame with no
+voiced band, not after a repeat; a call-progress row at one amplitude, its limit at the dual tones', the
+group for a DTMF row, one code wider below or above, the word holding the row's code, the pitch played
+the row's code's; the call-progress model exempt from the quiet-frame gain, the one-amplitude models
+taking it; the unvoiced factor left out, the enhancement of the two harmonics alone: 19 of 19.
+
 ## TETRA Conformance
 
 EN 300 395-4 tests a TETRA speech decoder bit for bit: TE1_46.CHD (138 little-endian 16-bit

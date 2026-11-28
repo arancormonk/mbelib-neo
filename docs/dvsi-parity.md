@@ -9926,6 +9926,16 @@ and treats P25's paths, the P25 parameter decoder and the IMBE encoder's returne
 the public decoder's tone word) as changed. No golden PCM hash moves: no golden sequence holds a tone
 model or a frame after one.
 
+**Cost.** The tone test now scans the rows of a code's group of four, its own code's and the
+call-progress rows of the group; a frame whose group holds no row returns after one lookup, as a code
+without rows did before. Measured with `bench_replay hard imbe7200 60 5` on DVSI's `dam` stream (no
+frame passes a row; its checksum the same in both builds) and on `dtmf` (DTMF and dial-tone frames),
+seven alternating invocations pinned to CPU 6, a portable Release build with SIMD, fast-math and LTO,
+`7c6a506` against `edc36e0`, the median complete hard-decision frame decode: `dam` 9.054 us (8.728 to
+13.977) against 8.905 us (8.727 to 14.255), -1.6%; `dtmf` 5.582 us (5.543 to 5.878) against 5.507 us
+(5.387 to 5.745), -1.3%. The one-minute load stood at 4.9 to 6.4 (another job on the machine) and the
+ranges overlap: no cost is resolved.
+
 **Mutations**, each failing a named test (a scratch list outside the repository, applied to the head
 and built in Debug): the frame-after rule on the mark alone (`test_waveform_through_changes`' caller
 tone marks), in every rendering, in D-STAR's, in rate 33's, not in `mbe_advance_subframes()`, not on a
