@@ -242,18 +242,21 @@ test_played_ceiling(void) {
     assert(bits_of(cur[0].gamma) == CAP_BITS && same_float(cur[1].gamma, sum_ref));
     const double want = 13.0 - (double)sum_ref;
     double worst = 0.0;
+    int within = 1;
     for (int l = 1; l <= cur[0].L; ++l) {
         const double step = (double)cur[0].log2Ml[l] - (double)cur[1].log2Ml[l];
         const double ratio = (double)cur[0].Ml[l] / (double)cur[1].Ml[l];
         const double e1 = fabs(step - want), e2 = fabs(ratio / exp2(want) - 1.0);
+        within &= (e1 < 1.0e-4) && (e2 < 1.0e-4); /* a NaN error fails */
         worst = (e1 > worst) ? e1 : worst;
         worst = (e2 > worst) ? e2 : worst;
     }
-    assert(worst < 1.0e-4);
+    assert(within);
     printf("r33 gain cap: played at 13.0, not the sum 13.0745 (the step against an uncapped frame %.7f, %.1e off)\n",
            want, worst);
     (void)sum_cap;
     (void)worst;
+    (void)within;
 }
 
 enum path { DATAF, DATA, FRAMEF, FRAME, SOFTF, SOFT, PATHS };
