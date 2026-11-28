@@ -677,7 +677,7 @@ The CTest suite includes:
   64 entries strictly increasing (entry 63 above 62). gamma for all 64 values of the field through
   `mbe_decodeAmbe2400Parms()` on a constructed voice frame (pitch code 30) after two histories (gamma(-1)
   -2 and 10.6), by bit pattern against `2 Dg[b2] - 0.09` formed from the test's own copy of the table
-  (one float product, exact, and one float sum, stored). The encoder: its table (`mbe_ambe2400_enc_tables()`)
+  (one float product, exact, and one float sum, stored), equal in all ten local configurations. The encoder: its table (`mbe_ambe2400_enc_tables()`)
   equal to the test's entry by entry; the shared gain quantizer (`ambe_enc_quantize_gain()`) at each of the
   64 new levels and each of the 64 old ones (128 targets, a frame of 20 harmonics), sending the index
   nearest by the test's copy of the new levels and playing that level within 1e-5; at the new levels of

@@ -269,8 +269,8 @@ neighbours (63 against 62 alone), dB (standard error):
 even neighbours by up to 0.933 dB (index 61), but for 35 (+0.044), and 63 0.783 dB over 62; their
 weighted mean (weights the inverse squared standard errors) is -0.2658 dB. The even indices 22 to 62
 themselves lie +0.037 to +0.144 dB from DVSI's level (weighted mean +0.058; +0.056 to +0.153 and +0.072
-with the change, which does not touch them); the even indices under 22 hold 25 to 139 frames each and
-lie +0.17 to +0.33 dB. With the change the 21 odd indices from 23 lie within -0.016 and +0.024 dB of
+with the change, which does not touch them); the even indices 6 to 20 hold 25 to 139 frames each and
+lie +0.17 to +0.31 dB (+0.18 to +0.33 with the change). With the change the 21 odd indices from 23 lie within -0.016 and +0.024 dB of
 their neighbours (weighted mean +0.0002 dB, rms 0.0100, a chi-squared of 1.34 per degree of freedom
 about the mean), and those under 23, with 15 to 131 frames each, within 1.3 of their standard errors.
 
@@ -280,16 +280,17 @@ weighted mean offset of indices 23 to 63 is +0.0112 dB at 0.067, +0.0002 at 0.06
 (rms 0.0157, 0.0100, 0.0140; 12,100 to 12,104 frames). The mean crosses zero at 0.06802, and its
 standard error of 0.0015 dB, at 0.0111 dB per 0.001 of the constant, puts the constant at that point
 within about 0.00014 by the frames' scatter alone. A constant fitted so carries what the window takes
-from the frame's neighbours: a first pass, each odd entry moved by its own offset (the `Dg + dB / (2 x
-20 log10 2)` the table implies), leaves every odd index slightly high, because the samples around a
-frame's point also hold its neighbours' mid-frame models; the second pass's offsets then point to one
-constant for all 32 entries, which is how the study arrived at 0.068 on its scratch build (on the
+from the frame's neighbours: in the study, a first pass, each odd entry moved by its own offset (the
+`Dg + dB / (2 x 20 log10 2)` the table implies), left every odd index slightly high, because the samples
+around a frame's point also hold its neighbours' mid-frame models, and the second pass's offsets then
+pointed to one constant for all 32 entries, which is how it arrived at 0.068 on its scratch build (on the
 library before the change, the first pass's implied offsets above the even entry before are 0.065 to
 0.077 at indices 23 to 63). The indices under 23 say no more than that the constant does not
 contradict them.
 
 **By frame kind** (`dglvl12.py`: the frames of the selection above but with no voiced band in this
-frame and in its two neighbours, or voiced and in line as above, by the parity of `b2`), DVSI's level
+frame and in its two neighbours, no correlation required, or voiced and in line as above, by the parity
+of `b2`), DVSI's level
 over ours, dB (standard error), before → with the change: frames with no voiced band, even indices
 -0.020 (0.006) → -0.013, odd -0.118 (0.008) → -0.007 (2,465 and 2,506 frames); voiced frames in line,
 even +0.072 (0.002) → +0.083, odd -0.105 (0.003) → +0.081 (11,837 → 11,836 and 12,646 → 12,649 frames).
@@ -311,10 +312,10 @@ common part of the amplitude ratio (the energy-weighted mean of a frame's ratios
 **Hardware.** Issue [#157](https://github.com/arancormonk/mbelib-neo/issues/157)'s package (a DVMEGA
 DVstick 30 decoding constructed streams; `transitions.csv`, rows of the unit with the field b2, column
 `settled_level_change_db`) steps the gain index between 16, 24, 32, 48 and 63 on one constructed
-spectrum: the unit's level changes by 6.976 dB (16 → 24), 14.640 (16 → 32), 27.886 to 27.890 (16 →
-48) and 13.246 to 13.249 (32 → 48), and `2 x 20 log10(2) x (Dg[b] - Dg[a])` gives 6.976, 14.640, 27.889
+spectrum: the unit's level changes by 6.975 to 6.976 dB (16 → 24), 14.639 to 14.640 (16 → 32), 27.886 to
+27.890 (16 → 48) and 13.246 to 13.249 (32 → 48), and `2 x 20 log10(2) x (Dg[b] - Dg[a])` gives 6.976, 14.640, 27.889
 and 13.249 from the even entries (both tables). The step 16 → 63 reads 41.58 to 41.60 dB where the old
-table gives 44.36 and the new one 45.17; the unit's settled rms there is 18,100, at the rails, so it
+table gives 44.36 and the new one 45.17; the unit's settled rms change there is 18,098 to 18,120, at the rails, so it
 says nothing of entry 63. No odd index but 63 is in the package: the odd entries rest on DVSI's decodes
 alone. A step between indices 60 and 61 on a quiet spectrum would decide them on a unit (0.82 dB with
 the change, 1.86 dB with the old table).
@@ -9751,7 +9752,7 @@ with the study on 55,087 differing frames, which leaves out frame 0 of each file
 P25's quiet frames' head (`7c6a506`) against D-STAR's gain levels at odd indices ([D-STAR
 gain](#d-star-gain)): each odd entry of `AmbePlusDg` the even entry before it plus 0.068 (`7c9b8d6`),
 and the D-STAR encoder's level constant `AMBE2400_ENC_MAG_SCALE` re-derived from 1.075 to 1.045
-(`aa24f0a`). The commits after `aa24f0a` change documents only.
+(`aa24f0a`). The commits after `aa24f0a` change documents and, in `a165982`, the new test's indexing (no check changes).
 
 The study that found the change read the development and validation vectors, never `irstia` or `mark`;
 its scratch build (outside the repository, a worktree at `47d8cf3` with environment switches, the stack
