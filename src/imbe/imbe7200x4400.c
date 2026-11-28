@@ -918,9 +918,10 @@ mbe_imbe4400_tone_first_row(int b0) {
 /* For a call-progress tone (IMBE_TONE_PROGRESS), between the shares of the
  * frames DVSI's decoder plays as tones and of those it plays as speech, found
  * by forcing single speech frames of DVSI's development and validation
- * vectors at a call-progress row's code and word to the tone path one at a
- * time (docs/dvsi-parity.md, "P25 tones sent as voice frames"); the dual
- * tones' 0.375 would take a frame DVSI plays as speech. */
+ * vectors at a call-progress row's code or group and word to the tone path one
+ * at a time (docs/dvsi-parity.md, "P25 tones sent as voice frames"): six play
+ * as tones at shares of 0.228 to 0.316, two as speech at 0.353 and 0.365; the
+ * dual tones' 0.375 would take both. */
 #define IMBE_TONE_SHARE_PROGRESS 0.33
 /* The word a tone frame's decode leaves in the otherwise unused Vl[0] (Vl is
  * indexed from 1, and P25 keeps nothing there): the flag, b0 in bits 16-23,
