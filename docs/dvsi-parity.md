@@ -10991,6 +10991,24 @@ their fit without `ptrain12`), so validation is in sample for it too.
 The declared descriptions say otherwise in places (that the constant was fitted on development
 alone): the file stays as declared.
 
+**Merged onto D-STAR's gain levels, and scored once more.** `fix/dstar-gain-levels` (`ea9cc05`, PR
+#209: D-STAR's odd gain levels and the D-STAR encoder's level constant) was merged in (`652554b`, a
+merge commit); the gate file is the union (155 sets, each as its parent has it); D-STAR's golden
+hashes are the merged code's, rate 33's this branch's, every P25, ProVoice and public one
+`ea9cc05`'s. All 103 permitted P25 bit files decode as `ea9cc05` does (PCM and parameter dumps by
+SHA-256), and the harness against a clean `ea9cc05` gives its 4,315 protected lines identically in
+the ten configurations. The four sets, one combined run, the baseline a clean build of `git archive
+ea9cc05` (`build/baseline-tools-merged2`), the candidate a clean build of `git archive 652554b`:
+99 of 99 checks pass; both reports hold 255 vector records, 75 encoder-row hashes (25 per encoder,
+all equal), 75 speech, 156 tone and 24 channel PCM hashes (P25's all equal, D-STAR's and rate 33's
+all different but four D-STAR tone vectors'). Means of the change against `ea9cc05`, D-STAR / rate
+33 (rate 33's equal to the scoring against `7c6a506`, the gain levels being D-STAR's alone):
+
+| Partition | Correlation at lag 0 | Distance from DVSI's decode (dB) | Distance from the input (dB) |
+|---|---|---|---|
+| Development (20), against `ea9cc05` | +0.002736 / +0.003075 (0.996463 -> 0.999200, 0.995169 -> 0.998244), every vector up | -0.1979 / -0.1538, every vector down | +0.0046 / +0.0057 |
+| Validation (5), against `ea9cc05` | +0.001777 / +0.002630 (0.997292 -> 0.999069, 0.995049 -> 0.997680), every vector up | -0.2099 / -0.1409, every vector down | +0.0049 / +0.0075 |
+
 **The merge, and the four sets scored on the merged code.** The merge (`2f5bdbb`, a merge commit of
 `7c6a506` into the fix round's head `135afa7`) keeps both sides: P25's rendering runs the branch
 below's own copies at mid-frame (`mid_pitch()` returning `imbe_mid_pitch()`, `p25_fill_mid_bands()`
