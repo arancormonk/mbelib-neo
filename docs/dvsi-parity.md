@@ -1797,7 +1797,7 @@ next paragraph):
 
 | Frame | Gain |
 |---|---|
-| A P25 tone sent as voice frames, played as its tone model (`imbe4400_play_tone()`) | none: a tone's level is its own rule ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames)); a frame is a tone model exactly when `imbe4400_take_tone()` takes it, so a tone it refuses (its two levels not positive normal floats) plays as speech and takes the gain as speech; 652 of the 16,169 tone-model frames of the tone vectors (flags clear of repeats, mutes and erasures) have a mean under -1.73, and DVSI plays the steady ones at the plain tone level (below) |
+| A P25 tone sent as voice frames, played as its tone model (`imbe4400_play_tone()`) | a DTMF, KNOX or single tone's model (one amplitude): none, a tone's level is its own rule ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames)); a call-progress tone's model: the gain, as speech takes it (P25's tone path change set, "Call-progress tones under the knee" there); a frame is a tone model exactly when `imbe4400_take_tone()` takes it, so a tone it refuses (on its stored values: the take test's bounds) plays as speech and takes the gain as speech; 652 of the 16,169 tone-model frames of the tone vectors (flags clear of repeats, mutes and erasures) have a mean under -1.73, and DVSI plays the steady ones at the plain tone level (below) |
 | A lost frame's repeat | the gain of the frame it repeats, applied once: the repeat loads the prediction history (`prev_mp`), which holds the decoded model (committed before the enhancement and the gain), and the gain is read from `log2Ml`, which no rendering step writes, so a repeat renders the stored model's magnitudes at the stored model's gain whatever it follows |
 | The repeat limit's reset model, the first frames of a stream | by their own decoded magnitudes, as any frame (the reset model's `log2Ml` are 0: none) |
 | A frame the error rate mutes | the scaled model is what the synthesis advances unheard (the gain applies before the mute decision), so the state is where rendering leaves it; the frame plays the P25 mute noise as any muted frame |
@@ -2204,18 +2204,26 @@ band it voices is rendered voiced, its `log2Ml` the decoded magnitude, in the vo
 read as decoded); a band with no state and a tone model are read as decoded. A tone model is told
 by the decoder's own test (`mbe_imbe4400_tone_model()`, `src/internal/mbe_p25_tone_model.h`): its
 mark, a tone word naming a row of its code, the model at that code's pitch by bit pattern, L and K,
-exactly the row's harmonics voiced at a positive normal level, a dual tone's two levels in the ratio
-of their droops `sinc^2(pi l / 256)` that the player writes (within 2^-20 of it), every other
-magnitude 1..L 0 by its bits, and `log2Ml[1..L]` finite: each a condition the played frame meets.
-What the test does not constrain: the two harmonics' common level (any positive normal value plays
-as a tone at that level; one past the renderer's magnitude limit is capped there, as any magnitude
-is), the finite values of `log2Ml` (the decoded frame's, read by the phase source as for any model),
+exactly the row's harmonics voiced at a positive normal level, a one-amplitude dual tone's two levels
+in the ratio of their droops `sinc^2(pi l / 256)` that the player writes (within 2^-20 of it), a
+call-progress tone's two levels free in their ratio but each in [2^-64, 2^30] by its bits (the range
+every level a taken tone renders lies inside, below), every other magnitude 1..L 0 by its bits, and
+`log2Ml[1..L]` finite: each a condition the played frame meets. What the test does not constrain: a
+one-amplitude tone's common level (any positive normal value plays as a tone at that level; one past
+the renderer's magnitude limit is capped there, as any magnitude is), the finite values of `log2Ml` (the decoded frame's, read by the phase source as for any model),
 `Vl` and `Ml` above L, `gamma`, the pulse train and the rest of the synthesis state: state like any
 other, whose change changes the next frame as after a played tone. The two levels the player writes
-are formed where the tone is taken (`imbe4400_take_tone()`), and the tone is taken only if both are
-positive normal floats, so that every model the player marks passes the test (on a caller's history
-at `FLT_MIN` the levels would be subnormal: the frame plays as the speech it is, unmarked;
-`test_p25_tones`, all 116 rows over levels from `FLT_MIN` to 1e30). Not by its mark
+are formed where the tone is taken (`imbe4400_take_tone()`). Every row is taken only with
+`log2Ml[1..L]` finite by bit pattern; a one-amplitude tone only if both levels are positive normal
+floats (on a caller's history at `FLT_MIN` they would be subnormal: the frame plays as the speech it
+is, unmarked); a call-progress tone is decided on the model's stored values, by bit pattern, before
+any arithmetic (P25's tone path change set, "The call-progress take test" there). After the frame's
+synthesis the data path keeps `MBE_FRAME_MARK_TONE` only on a model the predicate accepts, every row
+(`imbe4400_synthesize_frame()`; with the take test's bounds it never fires for a taken tone, and a
+model it clears is no tone model for the frame after either), so that the mark and the predicate
+cannot disagree (`test_p25_tones`: the 120 rows, the one-amplitude rows at magnitudes from 2^-126 to
+2^126, the call-progress rows at two different levels across the stored range under three quiet-frame
+gains). Not by its mark
 or its structure alone, since the previous model is caller state (the first form tested the mark,
 the word's flag and the structure: a word of code 255 on a b0 140 model voiced at harmonics 4 and 7,
 `0x01ff0704`, changed 133 of the next frame's 160 samples). The order: each `log2Ml` is read as
@@ -3075,11 +3083,45 @@ decoded model, divided by the unvoiced factor of the model's pitch where the dec
 harmonic unvoiced, times 0.988 and the harmonic's droop, formed in double and rounded to float once).
 No form fits `cp0`'s balance (0.150 to 0.154 dB on the scoreboard in every form, where the study's
 scratch runs had 0.134 to 0.138); the same vector's level goes 0.188 → 0.020 dB, its frequency error
-0.00289 → 0.00005. `mbe_imbe4400_tone_model()` leaves a call-progress model's two levels free (any two
-positive normal floats): the player writes the two the frame's decoded magnitudes give, so a caller's
-state with any such pair is the state of a stream that played that call-progress tone at those levels;
-the predicate's other conditions (the mark, the word, a row for the word's code and harmonics, the
-model at that code's pitch, L and K, the structure, finite `log2Ml`) stand.
+0.00289 → 0.00008 (0.002886 → 0.00007615; the final scoring's figure). `mbe_imbe4400_tone_model()`
+leaves a call-progress model's two levels free in their ratio but not in what playback can leave:
+each in [2^-64, 2^30] by its bits (the take test below puts every rendered level in about [2^-23.5,
+2^22.2]), so a caller's state with such a pair is the state of a stream that played that
+call-progress tone at those levels, and one with a level outside it (`{FLT_MIN, FLT_MAX}` among them,
+which the predicate accepted at `9b7ffdd` and which changed 111 of the next frame's 160 samples) is
+no tone model; the predicate's other conditions (the mark, the word, a row for the word's code and
+harmonics, the model at that code's pitch, L and K, the structure, finite `log2Ml`) stand.
+
+**The call-progress take test** (the fix round after review). At `9b7ffdd` a call-progress tone was
+taken when its two computed levels were positive normal and at least 4 `FLT_MIN`: a decision on the
+spectral enhancement's result, which differs between builds in its last places (a ring history with
+`Ml[6]` bits `0x0186f74d` played a tone in the scalar Debug builds and speech in the others, the next
+voiced frame differing by about 342 rms units), which smoothing and the quarter gain could still move
+out of the predicate's range (a dial history at 2^34 and 2^-120 left harmonic 5 subnormal: marked,
+refused), and which trusted values a caller can forge (a NaN in `log2Ml[1]`; negative other
+magnitudes, which pass the dominance test squared and reach a square root of a negative value in the
+enhancement: a tone in GCC's fast-math build, silence in three others; `Ml[6] = FLT_MAX`, a level of
+1.14 `FLT_MAX` cast to float before any check; a harmonic's own voicing cleared in a band the word
+reads as voiced, which the level calculation then took across the unvoiced factor). `imbe4400_take_tone()`
+now decides on the stored values, by bit pattern, before any arithmetic (`imbe_progress_takes()` in
+`src/imbe/imbe7200x4400.c`): `log2Ml[1..L]` finite (every row); the two tone magnitudes in [2^-20,
+2^20]; every other magnitude 1..L +0 or positive normal and at most 2^20; every harmonic's voicing 0
+or 1 and its band's as the voicing word reads it (`imbe_band_voiced()`, which the level calculation
+reads too). The range is derived from every factor between a stored magnitude M and a rendered level:
+the enhancement's weight in [0.5, 1.2] (1 where 8 l <= L), its energy scale in [1/1.2, 2] and the
+high-band shelf in [1, 1.2589] (E / M in [0.4167, 3.0214]); the level 0.988 and the droop in [0.8528,
+1] for l <= 56; across the unvoiced factor a reciprocal in [1, 1.511] at the call-progress groups'
+codes: a taken level lies in [0.351 M, 4.513 M], [2^-21.5, 2^22.2], inside the level calculation's own
+binary64 check ([2^-30, 2^30], before the one cast) with 2^8 to spare, no square or sum of the
+enhancement leaving float's range; the 1e9 guard on a model's sum of magnitudes (P25 renders under
+`MBE_AMPLITUDE_LIMIT_NONE`) never reached (at most 9.6e6), so smoothing's scale is 1; the quiet-frame
+gain in [1/4, 1]: a rendered call-progress level lies in about [2^-23.5, 2^22.2], 2^40 above and
+2^7.8 under the predicate's range. On DVSI's vectors the 506 frames that play call-progress tone
+models have tone magnitudes of 0.886 to 5924 and other magnitudes of at most 3113: none near a bound,
+and every P25 decode of the 103 non-held-out vectors (the soft-decision channel vectors decoded as
+soft) is the same by hash as at `9b7ffdd` and at `edc36e0`, the build scored, and every D-STAR and
+rate-33 decode (106 each) the same as at `7c6a506`. A frame the test refuses plays as the decoded or
+repeated speech it is, unmarked (the word stays in the state, as a repeat carries it).
 
 **Call-progress tones under the knee.** P25's quiet-frame gain ([P25: quiet frames](#p25-quiet-frames))
 exempts a tone model, measured on the tone models of one amplitude; a call-progress tone model takes
@@ -3098,14 +3140,20 @@ The 158 are `dtmf`'s dial tone (147 frames at code 143, 3 at 140, 3 at 141, 5 at
 against -12.04 dB; -2.75, 25, -10.33 against -11.36; -2.50, 62, -8.22 against -8.84; -2.25, 35, -4.59
 against -4.73; -2.00, 30, -1.54 against -1.86; -1.75, 5, -1.46 against -1.58. With the gain on the
 call-progress models (a scratch switch) the 158 frames lie a median +0.333 dB from DVSI's; the `cp*`
-vectors hold no frame under the knee and do not move (`cp0` -0.034, `cp1` +0.148, `cp2` -0.052, `cp31`
-+0.019 dB on their 46 steady frames each, with and without), nor do the one-amplitude models. The
+vectors' steady call-progress frames lie above the knee and do not move (`cp0` -0.034, `cp1` +0.148,
+`cp2` -0.052, `cp31` +0.019 dB on their 46 steady frames each, with and without), nor do the
+one-amplitude models; but each of `cp0`, `cp1`, `cp2`, `cp31` and `cpvbad` starts under the knee, and
+the gain also changes `alltone`: 673 samples in eight frames (200-201, 206-207, 212-213, 218-219),
+its whole-file correlation by -4.65e-9. Over the 103 non-held-out P25 vectors (builds of `25f30e8` and
+`edc36e0`, every sample compared) the gain changes three decodes: `dtmf` (27,824 samples in 185
+frames, 0.926650 → 0.931147), `alltone` as said, and `xfer`, a DVSI vector outside the scoreboard's
+partitions (14,626 samples in 97 frames, 0.937831 → 0.988741). The
 library applies the branch below's gain to a call-progress model as to speech (`mbe_imbe4400_quiet_gain()`
 on the decoded `log2Ml`, which the tone model keeps; inside the synthesis, after adaptive smoothing and
 before the mute decision, to every magnitude rendered, the two tone harmonics included) and keeps the
-one-amplitude models exempt; `imbe4400_take_tone()` takes a call-progress tone only with both levels at
-4 `FLT_MIN` or more, so that under the gain's floor of 1/4 the model rendered, and the last model the
-next frame's rule reads, still pass the predicate. As far as DVSI's output shows it, its call-progress
+one-amplitude models exempt; `imbe4400_take_tone()` takes a call-progress tone on its stored values
+(the take test above), so that under the gain's floor of 1/4 the model rendered, and the last model
+the next frame's rule reads, still pass the predicate. As far as DVSI's output shows it, its call-progress
 path is the speech path's magnitudes at the two tone harmonics (the enhancement over the whole
 spectrum, the unvoiced factor as the column reading takes it, the quiet gain) with every other harmonic
 and the noise silent and the pitch held at the code's; how DVSI's decoder computes it is not known
@@ -3128,7 +3176,13 @@ forced residual is under half the base's and at least 0.05 lower, as speech when
 base's and at least 0.05 higher, unclear otherwise. The base is the library with the frame after a tone
 model taking its own model, no call-progress rows, a forced frame counted as a tone model by its mark;
 a forced call-progress frame takes the library's call-progress levels, any other one amplitude. 5,304
-candidates (the study's scratch build had 5,253). Call progress, the row's word, at the row's code or
+hypotheses on 4,756 distinct frames (the script keys a hypothesis by harmonic pair and call-progress
+flag, so a frame can carry more than one; the study's scratch build had 5,253), the first three and
+the last fourteen frames of each vector excluded. The residuals given are the batch's: a frame forced
+in a batch can carry an earlier forced frame's effect (`t01` frame 492, harmonics 4 and 7: 1.04095
+forced alone, 0.92594 in the batch); the review replayed every hypothesis alone from its unperturbed
+state and every classification held. The observations support the bracket and the candidates listed,
+not a statement about every neighbouring code of every row. Call progress, the row's word, at the row's code or
 another of its group:
 
 | Frame | Code (row's) | Share | Base → forced | Played as |
@@ -3156,7 +3210,7 @@ another code of the row's group (`noisy` 1531, b0 45 for KNOX 133 at 44, share 0
 anyway: speech, 0.001 → 1.076), and none of the tone vectors; nothing tests the group for them. The two
 harmonics of a frame that passes at another code of the group lie at that frame's harmonics, and the
 library plays the frame's own grid pitch (`imbe4400_take_tone()` finds the model at the word's code,
-the frame's). The tone vectors (598 candidates the base does not play as tones): of the call-progress
+the frame's). The tone vectors (598 hypotheses on 533 frames the base does not play as tones): of the call-progress
 frames with the row's word under the limit, 11 at another code of the group play as tones and 24 are
 unclear (none as speech); at the row's code 13 as tones, 70 unclear and 67 as speech, all 67 in
 `dtmf`, whose dial tone lies mostly under the knee and was forced there without the quiet-frame gain
@@ -3167,8 +3221,9 @@ first rule: development 0.996554 → 0.996561 (`ucarf15a` +0.000102, `tambf22a` 
 `cp2` -0.608268 → 0.974184, `cp31` 0.708701 → 0.998118, `alltone` 0.836374 → 0.848627, `dtmf` 0.923076
 → 0.926646, `cp0` +0.000001); the group then: development 0.996821 (`noisy` +0.005154, `ucarf15a`
 +0.000046), validation 0.996951 → 0.998262 (`t04` +0.006559), `dtmf` +0.000004; the quiet-frame gain
-on the call-progress models then: `dtmf` 0.926650 → 0.931147 and nothing else (the library's head
-decodes all 77 as the scratch copy with the three rules and that gain, by hash). Each alone on the
+on the call-progress models then: `dtmf` 0.926650 → 0.931147 and `alltone` by -4.65e-9 among the 77
+(and `xfer` outside them, above; the library's head decodes all 77 as the scratch copy with the three
+rules and that gain, by hash). Each alone on the
 baseline: the call-progress rows development +0.000007, validation 0, tones 0.966333; with the group
 validation 0.997048 (`t04` +0.001452: the run after `t04` 683 needs the first rule). Why the
 call-progress vectors move so much: on the speech path a steady tone's mid-frame pitch is P25's floored
@@ -4135,7 +4190,11 @@ column is covered.
 
 **Where it does not apply.** The mid-frame model takes this frame's voicing, as before, for a frame
 with no voiced band that is not marked as lacking a pitch. No mark of the frame before is read by
-the rule: a frame after a P25 tone model takes the rule as after any model. The first form of this
+the rule. Since P25's tone path change set, a frame after a P25 tone model (one the decoder's own
+test, `mbe_imbe4400_tone_model()`, accepts) takes its own model at mid-frame in P25's rendering,
+before any mark of its own is read ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames)),
+so the rule no longer reaches it there; what follows records the column rule's own form, which this
+change set measured against. The first form of this
 change took this frame's voicing after a tone model; nothing measured supported that, and the
 previous model's mark is caller state: one forged float there changed 159 of 160 samples of a public
 P25 decode. Measured on the scratch build (the rule after a
@@ -5254,7 +5313,10 @@ the grid) and then reverted (`25f30e8`): on the library, with the floored advanc
 alone takes `dtmf50` and `dtmf100` from 0.962324 to 0.978410 (0.982642 on the study's own scratch base
 with the floored advance, whose tie switch changes nothing there), and the tie changes no tone vector at
 any offset from 0.25 to 3 samples (a scratch switch on the library, the first three rules in, whole-file
-correlation at lag 0 on the 77 P25 speech and tone vectors: at 1 sample one decode moves, `t02`, by 2e-7;
+correlation at lag 0 on the 77 P25 speech and tone vectors: at 1 sample, the form committed, `t02` by
+-3.0e-7 and `t03` by -4.7e-8 (builds of `1d89011` and `f2fa4e0`, every sample of the 103 non-held-out
+P25 vectors compared: 199 samples of `t02` in frames 1790-1791 and 205 of `t03` in frames 467-468, no
+other decode; the scan first given filtered correlation changes under 1e-7 and named `t02` alone);
 at 2 and 3 `noisy` by 1e-6 too; at 4 `alltone` falls by 0.000552; at 6 by 0.001069, `dtmfvbad` by
 0.017395; at 16 also `dtmf` by 0.010285, `dtmf25` by 0.054263, `t03` by 0.000154). The case existed only
 on the older base; nothing measured on the library asks for the tie.
@@ -9867,9 +9929,9 @@ the copy with the three rules and the call-progress gain):
 The vectors that move, baseline → head: `dam40` 0.991430 → 0.995755, `noisy` 0.959701 → 0.964855,
 `ucarf15a` 0.998940 → 0.999088, `tambf22a` 0.999152 → 0.999191, `clean` +0.000002, `t02` +0.000001;
 `t04` 0.991000 → 0.997559, `tambf32b` 0.996527 → 0.997491, `tambf32e` +0.000001, `tambf22b`
--0.000001. The study's figures for the first three rules on its scratch base (development
-+0.000477, validation +0.001494, `noisy` +0.0050, `t04` +0.0065, `ucarf15a` +0.00015) hold on the
-library to the digits given; its rule-1-alone tone figures do not (`dtmf50` and `dtmf100` fell by 0.052
+-0.000001. The first three rules on the library: development +0.00048341, validation +0.00150443
+(the study's scratch base had +0.000477 and +0.001494, which the library's figures do not match to the
+digits; its `noisy` +0.0050, `t04` +0.0065 and `ucarf15a` +0.00015 do to those given); its rule-1-alone tone figures do not (`dtmf50` and `dtmf100` fell by 0.052
 there and rise by 0.016 here, the nine DTMF vectors rose by 0.012 there and by 0.016 to 0.023 here):
 the library's P25 train advances by the floored mean on the grid, which the study's base lacked.
 

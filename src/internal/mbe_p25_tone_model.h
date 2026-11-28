@@ -32,14 +32,19 @@
  * other harmonic 1..L unvoiced (Vl 0); the tone harmonics' magnitudes
  * positive, finite and normal, a dual tone's two in the ratio of their droops
  * sinc^2(pi l / 256) the player writes (within 2^-20 of it) but for a
- * call-progress row's, which keeps two levels of its own, and every other
- * magnitude 0 by its bit pattern; log2Ml[1..L] finite. Not constrained: the
- * tone's common level (a call-progress tone's two levels), the finite values
- * of log2Ml, Vl and Ml above L,
- * gamma, the pulse train and the rest of the synthesis state, which are state
- * like any other (changing them changes the next frame). Every model the
- * player marks passes (imbe4400_take_tone() takes a tone only where the two
- * levels it will write are positive normal floats).
+ * call-progress row's, which keeps two levels of its own, free in their ratio
+ * but each in [2^-64, 2^30] by its bit pattern (every level a taken tone
+ * renders lies in about [2^-23.5, 2^22.2]: the derivation at
+ * IMBE_PROGRESS_LO_BITS in imbe7200x4400.c), and every other magnitude 0 by
+ * its bit pattern; log2Ml[1..L] finite. Not constrained: a one-amplitude
+ * tone's common level, the ratio of a call-progress tone's two levels, the
+ * finite values of log2Ml, Vl and Ml above L, gamma, the pulse train and the
+ * rest of the synthesis state, which are state like any other (changing them
+ * changes the next frame). Every model the player marks passes:
+ * imbe4400_take_tone() takes a one-amplitude tone only where the two levels it
+ * will write are positive normal floats and a call-progress tone only on its
+ * stored values within bounds, and after the frame's synthesis the data path
+ * keeps the mark only on a model this test accepts.
  * @param mp A model; any state (its harmonic count is checked).
  * @return 1 for a tone model, 0 otherwise.
  */

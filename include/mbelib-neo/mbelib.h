@@ -972,7 +972,10 @@ MBE_API int mbe_decodeImbe7200x4400SoftFrame(const mbe_soft_bit imbe_fr[8][23], 
  * are left holding the tone model synthesized. A word in caller state counts
  * only if the decoder's own tone test, run again on the model it sits in,
  * gives exactly that word (the model at the pitch, L and K its pitch code
- * decodes to, and the test on its voicing and decoded magnitudes); any other
+ * decodes to, and the test on its voicing and decoded magnitudes), and a
+ * call-progress tone only with its stored magnitudes in a bounded range (its
+ * two tone magnitudes in [2^-20, 2^20], every other +0 or positive normal and
+ * at most 2^20, `log2Ml` finite, the voicing as the word reads it); any other
  * plays as no tone. No result flag is set for it, and ProVoice frames never
  * play it (their states keep 0 in `Vl[0]`): a state moved between the P25 and
  * the ProVoice entry points in mid-stream is outside the stream contract, and

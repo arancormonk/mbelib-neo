@@ -1724,11 +1724,12 @@ imbe_tone_structure(const mbe_parms* mp, int l1, int l2) {
  * bits), and log2Ml[1..L] finite. What the test does not constrain: the
  * common level of the two harmonics (any positive normal value plays as a
  * tone at that level; one past the renderer's magnitude limit is capped there
- * as any magnitude is), and for a call-progress row (IMBE_TONE_PROGRESS) its
- * two levels altogether (any two positive normal levels: the player writes
- * the two that the frame's decoded magnitudes give, imbe_progress_levels(),
- * so a caller's state with any such pair is the state of a stream that
- * played that call-progress tone at those levels), the finite values of
+ * as any magnitude is), and for a call-progress row (IMBE_TONE_PROGRESS) the
+ * ratio of its two levels (the player writes the two that the frame's decoded
+ * magnitudes give, imbe_progress_levels(), so a caller's state with any pair
+ * in the range below is the state of a stream that played that call-progress
+ * tone at those levels; each level must lie in [2^-64, 2^30] by its bits,
+ * which every level a taken tone renders lies inside), the finite values of
  * log2Ml (the decoded frame's, which the phase source reads as for any
  * model), Vl and Ml above L, gamma, the pulse train and the rest of the
  * synthesis state. Those are state like any other: changing them changes the
@@ -1926,8 +1927,8 @@ mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
  * it, plays the repeated frame's magnitudes at that frame's gain, applied once
  * (the repeat limit's reset model has log2Ml 0: no gain).
  * A tone model is what imbe4400_take_tone() takes (quiet_allowed is false
- * exactly then, for a tone of one amplitude): a tone it refuses, its levels not
- * positive normal floats, plays as speech and takes the gain as speech. The
+ * exactly then, for a tone of one amplitude; a call-progress tone model takes
+ * the gain): a tone it refuses plays as speech and takes the gain as speech. The
  * gain multiplies the
  * model's magnitudes before P25's rendering reads its own models by the 500
  * Hz columns (mbe_subframe.c, p25_column_voicing()), so a band whose voicing
