@@ -284,8 +284,8 @@ same_pitch(const float* a, const float* b) {
  *          + 2 (sqrt(2) + 1 - 2 sqrt(1.5)) (y - 1.5)^2,
  * the mid-frame fundamental is floor(2^19 sqrt(fa fb) q(y) / sqrt(y)) / 2^19:
  * the geometric mean times q(y) / sqrt(y), which is 1 at the octave's ends and
- * at y = 1.5 and reaches 1 - 1.2035e-3 at y = 1.1869 and 1 + 7.7104e-4 at
- * y = 1.7701 between them, then floored. Read on DVSI's rate-33 pulse-train
+ * at y = 1.5 and reaches 1 - 1.20351e-3 at y = 1.18693 and 1 + 7.71036e-4 at
+ * y = 1.77007 between them, then floored. Read on DVSI's rate-33 pulse-train
  * vectors from the cumulative advance of DVSI's pulse train along files that
  * change code often, the codes' own fundamentals in (the floor told from
  * rounding, from none and from a 2^-20 grid). P25's decoder plays the same
@@ -298,12 +298,21 @@ same_pitch(const float* a, const float* b) {
  * pi times the whole number of steps over 2^19, rounded to float once. Over
  * every ordered pair of different rate-33 codes (14,280 pairs) the unfloored
  * number of steps lies at least 9.26e-5 of a step from a whole number (b0 90
- * and 98, 6225.000093 steps), 9.5e-9 of itself, and exact arithmetic
- * (decimal, 60 digits) floors every pair as the
- * library's double arithmetic does, so no build's double arithmetic (x87's
- * extended one, fast-math's reordering) floors it otherwise; a caller's
- * pitches can put the value anywhere within the range below, and each build
- * then floors as its arithmetic gives, the pitch staying within a step.
+ * and 98, 6225.000093 steps), 9.52e-9 of itself, and exact arithmetic
+ * (decimal, 60 digits) floors every pair as the library's double arithmetic
+ * does, so no build's double arithmetic (x87's extended one, fast-math's
+ * reordering) floors a pair of codes otherwise; the floored counts are 4282 to
+ * 25971 steps, where 2 pi N / 2^19 in double lies at least 4.1e-11 of itself
+ * from a float rounding edge, so every build rounds it alike and the pitch
+ * stored lies within 1.3e-3 of a step of the grid.
+ * A caller's pitches are not bound so. Their unfloored count can lie as near
+ * a whole number as their floats allow, and a build whose double arithmetic
+ * differs there can floor it one step otherwise. The narrowing to float keeps
+ * the pitch within half a step of the floored grid value only while it is
+ * under 128 (half a float ulp is 0.32 step from 64 to 128, 0.64 from 128 to
+ * 256, and doubles with each octave above); at the top of the range below
+ * half an ulp is 1024, about 8.5e7 steps, so there the pitch is the float
+ * nearest the floored grid value and may lie millions of steps off the grid.
  * Its range. The two pitches are positive normal floats (the caller checks,
  * mbe_subframe_mid_model()); the product of the two fundamentals, P = a b /
  * (2 pi)^2 in cycles per sample squared (the codes' lie below 1/4), is
@@ -319,8 +328,11 @@ same_pitch(const float* a, const float* b) {
  * where a double holds every half step and floor() returns a whole number
  * exactly; a count under 1 (P below about 2^-38, a mean under 2^-19 cycle)
  * floors to 0, no pitch; and the pitch, 2 pi times fewer than 2^52 steps over
- * 2^19, is below 5.5e10 and, when not 0, at least 2 pi 2^-19: a normal float
- * either way.
+ * 2^19, is either 0 (a count floored to 0: no normal float, and the caller
+ * gives the frame no pitch) or a normal float from 2 pi 2^-19 to below 5.5e10.
+ * The largest pair of neighbouring floats accepted, 0x50C90FDA and 0x50C90FDB
+ * (in either order), lies 2.0e-8 of the bound below it and the next pair up
+ * 1.3e-7 above, so no build's arithmetic accepts them otherwise.
  */
 #define AMBE2450_MID_PRODUCT_MAX 18446744073709551616.0 /* 2^64 */
 
@@ -642,7 +654,13 @@ pulsed_mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voi
  * times 1 + the excess it stays above FLT_MIN, and a mean so near FLT_MAX that
  * the product passes it gives 0, no pitch, which the caller rejects
  * (positive_normal()) as it rejects every pitch that is not positive and
- * normal (the conversion of a double past the float range is not defined). */
+ * normal (the conversion of a double past the float range is not defined).
+ * The largest pair of neighbouring floats accepted, 0x7F7FFCB7 and 0x7F7FFCB8
+ * (in either order), gives 4.0e-8 of FLT_MAX below it (0x7F7FFFFE), the next
+ * pair up 1.9e-8 above it (0); no build's arithmetic moves either across.
+ * Between the pitches of two codes (15,252 ordered pairs of different pitch)
+ * the exact value lies at least 2.4e-12 of itself from a float rounding edge,
+ * and the double formed here rounds to the float the exact value does. */
 static float
 dstar_mid_pitch(float a, float b) {
     const double pitch = sqrt((double)a * (double)b) * (1.0 + MBE_DSTAR_MID_PITCH_EXCESS);
@@ -678,6 +696,8 @@ mid_pitch(const mbe_parms* prev_mp, const mbe_parms* cur_mp, enum mbe_voiced_syn
     if (!prev_voiced && !cur_voiced && pulsed_mid_pitch(prev_mp, cur_mp, rendering, &pulsed)) {
         return pulsed;
     }
+    /* cur_voiced is implied here (a voiced frame before one with no voiced
+     * band returned above); it is written out for the reader. */
     if (prev_voiced && cur_voiced && !imbe_rendering(rendering)) {
         if (same_pitch(&prev_mp->w0, &cur_mp->w0)) {
             return cur_mp->w0;
