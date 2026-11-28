@@ -714,17 +714,19 @@ The CTest suite includes:
   six codes (the encoder's own stored model is compared with the decoder's by bit pattern, `w0`
   included, in its state parity test); the two AMBE encoders' bits on a fixed synthetic input of
   11,000 frames pinned where the build gives an x86-64 IEEE build's arithmetic
-  (`test_encoder_bits_pinned`; the base gives the same hashes; its last 8,000 frames mix voiced
+  (`test_encoder_bits_pinned`; the branch below, `7c6a506`, gives the same hashes, which its block
+  lengths at 20 harmonics moved from the base's; its last 8,000 frames mix voiced
   harmonics and high-passed noise so that rate 33's encoder with its unvoiced offset read 4e-5 above
   the nominal pitch, and the D-STAR encoder measuring 4e-5 above it, change its bits). Rate 33's
   floored parabola (`test_ambe2450_mid_pitch_codes`): every ordered pair of the 120 codes, by bit
   pattern in every build, against the parabola formed in the test (Lagrange's form, the mantissa by
   halving and doubling), the floor's margin asserted (9.0e-5 to 9.5e-5 of a step, at b0 90 -> 98),
-  the harmonic count from that pitch, P25's sqrtf of the product; `test_ambe2450_mid_pitch`: equal
+  the harmonic count from that pitch, ProVoice's sqrtf of the product and P25's floored parabola with
+  its excess (the branch below's reference, by its bits); `test_ambe2450_mid_pitch`: equal
   pitches the pitch itself, at a code and off the grid; caller pitches off the grid either way and a
   step of one ulp, each a whole number of steps; one or no voiced frame, a pitch-carrying frame
   before a voiced one (sqrtf) and the mark on a voiced frame (the rule, 0.14 and 0.08 rad a sample),
-  a silence frame; +0, -0, positive and negative subnormals, -1, both infinities and quiet and
+  a silence frame, ProVoice's rendering the geometric mean and P25's its own parabola; +0, -0, positive and negative subnormals, -1, both infinities and quiet and
   signalling NaNs of either sign in either frame giving no pitch and no voiced band; the product's
   bound at 2^64 (past it in either order no pitch, just under the rule's pitch), the largest pair of
   neighbouring floats accepted (0x50C90FDA and 0x50C90FDB, in either order: the rule's pitch, a
@@ -743,12 +745,19 @@ The CTest suite includes:
   times 1 + 5.0e-5 in double rounded once (bits where the build allows, an ulp elsewhere) and the
   harmonic count from it (`count_is()`: that count, or in builds that may round the pitch an ulp
   otherwise the count at either neighbouring float); equal codes the code's pitch; a pitch-carrying
-  onset, two unvoiced frames and P25's rendering the geometric mean in float, the mark on a voiced
+  onset and two unvoiced frames the geometric mean in float, ProVoice's rendering too and P25's its
+  floored parabola, the mark on a voiced
   frame the rule (0.14 and 0.08 rad a sample); the same float classes in either frame (no pitch); the
   largest pair of neighbouring floats whose mean with the excess stays at or under `FLT_MAX`
   (0x7F7FFCB7 and 0x7F7FFCB8, in either order: the rule's pitch), the pair above it and the two
   largest floats, in either order (no pitch, finite samples); `test_pitch_step_keeps_the_train`,
-  `test_octave_steps` and `test_mid_model` with the excess named. Mutations (a scratch runner, not committed; each mutation built
+  `test_octave_steps` and `test_mid_model` with the excess named; since the merge onto the branch
+  below, `test_p25_mid_pitch_pairs` (from below) checks D-STAR's and rate 33's renderings on every
+  pair of P25 codes against `reference_voiced_mid_pitch()` and ProVoice's against the geometric mean,
+  `test_mid_model_reads_by_position` takes each rendering's phase sources as the rendering forms them
+  (`reference_phase_input()`: in P25's an unvoiced band's with the unvoiced factor taken out), and
+  `test_p25_rendering_copies` (from below) compares P25's copy of the filler with the shared one run
+  with its phases. Mutations (a scratch runner, not committed; each mutation built
   into a Debug build of the head and run through eight tests; the counts from its logs): 60 run, 53
   failing a test: the reading by position on the amplitudes only (the phases by frequency), on the
   phase envelope only (the magnitudes by frequency), in P25's rendering, in ProVoice's, in every

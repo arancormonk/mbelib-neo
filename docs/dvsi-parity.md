@@ -10381,7 +10381,10 @@ mid-frame pitch the floored parabola ([Rate 33: mid-frame pitch](#rate-33-mid-fr
 the geometric mean times `1 + 5.0e-5` ([D-STAR: mid-frame pitch](#d-star-mid-frame-pitch)). After a
 review, a fix round decided the by-position reading's harmonic in integers (a float quotient read
 the harmonic below a whole position in the fast-math builds), moved D-STAR's table entry 54 by a step
-and regenerated the mid-frame phases once. P25, ProVoice, TETRA, `mbe_synthesizeSpeechf()` and every
+and regenerated the mid-frame phases once. The branch was then merged onto the stack's head,
+`fix/p25-quiet-frames` (`7c6a506`: the AMBE block lengths at 20 harmonics, four rules of DVSI's P25
+decoder, P25's quiet frames), and D-STAR's 54, read again on the merged code, went back to 12128
+([D-STAR pitch](#d-star-pitch)). P25, ProVoice, TETRA, `mbe_synthesizeSpeechf()` and every
 encoder's bits are unchanged. The gate sets `ambe-mid-frame-development`, `-validation`, `-tones`,
 `-channel` and `-final` were declared in the branch's first commit, before any build of the branch
 was scored, after the study's scratch build had been measured on the development, validation, tone,
@@ -10392,7 +10395,53 @@ development and validation) and what the pulse trains prefer, so validation is i
 The declared descriptions say otherwise in places (that the constant was fitted on development
 alone): the file stays as declared.
 
-**The four sets, scored on the final code.** One combined run of the scoreboard's four stages (each
+**The merge, and the four sets scored on the merged code.** The merge (`2f5bdbb`, a merge commit of
+`7c6a506` into the fix round's head `135afa7`) keeps both sides: P25's rendering runs the branch
+below's own copies at mid-frame (`mid_pitch()` returning `imbe_mid_pitch()`, `p25_fill_mid_bands()`
+with P25's column helpers), ProVoice's the shared `fill_mid_bands()` with its phases regenerated
+there and the geometric mean, D-STAR's and rate 33's `fill_mid_bands()` without phases, then
+`read_mid_bands_by_position()`, and `dstar_mid_pitch()` / `ambe2450_mid_pitch()` between two voiced
+frames of different pitch; rate 33's wave and factor stay removed. The gate file is the union of the
+two parents' (150 sets: 130 of the base, 15 the branch below added, this branch's 5), every set as
+its parent has it. The AMBE golden hashes the merge regenerated are this branch's own (`135afa7`'s,
+all eight): the branch below never changed them, its block lengths reaching no frame of the golden
+streams, and every P25, ProVoice and public hash is `7c6a506`'s. The pinned encoder input's two
+hashes became the branch below's (the block lengths change those bits; this branch changes none).
+The class C entries were read again on the merged code ([D-STAR pitch](#d-star-pitch), [Rate 33:
+pitch](#rate-33-pitch)): none changes by the decision rule, and D-STAR's 54, moved by the fix round
+on a reading taken before the block lengths, goes back to 12128 (`a73fa7c`). One combined run of the
+scoreboard's four stages (each run aligned freely, then both at their joint lags; both runs'
+encodings decoded by the candidate's decoder): the baseline a clean build of `git archive 7c6a506`
+(`build/baseline-tools-merged`), the candidate a clean build of `git archive a73fa7c` (the merged
+code with 54 at 12128; the later commits change documents, tests and comments only). All four sets
+pass, 99 of 99 checks, the same checks that passed before the merge. Both reports hold 255 vector
+records and carry 75 encoder-row hashes (all equal), 75 speech PCM hashes, 156 tone and 24 channel
+PCM hashes; P25's PCM hashes are equal on every vector (25 speech, 52 tone, 8 channel), D-STAR's and
+rate 33's differ on every vector but the same four D-STAR tone vectors. Means of the change against
+`7c6a506` (bootstrap 95% interval over recordings), D-STAR / rate 33, which is the gain on top of the
+block lengths:
+
+| Partition | Correlation at lag 0 | Distance from DVSI's decode (dB) | Distance from the input (dB) | Level against DVSI's (dB) |
+|---|---|---|---|---|
+| Development (20) | +0.002757 (0.00159, 0.00442) / +0.003075 (0.00209, 0.00442), every vector up | -0.1889 / -0.1538, every vector down | +0.0049 / +0.0057 | +0.0065 / +0.0075 |
+| Validation (5) | +0.001819 (0.00074, 0.00254) / +0.002630 (0.00102, 0.00370), every vector up | -0.2051 / -0.1409, every vector down | +0.0049 / +0.0075 | +0.0067 / +0.0025 |
+
+From 0.995722 to 0.998479 (D-STAR) and 0.995169 to 0.998244 (rate 33) on development, 0.996905 to
+0.998725 and 0.995049 to 0.997680 on validation; the least gain on a vector +0.000907 / +0.001084
+(development) and +0.000736 / +0.000553 (validation). Against the input: the distance rises on 15
+and 19 of 20 development vectors and 4 and 5 of 5 validation ones, at most +0.0120 dB (D-STAR
+`clean`) and +0.0137 (rate 33 `dam80`); the waveform correlation with the input moves by -0.000288 /
+-0.000064 on development (12 and 12 of 20 falling) and +0.000687 / -0.000212 on validation (1 and 2
+of 5 falling); PESQ was not measured again. Tones: no encoder measure moves; D-STAR's frequency
+error -1.15e-5 in the mean, its level error -0.00027 (`knox_16` -0.0111 dB) and balance error
++0.00017 (`knox_9` +0.0043 dB), rate 33's unmoved but the detector's agreement (`cpvbad` +0.0056).
+Channel: no mute statistic moves; the distance from DVSI's decode falls by 0.1453 / 0.1409 dB with
+hard decisions and 0.1395 / 0.1421 dB with soft ones, on every vector, at the same coverage as
+before (1.000 / 0.750 hard, 0.937 / 0.991 soft). The record's other figures (the rule-by-rule table,
+the pulse trains, what is left, PESQ, timing) were taken before the merge and are labelled where
+they stand.
+
+**The four sets, scored on the fix round's final code (before the merge).** One combined run of the scoreboard's four stages (each
 run aligned freely, then both at their joint lags; both runs' encodings decoded by the candidate's
 decoder): the baseline a build of `git archive e345239` (the head of `fix/dvsi-low-band`), the
 candidate a build of `git archive 456cef4`, the branch's code after the fix round (its later commits
@@ -10553,13 +10602,13 @@ about 30,000 (not this change set's). The time profile around a change of the ha
 [Synthesis in subframes](#synthesis-in-subframes).
 
 **PESQ** (NB, 25 development and validation vectors; the standard error clustered by recording; the
-library's base against the final code): against the input D-STAR -0.0069 +- 0.0010 (6 of 25 up) and
+library's base, `e345239`, against the fix round's final code, before the merge): against the input D-STAR -0.0069 +- 0.0010 (6 of 25 up) and
 rate 33 -0.0063 +- 0.0018 (7 of 25), a cost; against DVSI's decode D-STAR +0.0056 +- 0.0005 (25 of 25)
 and rate 33 -0.0005 +- 0.0007 (10 of 25), no change established for rate 33 (the vectors that fall
 are listed above).
 
 **Timing** (`bench_replay` on hard-decision frames, Release builds with SIMD, fast-math and LTO, not
-native, of the base and the final code, seven alternating invocations pinned to one core, each the
+native, of the base, `e345239`, and the fix round's final code, before the merge, seven alternating invocations pinned to one core, each the
 median of five runs; load average 3.1 to 6.8 from other work, one run): the rate-33 decode +11.1%
 (median of the invocation medians 8.264 -> 9.179 us a frame, the ranges of invocation medians apart,
 8.152 to 8.675 against 8.858 to 9.424), D-STAR +6.8% (7.624 -> 8.146, ranges overlapping, 7.530 to
