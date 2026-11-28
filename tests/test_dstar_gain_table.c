@@ -29,7 +29,14 @@
  *   midpoint on their own sides, a target above the top level, below the
  *   first, 1e8 and a NaN at their stated indices, in every build; beside each
  *   of the 63 midpoints at every L, the shared quantizer and the pinned
- *   decision equal where the build evaluates float arithmetic as written.
+ *   decision equal where the build evaluates float arithmetic as written
+ *   (FLT_EVAL_METHOD 0, no fast-math in the library) and the platform's
+ *   0.5 log2f(L), which the shared quantizer reads, is the table's (under
+ *   glibc every L), counted elsewhere.
+ * - Exact where: the table against the double log2() rounded to float, by
+ *   bits everywhere; against this platform's log2f() by bits under glibc,
+ *   within one float step elsewhere (MSVC's and macOS's libm cannot be run
+ *   here).
  * - The public encoder on PCM well above the 62/63 midpoint (+-0.1, target
  *   0.167 above it in table units) sends 63 with its gamma; the review's
  *   public input, whose target lies within the builds' analysis differences
@@ -38,8 +45,10 @@
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
-#include <stdio.h>
+#include <stdio.h> /* also defines __GLIBC__ with glibc (the log2f() comparisons below) */
 #include <string.h>
+/* IWYU pragma: no_include <features.h> (glibc's own header; __GLIBC__ comes with <stdio.h>, and other C libraries
+ * have no such header) */
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -396,18 +405,51 @@ shared_gain_index(float mean_a, int L) {
     return q.b[2];
 }
 
-/* The table of 0.5 log2 L the pinned decision reads. */
+/* Whether the platform's log2f() is glibc's, whose values at L 1..56 the table holds (correctly rounded). */
+#if defined(__GLIBC__)
+static const int glibc_libm = 1;
+#else
+static const int glibc_libm = 0;
+#endif
+
+/* 0.5 log2f(L) as the shared quantizer forms it with this platform's libm. */
+static float
+platform_half_log2(int L) {
+    return stored(0.5f * stored(log2f((float)L)));
+}
+
+/* Whether this platform's 0.5 log2f(L) is the table's entry, by bits. */
+static int
+platform_matches_table(int L) {
+    return float_bits_equal(mbe_ambe2400_enc_half_log2(L), platform_half_log2(L));
+}
+
+/* The table of 0.5 log2 L the pinned decision reads: by bits against the double log2() rounded to float
+ * everywhere (a correctly rounded double result rounded once); against this platform's log2f() by bits under
+ * glibc and within one float step elsewhere (another libm may be a step off at some L, the library still right:
+ * the table is what makes the decision independent of the libm), the L that differ counted. */
 static void
 test_half_log2_table(void) {
+    int platform_differs = 0;
     for (int L = 1; L <= 56; L++) {
         const float lib = mbe_ambe2400_enc_half_log2(L);
-        const float libm = stored(0.5f * stored(log2f((float)L)));
         const float exact = (float)(0.5 * log2((double)L));
-        if (!float_bits_equal(lib, libm) || !float_bits_equal(lib, exact)) {
-            fail("0.5 log2 L table", L, lib, exact);
+        if (!float_bits_equal(lib, exact)) {
+            fail("0.5 log2 L table against the double log2()", L, lib, exact);
+        }
+        const float libm = platform_half_log2(L);
+        if (!float_bits_equal(lib, libm)) {
+            platform_differs++;
+            const int one_step =
+                float_bits_equal(nextafterf(lib, FLT_MAX), libm) || float_bits_equal(nextafterf(lib, -FLT_MAX), libm);
+            if (glibc_libm || !one_step) {
+                fail("0.5 log2 L table against this platform's log2f()", L, lib, libm);
+            }
         }
     }
-    puts("D-STAR encoder: 0.5 log2 L for L 1..56 equal to 0.5 log2f(L) and to the correctly rounded value");
+    printf("D-STAR encoder: 0.5 log2 L for L 1..56 equal to the correctly rounded value; this platform's 0.5 log2f(L) "
+           "differs at %d L (%s)\n",
+           platform_differs, glibc_libm ? "glibc: required 0" : "not glibc: one float step allowed");
 }
 
 /* The 62/63 midpoint and the rules, through D-STAR's own gain step. */
@@ -468,8 +510,10 @@ test_pinned_boundary(void) {
  * where the build evaluates as written; counted elsewhere). */
 static void
 test_pinned_agrees(void) {
-    long n = 0, differ = 0;
+    long n = 0, differ = 0, n_other = 0, differ_other = 0;
     for (int L = 1; L <= 56; L++) {
+        /* Only where the shared quantizer's 0.5 log2f(L) is the table's can the two be required to agree. */
+        const int same_table = platform_matches_table(L);
         for (int c = 0; c < 63; c++) {
             const double mid = 0.5 * ((double)table_entry(c) + (double)table_entry(c + 1));
             /* mean_a whose target is near the midpoint: 2 mid - 0.09 - 0.5 log2 L. */
@@ -478,17 +522,23 @@ test_pinned_agrees(void) {
                 m = nextafterf(m, -FLT_MAX);
             }
             for (int k = 0; k < 65; k++, m = nextafterf(m, FLT_MAX)) {
-                n++;
-                differ += shared_gain_index(m, L) != dstar_gain_index(m, L, 0.0f, NULL);
+                const int d = shared_gain_index(m, L) != dstar_gain_index(m, L, 0.0f, NULL);
+                if (same_table) {
+                    n++;
+                    differ += d;
+                } else {
+                    n_other++;
+                    differ_other += d;
+                }
             }
         }
     }
     if (ieee_build && differ != 0) {
         fail("the shared and the pinned decision", (int)differ, (double)differ, 0);
     }
-    printf("D-STAR encoder: shared and pinned decisions differ on %ld of %ld targets beside the 63 midpoints "
-           "(L 1..56; %s)\n",
-           differ, n, ieee_build ? "required 0 in this build" : "counted only in this build");
+    printf("D-STAR encoder: shared and pinned decisions differ on %ld of %ld targets beside the 63 midpoints at the L "
+           "where this platform's 0.5 log2f(L) is the table's (%s), and on %ld of %ld at the other L (counted)\n",
+           differ, n, ieee_build ? "required 0 in this build" : "counted only in this build", differ_other, n_other);
 }
 
 /* +-A on a 32-bit generator's top bit, the frame the review built: s = 1664525 s + 1013904223 from 7. */

@@ -95,6 +95,12 @@
  * median was +0.2244 dB at 1.075, and -0.0316, +0.0004 and +0.0321 dB at
  * 1.040, 1.045 and 1.050 (the scoreboard's encoder.vs_dvsi_bits.level_offset_db,
  * the 20 development vectors, aligned freely); 1.045 puts it nearest 0.
+ * Encoder output is not bit-identical across builds: the analysis's floats
+ * differ in their last places between builds (fast-math, x87), so a frame
+ * whose gain target lies within those differences of a midpoint between two
+ * levels can go out as either neighbour (the gain index decision itself is
+ * pinned, mbe_ambe2400_enc_quantize_gain()); so can any other quantized field
+ * near its own decision boundary.
  */
 #define AMBE2400_ENC_MAG_SCALE 1.045f
 
@@ -364,10 +370,11 @@ ambe2400_enc_fill_parms(const struct ambe_enc_frame* q, mbe_parms* cur_mp) {
 
 /*
  * 0.5 log2(L) for L 0..56 (0 unused), as floats: glibc's log2f() of each
- * whole L, correctly rounded, times 0.5 (test_dstar_gain_table checks the
- * table, through mbe_ambe2400_enc_half_log2(), against 0.5f * log2f((float)L)
- * and against the correctly rounded value). A table, so the decision below does
- * not depend on the platform's libm.
+ * whole L, correctly rounded, times 0.5. A table, so the decision below does
+ * not depend on the platform's libm. test_dstar_gain_table checks it, through
+ * mbe_ambe2400_enc_half_log2(), against the double log2() rounded to float in
+ * every build, and against 0.5f * log2f((float)L) by bits under glibc (within
+ * one float step elsewhere).
  */
 static const float ambe2400_half_log2_L[57] = {
     0.0f,        0.0f,        0.5f,        0.792481244f, 1.0f,        1.16096401f, 1.2924813f,  1.40367746f,
