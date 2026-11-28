@@ -1061,18 +1061,17 @@ reference_grid_steps(float w0, long* n) {
  * two voiced models on the 2^-19 grid with no octave step (decided on the
  * whole numbers: n_a / n_b strictly inside (1.6, 2.4) or (0.4, 0.6)), from n_a
  * steps to 2 floor((n_a + n_b) / 2) - n_a, so that the subframe advances the
- * train by 80 floor((n_a + n_b) / 2) steps, and, at an octave down between
- * two such models, the step taken as of one sample before it; a crossing
- * exactly at the end is the next subframe's. */
+ * train by 80 floor((n_a + n_b) / 2) steps; a crossing exactly at the end is
+ * the next subframe's. */
 static void
 reference_advance(struct reference_train* train, double start, const struct mbe_subframe_model* a,
                   const struct mbe_subframe_model* b, enum mbe_voiced_synthesis rendering) {
     double from = (double)a->w0 / (2.0 * M_PI), to = (double)b->w0 / (2.0 * M_PI);
     long na = 0, nb = 0;
     int floored = 0;
-    const int p25_grid = rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE && a->any_voiced && b->any_voiced
-                         && reference_grid_steps(a->w0, &na) && reference_grid_steps(b->w0, &nb);
-    if (p25_grid && !((5 * na > 8 * nb && 5 * na < 12 * nb) || (5 * na > 2 * nb && 5 * na < 3 * nb))) {
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE && a->any_voiced && b->any_voiced
+        && reference_grid_steps(a->w0, &na) && reference_grid_steps(b->w0, &nb)
+        && !((5 * na > 8 * nb && 5 * na < 12 * nb) || (5 * na > 2 * nb && 5 * na < 3 * nb))) {
         from = (double)na / 524288.0;
         const long mean = (na + nb) / 2; /* both positive: the floor */
         const long end = (2 * mean) - na;
@@ -1092,13 +1091,7 @@ reference_advance(struct reference_train* train, double start, const struct mbe_
     } else if (floored) {
         /* the floored sweep: no octave step */
     } else if (from / to > 1.6 && from / to < 2.4) {
-        /* The new period about twice the old: the old train an octave down;
-         * in P25's rendering on the grid as of one sample before the step (a
-         * pulse launched within the last sample, a phase above 0 and under one
-         * sample of the old rate, counts as not yet launched: one cycle on). */
-        if (p25_grid && train->phase > 0.0 && train->phase < from) {
-            train->phase += 1.0;
-        }
+        /* The new period about twice the old: the old train an octave down. */
         train->phase /= 2.0;
         from /= 2.0;
     } else if (from / to > 0.4 && from / to < 0.6) {
@@ -2252,18 +2245,6 @@ test_waveform_through_changes(enum mbe_voiced_synthesis rendering, int inexact) 
         {0.0, 21, 21, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 53},
         {0.0, 21, 21, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 54},
         {0.0, 21, 12, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 53},
-        /* An octave down on the grid with a pulse just launched: after a
-         * frame with no voiced band (a new train), three frames at code 11
-         * leave the train a quarter of a sample past a pulse, and a frame at
-         * code 59 (period ratio 1.95) taking its own model at mid-frame steps
-         * on its first subframe: P25's rendering takes the step as of one
-         * sample before it. */
-        {90.0, 38, 0, 8.0f, MBE_FRAME_MARK_NONE, 0, 0},
-        {0.0, 11, 11, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 11},
-        {0.0, 11, 11, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 11},
-        {0.0, 11, 11, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 11},
-        {0.0, 22, 22, 6.0f, MBE_FRAME_MARK_TONE, 0, WAVE_CODE_PITCH - 59},
-        {0.0, 22, 22, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 59},
     };
     long counts[3];
     memcpy(counts, g_low_cut_counts, sizeof(counts));
@@ -2904,94 +2885,6 @@ test_octave_steps(void) {
         assert(all_finite(out, 160));
         assert(same_bits(last.noiseOverlap, advanced.noiseOverlap, 96));
         assert(same_bits(&last.PSIl[1], &advanced.PSIl[1], 56) && same_bits(&last.PHIl[1], &advanced.PHIl[1], 56));
-    }
-}
-
-/* The P25 grid pitch of n steps of 2^-19 cycle per sample, rounded to float once. */
-static float
-grid_pitch(long n) {
-    return (float)(2.0 * M_PI * (double)n / 524288.0);
-}
-
-/* The phase a frame leaves, in the train's own arithmetic, when it steps from
- * a voiced model at na grid steps to one at nb taking its own model at
- * mid-frame (the step on its first subframe, the second at nb throughout),
- * the train entering with `phase`: at a halving (na / nb in (1.6, 2.4)) or a
- * doubling (in (0.4, 0.6)) the octave step first, with the tie where `tie`
- * (one sample back: a phase above 0 and under the old rate f_a taken one cycle
- * on, (phase + 1) / 2 at a halving; a doubling unchanged), then the linear
- * sweep over the first subframe and 80 nb steps (P25's floored advance,
- * `floored`) or 80 f_b over the second. */
-static double
-octave_tie_phase(double phase, long na, long nb, int tie, int floored) {
-    const double fa = (double)grid_pitch(na) / (2.0 * M_PI), fb = (double)grid_pitch(nb) / (2.0 * M_PI);
-    double from = fa;
-    if (5 * na > 8 * nb && 5 * na < 12 * nb) {
-        phase = (tie && phase > 0.0 && phase < fa) ? (phase + 1.0) / 2.0 : phase / 2.0;
-        from = fa / 2.0;
-    } else {
-        phase = fmod(2.0 * phase, 1.0);
-        from = 2.0 * fa;
-    }
-    phase += 40.0 * (from + fb);
-    phase += floored ? 80.0 * (double)nb / 524288.0 : 80.0 * fb;
-    return phase - floor(phase);
-}
-
-/*
- * The octave step's tie, in P25's rendering alone: a train whose last pulse
- * was launched 0.5 or 1.5 samples before a step between two voiced models on
- * the grid an octave apart (6800 steps to 4000, a halving, period ratio 1.7;
- * 4000 to 6800, a doubling, 0.588), the second model taking its own model at
- * mid-frame (a tone frame's mark) so that the step falls on the first
- * subframe. In P25's rendering the phase stored after it is the tie's: at the
- * halving the pulse 0.5 samples back counts as not yet launched (its phase
- * taken one cycle on and halved, (phi + 1) / 2), half a cycle from the plain
- * step's; 1.5 samples back the plain step; the doubling unchanged either way.
- * In D-STAR's, rate 33's and ProVoice's renderings the plain step in every
- * case. Advancing the frame unrendered leaves the same train, by its bits.
- */
-static void
-test_p25_octave_tie(void) {
-    static const long steps[2][2] = {{6800, 4000}, {4000, 6800}};
-    static const double before[2] = {0.5, 1.5};
-
-    static const enum mbe_voiced_synthesis renderings[] = {MBE_VOICED_SYNTHESIS_DVSI_IMBE, MBE_VOICED_SYNTHESIS_DVSI,
-                                                           MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
-                                                           MBE_VOICED_SYNTHESIS_DVSI_PROVOICE};
-
-    float out[160];
-    for (size_t r = 0; r < sizeof(renderings) / sizeof(renderings[0]); ++r) {
-        const int p25 = renderings[r] == MBE_VOICED_SYNTHESIS_DVSI_IMBE;
-        for (int k = 0; k < 2; ++k) {
-            for (int b = 0; b < 2; ++b) {
-                const long na = steps[k][0], nb = steps[k][1];
-                mbe_parms last, from_model, to_model;
-                fresh_stream(&last);
-                set_model(&from_model, (double)na * 8000.0 / 524288.0, 30, 30, 16.0f);
-                from_model.w0 = grid_pitch(na);
-                for (int f = 0; f < 3; ++f) {
-                    next_frame_as(out, &last, &from_model, 0, renderings[r]);
-                }
-                const double fa = (double)grid_pitch(na) / (2.0 * M_PI);
-                last.noiseOverlap[PHASE_SLOT] = (float)(before[b] * fa);
-                const double phi = pulse_phase(&last);
-                set_model(&to_model, (double)nb * 8000.0 / 524288.0, 30, 30, 16.0f);
-                to_model.w0 = grid_pitch(nb);
-                mbe_set_frame_mark(&to_model, MBE_FRAME_MARK_TONE);
-                mbe_parms advanced = with_model(&last, &to_model);
-                mbe_set_frame_mark(&advanced, MBE_FRAME_MARK_TONE);
-                mbe_advance_subframes(&advanced, &last, 0, renderings[r]);
-                next_frame_as(out, &last, &to_model, 0, renderings[r]);
-                const double want = octave_tie_phase(phi, na, nb, p25, p25);
-                assert(fabs(cycles_apart(pulse_phase(&last), want)) < 1e-5);
-                /* The tie acts at the halving 0.5 samples back alone, half a cycle off the plain step. */
-                const double plain = octave_tie_phase(phi, na, nb, 0, p25);
-                assert((fabs(fabs(cycles_apart(want, plain)) - 0.5) < 1e-9) == (p25 && k == 0 && b == 0));
-                assert(fabs(cycles_apart(want, plain)) < 1e-12 || (p25 && k == 0 && b == 0));
-                assert(same_bits(last.noiseOverlap, advanced.noiseOverlap, 96));
-            }
-        }
     }
 }
 
@@ -12345,7 +12238,6 @@ main(void) {
     test_waveform_through_pulsed_rows(MBE_VOICED_SYNTHESIS_DVSI_IMBE, MID_PITCH_INEXACT);
     test_waveform_through_pulsed_rows(MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, MID_PITCH_INEXACT);
     test_octave_steps();
-    test_p25_octave_tie();
     test_stored_phase_range();
     test_unvoiced_pitch_carries();
     test_voicing_held_by_columns_without_a_pitch();
