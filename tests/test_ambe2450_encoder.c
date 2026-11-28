@@ -6,6 +6,7 @@
 /* AMBE+2 3600x2450 encoder: frame FEC, the quantizers against the decoder,
  * tone frames, and the codec-neutral checks of encoder_test_support.h. */
 #include <math.h>
+#include <stdint.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -65,8 +66,9 @@ codec_tone_id(const char* bits) {
     return id;
 }
 
-/* Repeated, this voice frame takes the decoder's log2Ml to 32.3, about the
- * highest a search over repeated frames found. */
+/* Repeated, this voice frame takes the decoder's log2Ml to 29.6 (30.3 before
+ * rate 33's gain cap held the gain at 13), about the highest a search over
+ * repeated frames found (before the cap). */
 static const struct enc_codec ambe2450_codec = {
     "AMBE+2",
     49,
@@ -581,6 +583,59 @@ test_pitch_code(void) {
     return 0;
 }
 
+/*
+ * Rate 33's gain cap in the encoder's history: an overloaded input (a 100 Hz
+ * square wave at twice full scale) drives the gain index to its top (31);
+ * the encoder's returned model, which the public decoder gives the emitted
+ * bits, then holds a gamma of 13.0 exactly, never more, and encoder
+ * and decoder predict identically frame by frame (gamma, w0, L, log2Ml, Ml and
+ * voicing by their bits).
+ */
+static int
+test_gain_cap_history(void* enc) {
+    enum { FRAMES = 60 };
+
+    mbe_parms ec, ep, eh, dc, dp, dh;
+    int top = 0, capped = 0, mismatches = 0, over = 0;
+    mbe_ambe2450EncoderReset(enc);
+    mbe_initMbeParms(&ec, &ep, &eh);
+    mbe_initMbeParms(&dc, &dp, &dh);
+    for (int f = 0; f < FRAMES; f++) {
+        float pcm[160];
+        char d[49];
+        for (int i = 0; i < 160; i++) {
+            /* a 100 Hz square wave at twice full scale, 80 samples a period */
+            const int n = (f * 160 + i) % 80;
+            pcm[i] = (n < 40) ? 2.0f : -2.0f;
+        }
+        const int r = mbe_encodeAmbe2450Parms(enc, pcm, d, &ec, &ep);
+        if (r != MBE_AMBE2450_FRAME_VOICE) {
+            continue;
+        }
+        int b[9];
+        mbe_ambe2450_unpack(d, b);
+        top += b[2] == 31;
+        uint32_t g;
+        memcpy(&g, &ec.gamma, sizeof(g));
+        capped += g == 0x41500000u;
+        over += (g > 0x41500000u && g < 0x80000000u);
+        if (mbe_decodeAmbe2450Parms(d, &dc, &dp) != MBE_AMBE2450_FRAME_VOICE) {
+            return 1;
+        }
+        int bad = dc.L != ec.L || !enc_float_bits_equal(dc.w0, ec.w0) || !enc_float_bits_equal(dc.gamma, ec.gamma);
+        for (int l = 1; l <= dc.L && l <= 56; l++) {
+            bad |= dc.Vl[l] != ec.Vl[l] || !enc_float_bits_equal(dc.log2Ml[l], ec.log2Ml[l])
+                   || !enc_float_bits_equal(dc.Ml[l], ec.Ml[l]);
+        }
+        mismatches += bad;
+        mbe_moveMbeParms(&dc, &dp);
+        mbe_moveMbeParms(&ec, &ep);
+    }
+    printf("AMBE+2 gain cap: %d frames at gain index 31, %d with gamma 13.0, %d above, %d parity mismatches\n", top,
+           capped, over, mismatches);
+    return top == 0 || capped == 0 || over != 0 || mismatches != 0;
+}
+
 int
 main(void) {
     void* enc = mbe_ambe2450EncoderAlloc();
@@ -600,6 +655,7 @@ main(void) {
     fails += test_tone_limits(enc);
     fails += test_voice_tone_voice(enc);
     fails += test_tone_bad_history(enc);
+    fails += test_gain_cap_history(enc);
     fails += enc_test_call_progress(&ambe2450_codec, enc, 160);
     fails += enc_test_tone_edges(&ambe2450_codec, enc, 137);
     {
