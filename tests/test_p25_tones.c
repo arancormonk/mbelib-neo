@@ -1552,13 +1552,15 @@ test_tone_models_and_the_quiet_gain(void) {
     puts("p25 tones: a call-progress tone model takes the quiet-frame gain, a tone of one amplitude does not");
 }
 
-/* A stream whose history (prev_mp) is a real decoded call-progress or tone
- * frame of pitch code b0, word `word`, harmonics l1 and l2, with every magnitude
+/* A stream whose history (prev_mp) is a real decoded frame of pitch code b0
+ * and voicing word `word`, carrying the tone word of harmonics l1 and l2 (as
+ * the decode leaves it on a tone frame), with every magnitude
  * 1..L set from `ml` (by bits), every log2Ml to `log2m`, and its last frame
  * played the decoded one. */
 static void
 history_with(struct stream* s, int b0, unsigned word, int l1, int l2, const uint32_t ml[57], float log2m) {
     stream_after_frame(s, b0, word, l1, l2, 11.0f, 2.0f);
+    s->prev.Vl[0] = tone_word(b0, l1, l2);
     for (int l = 1; l <= s->prev.L; ++l) {
         memcpy(&s->prev.Ml[l], &ml[l], sizeof(float));
         s->prev.log2Ml[l] = log2m;
@@ -1734,6 +1736,52 @@ test_progress_levels_ladder(void) {
 }
 
 /*
+ * The one-amplitude rows (DTMF, KNOX, single tones) cannot leave a marked model
+ * the predicate refuses: their two levels are one amplitude times the two
+ * droops, taken only if positive and normal; adaptive smoothing scales the
+ * model by one float factor, and only when the magnitudes' sum (in double)
+ * passes 1e9, which keeps both levels normal and their ratio within 2^-23 of
+ * the player's (the predicate allows 2^-20); the quiet-frame gain does not
+ * apply to them; and the other harmonics stay unvoiced at 0. Over every
+ * one-amplitude row and both tone magnitudes at 2^-126, 2^-100, 1, 2^60 and
+ * 2^126 (every other magnitude 0, log2Ml -4 and 0), a repeat that leaves the
+ * data path marked leaves a model the predicate accepts (repeat_plays_tone()
+ * asserts it), and the extremes are taken (1 and 2^126) and refused (2^-126,
+ * whose level is subnormal) alike in every row.
+ */
+static void
+test_one_amplitude_rows_keep_the_mark(void) {
+    static const uint32_t levels[] = {0x00800000u, 0x0D800000u, 0x3F800000u, 0x5D800000u, 0x7E800000u};
+    static const float logs[] = {-4.0f, 0.0f};
+    int i = 0, b0, b1, l1, l2, taken = 0, refused = 0;
+    while (mbe_imbe4400_tone_row(i, &b0, &b1, &l1, &l2)) {
+        if (mbe_imbe4400_tone_row_progress(i++) == 1) {
+            continue;
+        }
+        for (size_t r = 0; r < sizeof(levels) / sizeof(levels[0]); ++r) {
+            for (size_t g = 0; g < sizeof(logs) / sizeof(logs[0]); ++g) {
+                uint32_t ml[57] = {0};
+                ml[l1] = levels[r];
+                ml[l2] = levels[r];
+                struct stream s;
+                float out[160];
+                history_with(&s, b0, (unsigned)b1, l1, l2, ml, logs[g]);
+                const int tone = repeat_plays_tone(&s, out);
+                if (levels[r] == 0x3F800000u || levels[r] == 0x7E800000u) {
+                    assert(tone);
+                } else if (levels[r] == 0x00800000u) {
+                    assert(!tone);
+                }
+                taken += tone;
+                refused += !tone;
+            }
+        }
+    }
+    printf("p25 tones: one-amplitude rows keep the mark only on models the predicate takes (%d taken, %d refused)\n",
+           taken, refused);
+}
+
+/*
  * After a genuine tone model, the current model's marks in P25's rendering: a
  * frame with no voiced band (b0 25's model) marked MBE_FRAME_MARK_PREVIOUS_HELD,
  * MBE_FRAME_MARK_PITCH_ABSENT, MBE_FRAME_MARK_PITCH_CARRIES or
@@ -1794,6 +1842,7 @@ int
 main(void) {
     test_untrusted_call_progress_states();
     test_progress_levels_ladder();
+    test_one_amplitude_rows_keep_the_mark();
     test_current_marks_after_tone_model();
     test_tone_models_and_the_quiet_gain();
     test_call_progress_groups();
