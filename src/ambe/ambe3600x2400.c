@@ -211,7 +211,7 @@ ambe2400_special_frame(const char* ambe_d, int b0) {
  * (+0.33, +0.61, +0.29; 48 occurs in ptrain12 alone); C, a speech estimate
  * (frames between two voice frames of one code, development and validation
  * vectors), each entry the nearest whole number to the library's estimate
- * (from -0.37 to +0.49 step of it), code 54 moved from 12128 to 12129 where
+ * (within 0.50 step of it), code 54 moved from 12128 to 12129 where
  * the estimate, 12129.15 +- 0.27, and the correlation one step up agreed; D, no
  * measurement at all (0 here): the code keeps the law's pitch, which is not on
  * the grid (an interpolation between measured neighbours measured worse on

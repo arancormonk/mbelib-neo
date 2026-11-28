@@ -628,7 +628,7 @@ ambe2450_set_silence_model(mbe_parms* cur_mp, int* L, float* f0, int* silence) {
  * end on each code's exposure over every voiced stretch of the 13 vectors,
  * within 0.2 step of a whole number in that fit; C, a speech estimate (frames
  * between two voice frames of one code, development and validation vectors)
- * within about a step: on the library's decode the estimates lie from -0.65
+ * within about a step: on the library's decode the estimates lie from -0.66
  * (code 41) to +0.73 (code 16) step of the entries, which are not all the
  * nearest whole numbers to them, and one step either way by correlation
  * changed none; D, no measurement at all. No log-linear law comes within 1.8
