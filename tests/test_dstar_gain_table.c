@@ -36,7 +36,6 @@
 #endif
 
 #include "ambe3600x2400_const.h"
-#include "ambe3600x2400_internal.h"
 #include "ambe_encoder.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -111,22 +110,23 @@ half_ulp(float x) {
 static void
 test_table_structure(void) {
     for (int k = 0; k < 32; k++) {
-        if (!float_bits_equal(AmbePlusDg[2 * k], even_entries[k])) {
-            fail("even entry", 2 * k, AmbePlusDg[2 * k], even_entries[k]);
+        const int even = 2 * k;
+        if (!float_bits_equal(AmbePlusDg[even], even_entries[k])) {
+            fail("even entry", even, AmbePlusDg[even], even_entries[k]);
         }
         /* A multiple of 1/4096 to six decimals: within 4096 * 0.5e-6 of a whole number of steps. */
         const double steps = (double)even_entries[k] * 4096.0;
         if (fabs(steps - floor(steps + 0.5)) > (4096.0 * 0.5e-6) + 1e-6) {
-            fail("even entry off the 1/4096 grid", 2 * k, steps, floor(steps + 0.5));
+            fail("even entry off the 1/4096 grid", even, steps, floor(steps + 0.5));
         }
-        const int odd = (2 * k) + 1;
+        const int odd = even + 1;
         if (!float_bits_equal(AmbePlusDg[odd], odd_entries[k])) {
             fail("odd entry", odd, AmbePlusDg[odd], odd_entries[k]);
         }
         /* The literal is the decimal even entry plus 0.068 exactly; each float
          * lies within half a step of its decimal. */
-        const double offset = (double)AmbePlusDg[odd] - (double)AmbePlusDg[2 * k];
-        const double bound = half_ulp(AmbePlusDg[odd]) + half_ulp(AmbePlusDg[2 * k]);
+        const double offset = (double)AmbePlusDg[odd] - (double)AmbePlusDg[even];
+        const double bound = half_ulp(AmbePlusDg[odd]) + half_ulp(AmbePlusDg[even]);
         if (!(fabs(offset - DSTAR_GAIN_CONSTANT) <= bound)) {
             fail("odd entry less the even entry before", odd, offset, DSTAR_GAIN_CONSTANT);
         }
