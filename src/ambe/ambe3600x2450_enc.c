@@ -227,17 +227,14 @@ ambe2450_enc_capped_gain(struct ambe_enc_frame* q, const float played[32]) {
     const struct ambe_enc_tables* t = &ambe2450_enc_tables;
     const float x = ambe2450_stored(q->mean_a + mbe_ambe2400_enc_half_log2(q->L));
     const int top = t->dg_count - 1;
-    int index = 0;
-    if ((ambe2450_bits(x) & 0x7FFFFFFFu) > 0x7F800000u) {
-        index = 0;
-    } else if (x >= played[top]) {
+    const int is_nan = (ambe2450_bits(x) & 0x7FFFFFFFu) > 0x7F800000u;
+    int index = 0; /* a NaN gain, and a gain at or under P[0] (and under P[31]) */
+    if (!is_nan && x >= played[top]) {
         index = top;
         while (index > 0 && ambe2450_bits(played[index - 1]) == ambe2450_bits(played[top])) {
             index--;
         }
-    } else if (x <= played[0]) {
-        index = 0;
-    } else {
+    } else if (!is_nan && x > played[0]) {
         double best_err = (double)x - (double)played[0];
         for (int c = 1; c < t->dg_count; c++) {
             const double d = (double)played[c] - (double)x;
