@@ -8245,7 +8245,7 @@ alone): the file stays as declared.
 run aligned freely, then both at their joint lags; both runs' encodings decoded by the candidate's
 decoder): the baseline a build of `git archive e345239` (the head of `fix/dvsi-low-band`), the
 candidate a build of `git archive 456cef4`, the branch's code after the fix round (its later commits
-change documents only). All four sets pass, 99 of 99 checks. Both reports carry 75 encoder-row
+change documents and comments only). All four sets pass, 99 of 99 checks. Both reports carry 75 encoder-row
 hashes (every one equal), 75 speech PCM hashes, 156 tone and 24 channel PCM hashes; P25's PCM hashes
 are equal on every vector of the four partitions scored (25 speech, 52 tone, 8 channel), and D-STAR's
 and rate 33's differ on every vector but four D-STAR tone vectors. The held-out final partition has
