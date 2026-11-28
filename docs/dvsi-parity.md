@@ -10437,7 +10437,23 @@ error -1.15e-5 in the mean, its level error -0.00027 (`knox_16` -0.0111 dB) and 
 +0.00017 (`knox_9` +0.0043 dB), rate 33's unmoved but the detector's agreement (`cpvbad` +0.0056).
 Channel: no mute statistic moves; the distance from DVSI's decode falls by 0.1453 / 0.1409 dB with
 hard decisions and 0.1395 / 0.1421 dB with soft ones, on every vector, at the same coverage as
-before (1.000 / 0.750 hard, 0.937 / 0.991 soft). The record's other figures (the rule-by-rule table,
+before (1.000 / 0.750 hard, 0.937 / 0.991 soft). Decode identities outside the scoreboard (never
+`irstia` or `mark`): all 103 permitted P25 bit files (4 of them soft-decision, decoded as soft)
+decode to the same 16-bit PCM and parameter dumps (SHA-256) with the merged code as with `7c6a506`.
+The differential harness, built against a clean `7c6a506` and the merged head in the ten
+configurations, gives its 4,315 protected lines identically in each (P25's float and 16-bit paths,
+its frames, ProVoice, TETRA, `mbe_synthesizeSpeechf()`, every encoder's bits, packed frames and
+returned models but the fields the record says differ). And so that neither family is shown to run
+what the other's change set altered only through its own protected lines, a second run compares
+every line, the AMBE samples, states and models included, against a reference tree (`135afa7`, the
+fix round, with `1e531f8`'s two block-length headers and D-STAR's 54 at 12128), the forged caller
+states in both builds taking one P25 pitch table (the head's; the harness forges P25 pitches from
+the P25 decoder it links, which the branch below changed): in the ten configurations every line but
+P25's (208 pitch lines, its data path, its frames, its encoder and ProVoice on P25's states) is
+identical, 4,355 of 4,567, so the branch below's changes to the shared bodies (`mid_pitch()`,
+`voice_mid_model()`, `fill_mid_bands()`'s unvoiced factor through `unvoiced_log2_factor()`, the
+train's and the pulsed state's helpers) move no AMBE sample, and the merge's AMBE output is this
+branch's on the block lengths. The record's other figures (the rule-by-rule table,
 the pulse trains, what is left, PESQ, timing) were taken before the merge and are labelled where
 they stand.
 
