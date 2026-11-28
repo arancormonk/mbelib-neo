@@ -854,6 +854,8 @@ static const struct imbe_tone_row imbe_tone_rows[] = {
  * of each code 0..197 and the end; a code past 197 has none. Derived from the
  * rows: adding or removing a row moves every entry after its code. */
 #define IMBE_TONE_LAST_CODE 197
+/* P25's pitch codes, 0..207: a word's code past them names none. */
+#define IMBE_TONE_CODES     208
 static const unsigned char imbe_tone_first_row[IMBE_TONE_LAST_CODE + 2] = {
     0,   0,   8,   15,  24,  32,  40,  46,  53,  56,  60,  63,  63,  67,  69,  70,  71,  71,  74,  74,  74,  75,  76,
     76,  76,  76,  78,  78,  78,  78,  80,  80,  80,  80,  80,  82,  82,  83,  83,  83,  84,  84,  84,  84,  84,  85,
@@ -984,33 +986,75 @@ imbe_tone_share2(const mbe_parms* mp, int l1, int l2) {
     return (others / (double)(mp->L - tones)) / (tone / (double)tones);
 }
 
+/* P25's pitch codes in groups of four: the codes 4k - 40 .. 4k - 37 of one
+ * floor(pi / w0 + 0.25) for eq 46's w0 = 4 pi / (b0 + 39.5), which is
+ * (b0 + 40) / 4, so of one harmonic count and one band count (eqs 47 and
+ * 48): a voicing word means the same bands at every code of a group. */
+#define IMBE_TONE_GROUP 4
+
+static int
+imbe_tone_group(int b0) {
+    return (b0 + 40) / IMBE_TONE_GROUP;
+}
+
+/* Whether a row is tested at pitch code b0: a row of b0 itself, or a
+ * call-progress row of b0's group (DVSI's decoder plays a call-progress tone
+ * at any code of the group of the row's own code, with the row's own word;
+ * the DTMF, KNOX and single-tone rows only at their own code). */
+static int
+imbe_tone_row_tested(const struct imbe_tone_row* row, int b0) {
+    return row->b0 == b0 || (row->kind == IMBE_TONE_PROGRESS && imbe_tone_group(row->b0) == imbe_tone_group(b0));
+}
+
+/* The rows a frame at pitch code b0 (0..207) is tested against lie in
+ * imbe_tone_rows[*first .. *end): those of the codes of b0's group that the
+ * table holds (each still to be checked, imbe_tone_row_tested()). Returns
+ * whether there is any. */
+static int
+imbe_tone_scan(int b0, unsigned* first, unsigned* end) {
+    int lo = (IMBE_TONE_GROUP * imbe_tone_group(b0)) - 40;
+    int hi = lo + IMBE_TONE_GROUP;
+    lo = (lo > IMBE_TONE_LAST_CODE + 1) ? IMBE_TONE_LAST_CODE + 1 : lo;
+    hi = (hi > IMBE_TONE_LAST_CODE + 1) ? IMBE_TONE_LAST_CODE + 1 : hi;
+    *first = imbe_tone_first_row[lo];
+    *end = imbe_tone_first_row[hi];
+    return *first < *end;
+}
+
 /*
  * The tone a decoded P25 voice frame carries, as the word to keep in Vl[0], or
- * 0: among the rows of the frame's pitch code and voicing word whose harmonics
- * are within L and whose tone magnitudes are positive, finite and normal
- * (imbe_positive_normal()), the one whose tone harmonics dominate most, if the
- * others' rms is under the row's share of the tone's (IMBE_TONE_SHARE_DUAL,
- * IMBE_TONE_SHARE_SINGLE; decoded magnitudes, before enhancement). The rows of
- * one pair are all dual or all single tones. Every voice frame passes here, so
- * a code with no row returns after one lookup and the scan covers only the
- * rows the index gives for the frame's code (each row's code still checked, so
- * an index that is off can drop a row but never add one). The synthesis runs
- * it again on the model a word sits in (imbe4400_take_tone()): one body, not
- * inlined, so that the two runs on the same model give the same word in every
- * build (fast-math or x87 could round an inlined copy otherwise).
+ * 0: among the rows tested at the frame's pitch code (its own code's, and the
+ * call-progress rows of its group, imbe_tone_row_tested()) whose voicing word
+ * is the frame's, whose harmonics are within L and whose tone magnitudes are
+ * positive, finite and normal (imbe_positive_normal()), the one whose tone
+ * harmonics dominate most, if the others' rms is under the row's share of the
+ * tone's (IMBE_TONE_SHARE_PROGRESS, IMBE_TONE_SHARE_DUAL,
+ * IMBE_TONE_SHARE_SINGLE; decoded magnitudes, before enhancement). The word
+ * holds the frame's own code, whichever code of the group the row's is: the
+ * tone plays at the frame's pitch (on DVSI's decodes the two components lie at
+ * the frame's harmonics), and imbe4400_take_tone() finds the model at that
+ * code's pitch. The rows of one pair are all dual or all single tones. Every
+ * voice frame passes here, so a code whose group holds no row returns after
+ * one lookup and the scan covers only the rows the index gives for the
+ * group's codes (each row's code still checked, so an index that is off can
+ * drop a row but never add one). The synthesis runs it again on the model a
+ * word sits in (imbe4400_take_tone()): one body, not inlined, so that the two
+ * runs on the same model give the same word in every build (fast-math or x87
+ * could round an inlined copy otherwise).
  */
 static MBE_NOINLINE int
 imbe_tone_word(const mbe_parms* mp, int b0) {
-    if (b0 < 0 || b0 > IMBE_TONE_LAST_CODE || imbe_tone_first_row[b0] == imbe_tone_first_row[b0 + 1]) {
+    unsigned first, end;
+    if (b0 < 0 || b0 > IMBE_TONE_CODES - 1 || !imbe_tone_scan(b0, &first, &end)) {
         return 0;
     }
     const unsigned word = imbe_voicing_word(mp);
     double best = -1.0;
     int found = 0;
-    for (unsigned i = imbe_tone_first_row[b0]; i < imbe_tone_first_row[b0 + 1]; i++) {
+    for (unsigned i = first; i < end; i++) {
         const struct imbe_tone_row* row = &imbe_tone_rows[i];
-        if (row->b0 != b0 || row->b1 != word || row->l2 > mp->L || !imbe_positive_normal(&mp->Ml[row->l1])
-            || !imbe_positive_normal(&mp->Ml[row->l2])) {
+        if (!imbe_tone_row_tested(row, b0) || row->b1 != word || row->l2 > mp->L
+            || !imbe_positive_normal(&mp->Ml[row->l1]) || !imbe_positive_normal(&mp->Ml[row->l2])) {
             continue;
         }
         const double limit = (row->kind == IMBE_TONE_PROGRESS) ? IMBE_TONE_SHARE_PROGRESS
@@ -1383,14 +1427,18 @@ imbe_model_at_code(const mbe_parms* mp, int b0) {
     return want == have;
 }
 
-/* The kind of the rows of pitch code b0 (0..IMBE_TONE_LAST_CODE) with
- * harmonics l1 and l2 (IMBE_TONE_EXACT or IMBE_TONE_PROGRESS), or -1 for
+/* The kind of the rows tested at pitch code b0 (0..207, imbe_tone_row_tested())
+ * with harmonics l1 and l2 (IMBE_TONE_EXACT or IMBE_TONE_PROGRESS), or -1 for
  * none. The rows a word can name are all of one kind (test_p25_tones pins
  * it), so the first one found decides. */
 static int
 imbe_tone_row_kind(int b0, int l1, int l2) {
-    for (unsigned i = imbe_tone_first_row[b0]; i < imbe_tone_first_row[b0 + 1]; i++) {
-        if (imbe_tone_rows[i].l1 == l1 && imbe_tone_rows[i].l2 == l2) {
+    unsigned first, end;
+    if (b0 < 0 || b0 > IMBE_TONE_CODES - 1 || !imbe_tone_scan(b0, &first, &end)) {
+        return -1;
+    }
+    for (unsigned i = first; i < end; i++) {
+        if (imbe_tone_row_tested(&imbe_tone_rows[i], b0) && imbe_tone_rows[i].l1 == l1 && imbe_tone_rows[i].l2 == l2) {
             return imbe_tone_rows[i].kind;
         }
     }
@@ -1439,14 +1487,16 @@ imbe4400_take_tone(const mbe_parms* mp, struct imbe_tone* tone) {
         return 0;
     }
     const int b0 = (word >> 16) & 0xFF;
-    /* A code without rows returns after one lookup, before any pitch. */
-    if (b0 > IMBE_TONE_LAST_CODE || imbe_tone_first_row[b0] == imbe_tone_first_row[b0 + 1]
-        || !imbe_model_at_code(mp, b0) || imbe_tone_word(mp, b0) != word) {
+    unsigned first, end;
+    /* A code whose group holds no row returns after one lookup, before any
+     * pitch. */
+    if (b0 > IMBE_TONE_CODES - 1 || !imbe_tone_scan(b0, &first, &end) || !imbe_model_at_code(mp, b0)
+        || imbe_tone_word(mp, b0) != word) {
         return 0;
     }
     /* imbe_tone_word() gave this word: l1 and l2 are within L, their
-     * magnitudes positive, finite and normal, and a row of the code names
-     * them. */
+     * magnitudes positive, finite and normal, and a row tested at the code
+     * names them. */
     tone->b0 = b0;
     tone->l2 = (word >> 8) & 0xFF;
     tone->l1 = word & 0xFF;
@@ -1559,7 +1609,7 @@ mbe_imbe4400_tone_model(const mbe_parms* mp) {
         return 0;
     }
     const int b0 = (word >> 16) & 0xFF, l2 = (word >> 8) & 0xFF, l1 = word & 0xFF;
-    const int kind = (b0 > IMBE_TONE_LAST_CODE) ? -1 : imbe_tone_row_kind(b0, l1, l2);
+    const int kind = imbe_tone_row_kind(b0, l1, l2);
     if (kind < 0 || !imbe_model_at_code(mp, b0)) {
         return 0;
     }

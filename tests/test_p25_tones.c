@@ -978,6 +978,23 @@ test_tone_table_pinned(void) {
         hash = fnv1a_add(hash, (uint32_t)entry);
     }
     assert(mbe_imbe4400_tone_first_row(-1) == -1 && mbe_imbe4400_tone_first_row(199) == -1);
+    /* The rows tested at a code (its own, and the call-progress rows of its
+     * group of four) that name the same two harmonics are of one kind, so a
+     * word's harmonics tell its kind. */
+    for (int code = 0; code < 208; ++code) {
+        for (int x = 0; x < rows; ++x) {
+            for (int y = 0; y < rows; ++y) {
+                int xb0, xl1, xl2, yb0, yl1, yl2;
+                const int found = mbe_imbe4400_tone_row(x, &xb0, NULL, &xl1, &xl2)
+                                  && mbe_imbe4400_tone_row(y, &yb0, NULL, &yl1, &yl2);
+                assert(found);
+                const int xk = mbe_imbe4400_tone_row_progress(x), yk = mbe_imbe4400_tone_row_progress(y);
+                const int xt = xb0 == code || (xk == 1 && (xb0 + 40) / 4 == (code + 40) / 4);
+                const int yt = yb0 == code || (yk == 1 && (yb0 + 40) / 4 == (code + 40) / 4);
+                assert(!(xt && yt && xl1 == yl1 && xl2 == yl2) || xk == yk);
+            }
+        }
+    }
     printf("p25 tones: the table's 120 rows and index pinned (hash 0x%08X)\n", (unsigned)hash);
     assert(hash == P25_TONE_TABLE_HASH);
 }
@@ -1379,8 +1396,92 @@ test_call_progress_rows(void) {
     puts("p25 tones: the call-progress rows, their own two levels and their 0.33 share");
 }
 
+/* Whether a frame at pitch code b0 with word `word` and the row's harmonics
+ * loud passes as that row: its decoded word, after eight frames. */
+static int
+passes_at(int b0, unsigned word, int l1, int l2, char imbe_d[88]) {
+    float logm[57];
+    int K;
+    tone_amplitudes(logm, harmonics_of(b0, &K), l1, l2, 11.0f, 2.0f);
+    return settled(imbe_d, b0, word, logm).Vl[0] == tone_word(b0, l1, l2);
+}
+
+/*
+ * A call-progress row passes at any pitch code of its group of four (the
+ * codes 4k - 40 .. 4k - 37 of its own code, of one harmonic and one band
+ * count, so that its voicing word means the same bands), with the row's own
+ * word; the word a passing frame carries holds the frame's code, and the tone
+ * model plays at that code's pitch, at the row's harmonics. Built as DVSI's
+ * encoder builds a tone: each of the four rows at each code of its group
+ * passes (the public decoder returns the frame's code's word), with a word one
+ * band off it does not, and at the codes just outside the group (one below its
+ * first, one above its last) it does not: those frames play as speech. A
+ * DTMF row passes at its own code only (DTMF 1, b0 53, at 52, 54 and 55 of
+ * its group, word 1110000: no word). A repeat of a history holding a word the
+ * decode's own test does not give on that model plays as no word: another
+ * code of the group in the word (a frame at 141 with code 143's word), a
+ * call-progress word on a model of another group (the dial tone's word with
+ * code 144, the next group's first, on a code-144 frame), and a DTMF row's
+ * word at a neighbouring code of its group (code 55's word for harmonics 4
+ * and 7 on a code-55 frame).
+ */
+static void
+test_call_progress_groups(void) {
+    int i = 0, b0, b1, l1, l2;
+    char imbe_d[88];
+    while (mbe_imbe4400_tone_row(i, &b0, &b1, &l1, &l2)) {
+        if (mbe_imbe4400_tone_row_progress(i++) != 1) {
+            continue;
+        }
+        const int first = 4 * ((b0 + 40) / 4) - 40;
+        int K0;
+        const int L0 = harmonics_of(b0, &K0);
+        for (int code = first - 1; code <= first + 4; ++code) {
+            int K;
+            const int L = harmonics_of(code, &K);
+            const int inside = code >= first && code <= first + 3;
+            assert(!inside || (L == L0 && K == K0));
+            assert(passes_at(code, (unsigned)b1, l1, l2, imbe_d) == inside);
+            if (!inside) {
+                continue;
+            }
+            assert(!passes_at(code, (unsigned)b1 ^ 1u, l1, l2, imbe_d));
+            struct stream s;
+            float logm[57], out[160];
+            stream_init(&s);
+            tone_amplitudes(logm, L, l1, l2, 11.0f, 2.0f);
+            for (int f = 0; f < 4; ++f) {
+                build_frame(imbe_d, code, (unsigned)b1, logm, &s.prev);
+                play(out, &s, imbe_d, 0);
+            }
+            assert(s.prev.Vl[0] == tone_word(code, l1, l2) && mbe_frame_mark(&s.enhanced) == MBE_FRAME_MARK_TONE);
+            assert(same_float(s.enhanced.w0, tone_pitch(code)) && mbe_imbe4400_tone_model(&s.enhanced));
+            for (int l = 1; l <= s.enhanced.L; ++l) {
+                assert(s.enhanced.Vl[l] == (l == l1 || l == l2));
+            }
+        }
+    }
+    for (int code = 52; code <= 55; ++code) {
+        assert(passes_at(code, 0x70u, 4, 7, imbe_d) == (code == 53));
+    }
+
+    /* Words the decode's own test does not give on the model they sit in. */
+    struct stream at141, at144, at55;
+    stream_after_frame(&at141, 141, 0xE00u, 4, 5, 11.0f, 2.0f);
+    assert(at141.prev.Vl[0] == tone_word(141, 4, 5));
+    assert_word_plays_as_none(&at141, tone_word(143, 4, 5));
+    stream_after_frame(&at144, 144, 0xE00u, 4, 5, 11.0f, 2.0f);
+    assert(at144.prev.Vl[0] == 0);
+    assert_word_plays_as_none(&at144, tone_word(144, 4, 5));
+    stream_after_frame(&at55, 55, 0x70u, 4, 7, 11.0f, 2.0f);
+    assert(at55.prev.Vl[0] == 0);
+    assert_word_plays_as_none(&at55, tone_word(55, 4, 7));
+    puts("p25 tones: a call-progress row passes at every code of its group, and only there");
+}
+
 int
 main(void) {
+    test_call_progress_groups();
     test_call_progress_rows();
     test_frame_after_tone_model();
     test_tone_levels_decided_once();
