@@ -243,7 +243,10 @@ static const unsigned short ambe2400_played_steps[124] = {
 MBE_NOINLINE void
 mbe_ambe2400_code_pitch(int b0, float* f0, float* w0) {
     *f0 = mbe_ambe2400_f0(b0);
-    const unsigned steps = ambe2400_played_steps[b0];
+    /* b0 outside the voice codes (no caller passes one) plays the law's pitch. */
+    const unsigned steps = (b0 >= 0 && b0 < (int)(sizeof(ambe2400_played_steps) / sizeof(ambe2400_played_steps[0])))
+                               ? ambe2400_played_steps[b0]
+                               : 0u;
     if (steps == 0u) {
         *w0 = *f0 * (float)2 * M_PI;
         return;

@@ -18,7 +18,6 @@
 #include <string.h>
 
 #include "ambe3600x2400_const.h"
-#include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
 #include "mbe_adaptive.h"
@@ -1316,7 +1315,7 @@ test_dstar_played_pitches(void) {
             pitch = cur.w0;
             h = voicing_hash(h, &cur);
         }
-        volatile float law = (float)(exp2f(-4.24738f - (0.0217705f * ((float)b0 + 0.5f))));
+        volatile float law = exp2f(-4.24738f - (0.0217705f * ((float)b0 + 0.5f)));
         volatile float law_w0 = law * (float)2 * M_PI;
         /* A table pitch by bits in every build; the law's by bits where this
          * test can form it as the library does, and within 8 ulps where it

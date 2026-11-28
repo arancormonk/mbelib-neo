@@ -14,6 +14,7 @@
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdlib.h>
 #include <string.h>
 #include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_internal.h"
@@ -982,6 +983,9 @@ reference_mid_phases(const mbe_parms* prev, const mbe_parms* cur, double w0, int
 static void
 reference_common_log2(const mbe_parms* mp, double common[57]) {
     const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)mp->w0));
+    for (int l = 0; l < 57; ++l) {
+        common[l] = -1000.0; /* every entry set, a band past L included */
+    }
     for (int l = 1; l <= mp->L; ++l) {
         common[l] =
             positive_normal_bits(mp->Ml[l]) ? log2((double)mp->Ml[l]) - ((mp->Vl[l] == 0) ? unvoiced : 0.0) : -1000.0;
@@ -3157,6 +3161,12 @@ library_mid_amplitudes(const mbe_parms* frames[2], float positions[2][57], const
                        float magnitude[57], float phase[57]) {
     double common[2][57], source[2][57];
     float envelope[57] = {0.0f};
+    for (int f = 0; f < 2; ++f) {
+        for (int l = 0; l < 57; ++l) {
+            common[f][l] = -1000.0; /* every entry set, a band past L included */
+            source[f][l] = 0.0;
+        }
+    }
     for (int f = 0; f < 2; ++f) {
         const mbe_parms* mp = frames[f];
         const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)mp->w0));
