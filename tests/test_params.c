@@ -1317,6 +1317,82 @@ test_dstar_played_pitches(void) {
     assert(h == UINT64_C(0xA8A85AC377D64763));
 }
 
+/* Whether this test can expect the encoders' bits as an x86-64 IEEE build
+ * gives them: no fast-math, no excess precision, no fused multiply-adds an
+ * optimizer may form (Debug builds compile with -ffp-contract=off). */
+#if !LIBRARY_FAST_MATH && defined(FLT_EVAL_METHOD) && (FLT_EVAL_METHOD == 0)                                           \
+    && (!defined(__FP_FAST_FMA) || !defined(__OPTIMIZE__)) && (defined(__x86_64__) || defined(_M_X64))
+#define ENCODER_BITS_EXACT 1
+#else
+#define ENCODER_BITS_EXACT 0
+#endif
+
+/* The bits the encoder emits for a fixed synthetic input, hashed: 3000 frames
+ * of a harmonic glide (70 to 300 Hz and back, 8 to 24 harmonics falling 3 dB
+ * each) with noise, every fourth group of 25 frames noise alone, from the encoder's reset
+ * state, FNV-1a over each frame's 49 bits and status. Pinned at the change set
+ * that tabulates the AMBE decoders' played fundamentals, whose tables are the
+ * decoders' alone: the encoder's analysis, pitch decision and bits read the
+ * code's nominal pitch (the law), so the hash must not move. */
+static uint64_t
+pinned_bits_hash(int (*encode)(void*, const float*, char*, mbe_parms*, mbe_parms*), void* enc) {
+    mbe_parms cur, prev, enhanced;
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    uint64_t h = 1469598103934665603ull;
+    uint32_t seed = 0x2468ACE1u;
+    double phase = 0.0;
+    for (int f = 0; f < 3000; ++f) {
+        float x[160];
+        char bits[49];
+        const double hz = 70.0 + (230.0 * fabs((double)(f % 140) - 70.0) / 70.0);
+        const int harmonics = 8 + (f % 17);
+        for (int n = 0; n < 160; ++n) {
+            phase += 2.0 * M_PI * hz / 8000.0;
+            double v = 0.0;
+            for (int k = 1; k <= harmonics && ((f / 25) % 4) != 3; ++k) {
+                v += 2000.0 * pow(10.0, -0.15 * (double)(k - 1)) * cos((double)k * phase);
+            }
+            seed = (seed * 1103515245u) + 12345u;
+            v += ((f % 7) == 3 ? 900.0 : 300.0) * ((double)((seed >> 16) & 0x7FFFu) / 16384.0 - 1.0);
+            x[n] = (float)v;
+        }
+        const int rc = encode(enc, x, bits, &cur, &prev);
+        for (int i = 0; i < 49; ++i) {
+            h = (h ^ (uint64_t)(unsigned char)bits[i]) * 1099511628211ull;
+        }
+        h = (h ^ (uint64_t)(unsigned)rc) * 1099511628211ull;
+        prev = cur;
+    }
+    return h;
+}
+
+static int
+encode_ambe2400(void* enc, const float* x, char* bits, mbe_parms* cur, mbe_parms* prev) {
+    return mbe_encodeAmbe2400Parms((mbe_ambe2400_encoder*)enc, x, bits, cur, prev);
+}
+
+static int
+encode_ambe2450(void* enc, const float* x, char* bits, mbe_parms* cur, mbe_parms* prev) {
+    return mbe_encodeAmbe2450Parms((mbe_ambe2450_encoder*)enc, x, bits, cur, prev);
+}
+
+/* The D-STAR and rate-33 encoders' bits on the input above, pinned where the
+ * build gives an x86-64 IEEE build's arithmetic (ENCODER_BITS_EXACT): the
+ * played fundamentals' tables must not reach the encoders' bits. */
+static void
+test_encoder_bits_pinned(void) {
+    mbe_ambe2400_encoder* dstar = mbe_ambe2400EncoderAlloc();
+    mbe_ambe2450_encoder* r33 = mbe_ambe2450EncoderAlloc();
+    assert(dstar != NULL && r33 != NULL);
+    const uint64_t a = pinned_bits_hash(encode_ambe2400, dstar);
+    const uint64_t b = pinned_bits_hash(encode_ambe2450, r33);
+    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0xCA6637E3628AF89A) && b == UINT64_C(0xBE75DA67300FAEC8)));
+    (void)a;
+    (void)b;
+    mbe_ambe2400EncoderFree(dstar);
+    mbe_ambe2450EncoderFree(r33);
+}
+
 /* P25 plays every pitch code at DVSI's pitch: the nominal one times 1 + g,
  * while L and K (and so the bit layout) stay the nominal pitch's; ProVoice,
  * through the same data path, keeps the nominal pitch. */
@@ -1916,6 +1992,7 @@ main(void) {
     test_ambe2450_pitch_law();
     test_ambe2450_played_pitches();
     test_dstar_played_pitches();
+    test_encoder_bits_pinned();
     test_imbe_pitch_law();
     test_ambe2400_absolute_gain();
     test_ambe2450_differential_gain();
