@@ -1434,9 +1434,17 @@ imbe4400_mute_noise(const mbe_process_result* result) {
  * test, run again on the model it sits in, gives exactly that word: the model
  * at the pitch its code decodes to (w0 by its bits, L and K:
  * imbe_code_pitch()), and imbe_tone_word() on the model's voicing and decoded
- * magnitudes equal to the word. A decode's own word passes on its frame and on
- * every repeat of it; a caller's state can hold any other word, and it plays
- * as no tone. */
+ * magnitudes equal to the word. A decode's own word of one amplitude (DTMF,
+ * KNOX, single) passes on its frame and on every repeat of it; a decode's own
+ * call-progress word plays its tone only where the frame's stored magnitudes
+ * lie inside the take test's range (imbe_progress_takes(): the two tone
+ * magnitudes in [2^-20, 2^20], the others at most 2^20), and plays as the
+ * speech it is outside it (three clean frames from an initialised state reach
+ * the call-progress word of code 92's row, 0x015c0504, with magnitudes of
+ * about 1.2e6 and 2.2e6, and play
+ * as speech, as before call-progress rows existed: test_p25_tones,
+ * test_decoded_progress_word_past_the_range); a caller's state can hold any
+ * other word, and it plays as no tone. */
 struct imbe_tone {
     int b0;
     int l1;
@@ -1519,9 +1527,11 @@ imbe_tone_row_kind(int b0, int l1, int l2) {
 static float
 imbe_progress_level(const mbe_parms* mp, const mbe_parms* enhanced, float factor, int l) {
     const double across = imbe_band_voiced(mp, l) ? 1.0 : (double)factor;
-    /* Formed in binary64; within [2^-30, 2^30] for every model
-     * imbe_progress_takes() passes (its derivation), checked before the one
-     * cast all the same. */
+    /* Formed and compared in at least binary64 precision (an x87 build compares
+     * the product from the register, unrounded); within [2^-21.3, 2^21.9] for
+     * every model imbe_progress_takes() passes (its derivation), checked against
+     * [2^-30, 2^30] before the one cast all the same: the margins, 2^8.7 and
+     * 2^8.2, are what the check rests on, not the precision. */
     const double level = IMBE_TONE_LEVEL * imbe_tone_droop(l) * ((double)enhanced->Ml[l] / across);
     return (level > 0x1p-30 && level < 0x1p30) ? mbe_round_to_float((float)level) : 0.0f;
 }
@@ -1540,30 +1550,38 @@ imbe_progress_levels(const mbe_parms* mp, struct imbe_tone* tone) {
  * The stored range of a call-progress tone's two decoded magnitudes, by bit
  * pattern: [IMBE_PROGRESS_LO, IMBE_PROGRESS_HI] = [2^-20, 2^20]; every other
  * magnitude 1..L is +0 or positive, normal and at most 2^20. Derived from every
- * factor between a stored magnitude M and the level the synthesis renders:
+ * factor between a stored magnitude M and the level the synthesis renders, at
+ * the call-progress rows' harmonics (4 to 7) and codes (the groups of 92, 143,
+ * 186 and 189: 92..95, 140..143, 184..187, 188..191; f0 at most 121.7 Hz, so
+ * the tone harmonics lie under 852 Hz):
  *  - the spectral enhancement (mbe_spectralAmpEnhanceWithRm0(), float or wide
  *    path alike): a weight W in [0.5, 1.2] (1 where 8 l <= L), then the energy
- *    scale gamma = sqrt(sum M^2 / sum (W M)^2) in [1 / 1.2, 2], then the
- *    high-band shelf in [1, 1.2589] (MBE_HIGH_BAND_GAIN_IMBE): E / M in
- *    [0.5 / 1.2, 1.2 x 2 x 1.2589] = [0.4167, 3.0214];
- *  - IMBE_TONE_LEVEL, 0.988, and the droop sinc^2(pi l / 256) in [0.8528, 1]
- *    for l <= 56;
- *  - across the unvoiced factor, a reciprocal 1 / (0.2046 / sqrt(w0)) in
- *    [1, 1.511] at the call-progress groups' codes (w0 at most 0.0956, codes 92
- *    to 95);
- *  so a taken level lies in [0.351 M, 4.513 M], [3.4e-7, 4.8e6] (2^-21.5 to
- *  2^22.2: imbe_progress_level()'s binary64 check, [2^-30, 2^30], holds with
- *  2^8 to spare, and no square or sum of the enhancement leaves float's range:
- *  56 (2^20)^2 is 2^45.8);
+ *    scale gamma = sqrt(sum M^2 / sum (W M)^2) in [1 / 1.2, 2]; the high-band
+ *    shelf (MBE_HIGH_BAND_GAIN_IMBE, 1.25892541f from 2500 Hz) does not reach
+ *    the tone harmonics: E / M in [0.5 / 1.2, 1.2 x 2] = [0.4167, 2.4]. No sum
+ *    or square of the enhancement overflows (56 (2^20)^2 is 2^45.8); a tiny
+ *    other magnitude's square can underflow (FLT_MIN squared is 2^-252, raising
+ *    FE_UNDERFLOW in the scalar path), which contributes nothing to the sums;
+ *  - IMBE_TONE_LEVEL, 0.988, and the droop sinc^2(pi l / 256) in [0.99754,
+ *    0.99920] for l 4 to 7;
+ *  - across the unvoiced factor, a reciprocal 1 / (0.2046 / sqrt(w0)) of 1 for
+ *    a harmonic the word voices and in [1.141, 1.511] for one it does not, at
+ *    those codes;
+ *  so a taken level lies in [0.4107 M, 3.5796 M], [3.92e-7, 3.75e6] (2^-21.3 to
+ *  2^21.9: imbe_progress_level()'s check, [2^-30, 2^30], holds with 2^8.7 and
+ *  2^8.2 to spare);
  *  - adaptive smoothing's scale: P25 renders under MBE_AMPLITUDE_LIMIT_NONE,
  *    whose ceiling is the 1e9 guard (MBE_AMPLITUDE_SAFETY_LIMIT) on the sum of
- *    the model's magnitudes, here the two levels, at most 9.6e6: never reached,
- *    a scale of 1;
+ *    the model's magnitudes, here the two levels, at most 7.6e6: not reached, a
+ *    scale of 1;
  *  - the quiet-frame gain, in [1/4, 1].
- * A rendered call-progress level therefore lies in [8.4e-8, 4.8e6], about
- * 2^-23.5 to 2^22.2, positive and normal in every build, 2^40 above and 2^7.8
- * under the predicate's range for those levels, [2^-64, 2^30]
- * (mbe_imbe4400_tone_model()). The frames of DVSI's vectors that play
+ * A rendered call-progress level therefore lies in [9.8e-8, 3.75e6], about
+ * 2^-23.3 to 2^21.9, positive and normal in every build, inside the
+ * predicate's range for those levels, [2^-64, 2^30] (mbe_imbe4400_tone_model()),
+ * by 2^40.7 and 2^8.2. The implication runs one way: every level the player
+ * leaves lies in that range, but not every level in it can be played (the
+ * range is wider than the derivation's on purpose, a margin, not a
+ * description of what playback reaches). The frames of DVSI's vectors that play
  * call-progress tone models have tone magnitudes of 0.886 to 5924 and other
  * magnitudes of at most 3113 (506 frames).
  */
@@ -1726,10 +1744,10 @@ imbe_tone_structure(const mbe_parms* mp, int l1, int l2) {
  * tone at that level; one past the renderer's magnitude limit is capped there
  * as any magnitude is), and for a call-progress row (IMBE_TONE_PROGRESS) the
  * ratio of its two levels (the player writes the two that the frame's decoded
- * magnitudes give, imbe_progress_levels(), so a caller's state with any pair
- * in the range below is the state of a stream that played that call-progress
- * tone at those levels; each level must lie in [2^-64, 2^30] by its bits,
- * which every level a taken tone renders lies inside), the finite values of
+ * magnitudes give, imbe_progress_levels(); each level must lie in [2^-64,
+ * 2^30] by its bits, which every level a taken tone renders lies inside: the
+ * implication runs from playback to acceptance only, and a pair in that range
+ * the player cannot leave, {2^-64, 2^30} among them, passes all the same), the finite values of
  * log2Ml (the decoded frame's, which the phase source reads as for any
  * model), Vl and Ml above L, gamma, the pulse train and the rest of the
  * synthesis state. Those are state like any other: changing them changes the
@@ -1760,10 +1778,12 @@ mbe_imbe4400_tone_model(const mbe_parms* mp) {
         return 0;
     }
     /* A call-progress tone's two levels are its own (imbe_progress_levels()):
-     * free in their ratio, each in [2^-64, 2^30] by its bits, the range the
-     * rendered levels of every tone the decoder takes lie inside with 2^40 and
-     * 2^7.8 to spare (the derivation at IMBE_PROGRESS_LO_BITS; 2^30 is over
-     * the 1e9 guard on a model's sum, which no rendered model passes). */
+     * free in their ratio, each in [2^-64, 2^30] by its bits, a range the
+     * rendered levels of every call-progress tone the decoder takes lie inside
+     * with 2^40.7 and 2^8.2 to spare (the derivation at IMBE_PROGRESS_LO_BITS:
+     * their sum is at most 7.6e6, under the 1e9 guard). Not every pair in the
+     * range can be played: the test accepts what playback leaves, not only
+     * that. */
     const int levels =
         (kind == IMBE_TONE_PROGRESS)
             ? imbe_bits_within(&mp->Ml[l1], IMBE_PROGRESS_PLAYED_LO_BITS, IMBE_PROGRESS_PLAYED_HI_BITS)
@@ -1998,12 +2018,16 @@ imbe4400_synthesize_frame(float* aout_buf, mbe_process_result* result, enum mbe_
 
     /* The tone mark stands only on a model the decoder's own test accepts,
      * whatever adaptive smoothing and the quiet-frame gain did to it: for every
-     * row (a taken tone's levels lie inside the predicate's range, the
-     * derivation at IMBE_PROGRESS_LO_BITS, and a one-amplitude tone's two
-     * levels are scaled by one factor, which keeps their ratio, so this does
-     * not fire on a taken tone; it is the guarantee that the mark and the
-     * predicate cannot disagree). A model it clears is no tone model for the
-     * frame after either. */
+     * row. No input is known to make it act: a taken call-progress tone's
+     * levels lie inside the predicate's range (the derivation at
+     * IMBE_PROGRESS_LO_BITS), and a one-amplitude tone's two levels are scaled,
+     * if at all, by one float factor (smoothing's, when their sum passes the
+     * 1e9 guard, which a rendered sum can exceed by a rounding: 1,000,000,032
+     * seen), which keeps their ratio within the 2^-20 the test allows (1.6e-7
+     * seen). It is the guarantee, in one place, that the mark and the
+     * predicate cannot disagree whatever a later change does; the mutation
+     * that removes it survives every test for that reason. A model it clears
+     * is no tone model for the frame after either. */
     if (mbe_frame_mark(cur_mp) == MBE_FRAME_MARK_TONE && !mbe_imbe4400_tone_model(cur_mp)) {
         mbe_set_frame_mark(cur_mp, imbe_has_voiced_band(cur_mp) ? MBE_FRAME_MARK_ONSET_COLUMNS : MBE_FRAME_MARK_NONE);
     }

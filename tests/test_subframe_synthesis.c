@@ -2286,6 +2286,13 @@ test_waveform_through_changes(enum mbe_voiced_synthesis rendering, int inexact) 
             {0.0, 27, 27, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 81},
             {-1.0, 41, 2, 16.0f, MBE_FRAME_MARK_TONE, 0, 0},
             {90.0, 38, 0, 8.0f, MBE_FRAME_MARK_NONE, 0, 0},
+            {-1.0, 41, 2, 16.0f, MBE_FRAME_MARK_TONE, 0, 0},
+            /* after dial, a frame at the reserved code 80's pitch voiced in
+             * its first six harmonics only: P25's rendering voices it by its
+             * 500 Hz columns, which the reference reads in its own
+             * arithmetic */
+            {0.0, 27, 6, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 80},
+            {0.0, 27, 27, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 80},
         };
         const struct waveform_levels tone_levels =
             run_waveform(rendering, inexact, tone_frames, sizeof(tone_frames) / sizeof(tone_frames[0]));
@@ -2653,7 +2660,9 @@ dial_model_at(mbe_parms* mp, int b0) {
     }
     mp->Vl[0] = (1 << 24) | (b0 << 16) | (5 << 8) | 4;
     mbe_set_frame_mark(mp, MBE_FRAME_MARK_TONE);
-    assert(reference_tone_model(mp) && mbe_imbe4400_tone_model(mp));
+    const int library_takes = mbe_imbe4400_tone_model(mp);
+    assert(reference_tone_model(mp) && library_takes);
+    (void)library_takes;
 }
 
 static struct waveform_levels
@@ -2755,14 +2764,25 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         if (!held) {
             unsigned char voiced[57] = {0};
             reference_mid_voicing(&last, &cur, (double)mid_pitch, models[1].L, rendering, voiced);
+            /* The frame's own model at mid-frame: the reference's own rendered
+             * model of this frame (models[2]: its own voicing, in P25's
+             * rendering its own 500 Hz column voicing, and its own magnitudes),
+             * not the library's. */
             for (int l = 1; l <= models[1].L && tone; ++l) {
-                voiced[l] = (unsigned char)((cur.Vl[l] == 0) ? 0 : ((cur.Vl[l] == 1) ? 1 : 2));
+                voiced[l] = models[2].voiced[l];
             }
             models[1].any_voiced = 0;
             for (int l = 1; l <= models[1].L; ++l) {
                 assert(models[1].voiced[l] == voiced[l]);
                 models[1].voiced[l] = voiced[l];
                 models[1].any_voiced |= voiced[l] == 1;
+            }
+            for (int l = 1; l <= models[1].L && tone; ++l) {
+                assert(same_bits(&models[1].magnitude[l], &models[2].magnitude[l], 1)
+                       || (MID_PITCH_FAST_MATH
+                           && fabs((double)models[1].magnitude[l] - (double)models[2].magnitude[l])
+                                  <= 4.0e-7 * fabs((double)models[2].magnitude[l])));
+                models[1].magnitude[l] = models[2].magnitude[l];
             }
         }
         /* The phases: each frame's own from its log2Ml, the mid-frame model's
