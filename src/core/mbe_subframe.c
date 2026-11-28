@@ -1410,6 +1410,24 @@ mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int la
     if (!mbe_harmonic_count_is_valid(prev_mp->L) || !mbe_harmonic_count_is_valid(cur_mp->L)) {
         return;
     }
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE && p25_tone_model(prev_mp)) {
+        /* The frame after a P25 tone model, in P25's rendering: its own model
+         * stands at mid-frame too, whatever it is (docs/dvsi-parity.md, "P25
+         * tones sent as voice frames"). DVSI's decoder plays that frame's own
+         * model from mid-frame on, the tone fading out under it over the first
+         * subframe, where the ordinary mid-frame model (the pitch between the
+         * tone's and the frame's, the voicing by the columns, the log mean of
+         * the magnitudes) runs the pulse train at another rate through the
+         * frame and leaves the voiced run after it out of line. The previous
+         * model is caller state: it counts only by the decoder's own test of a
+         * tone model (p25_tone_model()), never by its mark alone. Tested
+         * before the current model's marks: a caller's MBE_FRAME_MARK_PREVIOUS_HELD
+         * there does not hold the tone model at mid-frame (the marks of the
+         * current model still act elsewhere: the pulsed state's mid-frame
+         * pattern, the low cut's tracker, the next frame's train). */
+        mbe_subframe_rendered_own_model(cur_mp, rendering, model);
+        return;
+    }
     if (mbe_frame_mark(cur_mp) == MBE_FRAME_MARK_PREVIOUS_HELD) {
         /* The previous frame's model stands at mid-frame unchanged. */
         mbe_subframe_rendered_own_model(prev_mp, rendering, model);
@@ -1421,20 +1439,6 @@ mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int la
          * first subframe and holds it over the second (a first tone frame is at
          * full level from sample 80; the frame after the last holds the tone
          * fading out over its first 80 samples). */
-        mbe_subframe_rendered_own_model(cur_mp, rendering, model);
-        return;
-    }
-    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE && p25_tone_model(prev_mp)) {
-        /* The frame after a P25 tone model, in P25's rendering: its own model
-         * stands at mid-frame too, whatever it is (docs/dvsi-parity.md, "P25
-         * tones sent as voice frames"). DVSI's decoder plays that frame's own
-         * model from mid-frame on, the tone fading out under it over the first
-         * subframe, where the ordinary mid-frame model (the pitch between the
-         * tone's and the frame's, the voicing by the columns, the log mean of
-         * the magnitudes) runs the pulse train at another rate through the
-         * frame and leaves the voiced run after it out of line. The previous
-         * model is caller state: it counts only by the decoder's own test of a
-         * tone model (p25_tone_model()), never by its mark alone. */
         mbe_subframe_rendered_own_model(cur_mp, rendering, model);
         return;
     }

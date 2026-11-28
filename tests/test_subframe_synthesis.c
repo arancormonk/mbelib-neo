@@ -23,6 +23,7 @@
 #include "mbe_adaptive.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
+#include "mbe_p25_tone_model.h"
 #include "mbe_pulsed.h"
 #include "mbe_repeat.h"
 #include "mbe_subframe.h"
@@ -926,9 +927,13 @@ reference_tone_model(const mbe_parms* mp) {
     }
     int row = 0, progress = 0;
     for (int i = 0, rb0 = 0, rl1 = 0, rl2 = 0; mbe_imbe4400_tone_row(i, &rb0, NULL, &rl1, &rl2); ++i) {
-        const int named = rb0 == b0 && rl1 == l1 && rl2 == l2;
+        /* A row of the word's code, or a call-progress row of its group of
+         * four codes ((b0 + 40) / 4, formed here). */
+        const int kind = mbe_imbe4400_tone_row_progress(i);
+        const int tested = rb0 == b0 || (kind == 1 && (rb0 + 40) / 4 == (b0 + 40) / 4);
+        const int named = tested && rl1 == l1 && rl2 == l2;
         row |= named;
-        progress |= named && mbe_imbe4400_tone_row_progress(i) == 1;
+        progress |= named && kind == 1;
     }
     const float nominal = (float)(4 * M_PI) / (float)((float)b0 + 39.5);
     const int L = (int)(0.9254 * (int)((M_PI / nominal) + 0.25));
@@ -948,9 +953,15 @@ reference_tone_model(const mbe_parms* mp) {
             && (tone ? (bits >= 0x00800000u && bits < 0x7F800000u) : same_bits(&mp->Ml[k], &(const float){0.0f}, 1))
             && (log_bits & 0x7FFFFFFFu) < 0x7F800000u;
     }
+    if (shaped && progress) {
+        /* a call-progress row's two levels are its own, each in [2^-64, 2^30] */
+        uint32_t b1, b2;
+        memcpy(&b1, &mp->Ml[l1], sizeof(b1));
+        memcpy(&b2, &mp->Ml[l2], sizeof(b2));
+        shaped = b1 >= 0x1F800000u && b1 <= 0x4E800000u && b2 >= 0x1F800000u && b2 <= 0x4E800000u;
+    }
     if (shaped && l1 != l2 && !progress) {
-        /* the player's ratio, droop(l2) / droop(l1), within 2^-20 (a
-         * call-progress row's two levels are its own) */
+        /* the player's ratio, droop(l2) / droop(l1), within 2^-20 */
         const double m1 = (double)mp->Ml[l1], m2 = (double)mp->Ml[l2];
         const double d1 = reference_droop(l1), d2 = reference_droop(l2);
         shaped = fabs((m2 * d1) - (m1 * d2)) <= (m1 * d2) / 1048576.0;
@@ -1717,7 +1728,10 @@ static float
 reference_mid_pitch(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced_synthesis rendering,
                     const int codes[2]) {
     const int prev_voiced = reference_voiced(prev), cur_voiced = reference_voiced(cur);
-    if (mbe_frame_mark(cur) == MBE_FRAME_MARK_TONE) {
+    /* A tone frame's own pitch, and in P25's rendering the own pitch of the
+     * frame after a tone model (the test's own predicate), whatever its mark. */
+    if (mbe_frame_mark(cur) == MBE_FRAME_MARK_TONE
+        || (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE && reference_tone_model(prev))) {
         return cur->w0;
     }
     if (mbe_frame_mark(cur) == MBE_FRAME_MARK_PREVIOUS_HELD || (prev_voiced && !cur_voiced)) {
@@ -2258,6 +2272,25 @@ test_waveform_through_changes(enum mbe_voiced_synthesis rendering, int inexact) 
     for (int i = 0; i < 3; ++i) {
         assert(reference_dvsi_band(rendering) ? g_low_cut_counts[i] > counts[i] + 3 : g_low_cut_counts[i] == counts[i]);
     }
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE) {
+        /* P25's tone path: a genuine dial-tone model at code 141 of its row's
+         * group (hz < 0 here), then voice: the frame after it takes its own
+         * model at mid-frame (pitch, count, voicing and phases), by the
+         * reference's own predicate and rule; then a voiced frame after a
+         * voiced one, ordinary again. */
+        static const struct wave_frame tone_frames[] = {
+            {150.0, 24, 20, 16.0f, MBE_FRAME_MARK_NONE, 0, 0},
+            {-1.0, 41, 2, 16.0f, MBE_FRAME_MARK_TONE, 0, 0},
+            {-1.0, 41, 2, 16.0f, MBE_FRAME_MARK_TONE, 0, 0},
+            {0.0, 27, 27, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 80},
+            {0.0, 27, 27, 6.0f, MBE_FRAME_MARK_NONE, 0, WAVE_CODE_PITCH - 81},
+            {-1.0, 41, 2, 16.0f, MBE_FRAME_MARK_TONE, 0, 0},
+            {90.0, 38, 0, 8.0f, MBE_FRAME_MARK_NONE, 0, 0},
+        };
+        const struct waveform_levels tone_levels =
+            run_waveform(rendering, inexact, tone_frames, sizeof(tone_frames) / sizeof(tone_frames[0]));
+        assert(tone_levels.rms > 10.0);
+    }
 }
 
 /* The reserved codes of each kind: own pattern only, mid-frame pattern only,
@@ -2597,6 +2630,32 @@ stored_as(const mbe_parms* mp, const struct reference_stream* stream, enum mbe_v
            && count == want_count_bits;
 }
 
+static void p25_frame(mbe_parms* mp, int b0, const char* word);
+
+/* A dial-tone model (call-progress row 160, harmonics 4 and 5) as the P25
+ * decoder plays it at pitch code b0 of the row's group: the code's decoded
+ * pitch, L and K (the public decoder's), harmonics 4 and 5 voiced at 30 and
+ * 70, every other harmonic unvoiced at 0, its word with the code, and the tone
+ * mark; log2Ml finite (shape_model()'s, kept). */
+static void
+dial_model_at(mbe_parms* mp, int b0) {
+    mbe_parms coded;
+    p25_frame(&coded, b0, "");
+    mp->w0 = coded.w0;
+    mp->L = coded.L;
+    mp->K = coded.K;
+    for (int l = 1; l <= 56; ++l) {
+        mp->Vl[l] = (l == 4 || l == 5) ? 1 : 0;
+        mp->Ml[l] = (l == 4) ? 30.0f : ((l == 5) ? 70.0f : 0.0f);
+        if (l > mp->L) {
+            mp->log2Ml[l] = 0.0f;
+        }
+    }
+    mp->Vl[0] = (1 << 24) | (b0 << 16) | (5 << 8) | 4;
+    mbe_set_frame_mark(mp, MBE_FRAME_MARK_TONE);
+    assert(reference_tone_model(mp) && mbe_imbe4400_tone_model(mp));
+}
+
 static struct waveform_levels
 run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave_frame* frames, size_t frame_count) {
     struct reference_train train = {0.0, 0, {0.0}};
@@ -2634,6 +2693,14 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         cur.L = model.L;
         memcpy(cur.Vl, model.Vl, sizeof(cur.Vl));
         copy_amplitudes(&cur, &model);
+        if (frames[f].hz < 0.0) {
+            /* A genuine dial-tone model as the P25 decoder plays it at code
+             * 141, of the dial row's group (143): its code's pitch, L and K,
+             * harmonics 4 and 5 voiced at levels of their own, the others
+             * unvoiced at 0, its word, the tone mark. */
+            dial_model_at(&cur, 141);
+            model = cur;
+        }
         const enum mbe_frame_mark mark = reference_rendered_mark(&cur, frames[f].mark, rendering);
         mbe_set_frame_mark(&cur, mark);
         if (word != 0) {
@@ -2669,19 +2736,23 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         const float mid_pitch = reference_mid_pitch(&last, &cur, rendering, codes);
         assert(same_bits(&models[1].w0, &mid_pitch, 1) || (inexact && within_an_ulp(models[1].w0, mid_pitch)));
         assert(last.L >= 1 && last.L <= 56 && cur.L >= 1 && cur.L <= 56);
-        /* A tone frame's own model stands at mid-frame (MBE_FRAME_MARK_TONE). */
-        const int tone = mark == MBE_FRAME_MARK_TONE;
-        const int mid_count = (mark == MBE_FRAME_MARK_PREVIOUS_HELD)
-                                  ? last.L
-                                  : (tone ? cur.L
-                                          : reference_mid_count(mid_pitch, (last.L < cur.L) ? last.L : cur.L,
-                                                                (last.L < cur.L) ? cur.L : last.L));
+        /* A tone frame's own model stands at mid-frame (MBE_FRAME_MARK_TONE),
+         * and in P25's rendering that of the frame after a tone model, the
+         * test's own predicate (reference_tone_model()) on the last frame,
+         * before any mark of this one. */
+        const int after_tone = rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE && reference_tone_model(&last);
+        const int tone = mark == MBE_FRAME_MARK_TONE || after_tone;
+        const int held = mark == MBE_FRAME_MARK_PREVIOUS_HELD && !after_tone;
+        const int mid_count = held ? last.L
+                                   : (tone ? cur.L
+                                           : reference_mid_count(mid_pitch, (last.L < cur.L) ? last.L : cur.L,
+                                                                 (last.L < cur.L) ? cur.L : last.L));
         assert(models[1].L == mid_count || (inexact && count_margin(mid_pitch) < 1.0e-5));
         assert(mid_count >= 1 && mid_count <= 56);
         models[1].w0 = mid_pitch;
         models[1].L = mid_count;
         /* Its voicing is the reference's own, which the library's must equal. */
-        if (mark != MBE_FRAME_MARK_PREVIOUS_HELD) {
+        if (!held) {
             unsigned char voiced[57] = {0};
             reference_mid_voicing(&last, &cur, (double)mid_pitch, models[1].L, rendering, voiced);
             for (int l = 1; l <= models[1].L && tone; ++l) {
@@ -2700,7 +2771,7 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         double phases[3][57];
         reference_own_phases(&last, rendering, phases[0]);
         reference_own_phases(&cur, rendering, phases[2]);
-        if (mark == MBE_FRAME_MARK_PREVIOUS_HELD) {
+        if (held) {
             memcpy(phases[1], frames[f].from_silence ? phases[2] : phases[0], sizeof(phases[1]));
         } else if (tone) {
             memcpy(phases[1], phases[2], sizeof(phases[1]));
