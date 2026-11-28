@@ -226,9 +226,13 @@ void mbe_subframe_own_model(const mbe_parms* mp, struct mbe_subframe_model* mode
  * (mbe_ambe2450_harmonic_voiced()), whatever the two frames' voicing, and
  * leaves the others unvoiced. In any other rendering these marks change
  * nothing.
- * Its magnitudes are the two frames' at its frequency, interpolated in the log
- * domain. Its phases are regenerated from the mean of the two frames' log2Ml
- * at the band's frequency, read as the magnitudes are, each log2Ml used as
+ * Its magnitudes are the two frames' interpolated in the log domain, each
+ * frame read in P25's and ProVoice's renderings at the band's frequency and in
+ * every other rendering (D-STAR's and rate 33's) at the band's position among
+ * the frame's harmonics, l L_frame / L_mid, decided in integers (the quotient
+ * the harmonic below, the remainder over L_mid the upper one's weight). Its
+ * phases are regenerated from the mean of the two frames' log2Ml read where
+ * the magnitudes are, each log2Ml used as
  * the decoder stored it: where the magnitudes' interpolation takes the
  * unvoiced factor out of an unvoiced band's Ml, nothing is taken out of or put
  * into its log2Ml, which carries no such factor (an AMBE decoder builds an
