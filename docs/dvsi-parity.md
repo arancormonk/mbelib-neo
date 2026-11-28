@@ -191,6 +191,17 @@ appear here.
   `p25-tone-path-final` (the build of `git archive c62d1e7` against the build of `05d7fbb`): passed,
   11 of 11 checks, no decode of `irstia` or `mark` changing in any mode, so it shows no harm and cannot
   show the gain.
+  Rate 33's gain cap ([Rate 33: the gain cap](#rate-33-the-gain-cap)) holds it out too: the study that
+  found it read the development and validation vectors, never `irstia` or `mark`; its scratch build had
+  been measured on the development, validation, tone, channel and DTX vectors before the gate sets were
+  declared, in the branch's first commit, `39f960b`, before any build of the branch was scored, so none
+  of those partitions is out of sample for it; `grbge`, outside the partitions, was not used to find
+  it. The change was measured and gated on the development, validation, tone and channel partitions
+  (21 of 25 checks, the four failures as declared, [November 2026: rate 33's gain
+  cap](#november-2026-rate-33s-gain-cap)); the final partition was scored once for it, on 2026-11-28,
+  after the two reviews and their fix rounds, against `r33-gain-cap-final` (the build of `git archive
+  d8667d8` against the build of `git archive 9cf3b6f`): passed, 7 of 7 checks, no decode and no
+  encoder row of `irstia` or `mark` changing in any mode, so it shows no harm and cannot show the gain.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -1490,7 +1501,7 @@ recursion predicts -0.703, -0.445, -0.233, -0.120), the memory of the gain recur
 - **Extrapolation.** No permitted file passes 13 on a silence frame; the band-grid rows are covered by
   `grbge`'s eight frames alone. The rule applies to every frame that decodes a gain all the same.
 
-The library (`ambe2450_capped_gain()` in `src/ambe/ambe3600x2450.c`) rounds the recursion's sum to
+The library (`mbe_ambe2450_capped_gain()` in `src/ambe/ambe3600x2450.c`) rounds the recursion's sum to
 float and decides on the stored float's bit pattern, so that fast-math cannot fold the test and x87
 cannot compare an unrounded sum: a positive value above 13.0f, +infinity included, becomes 13.0f; a
 NaN and every value at or under 13.0, negative values and -infinity included, stay as they are, so an
@@ -1517,8 +1528,8 @@ lower index, the differences of floats in [4.125, 13] exact in binary64, so that
 same in every build for the same stored inputs; `gamma_q` is the played level of the index sent; the
 envelope is flattened only under `P[0]`, toward the mean that level plays. Index i is capped from a
 history above `2 (13 - Dg[i])`: 31 above 12.251009, 30 above 14.444838, 29 above 15.347064, every
-index above 30 (from a history of 14 only 31). The shared quantizer and everything D-STAR's encoder runs are unchanged. The library's encoder
-follows its own rule here, the nearest level its decoder plays. DVSI's bits lean the same way, as a
+index above 30 (from a history of 14 only 31). The shared quantizer and everything D-STAR's encoder
+runs are unchanged. The library's encoder follows its own rule here, the nearest level its decoder plays. DVSI's bits lean the same way, as a
 scratch measurement outside the repository shows and does not establish: DVSI's rate-33 bit streams of
 the three overloaded inputs (`lvl`, `dam_10ov`, `grbge`), decoded with the cap; for each voice frame
 x, the library encoder's own gain target of the same input frame (a scratch dump; the library's frame
@@ -1535,6 +1546,23 @@ mostly from different recordings (`grbge` against `lvl` and `dam_10ov`), so a di
 proxy's bias between them is not excluded.
 D-STAR's gain is absolute and tops out at 10.752 (`2 Dg[63] - 0.09`), so the question does not arise
 there; P25 has no such recursion.
+
+**On the library** (the code of `bd6ba9e` against `d8667d8`; scratch scripts outside the repository,
+never the held-out partition; `9cf3b6f`, which merges two branches of the encoder's gain step that
+clang-tidy flagged as clones, encodes all 95 inputs and decodes all 106 rate-33 files as `bd6ba9e`
+does, by hash). Decodes by SHA-256 of the 16-bit output: of the 106
+permitted rate-33 bit files (4 of them soft decisions) `lvl`, `dam_10ov` and `grbge` change and 103
+are equal; all 106 D-STAR and 103 P25 files are equal; the rate-33 decodes equal those of the first
+form of the change (`b98628e`: the encoder's step changes no decode). Encoders on the 95 permitted
+inputs (95,023 rows): D-STAR's and IMBE's rows all equal; rate 33's equal on 92 inputs, changed on
+`lvl` (73 rows), `dam_10ov` (14) and `grbge` (31), the three whose history passes the edge (the first
+form of the change, which priced the levels uncapped, changed 31, 2 and 29). The differential harness
+against a clean build of `d8667d8` in the ten configurations: every protected output equal (D-STAR,
+P25, ProVoice, the TIA rendering, TETRA, the D-STAR and IMBE encoders, 4,474 lines), and with no
+forged gain history rate 33's decode (72,288 calls) and encoder (2,000 frames) equal too, no history
+there passing the edge. The test suite passes in the ten configurations, the 32-bit Release and Debug
+builds natively (73 of 73 each); the emulated 32-bit runs (qemu-i386) were not made for this change
+set, the native runs of both 32-bit builds and the harness in them standing in their place.
 
 ### Rate 33: error counts and repeats
 
@@ -11942,6 +11970,120 @@ Not changed here: a caller's negative magnitudes in a repeated history reach the
 enhancement's square root on the speech path of every codec (silence in nine of the ten builds, noise
 in GCC's fast-math Release build), as before this change set, which only stops such a state from
 playing a tone; it wants a hardening change of its own.
+
+### November 2026: rate 33's gain cap
+
+P25's tone path's head (`d8667d8`) against rate 33's gain cap ([Rate 33: the gain
+cap](#rate-33-the-gain-cap)): the decoder's cap (`c610000`), the encoder's gain step among the levels
+the decoder plays (`d47c293`, restructured after the second review in `f9f87f5`, `9cf3b6f` merging
+two branches clang-tidy flagged as clones, the same output by hash), tests and documents. The study
+read the development and validation vectors, never `irstia` or `mark`; its scratch build (a copy of
+the library at `d8667d8` with the cap behind an environment switch, outside the repository) was
+measured on the development, validation, tone, channel and DTX vectors before the gate sets were
+declared in the branch's first commit, `39f960b`, so none of those partitions is out of sample here.
+The four declared sets were scored once, on 2026-11-28 (17:01 to 17:12), in one combined run: the
+baseline a build of `git archive d8667d8`, the candidate a clean build of `git archive bd6ba9e`, both
+aligning freely first and then at their joint lags, both runs' encodings decoded by the candidate's
+decoder (Release, SIMD, IEEE arithmetic); `9cf3b6f` encodes the 25 speech inputs and `grbge` in all
+three codecs and decodes every vector as `bd6ba9e`, so the scoring stands for the head. An earlier
+scoring, of `b98628e` (the first form of the change), returned a failure (its run log: candidate
+rc=1); its check lines were not kept.
+
+**Speech**, rate 33, decoding DVSI's bits (partition means, the mean paired change, at the joint
+lags): development, correlation with DVSI's decode 0.998244 → 0.998525 (+0.000281), log-spectral
+distance from DVSI's decode 0.914982 → 0.896164 dB (-0.018818), from the input 6.301591 → 6.303325 dB
+(+0.001734), level against DVSI's +0.027140 → +0.010184 dB; validation, every measure equal. Two
+development decodes change: `lvl` 0.991794 → 0.997150, distance from DVSI's decode 1.7804 → 1.4215 dB,
+from the input 6.6718 → 6.7054 dB (+0.0336: the cost, on an overloaded recording), level +0.1601 →
+-0.1553 dB; `dam_10ov` 0.998396 → 0.998661, 1.0585 → 1.0410 dB, input 5.8039 → 5.8051 dB, level
+-0.0497 → -0.0735 dB. Samples at the library's output limit (|x| at least 31,128, a scratch copy):
+`lvl` 10,327 → 8,397, where DVSI's decode has 8,382 at or over that level (7,243 at its own rails);
+`dam_10ov` 2,865 → 2,778 against 2,720. Each report holds 255 vector records; all 75 speech entries
+carry a PCM hash and an encoder-row hash in both reports, and only rate 33's `lvl` and `dam_10ov`
+differ (PCM and rows both); rate 33's 5 validation, 52 tone and 8 channel decodes are equal, and every
+D-STAR and P25 hash is equal.
+
+**Gate sets**, declared in `39f960b`, each check first evaluated on the baseline's own scoreboard
+paired with itself (all four sets pass there). Scored on `bd6ba9e`, the check lines as printed:
+
+```text
+PASS dstar/development speech.pcm_changed_vectors max: value=0
+PASS p25/development speech.pcm_changed_vectors max: value=0
+PASS dstar/development encoder.rows_changed_vectors max: value=0
+PASS p25/development encoder.rows_changed_vectors max: value=0
+PASS r33/development speech.pcm_changed_vectors max: value=2
+PASS r33/development encoder.rows_changed_vectors max: value=2
+PASS r33/development vs_dvsi.waveform_corr_unshifted no_decrease: mean delta=+0.0002811 ci95=(0.0, 0.000562129386375887) worst=('lvl', 0.005356149197198956)
+PASS r33/development vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+0.0002811 ci95=(0.0, 0.000562129386375887) worst=('lvl', 0.005356149197198956) min=+0
+PASS r33/development vs_dvsi.lsd_db no_increase: mean delta=-0.01882 ci95=(-0.037636176129491127, 0.0) worst=('lvl', -0.35889088725703977)
+FAIL r33/development vs_dvsi.level_offset_db abs_delta_max: mean delta=-0.01696 ci95=(-0.03391295984374126, 0.0) worst=('lvl', -0.31535653119508417)
+gate set r33-gain-cap-development: FAIL
+PASS dstar/validation speech.pcm_changed_vectors max: value=0
+PASS p25/validation speech.pcm_changed_vectors max: value=0
+FAIL r33/validation speech.pcm_changed_vectors max: value=2
+PASS dstar/validation encoder.rows_changed_vectors max: value=0
+PASS p25/validation encoder.rows_changed_vectors max: value=0
+FAIL r33/validation encoder.rows_changed_vectors max: value=2
+gate set r33-gain-cap-validation: FAIL
+PASS dstar/tones tone.pcm_changed_vectors max: value=0
+PASS p25/tones tone.pcm_changed_vectors max: value=0
+PASS r33/tones tone.pcm_changed_vectors max: value=0
+gate set r33-gain-cap-tones: PASS
+PASS dstar/channel channel.pcm_changed_vectors max: value=0
+PASS p25/channel channel.pcm_changed_vectors max: value=0
+PASS r33/channel channel.pcm_changed_vectors max: value=0
+PASS dstar/channel encoder.rows_changed_vectors max: value=0
+PASS p25/channel encoder.rows_changed_vectors max: value=0
+FAIL r33/channel encoder.rows_changed_vectors max: value=2
+gate set r33-gain-cap-channel: FAIL
+```
+
+21 of 25 checks pass and 4 fail, reported as declared, nothing tuned:
+
+| Gate set | Result |
+|---|---|
+| `r33-gain-cap-development` | 9 of 10: `vs_dvsi.level_offset_db abs_delta_max` fails on `lvl`, -0.31536 dB against the 0.3 allowed a vector (the mean, -0.01696, inside its 0.02) |
+| `r33-gain-cap-validation` | 4 of 6: `r33 speech.pcm_changed_vectors max 0` and `r33 encoder.rows_changed_vectors max 0` fail, value 2 |
+| `r33-gain-cap-tones` | 3 of 3 |
+| `r33-gain-cap-channel` | 5 of 6: `r33 encoder.rows_changed_vectors max 0` fails, value 2 |
+| `r33-gain-cap-final` (held out; scored once, below) | 7 of 7 |
+
+The level check: `lvl`'s level against DVSI's goes from +0.1601 to -0.1553 dB, through zero, its
+magnitude 0.160 → 0.155; what is left is the output limit's (the library limits at 0.95 of full scale
+where DVSI's decode clips at full scale; on a scratch copy with the cap and both limits at full scale
+it reads +0.000). This failure was predicted from scratch measurements after the declaration and
+before any scoring; the declaration stands. The three counter failures are a declaration error, not a
+change in validation or channel: those counters count the run's speech vectors whichever partition the
+set judges, so in a combined run they read development's `lvl` and `dam_10ov`. Scored on the
+validation partition alone (the same tools), `r33-gain-cap-validation` passes 6 of 6, every counter 0;
+on the channel partition alone the three PCM counters pass at 0 and the encoder-row counter has no
+value in any mode (that partition has no speech vector), so the check as declared can neither be
+evaluated there nor pass for rate 33 in a combined run.
+
+**The held-out partition** was scored once, on 2026-11-28 (17:18), after the two reviews and their fix
+rounds: the build of `git archive d8667d8` against a clean build of `git archive 9cf3b6f`, both
+aligning freely first and then at their joint lags, against the gate set declared in `39f960b`,
+`r33-gain-cap-final`: passed, 7 of 7 checks. Every paired change is exactly 0; all six entries carry a
+PCM hash and an encoder-row hash in both reports and every one is equal, rate 33's included: no
+decode and no encoder row of `irstia` or `mark` changes. Rate 33 stands at 0.995566 (`irstia`
+0.995450, `mark` 0.995682), D-STAR at 0.998601, P25 at 0.997955. The declared prediction (no harm, no
+gain asked) held; the rule changes no sample of either recording (which gains they reach was not
+read), so the held-out partition shows no harm and cannot show the gain: the evidence for the rule is
+`lvl` and `dam_10ov`, in sample, and `grbge`, outside the partitions.
+
+**Other modes, the encoders and the checks run.** Identities, the differential harness and the
+suites as in [Rate 33: the gain cap](#rate-33-the-gain-cap), "On the library". Both preflights failed
+on `bd6ba9e` (clang-tidy's `bugprone-branch-clone`, an error, in the gain step) and passed with
+`--base d8667d8` on `9cf3b6f`. The emulated 32-bit runs (qemu-i386) were not made for this change
+set: the native suites of the 32-bit Release and Debug builds (73 of 73 each) and the harness in both
+stand in their place. The mutation list is in docs/testing.md, "rate 33's gain cap".
+
+**Notes on the gate declarations**, which stand as made: the development checks bound harm and would
+pass a change that does nothing (the baseline paired with itself passes all four sets); the
+validation and channel counters were declared for a partition and count the run; the descriptions
+say the encoders' code stays as it is, where the fix rounds changed rate 33's encoder, and give the
+scratch copy's 31 and 2 changed encoder rows on `lvl` and `dam_10ov`, where the library changes 73
+and 14 (and 31 on `grbge`); the file stays as declared.
 
 ### Scoring history
 
