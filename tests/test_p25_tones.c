@@ -1025,12 +1025,9 @@ history_at_level(struct stream* s, int l1, int l2, float level) {
  * which the predicate refuses: the tone is not taken, and the repeat plays
  * as the same history with the tone word cleared, sample for sample, the
  * three returned states alike but for the word itself (which a repeat
- * carries), unmarked. Over every one of the 120 rows and a ladder of levels
- * from FLT_MIN to 1e30, every model the player marks passes the predicate
- * (mbe_imbe4400_tone_model()), and every repeat not marked carries no tone
- * mark; both kinds occur. Above the renderer's magnitude limit (1e30 here
- * near it) the predicate passes and the rendering caps the magnitudes as it
- * caps any.
+ * carries), unmarked. The rows' levels across their ranges are
+ * test_progress_levels_ladder()'s (call progress, two different levels a row)
+ * and test_one_amplitude_rows_keep_the_mark()'s.
  */
 static void
 test_tone_levels_decided_once(void) {
@@ -1048,42 +1045,7 @@ test_tone_levels_decided_once(void) {
     assert(same_state_but_word(&forged.cur, &plain.cur) && same_state_but_word(&forged.prev, &plain.prev)
            && same_state_but_word(&forged.enhanced, &plain.enhanced));
 
-    int i = 0, b0, b1, l1, l2, marked = 0, refused = 0;
-    while (mbe_imbe4400_tone_row(i, &b0, &b1, &l1, &l2)) {
-        struct stream row;
-        char imbe_d[88];
-        float logm[57], out[160];
-        int K;
-        stream_init(&row);
-        tone_amplitudes(logm, harmonics_of(b0, &K), l1, l2, 11.0f, 2.0f);
-        for (int f = 0; f < 4; ++f) {
-            build_frame(imbe_d, b0, (unsigned)b1, logm, &row.prev);
-            play(out, &row, imbe_d, 0);
-        }
-        assert(row.prev.Vl[0] == tone_word(b0, l1, l2));
-        for (int rung = 0; rung < 47; ++rung) {
-            /* FLT_MIN times 31^rung (to about 1.5e29), then 1e30 */
-            const double level = (rung < 46) ? (double)FLT_MIN * pow(31.0, (double)rung) : 1.0e30;
-            for (int step = 0; step < 3; ++step) {
-                /* the rung's level and two above it, 1 + 1e-6 and 1 + 2e-6 times it,
-                 * each rounded to float: 1e-6 is 8 to 17 float steps (a float's
-                 * relative step is 2^-24 to 2^-23), so not the next floats */
-                const float at = (float)(level * (1.0 + (double)step * 1.0e-6));
-                struct stream t = row;
-                history_at_level(&t, l1, l2, at);
-                play_repeat(out, &t, 0);
-                const int plays = mbe_frame_mark(&t.enhanced) == MBE_FRAME_MARK_TONE;
-                const int passes = mbe_imbe4400_tone_model(&t.enhanced);
-                assert(plays == passes);
-                marked += plays;
-                refused += !plays;
-            }
-        }
-        ++i;
-    }
-    assert(i == 120 && marked > 0 && refused > 0);
-    printf("p25 tones: the levels decided once (%d played models pass the predicate, %d refused unmarked)\n", marked,
-           refused);
+    puts("p25 tones: the levels decided once (a DTMF history at FLT_MIN plays as speech)");
 }
 
 /* Whether the mid-frame model P25's rendering builds for `cur` after `prev`
