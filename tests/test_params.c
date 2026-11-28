@@ -1305,10 +1305,18 @@ test_dstar_played_pitches(void) {
         }
         volatile float law = (float)(exp2f(-4.24738f - (0.0217705f * ((float)b0 + 0.5f))));
         volatile float law_w0 = law * (float)2 * M_PI;
-        /* A table pitch by bits in every build; the law's where this test can
-         * form it as the library does (an ulp apart with fast-math and x87). */
-        assert((k_dstar_played[b0] != 0) ? pitch_matches(pitch, played_w0(k_dstar_played[b0]), 0)
-                                         : pitch_matches(pitch, law_w0, LAW_INEXACT));
+        /* A table pitch by bits in every build; the law's by bits where this
+         * test can form it as the library does, and within 8 ulps where it
+         * cannot (fast-math with link-time optimization evaluates the law's
+         * exp2f otherwise: 3 ulps at b0 10 and 5 at b0 121 and 122 in GCC's
+         * dev-release build, the law's value as before the tables). */
+        uint32_t pitch_bits, law_bits;
+        const float law_pitch = law_w0;
+        memcpy(&pitch_bits, &pitch, sizeof(pitch_bits));
+        memcpy(&law_bits, &law_pitch, sizeof(law_bits));
+        assert((k_dstar_played[b0] != 0)
+                   ? pitch_matches(pitch, played_w0(k_dstar_played[b0]), 0)
+                   : (pitch_bits == law_bits || (LAW_INEXACT && within_ulps(pitch, law_w0, 8.0))));
         const int reserved = (b0 >= 64 && b0 < 120) ? b0 - 64 : -1;
         assert(mbe_ambe2400_pulsed_code(pitch) == reserved);
         assert(mbe_ambe2400_pulsed_code(nextafterf(pitch, 0.0f)) == -1);
