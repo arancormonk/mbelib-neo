@@ -10991,6 +10991,36 @@ their fit without `ptrain12`), so validation is in sample for it too.
 The declared descriptions say otherwise in places (that the constant was fitted on development
 alone): the file stays as declared.
 
+**The final partition.** Scored once, on 2026-11-28, after the two reviews, their fix rounds and the
+two merges (`score-final-ambemid.sh`, outside the repository): the build of `git archive ea9cc05`
+(`build/baseline-tools-merged2`) against a clean build of `c7cd508` (the head; the script rebuilt
+it), both aligning freely first, then at their joint lags, both runs' encodings decoded by the
+candidate's decoder, gate set `ambe-mid-frame-final`: passed, 18 of 18 checks, the gain required
+found on both vectors in both codecs. As printed:
+
+```
+PASS dstar/final vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+0.002686 ci95=(0.0015740372152106552, 0.003797523069668407) worst=('irstia', 0.003797523069668407) min=+0.001574
+PASS r33/final vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+0.002547 ci95=(0.0008663809145795787, 0.004227284855668478) worst=('irstia', 0.004227284855668478) min=+0.0008664
+PASS dstar/final vs_dvsi.lsd_db all_no_increase: mean delta=-0.2071 ci95=(-0.2844452712721507, -0.1298287987932063) worst=('irstia', -0.2844452712721507) max=-0.1298
+PASS r33/final vs_dvsi.lsd_db all_no_increase: mean delta=-0.1295 ci95=(-0.17870082145514898, -0.08028107027958442) worst=('irstia', -0.17870082145514898) max=-0.08028
+PASS dstar/final ours.lsd_db no_increase: mean delta=+0.009488 ci95=(0.007867602982065236, 0.011109272336123688) worst=('irstia', 0.011109272336123688)
+PASS r33/final ours.lsd_db no_increase: mean delta=+0.006862 ci95=(0.005789470444666378, 0.00793431336387318) worst=('irstia', 0.00793431336387318)
+gate set ambe-mid-frame-final: PASS
+```
+
+The correlation with DVSI's decode, D-STAR mean 0.995915 -> 0.998601 (`irstia` 0.995269 -> 0.999066,
+`mark` 0.996561 -> 0.998135), rate 33 0.993019 -> 0.995566 (`irstia` 0.991222 -> 0.995450, `mark`
+0.994816 -> 0.995682); the distance from DVSI's decode D-STAR 0.883378 -> 0.676241 dB (`irstia`
+0.906298 -> 0.621853, `mark` 0.860458 -> 0.730629), rate 33 1.147306 -> 1.017815 (`irstia` 1.161368
+-> 0.982667, `mark` 1.133244 -> 1.052963); the distance from the input, the cost, rising on both
+vectors in both codecs (D-STAR +0.009488 dB, `irstia` +0.011109, `mark` +0.007868; rate 33 +0.006862,
+`irstia` +0.007934, `mark` +0.005789), of the size development and validation showed and inside the
+0.02 the set allows; the envelope correlation +0.000048 / +0.000011; the level against DVSI's
++0.006880 / +0.004066 in the mean of the absolute change (D-STAR -0.0900 -> -0.0831 dB, rate 33
+-0.0158 -> -0.0118). P25's every measurement equal and its two speech PCM hashes equal; all six
+encoder-row hashes equal; D-STAR's and rate 33's four PCM hashes differ, as they must; all six entries
+carry both hashes in both reports. Later commits change documents only.
+
 **Merged onto D-STAR's gain levels, and scored once more.** `fix/dstar-gain-levels` (`ea9cc05`, PR
 #209: D-STAR's odd gain levels and the D-STAR encoder's level constant) was merged in (`652554b`, a
 merge commit); the gate file is the union (155 sets, each as its parent has it); D-STAR's golden
@@ -11082,8 +11112,8 @@ candidate a build of `git archive 456cef4`, the branch's code after the fix roun
 change documents and comments only). All four sets pass, 99 of 99 checks. Both reports carry 75 encoder-row
 hashes (every one equal), 75 speech PCM hashes, 156 tone and 24 channel PCM hashes; P25's PCM hashes
 are equal on every vector of the four partitions scored (25 speech, 52 tone, 8 channel), and D-STAR's
-and rate 33's differ on every vector but four D-STAR tone vectors. The held-out final partition has
-not been scored. Means of the change (bootstrap 95% interval over recordings), D-STAR / rate 33:
+and rate 33's differ on every vector but four D-STAR tone vectors. The held-out final partition was
+not scored then (it was scored once, after the merges: above). Means of the change (bootstrap 95% interval over recordings), D-STAR / rate 33:
 
 | Partition | Correlation at lag 0 | Distance from DVSI's decode (dB) | Distance from the input (dB) | Level against DVSI's (dB) |
 |---|---|---|---|---|
