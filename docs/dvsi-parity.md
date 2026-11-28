@@ -11672,6 +11672,16 @@ three modes; D-STAR's and rate 33's 25 speech, 52 tone and 8 channel decode hash
 4 speech and 19 tone decode hashes differ and its 8 channel hashes are equal. An earlier scoring, of
 `f2fa4e0` (the tie in, no call-progress gain), gave the same 64 of 65 and the same failing line.
 
+**After the merge** of the stack below (`c62d1e7`: D-STAR's gain levels at odd indices and the AMBE
+mid-frame model, `48dda74`), the four sets were scored once more on the merged head against a build of
+`git archive c62d1e7`, both aligning freely first and then at their joint lags: 64 of 65 checks, every
+check line as printed equal to the scoring of `edc36e0` against `7c6a506`, the same failing line
+(`cp0` +0.08506 dB). Each report holds 255 vector records; all 75 speech entries carry an encoder-row
+hash in both reports, every one equal; D-STAR's and rate 33's 52 tone and 8 channel PCM hashes are
+equal, P25's 19 tone decodes differ and its 8 channel decodes are equal. On the merged code D-STAR's
+and rate 33's decodes of the 212 permitted files and all three encoders' rows on the 95 permitted
+inputs equal `c62d1e7`'s by hash, and P25's decodes of the 103 permitted files equal `df66b7f`'s.
+
 **Other modes and the encoders.** The differential harness (a scratch program, outside the
 repository, of the public API, built against `7c6a506` and the change set in each of the ten local
 configurations) compares, line for line, the pitch and harmonic count of every D-STAR, P25 and rate-33
