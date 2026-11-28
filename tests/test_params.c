@@ -1122,10 +1122,23 @@ imbe_dvsi_offset(int b0) {
            + 7.623621e-5 * sin(2.0 * t);
 }
 
-/* Whether a lies within `ulps` units in the last place of float of b. */
+/* Whether a lies within `ulps` units in the last place of float of b, a and
+ * b (as a float) both finite: an infinity or a NaN is within no ulps of
+ * anything (by the bit patterns, which fast-math cannot fold away); at FLT_MAX
+ * the ulp below it. */
 static int
 within_ulps(float a, double b, double ulps) {
-    const double ulp = (double)nextafterf((float)b, INFINITY) - (double)(float)b;
+    const float near = (float)b;
+    uint32_t a_bits, b_bits;
+    memcpy(&a_bits, &a, sizeof(a_bits));
+    memcpy(&b_bits, &near, sizeof(b_bits));
+    if ((a_bits & 0x7FFFFFFFu) >= 0x7F800000u || (b_bits & 0x7FFFFFFFu) >= 0x7F800000u) {
+        return 0;
+    }
+    const float magnitude = fabsf(near);
+    const double ulp = ((b_bits & 0x7FFFFFFFu) == 0x7F7FFFFFu)
+                           ? (double)magnitude - (double)nextafterf(magnitude, 0.0f)
+                           : (double)nextafterf(magnitude, INFINITY) - (double)magnitude;
     return fabs((double)a - b) <= ulps * ulp;
 }
 
@@ -1318,9 +1331,13 @@ test_dstar_played_pitches(void) {
                    ? pitch_matches(pitch, played_w0(k_dstar_played[b0]), 0)
                    : (pitch_bits == law_bits || (LAW_INEXACT && within_ulps(pitch, law_w0, 8.0))));
         const int reserved = (b0 >= 64 && b0 < 120) ? b0 - 64 : -1;
-        assert(mbe_ambe2400_pulsed_code(pitch) == reserved);
-        assert(mbe_ambe2400_pulsed_code(nextafterf(pitch, 0.0f)) == -1);
-        assert(mbe_ambe2400_pulsed_code(nextafterf(pitch, 1.0f)) == -1);
+        const int code = mbe_ambe2400_pulsed_code(pitch);
+        const int code_below = mbe_ambe2400_pulsed_code(nextafterf(pitch, 0.0f));
+        const int code_above = mbe_ambe2400_pulsed_code(nextafterf(pitch, 1.0f));
+        assert(code == reserved && code_below == -1 && code_above == -1);
+        (void)code;
+        (void)code_below;
+        (void)code_above;
     }
     assert(h == UINT64_C(0xA8A85AC377D64763));
 }

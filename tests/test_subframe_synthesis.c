@@ -297,6 +297,23 @@ all_finite(const float* x, int n) {
     return 1;
 }
 
+/* Whether x is a positive normal float, by its bit pattern (as the library's
+ * positive_normal() reads a pitch or a magnitude). */
+static int
+positive_normal_bits(float x) {
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return bits >= UINT32_C(0x00800000) && bits < UINT32_C(0x7F800000);
+}
+
+/* Whether x is +0, by its bit pattern. */
+static int
+is_plus_zero(float x) {
+    uint32_t bits;
+    memcpy(&bits, &x, sizeof(bits));
+    return bits == 0u;
+}
+
 static int
 same_bits(const float* a, const float* b, int n) {
     for (int i = 0; i < n; ++i) {
@@ -966,7 +983,8 @@ static void
 reference_common_log2(const mbe_parms* mp, double common[57]) {
     const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)mp->w0));
     for (int l = 1; l <= mp->L; ++l) {
-        common[l] = (mp->Ml[l] > 0.0f) ? log2((double)mp->Ml[l]) - ((mp->Vl[l] == 0) ? unvoiced : 0.0) : -1000.0;
+        common[l] =
+            positive_normal_bits(mp->Ml[l]) ? log2((double)mp->Ml[l]) - ((mp->Vl[l] == 0) ? unvoiced : 0.0) : -1000.0;
     }
 }
 
@@ -1638,10 +1656,20 @@ count_margin(float w0) {
     return fabs(q - floor(q + 0.5)) / q;
 }
 
-/* Whether a lies within an ulp of float of b. */
+/* Whether a lies within an ulp of float of b, both finite (an infinity or a
+ * NaN is within an ulp of nothing; at FLT_MAX the ulp below it). */
 static int
 within_an_ulp(float a, float b) {
-    const double ulp = (double)nextafterf(fabsf(b), INFINITY) - (double)fabsf(b);
+    uint32_t a_bits, b_bits;
+    memcpy(&a_bits, &a, sizeof(a_bits));
+    memcpy(&b_bits, &b, sizeof(b_bits));
+    if ((a_bits & 0x7FFFFFFFu) >= 0x7F800000u || (b_bits & 0x7FFFFFFFu) >= 0x7F800000u) {
+        return 0; /* an infinity or a NaN is within an ulp of nothing */
+    }
+    const float magnitude = fabsf(b);
+    const double ulp = ((b_bits & 0x7FFFFFFFu) == 0x7F7FFFFFu)
+                           ? (double)magnitude - (double)nextafterf(magnitude, 0.0f)
+                           : (double)nextafterf(magnitude, INFINITY) - (double)magnitude;
     return fabs((double)a - (double)b) <= ulp;
 }
 
@@ -3133,7 +3161,9 @@ library_mid_amplitudes(const mbe_parms* frames[2], float positions[2][57], const
         const mbe_parms* mp = frames[f];
         const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)mp->w0));
         for (int l = 1; l <= mp->L; ++l) {
-            common[f][l] = (mp->Ml[l] > 0.0f) ? log2((double)mp->Ml[l]) - ((mp->Vl[l] == 0) ? unvoiced : 0.0) : -1000.0;
+            common[f][l] = positive_normal_bits(mp->Ml[l])
+                               ? log2((double)mp->Ml[l]) - ((mp->Vl[l] == 0) ? unvoiced : 0.0)
+                               : -1000.0;
             source[f][l] = (double)mp->log2Ml[l];
         }
     }
@@ -3167,8 +3197,9 @@ mid_amplitudes_are(const struct mbe_subframe_model* model, const float magnitude
         return 0;
     }
     for (int l = 1; l <= model->L; ++l) {
-        if (fabs((double)model->magnitude[l] - (double)magnitude[l]) > 1.0e-6 * fabs((double)magnitude[l])
-            || fabs((double)model->phase[l] - (double)phase[l]) > 1.0e-5) {
+        /* Written so that an infinity or a NaN on either side fails. */
+        if (!(fabs((double)model->magnitude[l] - (double)magnitude[l]) <= 1.0e-6 * fabs((double)magnitude[l]))
+            || !(fabs((double)model->phase[l] - (double)phase[l]) <= 1.0e-5) || !all_finite(&magnitude[l], 1)) {
             return 0;
         }
     }
@@ -3262,7 +3293,7 @@ test_mid_model_reads_by_position(int inexact) {
         for (int r = 0; r < 4; ++r) {
             struct mbe_subframe_model model;
             mbe_subframe_mid_model(&prev, &cur, 0, renderings[r], &model);
-            assert(model.L >= 1 && model.L <= 56 && model.w0 > 0.0f);
+            assert(model.L >= 1 && model.L <= 56 && positive_normal_bits(model.w0));
             float by_position[2][57] = {{0.0f}}, by_frequency[2][57] = {{0.0f}};
             for (int l = 1; l <= model.L; ++l) {
                 for (int f = 0; f < 2; ++f) {
@@ -3734,12 +3765,16 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
     mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
     assert(same_bits(&model.w0, &prev.w0, 1));
 
-    /* Caller pitches of every float class, in either frame; the bound on the
-     * product (two fundamentals of about 2^32 cycles, w0 = 2^32 2 pi in float,
-     * their product just past 2^64 in either order, or just under), and a
-     * geometric mean under one step. */
-    static const uint32_t classes[] = {0x00000000u, 0x80000000u, 0x00000001u, 0x007FFFFFu, 0xBF800000u,
-                                       0x7F800000u, 0xFF800000u, 0x7FC00000u, 0xFFC00000u};
+    /* Caller pitches of every float class, in either frame (+-0, positive and
+     * negative subnormals, a negative normal, +-infinity, quiet and
+     * signalling NaNs of either sign); the bound on the product (two
+     * fundamentals of about 2^32 cycles, w0 = 2^32 2 pi in float, their
+     * product just past 2^64 in either order, or just under, and the pairs of
+     * neighbouring floats on either side of it), and a geometric mean under
+     * one step. */
+    static const uint32_t classes[] = {0x00000000u, 0x80000000u, 0x00000001u, 0x007FFFFFu, 0x80000001u,
+                                       0x807FFFFFu, 0xBF800000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u,
+                                       0xFFC00000u, 0x7F800001u, 0x7FBFFFFFu, 0xFF800001u};
     int none = 0;
     for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); ++i) {
         for (int which = 0; which < 2; ++which) {
@@ -3769,13 +3804,47 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
         assert(past ? (bits == 0u && want_bits == 0u && !model.any_voiced) : bits == want_bits);
         none += past;
     }
+    /* The largest pair of neighbouring floats accepted, in either order (the
+     * product 2.0e-8 of itself under 2^64), and the next pair up (1.3e-7
+     * over): the pitch kept is the float nearest the floored count of steps,
+     * about 2^51 steps, where half a float ulp is 8.5e7 steps, so it lies off
+     * the grid by millions of steps. */
+    static const uint32_t top[][2] = {{UINT32_C(0x50C90FDA), UINT32_C(0x50C90FDB)},
+                                      {UINT32_C(0x50C90FDB), UINT32_C(0x50C90FDA)},
+                                      {UINT32_C(0x50C90FDB), UINT32_C(0x50C90FDC)},
+                                      {UINT32_C(0x50C90FDC), UINT32_C(0x50C90FDB)}};
+    for (size_t i = 0; i < sizeof(top) / sizeof(top[0]); ++i) {
+        blank_model(&prev, 150.0, 24, 20, 10.0f);
+        blank_model(&cur, 180.0, 20, 10, 20.0f);
+        memcpy(&prev.w0, &top[i][0], sizeof(prev.w0));
+        memcpy(&cur.w0, &top[i][1], sizeof(cur.w0));
+        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        const double product = (double)prev.w0 * (double)cur.w0 / (4.0 * M_PI * M_PI);
+        if (i < 2) {
+            assert(product < 18446744073709551616.0 * (1.0 - 1.0e-8));
+            const double steps = floor(reference_r33_mid_steps((double)prev.w0, (double)cur.w0));
+            const double off_grid = fabs(((double)model.w0 * 524288.0 / (2.0 * M_PI)) - steps);
+            assert(positive_normal_bits(model.w0));
+            assert(pitch_is(model.w0, reference_r33_mid_pitch(prev.w0, cur.w0), inexact));
+            assert(off_grid > 1.0e6 && off_grid < 8.6e7);
+            (void)off_grid;
+        } else {
+            assert(product > 18446744073709551616.0 * (1.0 + 1.0e-7));
+            assert(is_plus_zero(model.w0) && !model.any_voiced);
+            none++;
+        }
+        (void)product;
+        float out[160] = {0};
+        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, r33);
+        assert(all_finite(out, 160));
+    }
     blank_model(&prev, 150.0, 24, 20, 10.0f);
     blank_model(&cur, 180.0, 20, 10, 20.0f);
     prev.w0 = 1.0e-6f;
     cur.w0 = 2.0e-6f;
     mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
-    assert(model.w0 == 0.0f && !model.any_voiced);
-    assert(none == (2 * 9) + 2);
+    assert(is_plus_zero(model.w0) && !model.any_voiced);
+    assert(none == (2 * 14) + 2 + 2);
     (void)none;
     /* Every pitch kept is positive and normal, and the frame renders finite. */
     static const uint32_t ends[][2] = {{UINT32_C(0x00800000), UINT32_C(0x00829CBC)},
@@ -3898,8 +3967,8 @@ test_r33_train_counts_steps(void) {
             const long long mid = (long long)floor(steps);
             total += (40 * n[(f + 1) % 2]) + (80 * mid) + (40 * n[f % 2]);
             unfloored_apart += fabs(steps - (double)mid) > 1.0e-3;
-            rounded_apart += floor(steps + 0.5) != (double)mid;
-            finer_apart += floor(2.0 * steps) != (double)(2 * mid);
+            rounded_apart += (long long)floor(steps + 0.5) != mid;
+            finer_apart += (long long)floor(2.0 * steps) != 2 * mid;
             means_apart += ((n[(f + 1) % 2] + mid) % 2 != 0) || ((mid + n[f % 2]) % 2 != 0);
             next_frame_as(out, &last, now, 0, r33);
         }
@@ -3978,8 +4047,9 @@ test_dstar_mid_pitch(int inexact) {
     mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
     assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
     /* Caller pitches of every float class, and the top of the range. */
-    static const uint32_t classes[] = {0x00000000u, 0x80000000u, 0x00000001u, 0x007FFFFFu, 0xBF800000u,
-                                       0x7F800000u, 0xFF800000u, 0x7FC00000u, 0xFFC00000u};
+    static const uint32_t classes[] = {0x00000000u, 0x80000000u, 0x00000001u, 0x007FFFFFu, 0x80000001u,
+                                       0x807FFFFFu, 0xBF800000u, 0x7F800000u, 0xFF800000u, 0x7FC00000u,
+                                       0xFFC00000u, 0x7F800001u, 0x7FBFFFFFu, 0xFF800001u};
     for (size_t i = 0; i < sizeof(classes) / sizeof(classes[0]); ++i) {
         for (int which = 0; which < 2; ++which) {
             blank_model(&prev, 150.0, 24, 20, 10.0f);
@@ -3991,17 +4061,30 @@ test_dstar_mid_pitch(int inexact) {
             assert(bits == 0u && !model.any_voiced);
         }
     }
-    static const uint32_t top[][2] = {{UINT32_C(0x7F7FFFFF), UINT32_C(0x7F7FFFFE)},
-                                      {UINT32_C(0x7F7FFFFE), UINT32_C(0x7F7FFFFF)}};
+    /* The top of the range: the largest pair of neighbouring floats whose
+     * mean with the excess stays at or under FLT_MAX (4.0e-8 of it under), in
+     * either order, keeps that pitch; the next pair up (1.9e-8 over) and the
+     * two largest floats give none. */
+    static const uint32_t top[][2] = {
+        {UINT32_C(0x7F7FFCB7), UINT32_C(0x7F7FFCB8)}, {UINT32_C(0x7F7FFCB8), UINT32_C(0x7F7FFCB7)},
+        {UINT32_C(0x7F7FFCB8), UINT32_C(0x7F7FFCB9)}, {UINT32_C(0x7F7FFCB9), UINT32_C(0x7F7FFCB8)},
+        {UINT32_C(0x7F7FFFFF), UINT32_C(0x7F7FFFFE)}, {UINT32_C(0x7F7FFFFE), UINT32_C(0x7F7FFFFF)}};
     for (size_t i = 0; i < sizeof(top) / sizeof(top[0]); ++i) {
         blank_model(&prev, 150.0, 24, 20, 10.0f);
         blank_model(&cur, 180.0, 20, 10, 20.0f);
         memcpy(&prev.w0, &top[i][0], sizeof(prev.w0));
         memcpy(&cur.w0, &top[i][1], sizeof(cur.w0));
         mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
-        uint32_t bits;
-        memcpy(&bits, &model.w0, sizeof(bits));
-        assert(bits == 0u && !model.any_voiced);
+        const double mean = sqrt((double)prev.w0 * (double)cur.w0) * (1.0 + TEST_DSTAR_MID_PITCH_EXCESS);
+        if (i < 2) {
+            assert(mean < (double)FLT_MAX * (1.0 - 3.0e-8));
+            assert(positive_normal_bits(model.w0));
+            assert(pitch_is(model.w0, reference_dstar_mid_pitch(prev.w0, cur.w0), inexact));
+        } else {
+            assert(mean > (double)FLT_MAX * (1.0 + 1.0e-8));
+            assert(is_plus_zero(model.w0) && !model.any_voiced);
+        }
+        (void)mean;
         float out[160] = {0};
         mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, dstar);
         assert(all_finite(out, 160));

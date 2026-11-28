@@ -1062,7 +1062,7 @@ test_pitch_law(void) {
             return 1;
         }
         double want = (steps[i] != 0) ? 2.0 * M_PI * (double)steps[i] / 524288.0 : 2.0 * M_PI * dstar_f0(codes[i]);
-        if (fabs((double)cur.w0 / want - 1.0) > ((steps[i] != 0) ? 1e-7 : 1e-5)) {
+        if (!(fabs((double)cur.w0 / want - 1.0) <= ((steps[i] != 0) ? 1e-7 : 1e-5))) { /* a NaN fails */
             printf("pitch law: b0 %d gives w0 %.7f, want %.7f\n", codes[i], (double)cur.w0, want);
             return 1;
         }
