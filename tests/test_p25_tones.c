@@ -166,7 +166,8 @@ same_subframe_model(const struct mbe_subframe_model* a, const struct mbe_subfram
  * word do not; with a third harmonic raised, the frame passes exactly while
  * the others' rms stays under 0.375 of the tone's (passing near 0.3, failing
  * under 0.45); a call-progress pair (162: b0 92, 0100000000, harmonics 4 and
- * 5) does not; a single tone (30: b0 12, 1100, harmonic 3) passes, and where
+ * 5) passes too (test_call_progress_rows()); a single tone (30: b0 12, 1100,
+ * harmonic 3) passes, and where
  * several single tones share a pair (b0 17, 1000: harmonics 1, 2 and 3) the
  * dominant harmonic's row is taken; with the other harmonics raised, a single
  * tone passes exactly while their rms stays under 0.0235 of the tone's
@@ -207,7 +208,7 @@ test_tone_test(void) {
     assert(K == 10);
     tone_amplitudes(logm, cp_L, 4, 5, 11.0f, 2.0f);
     frame = settled(imbe_d, 92, 0x100u, logm);
-    assert(others_over_tone(&frame, 4, 5) < 0.05 && frame.Vl[0] == 0);
+    assert(others_over_tone(&frame, 4, 5) < 0.05 && frame.Vl[0] == tone_word(92, 4, 5));
 
     const int single_L = harmonics_of(12, &K);
     assert(K == 4);
@@ -700,7 +701,7 @@ test_every_row_plays(void) {
         }
         ++i;
     }
-    assert(i == 116);
+    assert(i == 120);
     puts("p25 tones: every row plays the tone through a real decode and three repeats");
 }
 
@@ -923,14 +924,17 @@ fnv1a_add(uint32_t hash, uint32_t value) {
 }
 
 /*
- * The P25 tone table pinned: its 116 rows (b0, b1, l1, l2), sorted by b0, each
- * with 1 <= l1 <= l2 <= L of b0 and a voicing word of b0's K bits, the rows of
- * one (b0, b1) pair all dual or all single tones; the index derived from the
- * rows (the first row of each code 0..197 and the end); and an FNV-1a hash of
- * the rows' fields in order and then of the 199 index entries (0x93A8CEBD):
- * every one-unit change of a field or an entry was checked to move it.
+ * The P25 tone table pinned: its 120 rows (b0, b1, l1, l2 and kind), sorted by
+ * b0, each with 1 <= l1 <= l2 <= L of b0 and a voicing word of b0's K bits, the
+ * rows of one (b0, b1) pair all dual or all single tones, the rows of one code
+ * that name the same two harmonics all of one kind (the four call-progress rows
+ * dual tones of their own kind, the others of one amplitude); the index derived
+ * from the rows (the first row of each code 0..197 and the end); and an FNV-1a
+ * hash of the rows' fields in order and then of the 199 index entries
+ * (P25_TONE_TABLE_HASH): every one-unit change of a field or an entry was
+ * checked to move it.
  */
-#define P25_TONE_TABLE_HASH UINT32_C(0x93A8CEBD)
+#define P25_TONE_TABLE_HASH UINT32_C(0x0C608443)
 
 static void
 test_tone_table_pinned(void) {
@@ -948,15 +952,20 @@ test_tone_table_pinned(void) {
             assert(found);
             assert(ob0 != b0 || ob1 != b1 || ((ol1 == ol2) == (l1 == l2)));
             assert(ob0 != b0 || ob1 != b1 || ol1 != l1 || ol2 != l2);
+            assert(ob0 != b0 || ol1 != l1 || ol2 != l2
+                   || mbe_imbe4400_tone_row_progress(other) == mbe_imbe4400_tone_row_progress(rows));
         }
+        const int kind = mbe_imbe4400_tone_row_progress(rows);
+        assert(kind == 0 || (kind == 1 && l1 != l2));
         hash = fnv1a_add(hash, (uint32_t)b0);
         hash = fnv1a_add(hash, (uint32_t)b1);
         hash = fnv1a_add(hash, (uint32_t)l1);
         hash = fnv1a_add(hash, (uint32_t)l2);
+        hash = fnv1a_add(hash, (uint32_t)kind);
         last_b0 = b0;
         ++rows;
     }
-    assert(rows == 116);
+    assert(rows == 120 && mbe_imbe4400_tone_row_progress(rows) == -1);
     for (int code = 0; code <= 198; ++code) {
         int below = 0;
         for (int i = 0; i < rows; ++i) {
@@ -969,7 +978,7 @@ test_tone_table_pinned(void) {
         hash = fnv1a_add(hash, (uint32_t)entry);
     }
     assert(mbe_imbe4400_tone_first_row(-1) == -1 && mbe_imbe4400_tone_first_row(199) == -1);
-    printf("p25 tones: the table's 116 rows and index pinned (hash 0x%08X)\n", (unsigned)hash);
+    printf("p25 tones: the table's 120 rows and index pinned (hash 0x%08X)\n", (unsigned)hash);
     assert(hash == P25_TONE_TABLE_HASH);
 }
 
@@ -999,7 +1008,7 @@ history_at_level(struct stream* s, int l1, int l2, float level) {
  * which the predicate refuses: the tone is not taken, and the repeat plays
  * as the same history with the tone word cleared, sample for sample, the
  * three returned states alike but for the word itself (which a repeat
- * carries), unmarked. Over every one of the 116 rows and a ladder of levels
+ * carries), unmarked. Over every one of the 120 rows and a ladder of levels
  * from FLT_MIN to 1e30, every model the player marks passes the predicate
  * (mbe_imbe4400_tone_model()), and every repeat not marked carries no tone
  * mark; both kinds occur. Above the renderer's magnitude limit (1e30 here
@@ -1055,7 +1064,7 @@ test_tone_levels_decided_once(void) {
         }
         ++i;
     }
-    assert(i == 116 && marked > 0 && refused > 0);
+    assert(i == 120 && marked > 0 && refused > 0);
     printf("p25 tones: the levels decided once (%d played models pass the predicate, %d refused unmarked)\n", marked,
            refused);
 }
@@ -1230,8 +1239,149 @@ test_frame_after_tone_model(void) {
     puts("p25 tones: the frame after a tone model takes its own model at mid-frame, each kind of frame");
 }
 
+/* Exact comparison of the library's float arithmetic with the test's: an IEEE
+ * library and test, no excess precision, contraction off (the Debug builds of
+ * GCC and Clang); elsewhere within IMBE_TEST_LEVEL_TOLERANCE. */
+#if FLT_EVAL_METHOD == 0 && !defined(MBELIB_TEST_LIBRARY_FAST_MATH) && defined(MBELIB_TEST_FP_CONTRACT_OFF)
+#define EXACT_LEVELS 1
+#else
+#define EXACT_LEVELS 0
+#endif
+#define LEVEL_TOLERANCE 1e-6
+
+/* A call-progress tone level as the test forms it: the library's spectral
+ * enhancement (mbe_spectralAmpEnhanceWithRm0(), P25's high-band gain) run on a
+ * copy of the decoded model, the magnitude it leaves at l, divided by the
+ * unvoiced factor 0.2046 / sqrt(w0) (a float, as the synthesis forms it) where
+ * the decoded model holds l unvoiced, times 0.988 and sinc^2(pi l / 256), in
+ * double, rounded to float. */
+static float
+progress_level(const mbe_parms* decoded, int l) {
+    mbe_parms enhanced = *decoded;
+    (void)mbe_spectralAmpEnhanceWithRm0(&enhanced, MBE_HIGH_BAND_GAIN_IMBE);
+    const float factor = 0.2046f / sqrtf(decoded->w0);
+    const double across = (decoded->Vl[l] == 0) ? (double)factor : 1.0;
+    return (float)(0.988 * droop(l) * ((double)enhanced.Ml[l] / across));
+}
+
+static int
+level_matches(float played, float reference) {
+    if (EXACT_LEVELS) {
+        return same_float(played, reference);
+    }
+    return fabs((double)played / (double)reference - 1.0) < LEVEL_TOLERANCE;
+}
+
+/*
+ * The four call-progress rows (dial 143, ring 186, busy 92 and 163 at 189), by
+ * frames built as DVSI's encoder builds a tone (the IMBE encoder's quantizer,
+ * the row's code and word, the two tone harmonics loud, the decoded tone
+ * magnitudes unequal): with the row's word the frame passes (the public
+ * decoder returns the word), with a word one band off it does not; with the
+ * other harmonics raised together the frame passes exactly while their rms stays
+ * under 0.33 of the tone's (passing above 0.31, failing under 0.35); a frame
+ * that passes plays a tone model at the code's pitch whose two harmonics keep
+ * levels of their own, each the magnitude the frame's spectral enhancement
+ * leaves there, across the unvoiced factor where the frame decodes the
+ * harmonic unvoiced (ring's harmonic 6, whose band its word leaves unvoiced),
+ * times 0.988 and its droop (bit for bit where the arithmetic is exact, within
+ * 1e-6 elsewhere), in a ratio that is not the droops', every other harmonic
+ * unvoiced at 0, marked as a tone; the model passes the decoder's own test of
+ * a tone model, with any two positive normal levels at the tone harmonics and
+ * with none that is 0, subnormal, negative, infinite or not a number, and a
+ * repeat of the history plays it again. A history whose
+ * word a caller set where the decode leaves none (the other magnitudes too
+ * large) plays as no word. Every row of the table has a kind, the four these
+ * and the 116 others of one amplitude.
+ */
+static void
+test_call_progress_rows(void) {
+    int i = 0, b0, b1, l1, l2, progress = 0;
+    while (mbe_imbe4400_tone_row(i, &b0, &b1, &l1, &l2)) {
+        const int kind = mbe_imbe4400_tone_row_progress(i++);
+        assert(kind == 0 || kind == 1);
+        if (!kind) {
+            continue;
+        }
+        ++progress;
+        char imbe_d[88];
+        float logm[57], out[160];
+        int K;
+        const int L = harmonics_of(b0, &K);
+        tone_amplitudes(logm, L, l1, l2, 11.0f, 2.0f);
+        logm[l2] = 10.2f;
+        mbe_parms frame = settled(imbe_d, b0, (unsigned)b1, logm);
+        assert(frame.Vl[0] == tone_word(b0, l1, l2));
+        assert(settled(imbe_d, b0, (unsigned)b1 ^ 1u, logm).Vl[0] == 0);
+
+        /* The share: the other harmonics raised together past where it crosses 0.33. */
+        double highest_pass = 0.0, lowest_fail = 1.0e9;
+        for (int step = 0; step < 96; ++step) {
+            tone_amplitudes(logm, L, l1, l2, 11.0f, 8.9f + ((float)step / 64.0f));
+            frame = settled(imbe_d, b0, (unsigned)b1, logm);
+            const double share = others_over_tone(&frame, l1, l2);
+            const int passes = share < 0.33;
+            assert((frame.Vl[0] == tone_word(b0, l1, l2)) == passes);
+            highest_pass = passes ? fmax(highest_pass, share) : highest_pass;
+            lowest_fail = passes ? lowest_fail : fmin(lowest_fail, share);
+        }
+        assert(highest_pass > 0.31 && lowest_fail < 0.35);
+
+        /* The model played. */
+        struct stream s;
+        stream_init(&s);
+        tone_amplitudes(logm, L, l1, l2, 11.0f, 2.0f);
+        logm[l2] = 10.2f;
+        for (int f = 0; f < 4; ++f) {
+            build_frame(imbe_d, b0, (unsigned)b1, logm, &s.prev);
+            play(out, &s, imbe_d, 0);
+        }
+        const mbe_parms decoded = s.prev;
+        const mbe_parms* model = &s.enhanced;
+        assert(decoded.Vl[0] == tone_word(b0, l1, l2) && mbe_frame_mark(model) == MBE_FRAME_MARK_TONE);
+        assert(same_float(model->w0, tone_pitch(b0)) && model->L == decoded.L && model->K == decoded.K);
+        for (int l = 1; l <= model->L; ++l) {
+            const int tone = l == l1 || l == l2;
+            assert(model->Vl[l] == tone);
+            assert(tone ? level_matches(model->Ml[l], progress_level(&decoded, l)) : model->Ml[l] == 0.0f);
+        }
+        const double ratio = ((double)model->Ml[l2] / (double)model->Ml[l1]) / (droop(l2) / droop(l1));
+        assert(fabs(ratio - 1.0) > 0.01);
+        assert(mbe_imbe4400_tone_model(model));
+        /* What the predicate leaves free on a call-progress model: its two
+         * levels (any two positive normal floats: the state of a stream that
+         * played the tone at those levels); a level 0, subnormal, negative or
+         * not a number is no tone model. */
+        static const uint32_t free_levels[][2] = {
+            {0x00800000u, 0x7F7FFFFFu}, {0x41F00000u, 0x428C0000u}, {0x3F800000u, 0x3F800000u}};
+        static const uint32_t no_level[] = {0x00000000u, 0x00000001u, 0xBF800000u, 0x7FC00000u, 0x7F800000u};
+        for (size_t k = 0; k < sizeof(free_levels) / sizeof(free_levels[0]); ++k) {
+            mbe_parms forged = *model;
+            memcpy(&forged.Ml[l1], &free_levels[k][0], sizeof(float));
+            memcpy(&forged.Ml[l2], &free_levels[k][1], sizeof(float));
+            assert(mbe_imbe4400_tone_model(&forged));
+        }
+        for (size_t k = 0; k < sizeof(no_level) / sizeof(no_level[0]); ++k) {
+            mbe_parms forged = *model;
+            memcpy(&forged.Ml[(k % 2) ? l2 : l1], &no_level[k], sizeof(float));
+            assert(!mbe_imbe4400_tone_model(&forged));
+        }
+        play_repeat(out, &s, 0);
+        assert(mbe_frame_mark(&s.enhanced) == MBE_FRAME_MARK_TONE && mbe_imbe4400_tone_model(&s.enhanced));
+
+        /* The row's word on a history the decode leaves none in. */
+        struct stream speech;
+        stream_after_frame(&speech, b0, (unsigned)b1, l1, l2, 11.0f, 10.5f);
+        assert(speech.prev.Vl[0] == 0);
+        assert_word_plays_as_none(&speech, tone_word(b0, l1, l2));
+    }
+    assert(i == 120 && progress == 4);
+    puts("p25 tones: the call-progress rows, their own two levels and their 0.33 share");
+}
+
 int
 main(void) {
+    test_call_progress_rows();
     test_frame_after_tone_model();
     test_tone_levels_decided_once();
     test_tone_test();

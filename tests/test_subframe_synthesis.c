@@ -898,10 +898,12 @@ reference_phases(const double envelope[57], int L, double phase[57]) {
 /* Whether a model is a P25 tone model as the decoder plays one, formed here:
  * marked as a tone, its Vl[0] a tone word (flag 1 << 24, b0 in bits 16-23, l2
  * in 8-15, l1 in 0-7) naming one of b0's rows of the decoder's tone table (the
- * library's data, read through mbe_imbe4400_tone_row()), the model at b0's
- * pitch on the 2^-19 grid (formed here) by its bits and at eq 47's and 48's L
- * and K (formed here), exactly l1 and l2 voiced at a positive normal
- * magnitude and every other harmonic unvoiced at 0 by its bits. */
+ * library's data, read through mbe_imbe4400_tone_row() and, for the row's
+ * kind, mbe_imbe4400_tone_row_progress()), the model at b0's pitch on the
+ * 2^-19 grid (formed here) by its bits and at eq 47's and 48's L and K (formed
+ * here), exactly l1 and l2 voiced at a positive normal magnitude, a dual tone
+ * of one amplitude's two in the ratio of the droops (a call-progress row's
+ * free), every other harmonic unvoiced at 0 by its bits, log2Ml finite. */
 /* sinc^2(pi l / 256), the tone player's droop at harmonic l, formed here. */
 static double
 reference_droop(int l) {
@@ -922,9 +924,11 @@ reference_tone_model(const mbe_parms* mp) {
     if (mbe_frame_mark(mp) != MBE_FRAME_MARK_TONE || (word >> 24) != 1 || b0 > 207) {
         return 0;
     }
-    int row = 0;
+    int row = 0, progress = 0;
     for (int i = 0, rb0 = 0, rl1 = 0, rl2 = 0; mbe_imbe4400_tone_row(i, &rb0, NULL, &rl1, &rl2); ++i) {
-        row |= rb0 == b0 && rl1 == l1 && rl2 == l2;
+        const int named = rb0 == b0 && rl1 == l1 && rl2 == l2;
+        row |= named;
+        progress |= named && mbe_imbe4400_tone_row_progress(i) == 1;
     }
     const float nominal = (float)(4 * M_PI) / (float)((float)b0 + 39.5);
     const int L = (int)(0.9254 * (int)((M_PI / nominal) + 0.25));
@@ -944,8 +948,9 @@ reference_tone_model(const mbe_parms* mp) {
             && (tone ? (bits >= 0x00800000u && bits < 0x7F800000u) : same_bits(&mp->Ml[k], &(const float){0.0f}, 1))
             && (log_bits & 0x7FFFFFFFu) < 0x7F800000u;
     }
-    if (shaped && l1 != l2) {
-        /* the player's ratio, droop(l2) / droop(l1), within 2^-20 */
+    if (shaped && l1 != l2 && !progress) {
+        /* the player's ratio, droop(l2) / droop(l1), within 2^-20 (a
+         * call-progress row's two levels are its own) */
         const double m1 = (double)mp->Ml[l1], m2 = (double)mp->Ml[l2];
         const double d1 = reference_droop(l1), d2 = reference_droop(l2);
         shaped = fabs((m2 * d1) - (m1 * d2)) <= (m1 * d2) / 1048576.0;

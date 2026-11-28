@@ -29,6 +29,9 @@ void mbe_imbe4400_quantize_amplitudes(int b0, const unsigned char bands[12], con
  * first row of b0 for 0..197, the number of rows for 198, -1 otherwise.
  */
 int mbe_imbe4400_tone_row(int i, int* b0, int* b1, int* l1, int* l2);
+/* 1 for a call-progress row (its two harmonics at amplitudes of their own), 0
+ * for a row of one amplitude, -1 past the last row. */
+int mbe_imbe4400_tone_row_progress(int i);
 int mbe_imbe4400_tone_first_row(int b0);
 
 /*
