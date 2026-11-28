@@ -231,25 +231,40 @@ log2_magnitude_at(const mbe_parms* mp, const double log2_magnitude[57], float w)
  * of mid_L (docs/dvsi-parity.md, "Synthesis in subframes"): the frame's log2
  * magnitude at the same position among its L harmonics, l L / mid_L, linear
  * between the two harmonics around it, the first harmonic's under 1 and the
- * last's from L on. The position is the quotient of two whole numbers (l L at
- * most 56 x 56, exact in float) rounded to float once (also under x87 excess
- * precision), and from there the arithmetic is log2_magnitude_at()'s: the
- * harmonic below it on its bit pattern (harmonic_below()), the fraction in
- * double. Where that float equals the quotient log2_magnitude_at() forms, w /
- * w0, rounded to float (an IEEE build rounds it so; x87 excess precision may
- * keep it wider), the two readings are the same number. DVSI's D-STAR and rate-33 decoders
- * read so, measured on their decodes; P25's reads by frequency (it measured
- * worse by position), and ProVoice, which has no DVSI material, keeps P25's.
+ * last's from L on. The harmonic below the position and the weight of the one
+ * above are decided in integers: l L (at most 56 x 56) divided by mid_L, the
+ * quotient the harmonic below and the remainder r the upper harmonic's weight
+ * r / mid_L. A quotient under 1 (a position under 1) reads harmonic 1, one of
+ * L or more (a position at or past L) harmonic L, and a remainder of 0 (a
+ * whole position) that harmonic's value itself, with no neighbour blended in at
+ * weight 0 (the neighbour may not exist, or may hold a value that is not
+ * finite). The weight is one division of two small whole numbers in double;
+ * the divisor is read through a volatile, so that no build shares a rounded
+ * reciprocal of it between divisions, and every build forms the correctly
+ * rounded quotient (the readings through the frequency, log2_magnitude_at(),
+ * keep their float quotient). DVSI's D-STAR and rate-33 decoders read so,
+ * measured on their decodes; P25's reads by frequency (it measured worse by
+ * position), and ProVoice, which has no DVSI material, keeps P25's.
  */
 static double
 log2_magnitude_by_position(const mbe_parms* mp, const double log2_magnitude[57], int l, int mid_L) {
-    const float position = mbe_round_to_float((float)(l * mp->L) / (float)mid_L);
-    int within;
-    const int below = harmonic_below(position, mp->L, &within);
-    if (!within) {
+    if (mid_L < 1 || mp->L < 1) {
+        return log2_magnitude[1];
+    }
+    const int scaled = l * mp->L;
+    const int below = scaled / mid_L;
+    const int rest = scaled % mid_L;
+    if (below < 1) {
+        return log2_magnitude[1];
+    }
+    if (below >= mp->L) {
+        return log2_magnitude[mp->L];
+    }
+    if (rest == 0) {
         return log2_magnitude[below];
     }
-    const double t = (double)position - (double)below;
+    const volatile double divisor = (double)mid_L;
+    const double t = (double)rest / divisor;
     return log2_magnitude[below] + (t * (log2_magnitude[below + 1] - log2_magnitude[below]));
 }
 
@@ -318,8 +333,9 @@ same_pitch(const float* a, const float* b) {
  * (2 pi)^2 in cycles per sample squared (the codes' lie below 1/4), is
  * accepted up to AMBE2450_MID_PRODUCT_MAX = 2^64, and a larger one gives no
  * pitch (0, which the caller rejects as every pitch that is not positive and
- * normal): two models at w0 = 2^34 or more play no mid-frame pitch and no
- * voiced band. Within it every intermediate is the one described: a b is exact
+ * normal): two models whose pitches' geometric mean exceeds 2 pi 2^32
+ * (about 2.70e10) play no mid-frame pitch and no voiced band, while pitches
+ * of 2^34 or near it are accepted (2^34 and 2^34 + 2048 give 17188605952). Within it every intermediate is the one described: a b is exact
  * in double (two 24-bit mantissas), at least 2^-252 and at most 2^64 (2 pi)^2,
  * so P is a normal double, from about 2^-258 to 2^64; frexp() splits it
  * exactly into y in [1, 2) and an exponent; the square roots are of normal
