@@ -3205,10 +3205,11 @@ has_voiced_band(const mbe_parms* mp) {
  *    error rate above its threshold): the mid-frame model without the hold
  *    lies between the two frames', with it it is the last frame's. After a
  *    voiced frame of another pitch the two run the train at different
- *    pitches; after a frame with no voiced band, and after the silent model a
- *    lost frame leaves behind a single-frequency tone, the train starts with
- *    the frame without the hold and at mid-frame with it (the first half of
- *    the frame after the tone is silent either way).
+ *    pitches, and so they do after the silent model a lost frame leaves
+ *    behind a single-frequency tone (that model with its magnitudes cleared:
+ *    the first half of the frame is silent either way); after a frame with no
+ *    voiced band the train starts with the frame without the hold and at
+ *    mid-frame with it.
  * In each the frame is the held synthesis, the train it leaves is that
  * synthesis's, everything else it leaves is its twin's, and the voiced frame
  * after follows the train.

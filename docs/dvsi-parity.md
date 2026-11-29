@@ -392,9 +392,10 @@ largest difference 0.00378 dB, 16 → 48 at frame 25). Index 63 was measured too
 the package holds: its step from 16 reads 41.5798 to 41.5956 dB where the old table gives 44.35489 and
 the new one 45.17369, with the unit's output at the rails (every frame at index 63 of the three steps
 holds 3 to 17 rail samples, frame 60 of the step at 16 fifteen; settled rms change 18,098 to 18,120), so
-it calibrates no entry. The other odd entries rest on DVSI's decodes alone. A step between indices 60
-and 61 on a quiet spectrum would test one odd entry on a unit (0.82 dB with the change, 1.86 dB with the
-old table).
+it calibrates no entry. As that package left it, the other odd entries rested on DVSI's decodes alone,
+and a step between indices 60 and 61 on a quiet spectrum was named as the test of one odd entry on a
+unit (0.82 dB with the change, 1.86 dB with the old table). The second unit below measured that step,
+and every other.
 
 **A second unit, every step.** An AMBE-3003 (a DVstick-33, product `AMBE3003F`, version
 `V120.E100.XXXX.C106.G514.R008.A0030608.C0020208`, D-STAR rate words, decoding from a reset;
@@ -418,9 +419,11 @@ within 0.008 dB of the report's library column, and the library's measured steps
 of the table's `2 x 20 log10(2) x (Dg[k + 1] - Dg[k])` for k of 6 and more (0.028 dB at most for k = 1
 to 5, at 3). Three readings the report offers calibrate no entry:
 
-- **"The unit's odd steps read about 0.0675 rather than 0.068"**: 0.005 dB in a mean of 31 steps, at
-  the method's scatter. DVSI's decodes put the constant at 0.068012, uncertain by 0.00016 to 0.00018
-  (above). The constant stays.
+- **"The unit's odd steps read about 0.0675 rather than 0.068"**: the 0.005 dB by which the steps into
+  an odd index are smaller on the unit in the mean. The report says neither whether that mean holds
+  the step 0 → 1 (32 steps or 31) nor how the steps scatter about it; the library's own steps, measured
+  here the same way, lie up to 0.006 dB from the table's. DVSI's decodes put the constant at 0.068012,
+  uncertain by 0.00016 to 0.00018 (above). The constant stays.
 - **"Index 1 sits about 0.05 dB low"** (step 0 → 1: unit 1.043 dB, library 1.095, the table 0.819): the
   first step of a staircase that starts at reset, at an output of 2 to 3 units RMS. On the ten frames
   here the library's float output steps by 1.038 dB there and its 16-bit output by 1.079 (medians), so
@@ -837,8 +840,9 @@ frames](#rate-33-silence-frames)): the frame before plays on unchanged through t
 crossfades to the frame's own model over the second, the pulse train running on. It does so when all
 of these hold, and renders as it did before otherwise:
 
-1. the frame plays its own decoded model: it is not a lost frame (no repeat flag, and so no
-   uncorrectable C0 word, by hard or soft decisions);
+1. the frame plays its own decoded model: a decoded voice frame, not a lost frame (the frame's class
+   as the path holds it when it asks, which is "lost" for a frame with an uncorrectable C0 word too,
+   by hard or soft decisions);
 2. the frame before left no tone: no stored tone word with an index D-STAR plays, at any volume, 0
    included, and under `-DNOTONES=ON` too (a stored word with any other index is no tone);
 3. the frame before was heard: not muted by the error level and not at the repeat limit, so that
@@ -848,8 +852,8 @@ of these hold, and renders as it did before otherwise:
    mutes and does not);
 5. `cur_mp`, `prev_mp` and `prev_mp_enhanced` are three distinct objects.
 
-All five are integer tests on the frame's bits, the result's flags, stored words and pointers: no
-computed float decides. The mark is set for the synthesis call alone. The decoder goes on writing
+All five are integer tests on the frame's bits, its class, stored words and pointers: no computed
+float decides. The mark is set for the synthesis call alone. The decoder goes on writing
 `MBE_FRAME_MARK_PITCH_ABSENT` for b0 124, `mbe_decodeAmbe2400Parms()` returns what it returned, and
 the committed history and the last synthesized state carry that mark afterwards, so a repeat of a
 b0 124 model, the repeat limit's fade and the frame after read what they read before. (Marking the
@@ -863,7 +867,7 @@ block level the same on the RMS of one of its ten 16-sample blocks; "before" is 
 |---|---|---|---|
 | The first b0 124 frame after voice, rounds 1 and 2, one per distinct input: the null frame after three passages, and b0 124 with the bits of the frame that follows the first passage (`dam` frame 25) at b2 0, 4, 32 and 63 | 7 frames | -6.98, -5.41, -5.56 and -7.04, -6.96, -5.68, +1.65 dB; mean abs 5.61 | -0.23, +0.15, -0.20 and -0.23, -0.23, -0.23, +0.39 dB; mean abs 0.24 |
 | The same, round 3, one per anchor (the frame keeps the anchor's own b1, b2 and spectral bits) | 6 frames | -4.47, -4.95, -0.66, +3.34, -1.67, -1.13 dB; mean abs 2.70 | -0.61, -0.61, +0.06, +2.68, -0.13, +0.12 dB; mean abs 0.70 |
-| The four frames after the b0 124 frames of ten of those streams: 16-bit samples that differ between the two builds | 40 frames | - | 0 |
+| The four frames after the b0 124 frames of ten streams (round 3's six with one b0 124 frame; the null frame once and three times after the first passage; the null frame once after each of the other two): 16-bit samples that differ between the two builds | 40 frames | - | 0 |
 | The first frame from reset, round 4, mean abs over its ten blocks, at b2 34 and at b2 59 | 2 frames | 10.45 and 15.12 dB | 5.59 and 5.33 dB |
 | The same at b2 12, where the unit's frame RMS is 3.9 | 1 frame | 5.99 dB | 6.47 dB |
 | The null frame itself as the first frame from reset (round 1; the unit's frame RMS 2.48): frame level | 1 frame | +3.68 dB (RMS 4.32) | +7.99 dB (RMS 7.74) |
@@ -874,13 +878,16 @@ carries: the shape within the frame after voice, and the waveform, rest on the A
 alone; the level of that frame after voice, and the shape from reset, on the ThumbDV. Two things
 stand in the ThumbDV's own data, whatever the library does. After voice its first b0 124 frame plays
 at one level at b2 0, 4 and 32 (RMS 3593.3, 3593.3 and 3593.2; 3785.3 at b2 63), where the rendering
-before the hold moved with the gain (1597, 1612 and 1868; with the hold 3497.8 at all three): what
-fills that frame on the unit does not carry the frame's own gain. And from reset that frame's first
-five 16-sample blocks are the same at b2 12, 34 and 59 (0.6, 1.6, 1.9, 2.7, 3.1) and the sixth is
-the first to differ (3.9, 11.6, 138.0), where an ordinary voice frame's blocks from reset rise from
-the first. Block levels show neither sample identity nor the first sample that differs: that the
-model before stands at mid-frame is the library's reading of them, and "about three quarters of the
-frame" is one unit's report.
+before the hold moved with the gain (1597, 1612 and 1868; with the hold 3497.8 at all three). That is
+a frame's level, not its shape: it says that the frame's energy on the unit does not follow the gain
+field at those three gains, not where in the frame the gain comes in. And from reset that frame's
+first five 16-sample blocks are the same at b2 12, 34 and 59 (0.6, 1.6, 1.9, 2.7, 3.1) and the sixth
+is the first to differ (3.9, 11.6, 138.0), where an ordinary voice frame's blocks from reset rise
+from the first. Block levels show neither sample identity nor the first sample that differs. So the
+hold to mid-frame is the library's rule, not a measured transition: one unit's report of the shape
+after speech ("about three quarters of the frame"), the other's frame levels after speech and its
+block levels from reset support it, and neither unit was measured in any of the cases where the rule
+does not hold the frame.
 
 The evidence by case:
 
@@ -888,7 +895,8 @@ The evidence by case:
 - **From reset**: the ThumbDV's blocks favour the hold at b2 34 and 59. On a frame quieter than the
   library's initial model it costs: the first half then plays that model, which the library renders
   at block levels of 1.5 to 10.9 where the unit plays 0.6 to 3.1, so at b2 12 the blocks read 5.99 →
-  6.47 dB and the null frame itself (b2 4) +3.68 → +7.99 dB, each at a frame RMS under 8 of 32768.
+  6.47 dB (frame RMS 3.9 on the unit, 9.0 → 9.4 here) and the null frame itself (b2 4) +3.68 → +7.99 dB
+  (2.5 on the unit, 4.3 → 7.7 here), of 32768.
   The state holds no word that says "no frame yet", so the reset state is not told apart; the initial
   model's level is its own, older difference.
 - **Inside a run of b0 124 frames**, where each frame after the first holds the one before: weak. Of
@@ -898,9 +906,9 @@ The evidence by case:
   model. No measurement.
 - **After a lost frame that followed a single-frequency tone** (the tone's tail, then silence, the
   tone word gone): the frame holds a silent model, so its first half is silent and its own model
-  comes in over the second, sample for sample as before the rule. No measurement. After a
-  dual-frequency tone the lost frame keeps the tone and its word, and the frame is not held
-  (condition 2).
+  comes in over the second, sample for sample as before the rule unless adaptive smoothing voices a
+  band of that model (below). No measurement. After a dual-frequency tone the lost frame keeps the
+  tone and its word, and the frame is not held (condition 2).
 - **Right after a tone, right after a mute** (the error level's or the repeat limit's), **a muted
   frame, a lost frame, one state in two roles**: not held, as before. No measurement of any.
 - **When adaptive smoothing voices a band of the frame's own model** the hold still stands (the mark
@@ -911,13 +919,18 @@ committed history, the mark, the error state, the unvoiced generator's seed and 
 cut's tracker and corner and the pulsed-state slots are equal, each asserted (docs/testing.md). So is
 the pulse train in the usual case: no 16-bit sample differs between the two builds in the 40 frames
 after the b0 124 frames above, in the 16 voice frames after each of the 17 runs, or in those after
-the null frame from reset. The train differs in two cases: (a) the frame before is voiced only in
-bands that cover no 500 Hz column (adaptive smoothing can leave harmonic 3 alone voiced): the
+the null frame from reset. The train differs in two kinds of case: (a) the frame before is voiced
+only in bands that cover no 500 Hz column (adaptive smoothing can leave harmonic 3 alone voiced): the
 rendering before restarted the train, the hold runs it on through the first half, and a frame after
-with a voiced mid-frame continues it; (b) smoothing voices the b0 124 frame's own model after a voiced
-frame of another pitch: the mid-frame model before took a pitch between the two, the held one keeps
-the predecessor's. In both the train is that of the pulses the frame played. No measurement covers
-either; tests pin both.
+with a voiced mid-frame continues it; (b) adaptive smoothing voices a band of the b0 124 frame's own
+model: the mid-frame model before the rule lay between the two frames', and the held one is the
+predecessor's. After a voiced frame of another pitch the two run the train at different pitches (the
+silent model a lost frame leaves behind a single-frequency tone is such a model, its magnitudes
+cleared); after a frame with no voiced band the train started with the frame before the rule and
+starts at mid-frame with it (on the test's states 6 pulses kept against 3). In each the train is
+that of the pulses the frame played, and everything else the frame leaves is still what the
+rendering before left (the tests compare it bit for bit). No measurement covers any of these; tests
+pin each.
 
 Still different from DVSI:
 - **The first frame from a fresh start** plays louder here: RMS 560 against the ThumbDV's 394 at
@@ -931,11 +944,12 @@ Still different from DVSI:
   (counting from 0) on DVSI's decoder and at sample 104 here, the end of the unvoiced overlap.
 - **The second of three null frames** plays at RMS 4.5 against DVSI's 123 (`dam`; 4.4 before the
   hold), and the third at 3.7 against 2.9.
-- **Runs of b0 124 frames** play louder here than on either unit. The AMBE-3003 report: "about 2 dB
-  quieter" on the unit during longer runs of null frames. On the ThumbDV, frames 2 to 10 of the runs
-  from reset on `clean` frame 110's spectral bits at b2 34, the library over the unit: +0.10 dB at
-  b5 0 and +1.84, +2.08 and +1.89 dB at b5 5, 10 and 15 (+0.80, +2.14, +2.42 and +2.47 before the
-  hold). The unit's own b0 124 run lies under its own run at b0 34 with the same bits by 0.58 dB at
+- **Runs of b0 124 frames** differ in level from the units', louder on most streams and not on all.
+  The AMBE-3003 report: "about 2 dB quieter" on the unit during longer runs of null frames. On the
+  ThumbDV, frames 2 to 10 of the runs from reset on `clean` frame 110's spectral bits at b2 34, the
+  library over the unit: +0.10 dB at b5 0 and +1.84, +2.08 and +1.89 dB at b5 5, 10 and 15 (+0.80,
+  +2.14, +2.42 and +2.47 before the hold); over all 17 runs the signed mean of those frames lies
+  between -0.76 dB (b3 0; -0.67 at b3 511) and +2.10 dB with the hold. The unit's own b0 124 run lies under its own run at b0 34 with the same bits by 0.58 dB at
   b5 0 and by 2.27 dB at b5 15 in the mean of those frames (single frames from -2.9 to +3.1 and from
   -4.5 to +0.2 dB), where the library's b0 34 runs lie 0.21 and 0.20 dB over the unit's. One level
   factor does not carry it: on a scratch build, 0.7733 on the b0 124 frame's amplitudes brought round
@@ -2440,10 +2454,12 @@ so the trace is not independent evidence for the rate.
 1. **The tracker.** T, 110 Hz at the start of a stream. A frame whose model, as the synthesis renders
    it (after adaptive smoothing), has every band 1..L voiced, a positive normal pitch, no tone model
    (`MBE_FRAME_MARK_TONE`), no silence mark (`MBE_FRAME_MARK_PREVIOUS_HELD`, which rate 33's silence
-   frames carry; a mark acts as a mark, so a caller's holds the tracker too, but for P25's rendering,
-   which gives every voiced model its own mark first) and is not the AMBE silence model of D-STAR's or
-   rate 33's rendering (2 pi / 32 by bit pattern, with 14 harmonics in D-STAR's, D-STAR's b0 124,
-   which carries no mark, and 15 in rate 33's; no voice code of either decodes to that pitch,
+   frames carry, and a D-STAR b0 124 frame through a synthesis that holds the frame before, [D-STAR b0
+   124](#d-star-b0-124); a mark acts as a mark, so a caller's holds the tracker too, but for P25's
+   rendering, which gives every voiced model its own mark first) and is not the AMBE silence model of
+   D-STAR's or rate 33's rendering (2 pi / 32 by bit pattern, with 14 harmonics in D-STAR's, D-STAR's
+   b0 124, which is decoded with `MBE_FRAME_MARK_PITCH_ABSENT` and has the silence mark only through
+   such a synthesis, and 15 in rate 33's; no voice code of either decodes to that pitch,
    `test_low_cut_range`) moves it toward that frame's fundamental f0 = w0 8000 / (2 pi):
    `T <- T + 0.043 (f0 - T)`, formed in double from the stored floats and rounded to float once,
    kept within 50 to 500 Hz (every pitch code of the three codecs decodes to a fundamental inside
@@ -2612,7 +2628,7 @@ behaviour is the library's choice, not a measurement):
 | Codec | Frame | Can it be fully voiced? | Tracker | Test, and the histories it uses |
 |---|---|---|---|---|
 | all | a decoded voice frame | as decoded or after smoothing | moves if the rendered model is eligible, else holds | `test_low_cut_tracker` (15 kinds of model), the path tests |
-| D-STAR | b0 124, the silence model (250 Hz, 14 bands, no mark) | yes: under an error rate above 0.0125, at a high gain and a history that flattens its spectrum, smoothing voices all 14 | holds (the AMBE silence model) | `test_low_cut_dstar_smoothed`, `test_low_cut_range` |
+| D-STAR | b0 124, the silence model (250 Hz, 14 bands; decoded with `MBE_FRAME_MARK_PITCH_ABSENT`, rendered with `MBE_FRAME_MARK_PREVIOUS_HELD` where it holds the frame before) | yes: under an error rate above 0.0125, at a high gain and a history that flattens its spectrum, smoothing voices all 14 | holds (the AMBE silence model) | `test_low_cut_dstar_smoothed`, `test_low_cut_range` |
 | D-STAR | a frame with no voiced band at a reserved code (b0 64..119) | yes, the same way | moves when smoothing voices it throughout | `test_low_cut_dstar_smoothed` |
 | D-STAR | a lost frame (b0 125, 127, a C0 word with four errors), repeating the prediction history's model | as that model | as that model: moves after fully voiced frames; holds on a caller's `PREVIOUS_HELD` on that history | `test_low_cut_dstar_path` (fully voiced history), `test_low_cut_dstar_smoothed`, `test_low_cut_conditional_rows` (the forged mark) |
 | D-STAR | the repeat limit's 4th lost frame, its fade to a silent copy of the repeated model (voicing and mark kept), and the muted repeats after it | as that model | as that model, each frame: moves after fully voiced frames; holds through the fade and the muted repeat after it on a caller's `PREVIOUS_HELD` | `test_low_cut_dstar_path`, `test_low_cut_conditional_rows` |
@@ -7918,12 +7934,14 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   lay 5.61 and 2.70 dB. What is left: the hold lasts to mid-frame here, where an AMBE-3003's owner
   reports about three quarters of the frame (one report, 20-sample levels; the ThumbDV's 16-sample
   blocks from reset first differ with the gain in the sixth, samples 80 to 95); from reset a frame
-  quieter than the library's initial model plays louder than before, at a frame RMS under 8 of 32768
-  (the null frame itself +3.68 → +7.99 dB against the ThumbDV, the blocks at b2 12 5.99 → 6.47 dB);
+  quieter than the library's initial model plays louder than before (the null frame itself +3.68 →
+  +7.99 dB against the ThumbDV, at a frame RMS of 2.5 on the unit and 4.3 → 7.7 here; the blocks at
+  b2 12 5.99 → 6.47 dB, at 3.9 on the unit and 9.0 → 9.4 here; of 32768);
   three of 17 runs from reset end further from the ThumbDV (b3 0, b3 511 and b8 0, by 0.19, 0.25 and
-  0.006 dB); runs of b0 124 frames play louder than on the units by an amount that moves with the
-  frame's spectral bits (against the ThumbDV +0.10 dB at b5 0 and +1.84 to +2.08 dB at b5 5, 10 and
-  15, frames 2 to 10 of a run; the AMBE-3003's owner reports about 2 dB), and the second of three null
+  0.006 dB); runs of b0 124 frames differ in level from the units' by an amount that moves with the
+  frame's spectral bits (against the ThumbDV -0.76 to +2.10 dB over the 17 runs, +0.10 dB at b5 0 and
+  +1.84 to +2.08 dB at b5 5, 10 and 15, frames 2 to 10 of a run; the AMBE-3003's owner reports the
+  unit about 2 dB quieter), and the second of three null
   frames after voice plays at RMS 4.5 against the ThumbDV's 123, neither modelled; a b0 124 frame
   right after a tone, a mute or a lost frame, after an audible repeat, and one whose own model
   adaptive smoothing voices are not measured on any unit.
@@ -12936,8 +12954,12 @@ counter holds the speech partitions' rows in the same run); the file stays as de
 frame joins the one before"): the gate sets (`0666949`, the branch's first commit), the rule and its
 tests (`0b0510a`), four comments of the shared synthesis that name the hold (`df4a67e`, comments only:
 each of the 537 sections of the 76 objects of a Release build of the library and the quality tools is
-byte-identical to `0b0510a`'s) and the documents. The rule has no fitted constant, and its evidence is
+byte-identical to `0b0510a`'s), a fix round after the review (`24a1627`: the rule reads the frame's
+class alone, where it read the class and the repeat flag, which say the same on the path; and the
+tests the review asked for) and the documents. The rule has no fitted constant, and its evidence is
 hardware data, in that section; what follows shows what does not move and what the change costs.
+Every check below was run on the first form (`0b0510a`) and again on the fix round (`24a1627`), each
+against a build of `git archive dd84c55`.
 
 Read before the gate sets were declared: a prototype of the rule (a scratch build behind an environment
 switch, outside the repository: the rule without its conditions 4 and 5) was measured on the ThumbDV's
@@ -12947,25 +12969,28 @@ decodes, as the declaration says. The thresholds the change was then held to on 
 set with the prototype's figures known and before the change was written: a mean abs under 0.5 dB on
 the seven inputs and under 1.0 dB on the six anchors, none of the 13 further from the unit; the block
 mean abs under 6 dB at b2 34 and at b2 59; the two exceptions from reset no further than the
-prototype's 6.47 dB and +7.99 dB; the mean over the 17 runs not above the baseline's; the frames after
-sample for sample the baseline's. They check that the change is the prototype's rule and predict
-nothing. All held, on a build of `git archive dd84c55` against one of `git archive 0b0510a` (Debug),
-with the figures of [D-STAR b0 124](#d-star-b0-124), which equal the prototype's to the digits given.
+prototype's figures as quoted to two decimals, 6.47 dB and +7.99 dB (compared with half a unit of the
+last decimal allowed: the change reads 6.4746 dB and +7.9933 dB); the mean over the 17 runs not above
+the baseline's; the frames after sample for sample the baseline's. They check that the change is the
+prototype's rule and predict nothing. All held, on Debug builds, for both forms, with the figures of
+[D-STAR b0 124](#d-star-b0-124), which are the same to every digit printed in the two forms and equal
+the prototype's to the digits given.
 
-**DVSI's vectors, by hash.** The same two builds: every bit file of `dstar/`, `p25/` and `r33/`
+**DVSI's vectors, by hash.** The same builds: every bit file of `dstar/`, `p25/` and `r33/`
 decoded, 321 (104, 101 and 104 by hard decisions, the four `_sd` files of each mode by soft
 decisions), and each of the 95 inputs other than `irstia` and `mark` encoded by the three encoders,
 285. Of those 606 outputs the SHA-256 of each decode's 16-bit PCM and of each encoding's rows is equal
-between the builds, every expected entry present on both sides. That manifest holds the P25 and
-rate-33 decodes of `irstia` and `mark` too, compared by hash alone, after the declaration: the held-out
-partition is unread in no mode.
+between the baseline and each form, every expected entry present on both sides. That manifest holds
+the P25 and rate-33 decodes of `irstia` and `mark` too, compared by hash alone, after the declaration:
+the held-out partition is unread in no mode.
 
 **The gate sets**, declared in `0666949`, each check first evaluated on the baseline's own scoreboard
-paired with itself (all four sets pass there). Scored once, on 2026-11-29 (15:24 to 15:36), in one
-combined run of the development, validation, tone and channel partitions: the baseline a build of
-`git archive dd84c55`, the candidate a build of `git archive 0b0510a` (Release, SIMD, IEEE
-arithmetic), both aligning freely first and then at their joint lags, both runs' encodings decoded by
-the candidate's decoder. The check lines as printed:
+paired with itself (all four sets pass there). Scored on 2026-11-29 in one combined run of the
+development, validation, tone and channel partitions, the baseline a build of `git archive dd84c55`,
+the candidate a build of `git archive 0b0510a` (15:24 to 15:36), and again with a build of
+`git archive 24a1627` as the candidate (15:56 to 16:08), each time Release, SIMD, IEEE arithmetic, both
+runs aligning freely first and then at their joint lags, both runs' encodings decoded by the
+candidate's decoder. The check lines as printed, the same in the two scorings:
 
 ```text
 PASS dstar/development speech.pcm_changed_vectors max: value=0
@@ -12993,17 +13018,17 @@ gate set dstar-null-frame-channel: PASS
 ```
 
 18 of 18 checks pass. Each report holds 255 vector records, and all 330 hash values of
-the candidate's report (75 speech PCM hashes, 75 encoder-row hashes, 156 tone and 24 channel-error
+each candidate's report (75 speech PCM hashes, 75 encoder-row hashes, 156 tone and 24 channel-error
 decode hashes) are the baseline's. These sets bound harm and would pass a change that does nothing:
 they say that DVSI's vectors do not move, which is all they can say of a frame none of them plays.
 
 **Every other call: the differential harness** (a scratch program outside the repository, the
 hardening change's rewritten to fail on a failed build or run, an empty output, a class of call it
-expects and does not find, and any protected difference). `dd84c55` against `0b0510a` in the ten local
+expects and does not find, and any protected difference). `dd84c55` against each form in the ten local
 configurations (dev-debug, dev-release, asan-ubsan-debug, notones-debug, the SIMD Debug build, the
 `-march=x86-64-v3` Debug build, the two Clang fast-math LTO builds, 32-bit Release and 32-bit Debug),
 the status, the float PCM, the 16-bit PCM, the returned result, the decoded bits and the three
-returned states of every call, by hash:
+returned states of every call, by hash, with the same counts for the two forms:
 
 - Everything outside D-STAR's calls, 221,540 lines of hashes in each configuration (P25, ProVoice,
   rate 33, the TIA rendering, the public synthesizers, the parameter decoders, the encoders, TETRA):
@@ -13017,34 +13042,66 @@ returned states of every call, by hash:
   frame; with four errors in the C0 word that leave its bits reading b0 124, and with a result that
   reports such a word; with one state object in two roles, in five arrangements). Compared call by
   call wherever the two libraries enter a call from equal states. Of the calls the rule does not
-  hold, none differs in any configuration: 133,693 of another pitch code, 9,638 rejected calls, 160
-  lost frames, repeats and tones, 170 after a muted frame, 72 muted themselves, 48 right after a
-  tone, 24 after the repeat limit and 810 with aliased states. Of the 830 held calls 680 to 682
-  differ; the others play as before (12 after a lost frame that followed a single tone, where the
-  model before is silent either way, the rest on forged states).
-- Not compared, as each report says: 697 calls of the forged streams that the two libraries enter
-  from states a held call before them had already changed.
+  hold, none differs in any configuration: 133,693 of another pitch code, 9,638 rejected calls,
+  160 lost frames, repeats and tones, 170 after a muted frame, 72 muted themselves,
+  48 right after a tone, 24 after the repeat limit and 810 with aliased
+  states. Of the 830 held calls 680 to 682 differ; the others play as before (12 after a lost
+  frame that followed a single tone, where the model before is silent either way, the rest on forged
+  states).
+- Not compared, as each report says: 697 calls of the forged streams that the two libraries
+  enter from states a held call before them had already changed.
 
-**The suites and the analyzers**, on `df4a67e`: the ten configurations' suites pass (75, 55, 75, 75,
-76, 76, 55, 55, 75 and 75 tests, in the order above), the golden hashes unchanged; so do the
-consumers' plain Release configure (76 tests), CI's Alpine commands in its pinned image (63 tests, GCC
-15.2.0, musl) and an `ubuntu:26.04` container (GCC 15.2.0, glibc 2.43): Debug 74 tests, the plain
-Release configure 75, Release with SIMD, fast-math and LTO 54. `tools/quality_preflight.sh` passes
-(clang-format, clang-tidy, cppcheck, include-what-you-use, GCC's analyzer, Semgrep, Lizard and
-scan-build, each strict). The emulated 32-bit runs (qemu-i386) were not made: the native suites of the
-32-bit Release and Debug builds and the harness in both stand in their place. MSVC and macOS are CI's
-alone. The mutation list is in docs/testing.md, "The D-STAR null frame's hold".
+**The suites and the analyzers**, on `24a1627`: the ten configurations' suites pass (75, 55, 75, 75, 76, 76, 55, 55, 75 and 75
+tests, in the order above), the golden hashes unchanged; so do the consumers' plain Release configure
+(76 tests), CI's Alpine commands in its pinned image (63 tests, GCC 15.2.0, musl) and an
+`ubuntu:26.04` container (GCC 15.2.0, glibc 2.43): Debug 74 tests, the plain Release configure
+75, Release with SIMD, fast-math and LTO 54. All of them passed on `df4a67e` too.
+`tools/quality_preflight.sh` passes (clang-format, clang-tidy, cppcheck, include-what-you-use, GCC's
+analyzer, Semgrep, Lizard and scan-build, each strict). The emulated 32-bit runs (qemu-i386) were not
+made: the native suites of the 32-bit Release and Debug builds and the harness in both stand in their
+place. MSVC and macOS are CI's alone. The mutation list is in docs/testing.md, "The D-STAR null frame's
+hold".
 
-**Cost.** `bench_replay` on dev-release builds of the two archives (SIMD, fast-math, LTO), each run
-the median of 7 timed replays of 3 passes, pinned to one core with other builds running, the baseline
-and the change alternating, 21 pairs each (the first seven spread by more than 1%): the change's time
-per frame over the baseline's, median (lower quartile), on DVSI's `dstar/clean.bit` (3,700 frames)
-1.0032 (0.9965) by hard decisions and 1.0030 (1.0000) by soft decisions, and on the same stream with
-the null frame in place of every tenth frame 0.9897 (0.9881) and 0.9954 (0.9706); single pairs from
-0.76 to 1.07. No cost above the pairs' scatter.
+**Cost.** By instruction count first, which does not move with the machine's load: `bench_replay` under
+`perf stat` (user-space instructions of the whole run, 88,800 decoded frames, the median of 7 runs,
+pinned to one core), `dd84c55` against `24a1627` in three builds (dev-release; GCC's plain Release
+configure; Clang Release with SIMD, fast-math and LTO), by hard and by soft decisions. On DVSI's
+`dstar/clean.bit` (3,700 frames, none of them a b0 124 frame that plays) the change adds 25 to 43
+instructions per frame, 0.026% to 0.051% (41 and 43 in dev-release). On the same stream with the null
+frame in place of every tenth frame it takes 990 to 1,519 fewer per frame in the mean, 1.2% to 1.7%:
+a held frame costs less than an unheld one. The first form reads the same within 5 instructions per
+frame on `clean`.
 
-**The held-out partition** (`dstar-null-frame-final`) is scored once, on the head the review passes;
-its outcome is added here then.
+By time, the check as declared before the change (dev-release builds, each run the tool's median of 7
+timed replays of 3 passes, pinned to one core with other builds running, the baseline and the change
+alternating; 7 pairs, 21 where the first seven spread by more than 1%; to pass, a median ratio of 1.010
+or less with the lower quartile under 1.005), the change's time per frame over the baseline's, median
+(lower quartile), in the order `clean` by hard and by soft decisions, then the stream with null frames
+by hard and by soft decisions:
+
+| Measured | Ratios | Within the bounds |
+|---|---|---|
+| The first form (`0b0510a`), 21 pairs each | 1.0032 (0.9965), 1.0030 (1.0000), 0.9897 (0.9881), 0.9954 (0.9706) | 4 of 4 |
+| The fix round (`24a1627`), while the harness and the suites were building; 21, 7, 21 and 21 pairs | 1.0061 (0.9945), 1.0088 (1.0056), 0.9910 (0.9861), 0.9939 (0.9918) | 3 of 4: `clean` by soft decisions is over the lower quartile's bound, on 7 pairs from 1.0044 to 1.0118 |
+| The fix round again, without them; 21 pairs each | 0.9957 (0.9316), 1.0078 (0.9909), 0.9946 (0.9899), 0.9895 (0.9477) | 4 of 4, single pairs from 0.64 to 1.56 |
+
+The second row is not a pass as declared, and is reported as measured. The fix round removed one
+comparison from the first form and decides every call as it did (the harness outputs of the two are
+byte-identical in the ten configurations), so the 0.9% of that row is not the cost of code: one
+binary run three times in a row moved over a range of 1.9% on this machine (6.38, 6.43 and 6.50
+microseconds a frame for the baseline), more than the 0.05% the change adds. The instruction counts
+are the measure of the change; the timings bound it at about a percent either way.
+
+**Notes on the gate declarations**, which stand as made. The descriptions say the frame is rendered "as
+DVSI's decoder plays it on two units": one unit's report gives the shape within the frame after
+speech, the other's published levels give the frame's level after speech and its 16-sample blocks from
+reset, and neither measures a case where the rule does not hold the frame. They say every decode and every encoder row
+is to be the baseline's: the sets' counters compare the speech vectors' decodes and encoder rows and
+the tone and channel vectors' decodes, and the encoders' rows on the tone vectors' inputs are compared
+in the manifest above, not by the sets. They say every frame of another pitch code renders as before:
+so it does from equal incoming states, and a voiced frame after a held frame can differ where that
+frame left another pulse train ([D-STAR b0 124](#d-star-b0-124), "What a held frame leaves"). The file
+stays as declared.
 
 ### Untrusted magnitudes
 
