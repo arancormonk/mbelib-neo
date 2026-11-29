@@ -769,20 +769,51 @@ else()
         AND MSVC
         AND NOT CMAKE_C_COMPILER_ID STREQUAL "Clang"
     )
-        # pffft-neo uses a separate AVX2 unit on MSVC. /GL- keeps its
-        # instructions out of baseline code that runs before CPU selection.
-        set(_mbelib_pffft_wide_tu
+        # pffft-neo uses a separate AVX2 unit on MSVC, built as an object
+        # library of its own with link-time code generation off, so that no
+        # LTCG link carries its instructions into baseline code that runs
+        # before CPU selection. (As a source of the libraries it needed /GL-
+        # over their /GL, which MSVC reports as D9025.) Like the AVX2 kernel
+        # copies it takes /arch:AVX2 alone, never the native tuning (MSVC
+        # takes one /arch: per compile), and the libraries' definitions and
+        # include directories, so it sees PFFFT's configuration as pffft.c
+        # does.
+        add_library(
+            mbe-pffft-wide
+            OBJECT
             "${MBELIB_PFFFT_SOURCE_DIR}/src/pffft_wide_tu.c"
         )
-        set_source_files_properties(
-            "${_mbelib_pffft_wide_tu}"
-            PROPERTIES COMPILE_OPTIONS "/arch:AVX2;/GL-"
+        target_compile_definitions(
+            mbe-pffft-wide
+            PRIVATE
+                $<TARGET_PROPERTY:mbe-static,COMPILE_DEFINITIONS>
+                PFFFT_WIDE_TU=1
         )
+        target_include_directories(
+            mbe-pffft-wide
+            PRIVATE $<TARGET_PROPERTY:mbe-static,INCLUDE_DIRECTORIES>
+        )
+        target_compile_options(mbe-pffft-wide PRIVATE /arch:AVX2)
+        if(MBELIB_ENABLE_FAST_MATH AND _mbelib_target_fast_math_options)
+            target_compile_options(
+                mbe-pffft-wide
+                PRIVATE ${_mbelib_target_fast_math_options}
+            )
+        endif()
+        set_target_properties(
+            mbe-pffft-wide
+            PROPERTIES
+                INTERPROCEDURAL_OPTIMIZATION OFF
+                INTERPROCEDURAL_OPTIMIZATION_DEBUG OFF
+                INTERPROCEDURAL_OPTIMIZATION_RELEASE OFF
+                INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO OFF
+                INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL OFF
+        )
+        _mbelib_apply_hardening(mbe-pffft-wide)
         foreach(_target mbe-shared mbe-static)
-            target_sources(${_target} PRIVATE "${_mbelib_pffft_wide_tu}")
+            target_sources(${_target} PRIVATE $<TARGET_OBJECTS:mbe-pffft-wide>)
             target_compile_definitions(${_target} PRIVATE PFFFT_WIDE_TU=1)
         endforeach()
-        unset(_mbelib_pffft_wide_tu)
     endif()
     if(NOT MBELIB_TARGET_X86_64)
         set(_mbelib_avx2_reason "not an x86-64 target")
@@ -1060,6 +1091,18 @@ elseif(MBELIB_ENABLE_LTO)
         )
         unset(_mbelib_ipo_targets)
         set(_mbelib_ipo_enabled ON)
+        if(CMAKE_C_COMPILER_ID STREQUAL "MSVC")
+            # mbe-static's objects are compiled with /GL in these
+            # configurations, so every link of it is a link-time code
+            # generation: the tests, tools and examples ask for /LTCG
+            # rather than have the linker find the /GL objects and restart.
+            # Build tree only: an installed consumer chooses its own link.
+            target_link_options(
+                mbe-static
+                INTERFACE
+                    "$<BUILD_INTERFACE:$<$<CONFIG:Release,RelWithDebInfo>:/LTCG>>"
+            )
+        endif()
     else()
         message(STATUS "IPO/LTO not supported: ${_ipo_msg}")
     endif()
