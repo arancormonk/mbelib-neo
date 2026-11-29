@@ -208,8 +208,13 @@ appear here.
   in the branch's first commit, `d66a3c5`; the shares, levels and search were chosen afterwards on the
   tone vectors and synthetic tones, which the scoreboard does not score for a P25 encoder. The change
   was gated on the development, validation, tone and channel partitions (35 of 35 checks, twice,
-  [November 2026: the IMBE encoder's tone frames](#november-2026-the-imbe-encoders-tone-frames)); the
-  final partition is to be scored once, after the review, against `imbe-encoder-tones-final`.
+  [November 2026: the IMBE encoder's tone frames](#november-2026-the-imbe-encoders-tone-frames), and a
+  third time after the merge onto the clip level); the final partition was scored once for it, on
+  2026-11-28, after the review passes, their fix rounds and the merge, against
+  `imbe-encoder-tones-final` (the build of `git archive 3c92b70` against the build of `git archive
+  b0d9edd`): passed, 12 of 12 check lines, every paired change 0 and every hash equal, the IMBE
+  encoder's rows included (the tracker takes no frame of either recording), so it shows no harm and
+  cannot show the gain; it is never to be scored again.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -12679,10 +12684,20 @@ merged head: 35 of 35 checks, every check line the second scoring's, each report
 330 hash values, all present in both and every one equal. A later documents-only commit of the clip
 level's branch (`3c92b70`) was merged afterwards.
 
-**The held-out partition** has not been scored. Its set, `imbe-encoder-tones-final`, a prediction of
-no harm that asks no gain (every decode and the D-STAR and AMBE+2 encoders' rows the baseline's, the
-IMBE encoder's distances, envelope and levels within small bounds, since whether the tracker fires on
-either recording is not known), is to be scored once, after the review, on the final code.
+**The held-out partition** was scored once, on 2026-11-28 (22:26 CST), after the review passes, their
+fix rounds and the merge onto the clip level: a clean tools build of `git archive 3c92b70` (the head of
+`fix/dvsi-clip-level`) against a clean tools build of `git archive b0d9edd` (the merged head), both
+aligning freely first and then at their joint lags, against the gate set declared in `d66a3c5`,
+`imbe-encoder-tones-final`, a prediction of no harm that asks no gain: passed, 12 of 12 check lines
+(the set's 9 checks over their modes). Every paired change is exactly 0: `speech.pcm_changed_vectors`
+0 in D-STAR, P25 and rate 33; `encoder.rows_changed_vectors` 0 in D-STAR and rate 33; in P25
+`encoder.lsd_db`, `encoder.vs_dvsi_bits.lsd_db`, `encoder.env_corr`, `encoder.level_offset_db` and
+`encoder.vs_dvsi_bits.level_offset_db` each with a mean change of +0 and +0 at worst on both vectors.
+All six entries (`irstia` and `mark` in the three modes) carry a PCM hash and an encoder-row hash in
+both reports and every one is equal, the two IMBE row hashes included: the tracker takes no frame of
+either recording. So the held-out partition shows no harm and cannot show the gain, whose evidence is
+the frame-by-frame comparison with DVSI's tone frames on the 52 tone vectors.
+`imbe-encoder-tones-final` is scored and is never to be scored again.
 
 **Identities and the checks run.** Every decoder unchanged by hash on DVSI's permitted files (P25 103
 of 103, D-STAR and rate 33 106 of 106 each, the soft-decision channel vectors as soft decisions); the
