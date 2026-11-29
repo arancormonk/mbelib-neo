@@ -8776,7 +8776,7 @@ merged head are byte for byte those of `d3bb326`.
 **Cost.** The median complete hard-decision frame decode, `bench_replay hard <codec> 60 5` on DVSI's
 `dam` stream of each codec, seven alternating invocations pinned to one CPU, a portable Release build
 with SIMD, fast-math and LTO, taken under load (the one-minute load averages read during the four
-runs 10.88, 9.64, 7.71 and 9.67; another agent's builds and tests running): IMBE `f725a66` 8.558 us,
+runs 10.88, 9.64, 7.71 and 9.67; other builds and tests running): IMBE `f725a66` 8.558 us,
 the grid 8.358 (-2.3%), the parabola 9.191 (+7.4%), the phase step 8.213 (-4.0%), the own models
 8.698 (+1.6%; the invocations' medians 8.117 to 8.777 and 8.457 to 9.293); the controls, whose
 decodes do not change, moved by as much: D-STAR -4.9% to +6.0%, AMBE+2 -0.7% to +1.5%. The runs do not

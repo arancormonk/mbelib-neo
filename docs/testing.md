@@ -1497,7 +1497,7 @@ on DVSI's `dam` stream of each codec, seven alternating invocations pinned to CP
 Release build with SIMD, fast-math and LTO (GCC 16.2.1), `f725a66` against each rule's commit (rules
 2 to 4 measured on their first forms, which differ from the commits only in how `mid_pitch()` nests
 its branches), taken under load (the one-minute load averages read during the four runs 10.88,
-9.64, 7.71 and 9.67; another agent's builds and tests running):
+9.64, 7.71 and 9.67; other builds and tests running):
 
 | Complete frame decode | `f725a66` | Grid | Parabola | Phase step | Own columns |
 | --- | ---: | ---: | ---: | ---: | ---: |
