@@ -275,8 +275,10 @@ struct golden_imbe_strict {
 static int
 check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, uint32_t exp_f32, uint32_t exp_s16,
                     const struct golden_imbe_strict* strict) {
-    struct golden_hashes first;
-    struct golden_hashes second;
+    /* Zero-initialised: MSVC (C4701) cannot see that the || short-circuit
+     * leaves second unread when the first decode fails. */
+    struct golden_hashes first = {0};
+    struct golden_hashes second = {0};
 
     /* quiet < 0: the sequence with a call-progress tone (golden_hash_imbe_tone_sequence()). */
     if ((quiet < 0)
