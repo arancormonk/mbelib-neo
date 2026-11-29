@@ -475,7 +475,6 @@ imbe_enc_tone_frame(const mbe_imbe4400_encoder* enc, int tone_id, float amplitud
     }
     struct imbe_enc_frame q;
     unsigned char bands[MBE_ANALYSIS_BANDS] = {0};
-    float logm[57] = {0};
     memset(&q, 0, sizeof(q));
     imbe_enc_set_pitch(&q, b0);
     for (int k = 1; k <= q.K; k++) {
@@ -483,6 +482,7 @@ imbe_enc_tone_frame(const mbe_imbe4400_encoder* enc, int tone_id, float amplitud
     }
     if (trailing) {
         /* Silence: every amplitude flattened to the gain table's lowest level. */
+        float logm[57] = {0};
         for (int l = 1; l <= q.L; l++) {
             logm[l] = log2f(1e-12f);
         }
@@ -492,7 +492,7 @@ imbe_enc_tone_frame(const mbe_imbe4400_encoder* enc, int tone_id, float amplitud
     const mbe_parms start = *cur_mp;
     float share = imbe_enc_tone_share[kind];
     for (;;) {
-        float work[57];
+        float work[57] = {0};
         float shortfall = 0.0f;
         const float mean = imbe_enc_tone_amplitudes(amplitude, q.L, l1, l2, kind, share, work);
         *cur_mp = start;
