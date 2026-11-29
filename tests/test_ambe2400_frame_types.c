@@ -1272,12 +1272,14 @@ test_one_state_held_history(void) {
  * frame plays there) to the tone, and the first voice frame after it from the
  * tone, which goes on, to the voice (what it plays after that lost frame).
  * Outside the crossfades the output is the plain tone and the plain voice.
+ * At volume 255 the tone passes full scale: its tail fades out from full
+ * scale, and each crossfade is limited after the blend (full_scale()).
  */
 static void
-test_tone_transitions(void) {
+tone_transitions_at(int volume) {
     char voice[NVOICE][49], tone[49], lost[49];
     make_voice(voice);
-    pack_tone(tone, 126, 130, 180);
+    pack_tone(tone, 126, 130, volume);
     memcpy(lost, voice[3], sizeof(lost));
     put_b0(lost, 125);
     mbe_parms cur, prev, enh, lcur, lprev, lenh;
@@ -1303,7 +1305,7 @@ test_tone_transitions(void) {
     assert_status(mbe_processAmbe2400Dataf(ref, &r, lost, &lcur, &lprev, &lenh), 0);
     for (int n = 0; n < 160; ++n) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
-        const float want = (gain * plain[n]) + ((1.0f - gain) * ref[n]);
+        const float want = full_scale((gain * plain[n]) + ((1.0f - gain) * ref[n]));
         assert_close_sample(out[n], want, "tone frame crossfade", n);
     }
     /* A tone frame draws no unvoiced noise (DVSI's generator stands still
@@ -1315,6 +1317,7 @@ test_tone_transitions(void) {
     lcur.noiseSeed = seed_before_lost;
     lenh.noiseSeed = seed_before_lost;
     /* The voice after it: the tone going on and fading out, the voice fading in. */
+    int tail_past = 0;
     dstar_path_tone(plain, tone, &tone_state, 130);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, voice[4], &cur, &prev, &enh), 0);
@@ -1323,8 +1326,9 @@ test_tone_transitions(void) {
     assert_status(mbe_processAmbe2400Dataf(ref, &r, voice[4], &lcur, &lprev, &lenh), 0);
     for (int n = 0; n < 160; ++n) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
-        const float want = (gain * ref[n]) + ((1.0f - gain) * plain[n]);
+        const float want = full_scale((gain * ref[n]) + ((1.0f - gain) * plain[n]));
         assert_close_sample(out[n], want, "voice after the tone crossfade", n);
+        tail_past += (n < 80) && (fabsf(plain[n]) > ((32767.0f * 0.95f) / 7.0f));
     }
     /* And the voice after that plays as after the lost frame. */
     make_result(&r, 0);
@@ -1346,10 +1350,20 @@ test_tone_transitions(void) {
     assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
     for (int n = 0; n < 160; ++n) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
-        const float want = (gain * plain[n]) + ((1.0f - gain) * 0.0f);
+        const float want = full_scale((gain * plain[n]) + ((1.0f - gain) * 0.0f));
         assert_close_sample(out[n], want, "tone after the mute", n);
     }
-    puts("tones: crossfade in and out over the first 80 samples, as on DVSI's decoder");
+    /* At volume 255 the tail faded out passes the old limit (0.95 of full
+     * scale), which a tail limited there would not. */
+    assert((volume < 255) || (tail_past > 0));
+    (void)tail_past;
+}
+
+static void
+test_tone_transitions(void) {
+    tone_transitions_at(180);
+    tone_transitions_at(255);
+    puts("tones: crossfade in and out over the first 80 samples, as on DVSI's decoder, a tone past full scale too");
 }
 
 /*

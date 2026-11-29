@@ -1647,6 +1647,12 @@ if(MBELIB_BUILD_TESTS)
     if(NOTONES)
         target_compile_definitions(test_tones PRIVATE MBELIB_TEST_NOTONES=1)
     endif()
+    if(NOTONES)
+        target_compile_definitions(
+            test_output_clip
+            PRIVATE MBELIB_TEST_NOTONES=1
+        )
+    endif()
     if(_SAN_CFLAGS)
         target_compile_options(test_tones PRIVATE ${_SAN_CFLAGS})
     endif()

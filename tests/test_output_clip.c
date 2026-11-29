@@ -39,6 +39,7 @@
 
 #include "ambe3600x2400_internal.h"
 #include "imbe4400_internal.h"
+#include "mbe_adaptive.h"
 #include "mbe_tone.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -494,9 +495,9 @@ check_mix(const float out[160], const short pcm[160], int span, const char* what
     return past;
 }
 
-/* The three states of a D-STAR stream after one loud voice frame, with a
- * caller's huge unvoiced overlap (1e7) in the last synthesized frame, which
- * drives the next frame's output past full scale. */
+/* The three states of a D-STAR stream after one loud voice frame (its
+ * unvoiced overlap as the frame leaves it; dstar_loud_overlap() installs the
+ * caller's huge one). */
 static void
 dstar_loud_start(mbe_parms s[3], const char voice[49]) {
     float out[160];
@@ -506,22 +507,73 @@ dstar_loud_start(mbe_parms s[3], const char voice[49]) {
     require(mbe_processAmbe2400Dataf(out, &r, voice, &s[0], &s[1], &s[2]) >= 0);
 }
 
+/* A caller's huge unvoiced overlap (`value`, +-1e7) in the last synthesized
+ * frame, which drives the next frame's output past full scale. */
 static void
-dstar_loud_overlap(mbe_parms s[3]) {
+dstar_loud_overlap(mbe_parms s[3], float value) {
     for (int i = 0; i < 256; ++i) {
-        s[2].previousUw[i] = 1e7f;
+        s[2].previousUw[i] = value;
     }
 }
 
+/* Whether this build plays AMBE tones, from the build option (NOTONES), not
+ * from what the renderers do. */
+static int
+tones_built(void) {
+#ifdef MBELIB_TEST_NOTONES
+    return 0;
+#else
+    return 1;
+#endif
+}
+
+/* The voice frame after a loud tone (D-STAR index `index` at volume 255)
+ * under the tone's fading tail, past full scale (the overlap of `sign`). The tone's tail is
+ * rendered here from the phases the tone left (the library's renderer
+ * unlimited, the test's own full-scale limit): at sample 0 the voice has no
+ * weight and the frame's sample is that tail's sample, bit for bit. Returns 1
+ * when that sample lies past the old limit (a tail limited there would not
+ * give it). */
+static int
+dstar_tail_case(const char voice[49], int index, float sign, uint32_t seed) {
+    char tone[49];
+    memset(tone, 0, 49);
+    dstar_put(tone, 126, 0);
+    mbe_ambe2400_set_tone_index(tone, index);
+    mbe_tone_dstar_set_volume(tone, 255);
+    mbe_parms f[3], p[3];
+    float out[160], tail[160];
+    short pcm[160];
+    dstar_loud_start(f, voice);
+    dstar_loud_overlap(f, sign * 1e7f);
+    memcpy(p, f, sizeof(p));
+    dstar_twin_frame(tone, f, p, seed, out, pcm);
+    dstar_twin_frame(tone, f, p, seed, out, pcm);
+    mbe_parms phases;
+    memset(&phases, 0, sizeof(phases));
+    phases.swn = f[1].swn;
+    phases.tonePhase = f[1].tonePhase;
+    mbe_renderToneDstarf(tail, &phases, index, 255, MBE_OUTPUT_UNLIMITED);
+    const float t0 = (tail[0] > UPPER) ? UPPER : ((tail[0] < LOWER) ? LOWER : tail[0]);
+    dstar_twin_frame(voice, f, p, seed, out, pcm);
+    (void)check_mix(out, pcm, 80, "dstar voice under a tone's tail");
+    require(same_float(out[0], t0));
+    return fabsf(t0) > HEADROOM + 1.0f;
+}
+
 /*
- * D-STAR's mixes limited after the sum, each driven past full scale, over 64
- * seeds of the mute noise: the repeat limit's fade of the last frame under
- * the mute noise (the 4th lost frame), a tone's first frame (index 6 at
- * volume 255) fading in over the repeat of the last frame, and the voice
- * frame after a loud tone fading in under the tone's tail. Every sample within
- * the bounds and its 16-bit twin its conversion; and the faded part reaching
- * past the old limit by more than the noise could add (a fade or a tail left
- * at the old limit does not).
+ * D-STAR's mixes limited after the sum, each driven past full scale by a
+ * caller's overlap of +1e7 and of -1e7, over 64 seeds of the mute noise: the
+ * repeat limit's fade of the last frame under the mute noise (the 4th lost
+ * frame, the float and the 16-bit streams each with its own history from the
+ * loud frame on), a tone's first frame (index 6 at volume 255) fading in over
+ * the repeat of the last frame, and the voice frame after a loud tone fading
+ * in under the tail of a tone past full scale (indices 5 and 7, whose tails
+ * start past the upper and the lower rail). Every sample within the bounds and its 16-bit
+ * twin its conversion; the fade and the tone over speech reaching past the
+ * old limit by more than the noise could add (a fade left at the old limit
+ * does not), and the tail's first sample the tail at full scale
+ * (dstar_tail_case()).
  */
 static void
 test_dstar_mixes(void) {
@@ -536,36 +588,39 @@ test_dstar_mixes(void) {
     mbe_ambe2400_set_tone_index(tone, 6);
     mbe_tone_dstar_set_volume(tone, 255);
     int fade_past = 0, enter_past = 0, tail_past = 0;
-    for (uint32_t seed = 1; seed <= 64; ++seed) {
-        mbe_parms f[3], p[3];
-        float out[160];
-        short pcm[160];
-        /* The repeat limit's fade. */
-        dstar_loud_start(f, voice);
-        for (int k = 0; k < 3; ++k) {
-            dstar_twin_frame(lost, f, f, seed, out, pcm);
-        }
-        dstar_loud_overlap(f);
-        memcpy(p, f, sizeof(p));
-        dstar_twin_frame(lost, f, p, seed, out, pcm);
-        fade_past += check_mix(out, pcm, 80, "dstar repeat-limit fade");
-        /* A tone's first frame over the repeat. */
-        dstar_loud_start(f, voice);
-        dstar_loud_overlap(f);
-        memcpy(p, f, sizeof(p));
-        dstar_twin_frame(tone, f, p, seed, out, pcm);
-        enter_past += check_mix(out, pcm, 80, "dstar tone over speech");
-        /* The voice after the tone, under its tail. */
-        if (tones_sound()) {
+    for (int s = 0; s < 2; ++s) {
+        const float sign = (s == 0) ? 1.0f : -1.0f;
+        for (uint32_t seed = 1; seed <= 64; ++seed) {
+            mbe_parms f[3], p[3];
+            float out[160];
+            short pcm[160];
+            /* The repeat limit's fade: three lost frames, then the 4th. */
+            dstar_loud_start(f, voice);
+            memcpy(p, f, sizeof(p));
+            for (int k = 0; k < 3; ++k) {
+                dstar_twin_frame(lost, f, p, seed, out, pcm);
+            }
+            dstar_loud_overlap(f, sign * 1e7f);
+            dstar_loud_overlap(p, sign * 1e7f);
+            dstar_twin_frame(lost, f, p, seed, out, pcm);
+            fade_past += check_mix(out, pcm, 80, "dstar repeat-limit fade");
+            /* A tone's first frame over the repeat. */
+            dstar_loud_start(f, voice);
+            dstar_loud_overlap(f, sign * 1e7f);
+            memcpy(p, f, sizeof(p));
             dstar_twin_frame(tone, f, p, seed, out, pcm);
-            dstar_twin_frame(voice, f, p, seed, out, pcm);
-            tail_past += check_mix(out, pcm, 80, "dstar voice under a tone's tail");
+            enter_past += check_mix(out, pcm, 80, "dstar tone over speech");
+            /* The voice after a tone, under its tail. */
+            /* Index 5's tail starts above the upper rail, 7's under the lower. */
+            if (tones_built()) {
+                tail_past += dstar_tail_case(voice, 5, sign, seed) + dstar_tail_case(voice, 7, sign, seed);
+            }
         }
     }
-    printf("dstar mixes: samples past the old limit by more than 1, repeat-limit fade %d, tone over speech %d, "
-           "voice under a tone's tail %d\n",
-           fade_past, enter_past, tail_past);
-    require(fade_past > 0 && enter_past > 0 && (!tones_sound() || tail_past > 0));
+    printf("dstar mixes: samples past the old limit by more than 1, repeat-limit fade %d, tone over speech %d; "
+           "tails starting past it %d of %d\n",
+           fade_past, enter_past, tail_past, tones_built() ? 256 : 0);
+    require(fade_past > 0 && enter_past > 0 && (!tones_built() || tail_past == 256));
 }
 
 /* In a build without AMBE tones (NOTONES) the D-STAR and rate-33 tone streams
@@ -672,7 +727,9 @@ test_public_speech(void) {
 int
 main(void) {
     test_codec(DSTAR, dstar_speech, 197975u, "dstar speech");
-    const int tones = tones_sound();
+    const int tones = tones_built();
+    /* A build with tones plays them (a renderer silenced there fails). */
+    require(tones_sound() == tones);
     if (tones) {
         test_codec(DSTAR, dstar_tone, 1u, "dstar tone");
     }
