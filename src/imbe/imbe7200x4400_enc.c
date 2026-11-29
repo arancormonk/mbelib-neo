@@ -25,6 +25,13 @@
  * is flattened toward that level (mbe_encoder_fit_floor()), as D-STAR's are;
  * quantizing it as is would play a quiet tone tens of dB too loud.
  *
+ * TIA-102.BABA has no tone frames. A tone is sent as DVSI's P25 encoder sends
+ * it, as voice frames at its row's pitch code and voicing word in the
+ * decoder's tone table, on the frames the tone detector and tracker the AMBE
+ * encoders share (mbe_tone_track()) give it, with one trailing frame after a
+ * dual tone that no tone follows (imbe_enc_tone_frame(); docs/dvsi-parity.md,
+ * "The IMBE encoder's tone frames").
+ *
  * The prediction is the decoder's, which reads log2 M_0(-1) as log2 M_1(-1)
  * where eq 56 sets M_0(-1) = 1. DVSI's decoder predicts the same way: decoding
  * DVSI's P25 test vectors with eq 56 plays 0-250 Hz about 0.8 dB further from
@@ -43,6 +50,7 @@
 #include "mbe_math.h"
 #include "mbe_result.h"
 #include "mbe_speech_analysis.h"
+#include "mbe_tone_detect.h"
 #include "mbe_validation.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -61,8 +69,10 @@
 
 struct mbe_imbe4400_encoder {
     struct mbe_encoder_frontend fe;
-    unsigned char bands_prev[MBE_ANALYSIS_BANDS]; /* previous frame's band decisions, eq 37 */
+    unsigned char bands_prev[MBE_ANALYSIS_BANDS]; /* last speech frame's band decisions, eq 37 */
     int sync;                                     /* this frame's synchronization bit, eq 80 */
+    struct mbe_tone_tracker tones;                /* the AMBE encoders' tone timing (mbe_tone_track()) */
+    int trail_id; /* the DTMF, KNOX or call-progress tone the last frame sent, else -1 */
 };
 
 void
@@ -73,6 +83,8 @@ mbe_imbe4400EncoderReset(mbe_imbe4400_encoder* enc) {
     mbe_encoder_frontend_reset(&enc->fe);
     memset(enc->bands_prev, 0, sizeof(enc->bands_prev));
     enc->sync = 0;
+    mbe_tone_tracker_reset(&enc->tones);
+    enc->trail_id = -1;
 }
 
 mbe_imbe4400_encoder*
@@ -292,6 +304,200 @@ imbe_enc_unvoiced_grid(const struct mbe_encoder_frontend* fe, struct imbe_enc_fr
     mbe_analysis_measure_at(&fe->tables, &fe->analysis, 2.0f / ((float)q->b[0] + 39.5f), res); /* eq 46 */
 }
 
+/*
+ * One quantization of a frame: logm (L of b0's code) with mean `mean`, raised
+ * by the quiet-frame law's inverse where `raise` (a call-progress tone frame,
+ * whose tone model takes the decoder's gain) and the mean lies under its knee,
+ * flattened toward the gain table's floor where the mean (so raised) lies
+ * under B2[0], quantized against prev_mp and decoded by the public decoder,
+ * on a private copy of the history, into cur_mp. Returns 0 or a negative
+ * MBE_STATUS_* value.
+ */
+static int
+imbe_enc_send(int b0, const unsigned char bands[12], float logm[57], float mean, int raise, const mbe_parms* prev_mp,
+              int sync, char imbe_d[88], mbe_parms* cur_mp) {
+    struct imbe_enc_frame q;
+    memset(&q, 0, sizeof(q));
+    imbe_enc_set_pitch(&q, b0);
+    double d = 0.0;
+    if (raise && mbe_imbe4400_quiet_raise(logm, q.L, &d)) {
+        const float df = (float)d;
+        for (int l = 1; l <= q.L; l++) {
+            logm[l] += df;
+        }
+        mean += df;
+    }
+    /* G1 (eq 61) carries the mean log2 amplitude, and the gain table's lowest
+     * level is the floor under it. */
+    if (mean < B2[0]) {
+        (void)mbe_encoder_fit_floor(logm, q.L, mean, B2[0]);
+    }
+    mbe_imbe4400_quantize_amplitudes(b0, bands, logm, prev_mp, sync, imbe_d);
+
+    /* The decoder's update, on a private copy of the caller's history. */
+    mbe_parms history = *prev_mp;
+    const int status = mbe_decodeImbe4400Parms(imbe_d, cur_mp, &history);
+    if (status != 0) {
+        return (status < 0) ? status : MBE_STATUS_INVALID_ARGUMENT;
+    }
+    return 0;
+}
+
+/* log2 amplitudes of harmonics 1..L from the analysis, each band by its
+ * decision, scaled to the decoder's level; returns their mean. */
+static float
+imbe_enc_log_amplitudes(const struct mbe_analysis_result* res, int L, const unsigned char bands[12], float logm[57]) {
+    float mean = 0.0f;
+    for (int l = 1; l <= L; l++) {
+        int voiced = bands[mbe_analysis_band_of(l) - 1];
+        float m = IMBE_ENC_MAG_SCALE * (voiced ? res->voiced_magnitude[l] : res->noise_magnitude[l]);
+        logm[l] = log2f(m + 1e-12f);
+        mean += logm[l];
+    }
+    return mean / (float)L;
+}
+
+static int
+imbe_enc_speech(mbe_imbe4400_encoder* enc, struct mbe_analysis_result* res, char imbe_d[88], mbe_parms* cur_mp,
+                const mbe_parms* prev_mp) {
+    struct imbe_enc_frame q;
+    unsigned char bands[MBE_ANALYSIS_BANDS];
+    float logm[57] = {0};
+    memset(&q, 0, sizeof(q));
+    imbe_enc_set_pitch(&q, imbe_enc_pitch(res->f0));
+    mbe_analysis_band_voicing(res, q.L, enc->bands_prev, bands);
+    imbe_enc_unvoiced_grid(&enc->fe, &q, bands, res);
+    const float mean = imbe_enc_log_amplitudes(res, q.L, bands, logm);
+    const int status = imbe_enc_send(q.b[0], bands, logm, mean, 0, prev_mp, enc->sync, imbe_d, cur_mp);
+    if (status < 0) {
+        return status;
+    }
+    memcpy(enc->bands_prev, bands, sizeof(enc->bands_prev));
+    return 0;
+}
+
+/*
+ * A tone frame's levels, calibrated on DVSI's P25 encodings of its 52 tone
+ * vectors (docs/dvsi-parity.md, "The IMBE encoder's tone frames"): the tone
+ * harmonics' magnitude over the detector's amplitude (peak per component on
+ * the 16-bit scale; a pair's geometric mean), each the median over the steady
+ * tone frames of the library's decoded tone level from its own encoding over
+ * the same from DVSI's encoding brought to 1; and the other harmonics' share
+ * of it, DVSI's decoded others' median share for a single tone (0.0012) and
+ * shares that let the quantizer reach the tone level for a pair (DVSI's own
+ * decoded shares, 0.002 to 0.027, left a pair's decoded tone up to 20 dB
+ * low).
+ */
+static const float imbe_enc_tone_level[3] = {0.517f, 0.515f, 0.549f}; /* single, DTMF or KNOX, call progress */
+static const float imbe_enc_tone_others[3] = {0.0012f, 0.05f, 0.1f};
+/* Quantizations of a tone frame: the first, then two corrected by the decoded
+ * tone level's error (the quantizer's reach depends on the harmonics' blocks). */
+#define IMBE_ENC_TONE_PASSES 6
+
+/* A tone frame's log2 amplitudes: the tone harmonics l1 and l2 at the
+ * detector's amplitude times the kind's level (0 single, 1 DTMF or KNOX, 2
+ * call progress), every other harmonic at the kind's share of it. Returns the
+ * mean. */
+static float
+imbe_enc_tone_amplitudes(float amplitude, int L, int l1, int l2, int kind, float logm[57]) {
+    const float a = imbe_enc_tone_level[kind] * amplitude;
+    const float other = log2f((imbe_enc_tone_others[kind] * a) + 1e-12f);
+    float mean = 0.0f;
+    for (int l = 1; l <= L; l++) {
+        logm[l] = (l == l1 || l == l2) ? log2f(a + 1e-12f) : other;
+        mean += logm[l];
+    }
+    return mean / (float)L;
+}
+
+/*
+ * A tone frame's quantization: IMBE_ENC_TONE_PASSES passes, each from the
+ * same history, the tone harmonics' targets moved after each by the error of
+ * the decoded tone level (the rms of the decoded magnitudes at l1 and l2)
+ * against the first target, and the pass whose decoded level lies nearest it
+ * sent (the first on a tie). Returns 0 or a negative MBE_STATUS_* value.
+ */
+static int
+imbe_enc_tone_passes(int b0, const unsigned char bands[12], float logm[57], float mean, int l1, int l2, int L,
+                     const mbe_parms* prev_mp, int sync, char imbe_d[88], mbe_parms* cur_mp) {
+    const float target = logm[l1]; /* both tone harmonics carry one level */
+    const mbe_parms start = *cur_mp;
+    float best = 0.0f;
+    for (int pass = 0; pass < IMBE_ENC_TONE_PASSES; pass++) {
+        float work[57];
+        char bits[88];
+        mbe_parms model = start;
+        memcpy(work, logm, sizeof(work));
+        const int status = imbe_enc_send(b0, bands, work, mean, 0, prev_mp, sync, bits, &model);
+        if (status < 0) {
+            return status;
+        }
+        const double power =
+            0.5 * (((double)model.Ml[l1] * (double)model.Ml[l1]) + ((double)model.Ml[l2] * (double)model.Ml[l2]));
+        const float err = (power > 0.0) ? (target - (float)(0.5 * log2(power))) : 0.0f;
+        if (pass == 0 || fabsf(err) < best) {
+            best = fabsf(err);
+            memcpy(imbe_d, bits, sizeof(bits));
+            *cur_mp = model;
+        }
+        logm[l1] += err;
+        if (l2 != l1) {
+            logm[l2] += err;
+        }
+        mean += ((l2 != l1) ? 2.0f : 1.0f) * err / (float)L;
+    }
+    return 0;
+}
+
+/*
+ * A tone sent as a P25 voice frame, as DVSI's P25 encoder sends it
+ * (docs/dvsi-parity.md, "The IMBE encoder's tone frames"): the pitch code and
+ * voicing word of the tone's row in the decoder's table
+ * (mbe_imbe4400_tone_row_of_id()); the two tone harmonics at the kind's level
+ * of the detector's amplitude and every other harmonic at the kind's share of
+ * it (imbe_enc_tone_level[], imbe_enc_tone_others[]), quantized in
+ * IMBE_ENC_TONE_PASSES passes; a call-progress frame raised first by the
+ * quiet-frame law's inverse, since its tone model takes the decoder's gain (a
+ * tone model of one amplitude takes none, and is sent as it is). The trailing
+ * frame, the one after a DTMF, KNOX or call-progress tone that no tone
+ * follows, keeps the row's code and word once with every amplitude at the gain
+ * table's lowest level, silence, as DVSI's trailing frames decode (the speech
+ * analysis' frame still holds the tone's end there). The speech analysis' band
+ * decisions (bands_prev) stay the last speech frame's.
+ */
+static int
+imbe_enc_tone_frame(const mbe_imbe4400_encoder* enc, int tone_id, float amplitude, int trailing, char imbe_d[88],
+                    mbe_parms* cur_mp, const mbe_parms* prev_mp) {
+    int b0 = 0, b1 = 0, l1 = 0, l2 = 0, progress = 0;
+    if (!mbe_imbe4400_tone_row_of_id(tone_id, &b0, &b1, &l1, &l2, &progress)) {
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    struct imbe_enc_frame q;
+    unsigned char bands[MBE_ANALYSIS_BANDS] = {0};
+    float logm[57] = {0};
+    memset(&q, 0, sizeof(q));
+    imbe_enc_set_pitch(&q, b0);
+    for (int k = 1; k <= q.K; k++) {
+        bands[k - 1] = (unsigned char)((b1 >> (q.K - k)) & 1);
+    }
+    if (trailing) {
+        /* Silence: every amplitude flattened to the gain table's lowest level. */
+        for (int l = 1; l <= q.L; l++) {
+            logm[l] = log2f(1e-12f);
+        }
+        return imbe_enc_send(b0, bands, logm, logm[1], 0, prev_mp, enc->sync, imbe_d, cur_mp);
+    }
+    float mean = imbe_enc_tone_amplitudes(amplitude, q.L, l1, l2, (tone_id <= 122) ? 0 : (progress ? 2 : 1), logm);
+    double d = 0.0;
+    if (progress && mbe_imbe4400_quiet_raise(logm, q.L, &d)) {
+        for (int l = 1; l <= q.L; l++) {
+            logm[l] += (float)d;
+        }
+        mean += (float)d;
+    }
+    return imbe_enc_tone_passes(b0, bands, logm, mean, l1, l2, q.L, prev_mp, enc->sync, imbe_d, cur_mp);
+}
+
 static int
 imbe_encode(mbe_imbe4400_encoder* enc, const float* samples, char imbe_d[88], mbe_parms* cur_mp,
             const mbe_parms* prev_mp) {
@@ -300,38 +506,27 @@ imbe_encode(mbe_imbe4400_encoder* enc, const float* samples, char imbe_d[88], mb
     if (status < 0) {
         return status;
     }
-    struct imbe_enc_frame q;
-    unsigned char bands[MBE_ANALYSIS_BANDS];
-    float logm[57] = {0};
-    memset(&q, 0, sizeof(q));
-    imbe_enc_set_pitch(&q, imbe_enc_pitch(res.f0));
-    mbe_analysis_band_voicing(&res, q.L, enc->bands_prev, bands);
-    imbe_enc_unvoiced_grid(&enc->fe, &q, bands, &res);
-    float mean = 0.0f;
-    for (int l = 1; l <= q.L; l++) {
-        int voiced = bands[mbe_analysis_band_of(l) - 1];
-        float m = IMBE_ENC_MAG_SCALE * (voiced ? res.voiced_magnitude[l] : res.noise_magnitude[l]);
-        logm[l] = log2f(m + 1e-12f);
-        mean += logm[l];
+    struct mbe_tone_detection tone;
+    status = mbe_tone_track(&enc->tones, enc->fe.fft,
+                            mbe_analysis_span(&enc->fe.analysis, MBE_TONE_SPAN, MBE_TONE_OFFSET), &tone);
+    if (status < 0) {
+        return status;
     }
-    /* G1 (eq 61) carries the mean log2 amplitude, and the gain table's lowest
-     * level is the floor under it. */
-    mean /= (float)q.L;
-    if (mean < B2[0]) {
-        (void)mbe_encoder_fit_floor(logm, q.L, mean, B2[0]);
+    const int tone_row = (status > 0) && mbe_imbe4400_tone_row_of_id(tone.id, NULL, NULL, NULL, NULL, NULL);
+    if (tone_row) {
+        status = imbe_enc_tone_frame(enc, tone.id, tone.amplitude, 0, imbe_d, cur_mp, prev_mp);
+    } else if (status == 0 && enc->trail_id >= 0) {
+        status = imbe_enc_tone_frame(enc, enc->trail_id, 0.0f, 1, imbe_d, cur_mp, prev_mp);
+    } else {
+        status = imbe_enc_speech(enc, &res, imbe_d, cur_mp, prev_mp);
     }
-    mbe_imbe4400_quantize_amplitudes(q.b[0], bands, logm, prev_mp, enc->sync, imbe_d);
-
-    /* The decoder's update, on a private copy of the caller's history. */
-    mbe_parms history = *prev_mp;
-    status = mbe_decodeImbe4400Parms(imbe_d, cur_mp, &history);
-    if (status != 0) {
-        return (status < 0) ? status : MBE_STATUS_INVALID_ARGUMENT;
+    if (status < 0) {
+        return status;
     }
     if (!mbe_encoder_model_valid(cur_mp)) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    memcpy(enc->bands_prev, bands, sizeof(enc->bands_prev));
+    enc->trail_id = (tone_row && tone.id >= 128) ? tone.id : -1;
     enc->sync ^= 1;
     return 0;
 }
@@ -345,10 +540,17 @@ mbe_encodeImbe4400Parms(mbe_imbe4400_encoder* enc, const float* samples, char im
     }
     /* A frame that fails (a history whose model would overflow) leaves no trace. */
     const struct mbe_analysis_state saved = enc->fe.analysis;
+    const struct mbe_tone_tracker saved_tones = enc->tones;
+    const int saved_trail = enc->trail_id;
+    unsigned char saved_bands[MBE_ANALYSIS_BANDS];
+    memcpy(saved_bands, enc->bands_prev, sizeof(saved_bands));
     mbe_parms out = *cur_mp;
     int status = imbe_encode(enc, samples, imbe_d, &out, prev_mp);
     if (status < 0) {
         enc->fe.analysis = saved;
+        enc->tones = saved_tones;
+        enc->trail_id = saved_trail;
+        memcpy(enc->bands_prev, saved_bands, sizeof(saved_bands));
         return status;
     }
     *cur_mp = out;

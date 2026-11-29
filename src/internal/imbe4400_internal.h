@@ -33,6 +33,13 @@ int mbe_imbe4400_tone_row(int i, int* b0, int* b1, int* l1, int* l2);
  * for a row of one amplitude, -1 past the last row. */
 int mbe_imbe4400_tone_row_progress(int i);
 int mbe_imbe4400_tone_first_row(int b0);
+/*
+ * The row of tone index tone_id (Table 9), for the IMBE encoder's tone frames:
+ * 1 with its pitch code, voicing word, harmonics and kind (1 for call
+ * progress) where the decoder's table has it, 0 otherwise (single tones
+ * 120..122, and every index that is no tone). Any field pointer may be NULL.
+ */
+int mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int* progress);
 
 /*
  * P25's quiet-frame gain (imbe7200x4400.c; docs/dvsi-parity.md, "P25: quiet
@@ -44,5 +51,16 @@ int mbe_imbe4400_tone_first_row(int b0);
  * not in ProVoice).
  */
 int mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain);
+
+/*
+ * The inverse of that law (imbe7200x4400.c, beside the gain and from the same
+ * constants), which the IMBE encoder applies to the log2 amplitudes of a
+ * call-progress tone frame: m the mean of log2m[1..L] (read as the gain reads a decoded
+ * model's), the decoded mean x that the decoder plays at m, x + clamp(K (x -
+ * X0), FLOOR, 0) = m. Returns 1 and stores x - m (> 0) in *raise where m < X0,
+ * and returns 0 and stores 0 otherwise (as the gain: m at or above X0, L
+ * outside 1..56, or a value in 1..L beyond 2^20 in magnitude).
+ */
+int mbe_imbe4400_quiet_raise(const float* log2m, int L, double* raise);
 
 #endif /* MBELIB_NEO_INTERNAL_IMBE4400_INTERNAL_H */

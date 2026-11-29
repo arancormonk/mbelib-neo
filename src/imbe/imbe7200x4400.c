@@ -30,6 +30,7 @@
 #include "mbe_repeat.h"
 #include "mbe_result.h"
 #include "mbe_subframe.h"
+#include "mbe_tone.h"
 #include "mbe_validation.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -899,6 +900,70 @@ mbe_imbe4400_tone_row_progress(int i) {
 int
 mbe_imbe4400_tone_first_row(int b0) {
     return (b0 >= 0 && b0 <= IMBE_TONE_LAST_CODE + 1) ? imbe_tone_first_row[b0] : -1;
+}
+
+/* Annex J's harmonic number of a single tone, IDs 5..122 (5..12 1, 13..25 2,
+ * 26..38 3, 39..51 4, 52..64 5, 65..76 6, 77..89 7, 90..102 8, 103..115 9,
+ * 116..122 10), not the ID / 16 + 1 by which the rate-33 and D-STAR decoders
+ * play one (mbe_tone.h). */
+static int
+imbe_single_tone_harmonic(int tone_id) {
+    static const unsigned char last_id[10] = {12, 25, 38, 51, 64, 76, 89, 102, 115, 122};
+    int l = 1;
+    while (tone_id > last_id[l - 1]) {
+        l++;
+    }
+    return l;
+}
+
+/*
+ * The P25 tone row of a tone index (Table 9: single tones 5..122, DTMF, KNOX
+ * and call progress 128..163), for the IMBE encoder, which sends a tone as
+ * voice frames at its row's pitch code and voicing word, as DVSI's P25 encoder
+ * does. The row is found in the decoder's own table (imbe_tone_rows, the one
+ * source of codes and words) at the code and harmonics of the index: a single
+ * tone at Annex J's harmonic l of the fundamental 31.25 ID / l Hz, the code
+ * floor(4 pi / w0 - 39) of that fundamental, in integers floor((512 l -
+ * 39 ID) / ID); a dual tone at Annex J's harmonics and fundamental on the
+ * 2^-19 grid, s steps (mbe_tone_dual_harmonics(); IDs 145 and 147 DVSI's own),
+ * the code floor((2^20 - 39 s) / s). These integer forms reproduce the codes
+ * of DVSI's P25 bit streams for all 154 indices of its tone vectors; they are
+ * not known to be DVSI's arithmetic. Returns 1 with the row's code, word (band
+ * 1 the most significant bit), harmonics and kind (1 for a call-progress row,
+ * whose tone model takes the quiet-frame gain) where the table has the row; 0
+ * otherwise (single tones 120..122, whose harmonic lies past their code's L,
+ * and every index that is no tone). Any field pointer may be NULL.
+ */
+MBE_NOINLINE int
+mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int* progress) {
+    int code, h1, h2;
+    struct mbe_tone_harmonics dual;
+    if (tone_id >= 5 && tone_id <= 122) {
+        h1 = imbe_single_tone_harmonic(tone_id);
+        h2 = h1;
+        code = ((512 * h1) - (39 * tone_id)) / tone_id;
+    } else if (mbe_tone_dual_harmonics(tone_id, &dual)) {
+        h1 = dual.l1;
+        h2 = dual.l2;
+        code = (int)((1048576L - (39L * (long)dual.f0)) / (long)dual.f0);
+    } else {
+        return 0;
+    }
+    if (code < 0 || code > IMBE_TONE_LAST_CODE) {
+        return 0;
+    }
+    for (unsigned i = imbe_tone_first_row[code]; i < imbe_tone_first_row[code + 1]; i++) {
+        const struct imbe_tone_row* row = &imbe_tone_rows[i];
+        if (row->l1 == h1 && row->l2 == h2) {
+            imbe_tone_set_field(b0, row->b0);
+            imbe_tone_set_field(b1, row->b1);
+            imbe_tone_set_field(l1, row->l1);
+            imbe_tone_set_field(l2, row->l2);
+            imbe_tone_set_field(progress, row->kind == IMBE_TONE_PROGRESS);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* Others over tone: a frame passes a row when the rms of its other decoded
@@ -1868,6 +1933,34 @@ imbe_has_voiced_band(const mbe_parms* mp) {
 #define IMBE_QUIET_LOG_BOUND UINT32_C(0x49800000)
 
 /*
+ * The mean of log2m[1..L] as P25's quiet-frame law reads it, for the gain
+ * (mbe_imbe4400_quiet_gain(), on a decoded model) and its inverse
+ * (mbe_imbe4400_quiet_raise(), on the amplitudes the IMBE encoder is to send):
+ * one body, so that the two read one mean. Returns 0 for a count outside
+ * 1..56 or a value whose magnitude exceeds 2^20 (IMBE_QUIET_LOG_BOUND, by its
+ * bit pattern), else 1 with the mean in *mean: the sum accumulated in order,
+ * harmonic 1 to L, and divided once, each step a stored binary64 operation.
+ */
+static int
+imbe_quiet_mean(const float* log2m, int L, double* mean) {
+    if (!mbe_harmonic_count_is_valid(L)) {
+        return 0;
+    }
+    volatile double sum = 0.0;
+    for (int l = 1; l <= L; l++) {
+        uint32_t bits;
+        memcpy(&bits, &log2m[l], sizeof(bits));
+        if ((bits & UINT32_C(0x7FFFFFFF)) > IMBE_QUIET_LOG_BOUND) {
+            return 0;
+        }
+        sum = sum + (double)log2m[l];
+    }
+    volatile double quotient = sum / (double)L;
+    *mean = quotient;
+    return 1;
+}
+
+/*
  * The quiet-frame gain of a model, read from its decoded log2 magnitudes
  * (log2Ml[1..L], which no rendering step writes): x their mean and g
  * 2^clamp(K (x - X0), FLOOR, 0). Returns 1 and stores g where x < X0 (then
@@ -1905,19 +1998,11 @@ imbe_has_voiced_band(const mbe_parms* mp) {
 int
 mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
     *gain = 1.0;
-    if (mp == NULL || !mbe_harmonic_count_is_valid(mp->L)) {
+    double decoded_mean;
+    if (mp == NULL || !imbe_quiet_mean(mp->log2Ml, mp->L, &decoded_mean)) {
         return 0;
     }
-    volatile double sum = 0.0;
-    for (int l = 1; l <= mp->L; l++) {
-        uint32_t bits;
-        memcpy(&bits, &mp->log2Ml[l], sizeof(bits));
-        if ((bits & UINT32_C(0x7FFFFFFF)) > IMBE_QUIET_LOG_BOUND) {
-            return 0;
-        }
-        sum = sum + (double)mp->log2Ml[l];
-    }
-    volatile double mean = sum / (double)mp->L;
+    volatile double mean = decoded_mean;
     if (!(mean < IMBE_QUIET_KNEE)) {
         return 0;
     }
@@ -1926,6 +2011,59 @@ mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
     const double clamped = (exponent < IMBE_QUIET_FLOOR) ? IMBE_QUIET_FLOOR : exponent;
     volatile double g = exp2(clamped);
     *gain = g;
+    return 1;
+}
+
+/*
+ * The inverse of the quiet-frame law, for the IMBE encoder's call-progress
+ * tone frames (imbe7200x4400_enc.c), whose tone models take the gain: the
+ * amplitudes it quantizes for such a frame are those the decoder must decode
+ * for the amplitudes it PLAYS to be the frame's (DVSI's encoder sends its
+ * dial tone so, docs/dvsi-parity.md "The IMBE encoder's tone frames"; speech
+ * and one-amplitude tone frames are sent as they are). Given log2
+ * amplitudes log2m[1..L] whose mean m (imbe_quiet_mean(), as the gain reads a
+ * decoded model) is the level to be played, the decoded mean x that plays at
+ * m solves x + clamp(K (x - X0), FLOOR, 0) = m, the law's own constants:
+ *
+ *  - m at or above X0: x = m (no gain; returns 0 and stores 0);
+ *  - on the slope, x = (m + K X0) / (1 + K), down to the floor's edge, where
+ *    the decoder's exponent K (x - X0) reaches FLOOR (x = X0 + FLOOR / K,
+ *    -2.817, m = X0 + FLOOR / K + FLOOR, -4.817);
+ *  - under the edge, x = m - FLOOR (the gain 2^FLOOR, 1/4).
+ *
+ * Returns 1 and stores the raise d = x - m (> 0) where m < X0, every log2
+ * amplitude to be raised by d; returns 0 and stores 0 where the law takes no
+ * gain (m at or above the knee, a count outside 1..56 or a value beyond 2^20,
+ * as the gain itself). Each step is a stored binary64 operation and the edge
+ * is decided by the decoder's own comparison (its exponent at the slope's x
+ * against FLOOR), so the IEEE builds decide alike; under x87 a stored double
+ * can be one place off by double rounding, as in the gain. The law is exact
+ * here; what the frame plays is not: the decoded mean is quantized (the gain
+ * table's steps under the knee are 0.12 to 0.17 in log2, and b3..b7 move the
+ * mean of the blocks), and on the slope the decoder multiplies a decoded
+ * mean's error by 1 + K = 2.84 in the played level, while under the edge the
+ * gain is constant and the error plays as decoded.
+ */
+int
+mbe_imbe4400_quiet_raise(const float* log2m, int L, double* raise) {
+    *raise = 0.0;
+    double played_mean;
+    if (log2m == NULL || !imbe_quiet_mean(log2m, L, &played_mean)) {
+        return 0;
+    }
+    volatile double m = played_mean;
+    if (!(m < IMBE_QUIET_KNEE)) {
+        return 0;
+    }
+    volatile double shifted = m + (IMBE_QUIET_SLOPE * IMBE_QUIET_KNEE);
+    volatile double x = shifted / (1.0 + IMBE_QUIET_SLOPE);
+    volatile double below = x - IMBE_QUIET_KNEE;
+    volatile double exponent = IMBE_QUIET_SLOPE * below;
+    if (exponent < IMBE_QUIET_FLOOR) {
+        x = m - IMBE_QUIET_FLOOR;
+    }
+    volatile double d = x - m;
+    *raise = d;
     return 1;
 }
 
