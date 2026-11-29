@@ -422,8 +422,9 @@ to 5, at 3). Three readings the report offers calibrate no entry:
 - **"The unit's odd steps read about 0.0675 rather than 0.068"**: the 0.005 dB by which the steps into
   an odd index are smaller on the unit in the mean. The report says neither whether that mean holds
   the step 0 → 1 (32 steps or 31) nor how the steps scatter about it; the library's own steps, measured
-  here the same way, lie up to 0.006 dB from the table's. DVSI's decodes put the constant at 0.068012,
-  uncertain by 0.00016 to 0.00018 (above). The constant stays.
+  here the same way, lie up to 0.006 dB from the table's from index 6 on (0.016 dB at 2 → 3, and
+  0.261 dB at 0 → 1, the settling below). DVSI's decodes put the constant at 0.068012, uncertain by
+  0.00016 to 0.00018 (above). The constant stays.
 - **"Index 1 sits about 0.05 dB low"** (step 0 → 1: unit 1.043 dB, library 1.095, the table 0.819): the
   first step of a staircase that starts at reset, at an output of 2 to 3 units RMS. On the ten frames
   here the library's float output steps by 1.038 dB there and its 16-bit output by 1.079 (medians), so
@@ -828,7 +829,8 @@ the level fell from the frame's first sample. Two units play the frame before on
 - **The ThumbDV** (AMBE-3000R) of #106, whose published frame levels and 16-sample envelopes (rounds
   1 to 5) were read again for this. The streams were rebuilt from DVSI's `dstar/dam.bit` and
   `dstar/clean.bit` as the packages describe (rounds 1 to 3: 8 frames before, N frames inserted, 16
-  after; rounds 4 and 5: from reset, ten inserted, 16 after): both files and all nine 24-frame source
+  after; rounds 4 and 5: from reset, ten frames inserted, 16 after, round 4 also with one frame
+  inserted at b2 59 and with none, the control): both files and all nine 24-frame source
   windows hash to the packages' SHA-256 values, the FEC of every crafted frame is regenerated from its
   parameter bits, and the one control decoded, round 4's 16 voice frames from reset, lies within
   0.33 dB of the unit on every frame.
@@ -840,9 +842,11 @@ frames](#rate-33-silence-frames)): the frame before plays on unchanged through t
 crossfades to the frame's own model over the second, the pulse train running on. It does so when all
 of these hold, and renders as it did before otherwise:
 
-1. the frame plays its own decoded model: a decoded voice frame, not a lost frame (the frame's class
-   as the path holds it when it asks, which is "lost" for a frame with an uncorrectable C0 word too,
-   by hard or soft decisions);
+1. the frame plays its own decoded model, and that model is b0 124's: a decoded voice frame, not a
+   lost frame (the frame's class as the path holds it when it asks, which is "lost" for a frame with
+   an uncorrectable C0 word too, by hard or soft decisions), whose model as the decoder has just left
+   it has the silence pitch, by its bit pattern, and its 14 harmonics, which no other pitch code
+   decodes to;
 2. the frame before left no tone: no stored tone word with an index D-STAR plays, at any volume, 0
    included, and under `-DNOTONES=ON` too (a stored word with any other index is no tone);
 3. the frame before was heard: not muted by the error level and not at the repeat limit, so that
@@ -852,8 +856,11 @@ of these hold, and renders as it did before otherwise:
    mutes and does not);
 5. `cur_mp`, `prev_mp` and `prev_mp_enhanced` are three distinct objects.
 
-All five are integer tests on the frame's bits, its class, stored words and pointers: no computed
-float decides. The mark is set for the synthesis call alone. The decoder goes on writing
+Every test reads the frame's class, a stored word or count, a pointer, or the decoded pitch by its bit
+pattern: no computed float decides. The frame's bits are not read a second time: the decoder has
+written the state since they were validated, and a caller's bit buffer that overlaps the state no
+longer holds them (the rule's first form read b0 from the buffer again, and with the bits kept in
+storage the decode overwrites it did not hold a frame it held with the bits apart; found in review). The mark is set for the synthesis call alone. The decoder goes on writing
 `MBE_FRAME_MARK_PITCH_ABSENT` for b0 124, `mbe_decodeAmbe2400Parms()` returns what it returned, and
 the committed history and the last synthesized state carry that mark afterwards, so a repeat of a
 b0 124 model, the repeat limit's fade and the frame after read what they read before. (Marking the
@@ -926,11 +933,13 @@ with a voiced mid-frame continues it; (b) adaptive smoothing voices a band of th
 model: the mid-frame model before the rule lay between the two frames', and the held one is the
 predecessor's. After a voiced frame of another pitch the two run the train at different pitches (the
 silent model a lost frame leaves behind a single-frequency tone is such a model, its magnitudes
-cleared); after a frame with no voiced band the train started with the frame before the rule and
-starts at mid-frame with it (on the test's states 6 pulses kept against 3). In each the train is
-that of the pulses the frame played, and everything else the frame leaves is still what the
-rendering before left (the tests compare it bit for bit). No measurement covers any of these; tests
-pin each.
+cleared). After a frame with no voiced band the two can differ in where the train starts: on the
+test's loud frame it started with the frame before the rule and starts at mid-frame with it (6
+pulses kept against 3), while on a quiet frame that smoothing voices in its top two harmonics alone
+the two trains are the same (3 pulses each, element for element). In each case the train is that of
+the pulses the frame played, and everything else the frame leaves is still what the rendering before
+left (the tests compare it bit for bit). No measurement covers any of these; tests pin the cases
+named.
 
 Still different from DVSI:
 - **The first frame from a fresh start** plays louder here: RMS 560 against the ThumbDV's 394 at
@@ -12954,12 +12963,16 @@ counter holds the speech partitions' rows in the same run); the file stays as de
 frame joins the one before"): the gate sets (`0666949`, the branch's first commit), the rule and its
 tests (`0b0510a`), four comments of the shared synthesis that name the hold (`df4a67e`, comments only:
 each of the 537 sections of the 76 objects of a Release build of the library and the quality tools is
-byte-identical to `0b0510a`'s), a fix round after the review (`24a1627`: the rule reads the frame's
-class alone, where it read the class and the repeat flag, which say the same on the path; and the
-tests the review asked for) and the documents. The rule has no fitted constant, and its evidence is
-hardware data, in that section; what follows shows what does not move and what the change costs.
-Every check below was run on the first form (`0b0510a`) and again on the fix round (`24a1627`), each
-against a build of `git archive dd84c55`.
+byte-identical to `0b0510a`'s), two fix rounds after the review and the documents. The first fix
+round (`24a1627`) took the repeat flag out of the rule, which read the frame's class and the flag
+where the two say the same on the path, and added the tests the review asked for. The second
+(`193067b`) made the rule find b0 124 in the model the decoder has just left, where it had decoded b0
+from the caller's bit buffer a second time: with the bits kept in storage that the decode overwrites,
+the first two forms did not hold a frame they held with the bits apart (the review's reproduction, a
+level of 1942 against 3078 in the frame's first half). The rule has no fitted constant, and its
+evidence is hardware data, in that section; what follows shows what does not move and what the
+change costs. Every check below was run on the first form (`0b0510a`) and again on each fix round,
+each against a build of `git archive dd84c55`.
 
 Read before the gate sets were declared: a prototype of the rule (a scratch build behind an environment
 switch, outside the repository: the rule without its conditions 4 and 5) was measured on the ThumbDV's
@@ -12972,8 +12985,8 @@ mean abs under 6 dB at b2 34 and at b2 59; the two exceptions from reset no furt
 prototype's figures as quoted to two decimals, 6.47 dB and +7.99 dB (compared with half a unit of the
 last decimal allowed: the change reads 6.4746 dB and +7.9933 dB); the mean over the 17 runs not above
 the baseline's; the frames after sample for sample the baseline's. They check that the change is the
-prototype's rule and predict nothing. All held, on Debug builds, for both forms, with the figures of
-[D-STAR b0 124](#d-star-b0-124), which are the same to every digit printed in the two forms and equal
+prototype's rule and predict nothing. All held, on Debug builds, for the three forms, with the figures
+of [D-STAR b0 124](#d-star-b0-124), which are the same to every digit printed in the three and equal
 the prototype's to the digits given.
 
 **DVSI's vectors, by hash.** The same builds: every bit file of `dstar/`, `p25/` and `r33/`
@@ -12987,10 +13000,10 @@ the held-out partition is unread in no mode.
 **The gate sets**, declared in `0666949`, each check first evaluated on the baseline's own scoreboard
 paired with itself (all four sets pass there). Scored on 2026-11-29 in one combined run of the
 development, validation, tone and channel partitions, the baseline a build of `git archive dd84c55`,
-the candidate a build of `git archive 0b0510a` (15:24 to 15:36), and again with a build of
-`git archive 24a1627` as the candidate (15:56 to 16:08), each time Release, SIMD, IEEE arithmetic, both
+the candidate a build of `git archive 0b0510a` (15:24 to 15:36), then of `git archive 24a1627`
+(15:56 to 16:08) and of `git archive 193067b` (16:49 to 17:02), each time Release, SIMD, IEEE arithmetic, both
 runs aligning freely first and then at their joint lags, both runs' encodings decoded by the
-candidate's decoder. The check lines as printed, the same in the two scorings:
+candidate's decoder. The check lines as printed, the same in the three scorings:
 
 ```text
 PASS dstar/development speech.pcm_changed_vectors max: value=0
@@ -13028,7 +13041,7 @@ expects and does not find, and any protected difference). `dd84c55` against each
 configurations (dev-debug, dev-release, asan-ubsan-debug, notones-debug, the SIMD Debug build, the
 `-march=x86-64-v3` Debug build, the two Clang fast-math LTO builds, 32-bit Release and 32-bit Debug),
 the status, the float PCM, the 16-bit PCM, the returned result, the decoded bits and the three
-returned states of every call, by hash, with the same counts for the two forms:
+returned states of every call, by hash, with the same counts for the three forms:
 
 - Everything outside D-STAR's calls, 221,540 lines of hashes in each configuration (P25, ProVoice,
   rate 33, the TIA rendering, the public synthesizers, the parameter decoders, the encoders, TETRA):
@@ -13050,29 +13063,35 @@ returned states of every call, by hash, with the same counts for the two forms:
   states).
 - Not compared, as each report says: 697 calls of the forged streams that the two libraries
   enter from states a held call before them had already changed.
+- The harness keeps every frame's bits in storage of their own: a bit buffer that overlaps the state
+  is not among its inputs, which is why it did not see what the second fix round fixed. The three
+  forms' outputs are byte-identical in the ten configurations (439,983 lines of hashes each).
 
-**The suites and the analyzers**, on `24a1627`: the ten configurations' suites pass (75, 55, 75, 75, 76, 76, 55, 55, 75 and 75
-tests, in the order above), the golden hashes unchanged; so do the consumers' plain Release configure
+**The suites and the analyzers**, on `a21c967` (the last commit of the tests: `193067b`'s library with
+a stream test more and three locals initialised for MSVC): the ten configurations' suites pass
+(75, 55, 75, 75, 76, 76, 55, 55, 75 and 75 tests, in the order above), the golden hashes unchanged; so do the consumers' plain Release configure
 (76 tests), CI's Alpine commands in its pinned image (63 tests, GCC 15.2.0, musl) and an
 `ubuntu:26.04` container (GCC 15.2.0, glibc 2.43): Debug 74 tests, the plain Release configure
-75, Release with SIMD, fast-math and LTO 54. All of them passed on `df4a67e` too.
-`tools/quality_preflight.sh` passes (clang-format, clang-tidy, cppcheck, include-what-you-use, GCC's
-analyzer, Semgrep, Lizard and scan-build, each strict). The emulated 32-bit runs (qemu-i386) were not
-made: the native suites of the 32-bit Release and Debug builds and the harness in both stand in their
-place. MSVC and macOS are CI's alone. The mutation list is in docs/testing.md, "The D-STAR null frame's
-hold".
+75, Release with SIMD, fast-math and LTO 54. All of them passed on `df4a67e`, `24a1627`
+and `193067b` too. `tools/quality_preflight.sh` passes (clang-format, clang-tidy, cppcheck,
+include-what-you-use, GCC's analyzer, Semgrep, Lizard and scan-build, each strict). The emulated
+32-bit runs (qemu-i386) were not made: the native suites of the 32-bit Release and Debug builds and
+the harness in both stand in their place. MSVC and macOS are CI's alone. The mutation list is in
+docs/testing.md, "The D-STAR null frame's hold".
 
-**Cost.** By instruction count first, which does not move with the machine's load: `bench_replay` under
-`perf stat` (user-space instructions of the whole run, 88,800 decoded frames, the median of 7 runs,
-pinned to one core), `dd84c55` against `24a1627` in three builds (dev-release; GCC's plain Release
-configure; Clang Release with SIMD, fast-math and LTO), by hard and by soft decisions. On DVSI's
-`dstar/clean.bit` (3,700 frames, none of them a b0 124 frame that plays) the change adds 25 to 43
-instructions per frame, 0.026% to 0.051% (41 and 43 in dev-release). On the same stream with the null
-frame in place of every tenth frame it takes 990 to 1,519 fewer per frame in the mean, 1.2% to 1.7%:
-a held frame costs less than an unheld one. The first form reads the same within 5 instructions per
-frame on `clean`.
+**Cost**, two measures, given apart.
 
-By time, the check as declared before the change (dev-release builds, each run the tool's median of 7
+Instructions: `bench_replay` under `perf stat` (user-space instructions of the whole run, 88,800
+decoded frames, the median of 7 runs, pinned to one core), `dd84c55` against `193067b` in three builds
+(dev-release; GCC's plain Release configure; Clang Release with SIMD, fast-math and LTO), by hard and
+by soft decisions. On DVSI's `dstar/clean.bit` (3,700 frames, none of them a b0 124 frame that plays)
+the change moves the count by -5 to +29 instructions per frame, -0.005% to +0.031%
+(+23 and +26 in dev-release). On the same stream with the null frame in place of every tenth frame
+it takes 1,010 to 1,535 fewer per frame in the mean, 1.2% to 1.7%: a held frame costs less than an
+unheld one. (The first form and the first fix round, which decoded b0 a second time, added 16 to 43
+per frame on `clean`.)
+
+Time, the check as declared before the change (dev-release builds, each run the tool's median of 7
 timed replays of 3 passes, pinned to one core with other builds running, the baseline and the change
 alternating; 7 pairs, 21 where the first seven spread by more than 1%; to pass, a median ratio of 1.010
 or less with the lower quartile under 1.005), the change's time per frame over the baseline's, median
@@ -13082,26 +13101,28 @@ by hard and by soft decisions:
 | Measured | Ratios | Within the bounds |
 |---|---|---|
 | The first form (`0b0510a`), 21 pairs each | 1.0032 (0.9965), 1.0030 (1.0000), 0.9897 (0.9881), 0.9954 (0.9706) | 4 of 4 |
-| The fix round (`24a1627`), while the harness and the suites were building; 21, 7, 21 and 21 pairs | 1.0061 (0.9945), 1.0088 (1.0056), 0.9910 (0.9861), 0.9939 (0.9918) | 3 of 4: `clean` by soft decisions is over the lower quartile's bound, on 7 pairs from 1.0044 to 1.0118 |
-| The fix round again, without them; 21 pairs each | 0.9957 (0.9316), 1.0078 (0.9909), 0.9946 (0.9899), 0.9895 (0.9477) | 4 of 4, single pairs from 0.64 to 1.56 |
+| The first fix round (`24a1627`), while the harness and the suites were building; 21, 7, 21 and 21 pairs | 1.0061 (0.9945), 1.0088 (1.0056), 0.9910 (0.9861), 0.9939 (0.9918) | 3 of 4: `clean` by soft decisions is over the lower quartile's bound, on 7 pairs from 1.0044 to 1.0118 |
+| The first fix round again, without them; 21 pairs each | 0.9957 (0.9316), 1.0078 (0.9909), 0.9946 (0.9899), 0.9895 (0.9477) | 4 of 4, single pairs from 0.64 to 1.56 |
+| The second fix round (`193067b`), the final form; 21 pairs each | 1.0006 (0.9997), 1.0019 (0.9998), 0.9887 (0.9866), 0.9871 (0.9780) | 4 of 4, single pairs from 0.92 to 1.03 |
 
-The second row is not a pass as declared, and is reported as measured. The fix round removed one
-comparison from the first form and decides every call as it did (the harness outputs of the two are
-byte-identical in the ten configurations), so the 0.9% of that row is not the cost of code: one
-binary run three times in a row moved over a range of 1.9% on this machine (6.38, 6.43 and 6.50
-microseconds a frame for the baseline), more than the 0.05% the change adds. The instruction counts
-are the measure of the change; the timings bound it at about a percent either way.
+The final form is within the declared bounds on all four measurements. One earlier measurement was
+not: the first fix round's first run, `clean` by soft decisions, over the lower quartile's bound. It
+is reported as measured and not counted as a pass; that form's second decode of b0 is no longer in
+the change. These timings move with the machine's load: one binary run three times in a row covered a
+range of 1.9% (6.38, 6.43 and 6.50 microseconds a frame for the baseline). They are given as measured,
+beside the instruction counts, and say nothing finer than their own scatter.
 
 **Notes on the gate declarations**, which stand as made. The descriptions say the frame is rendered "as
 DVSI's decoder plays it on two units": one unit's report gives the shape within the frame after
 speech, the other's published levels give the frame's level after speech and its 16-sample blocks from
-reset, and neither measures a case where the rule does not hold the frame. They say every decode and every encoder row
-is to be the baseline's: the sets' counters compare the speech vectors' decodes and encoder rows and
-the tone and channel vectors' decodes, and the encoders' rows on the tone vectors' inputs are compared
-in the manifest above, not by the sets. They say every frame of another pitch code renders as before:
-so it does from equal incoming states, and a voiced frame after a held frame can differ where that
-frame left another pulse train ([D-STAR b0 124](#d-star-b0-124), "What a held frame leaves"). The file
-stays as declared.
+reset, and neither measures a case where the rule does not hold the frame. They say every decode and
+every encoder row is to be the baseline's: the sets' counters compare the speech vectors' decodes and
+encoder rows and the tone and channel vectors' decodes, and the encoders' rows on the tone vectors'
+inputs are compared in the manifest above, not by the sets. They say every frame of another pitch code
+renders as before: so it does from equal incoming states, and a voiced frame after a held frame can
+differ where that frame left another pulse train ([D-STAR b0 124](#d-star-b0-124), "What a held frame
+leaves"). The file stays as declared: a declaration is the record of what was promised before the
+change was measured.
 
 ### Untrusted magnitudes
 
