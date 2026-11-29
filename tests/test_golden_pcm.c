@@ -255,14 +255,23 @@ check_ambe_sequence(const char* name, const struct golden_ambe_codec* codec, uin
     return 0;
 }
 
+/** Which P25 hashes a build checks (check_imbe_sequence()). */
+struct golden_imbe_strict {
+    int f32;            /**< GOLDEN_AMBE_STRICT */
+    int s16;            /**< GOLDEN_IMBE_STRICT_INT16 */
+    int p25_libm_exact; /**< GOLDEN_P25_LIBM_KNOWN and a measured evaluation method of 0 or 2 */
+};
+
 /**
  * @brief Check one P25 voice sequence (golden_hash_imbe_voice_sequence()): determinism, energy, and (strict builds)
  *        exact hashes.
+ * @param strict which hashes this build checks, passed in as values: MSVC warns (C4100, C4189) about a parameter or
+ *        local whose only use a constant condition removes, and the GOLDEN_* conditions are 0 there.
  * @return 0 on success, 1 on failure.
  */
 static int
 check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, uint32_t exp_f32, uint32_t exp_s16,
-                    int method) {
+                    const struct golden_imbe_strict* strict) {
     struct golden_hashes first;
     struct golden_hashes second;
 
@@ -284,9 +293,8 @@ check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, ui
         return 1;
     }
     /* ProVoice keeps its conditions; the P25 sequences need glibc and a measured method (0 or 2). */
-    const int p25_exact = provoice || (GOLDEN_P25_LIBM_KNOWN && (method == 0 || method == 2));
-    if ((GOLDEN_AMBE_STRICT && p25_exact && first.f32 != exp_f32)
-        || (GOLDEN_IMBE_STRICT_INT16 && p25_exact && first.s16 != exp_s16)) {
+    const int p25_exact = provoice || strict->p25_libm_exact;
+    if ((strict->f32 && p25_exact && first.f32 != exp_f32) || (strict->s16 && p25_exact && first.s16 != exp_s16)) {
         fprintf(stderr, "%s: hash mismatch: f32 got=0x%08X exp=0x%08X, s16 got=0x%08X exp=0x%08X\n", name,
                 (unsigned)first.f32, (unsigned)exp_f32, (unsigned)first.s16, (unsigned)exp_s16);
         return 1;
@@ -339,17 +347,20 @@ main(int argc, char** argv) {
     const int method = measured_eval_method();
     printf("evaluation method %d (measured)\n", method);
     const struct golden_ambe_expect ambe = golden_ambe_expected(isa, method);
+    const struct golden_imbe_strict imbe_strict = {GOLDEN_AMBE_STRICT, GOLDEN_IMBE_STRICT_INT16,
+                                                   GOLDEN_P25_LIBM_KNOWN && (method == 0 || method == 2)};
     if (check_ambe_sequence("ambe2450", &golden_ambe2450_codec, GOLDEN_AMBE2450_SEED, ambe.ambe2450_f32,
                             ambe.ambe2450_s16)
         || check_ambe_sequence("ambe2400", &golden_ambe2400_codec, GOLDEN_AMBE2400_SEED, ambe.ambe2400_f32,
                                ambe.ambe2400_s16)
-        || check_imbe_sequence("imbe-loud", GOLDEN_IMBE_LOUD_SEED, 0, 0, ambe.imbe_loud_f32, ambe.imbe_loud_s16, method)
+        || check_imbe_sequence("imbe-loud", GOLDEN_IMBE_LOUD_SEED, 0, 0, ambe.imbe_loud_f32, ambe.imbe_loud_s16,
+                               &imbe_strict)
         || check_imbe_sequence("imbe-quiet", GOLDEN_IMBE_QUIET_SEED, 1, 0, ambe.imbe_quiet_f32, ambe.imbe_quiet_s16,
-                               method)
+                               &imbe_strict)
         || check_imbe_sequence("provoice-quiet", GOLDEN_IMBE_QUIET_SEED, 1, 1, ambe.provoice_quiet_f32,
-                               ambe.provoice_quiet_s16, method)
+                               ambe.provoice_quiet_s16, &imbe_strict)
         || check_imbe_sequence("imbe-tone", GOLDEN_IMBE_TONE_SEED, -1, 0, ambe.imbe_tone_f32, ambe.imbe_tone_s16,
-                               method)) {
+                               &imbe_strict)) {
         return 1;
     }
 
