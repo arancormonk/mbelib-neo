@@ -992,7 +992,9 @@ test_tone_table_pinned(void) {
     for (int code = 0; code < 208; ++code) {
         for (int x = 0; x < rows; ++x) {
             for (int y = 0; y < rows; ++y) {
-                int xb0, xl1, xl2, yb0, yl1, yl2;
+                /* Zero-initialised: MSVC (C4701) cannot see that the &&
+                 * short-circuit leaves the y fields unread when x fails. */
+                int xb0 = 0, xl1 = 0, xl2 = 0, yb0 = 0, yl1 = 0, yl2 = 0;
                 const int found = mbe_imbe4400_tone_row(x, &xb0, NULL, &xl1, &xl2)
                                   && mbe_imbe4400_tone_row(y, &yb0, NULL, &yl1, &yl2);
                 assert(found);
