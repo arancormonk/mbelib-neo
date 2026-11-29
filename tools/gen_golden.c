@@ -99,5 +99,14 @@ main(int argc, char** argv) {
     printf("GOLDEN_IMBE_QUIET_S16_FNV1A=0x%08X\n", (unsigned)imbe_quiet.s16);
     printf("GOLDEN_PROVOICE_QUIET_F32_FNV1A=0x%08X\n", (unsigned)provoice_quiet.f32);
     printf("GOLDEN_PROVOICE_QUIET_S16_FNV1A=0x%08X\n", (unsigned)provoice_quiet.s16);
+
+    // P25 voice with a call-progress tone at a neighbouring code of its group, under the quiet-frame gain
+    struct golden_hashes imbe_tone;
+    if (golden_hash_imbe_tone_sequence(GOLDEN_IMBE_TONE_SEED, &imbe_tone) != 0) {
+        fprintf(stderr, "IMBE tone golden sequence decode failed\n");
+        return 1;
+    }
+    printf("GOLDEN_IMBE_TONE_F32_FNV1A=0x%08X\n", (unsigned)imbe_tone.f32);
+    printf("GOLDEN_IMBE_TONE_S16_FNV1A=0x%08X\n", (unsigned)imbe_tone.s16);
     return 0;
 }

@@ -29,6 +29,7 @@
 #include "mbe_pulsed.h"
 #include "mbe_repeat.h"
 #include "mbe_result.h"
+#include "mbe_subframe.h"
 #include "mbe_validation.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -758,43 +759,94 @@ mbe_eccImbe7200x4400Data(char imbe_fr[8][23], char* imbe_d) {
  * mapping, was read from DVSI's bit streams of its tone vectors. Single tones on one code
  * and word share a row's pair at several harmonics (b0 17, 1000: l 1, 2 and
  * 3). Left out: three single tones whose harmonic lies past the frame's L
- * (120..122 at b0 2 and 3, harmonic 10 of 9), and the call-progress tones
- * (160..163), whose frames DVSI's decoder does not play as equal-amplitude
- * tone models (none of the 50 frames selected), and which play as decoded.
- * The rows are sorted by b0, and imbe_tone_first_row indexes them by it.
+ * (120..122 at b0 2 and 3, harmonic 10 of 9). The four call-progress tones
+ * (160..163: dial b0 143, word 111000000000, harmonics 4 and 5; ring 186,
+ * 001111000000, 6 and 7; busy 92, 0100000000, 4 and 5; 163 189,
+ * 111111000000, 5 and 7, read from the steady frames of DVSI's cp0, cp1, cp2,
+ * cp31 and alltone bit streams) are rows of their own kind
+ * (IMBE_TONE_PROGRESS): DVSI's decoder plays them through the tone path too,
+ * the other harmonics and the noise silent and the pitch held, but each of
+ * the two harmonics at its own amplitude (imbe_progress_levels()), not at one
+ * (an earlier reading, which looked for one amplitude, found none and left
+ * them as decoded; that the others are silent and the pitch held cannot be
+ * seen on a steady tone whose other harmonics are small), under a dominance
+ * limit of their own (IMBE_TONE_SHARE_PROGRESS). The rows are sorted by b0,
+ * and imbe_tone_first_row indexes them by it.
  */
+/* A row's kind: a tone at one amplitude (DTMF, KNOX, single tones) or a
+ * call-progress tone, whose two harmonics keep amplitudes of their own. */
+#define IMBE_TONE_EXACT    0
+#define IMBE_TONE_PROGRESS 1
+
 struct imbe_tone_row {
-    unsigned char b0;
+    unsigned short b0; /* as wide as b1, so that the row has no padding but its tail's */
     unsigned short b1;
     unsigned char l1;
     unsigned char l2;
+    unsigned char kind; /* IMBE_TONE_EXACT or IMBE_TONE_PROGRESS */
 };
 
 static const struct imbe_tone_row imbe_tone_rows[] = {
-    {1, 0x001, 7, 7},     {1, 0x001, 8, 8},     {1, 0x001, 9, 9},     {1, 0x002, 4, 4},     {1, 0x002, 5, 5},
-    {1, 0x002, 6, 6},     {1, 0x004, 2, 2},     {1, 0x004, 3, 3},     {2, 0x001, 7, 7},     {2, 0x001, 8, 8},
-    {2, 0x001, 9, 9},     {2, 0x002, 4, 4},     {2, 0x002, 5, 5},     {2, 0x002, 6, 6},     {2, 0x004, 3, 3},
-    {3, 0x001, 7, 7},     {3, 0x001, 8, 8},     {3, 0x001, 9, 9},     {3, 0x002, 4, 4},     {3, 0x002, 5, 5},
-    {3, 0x002, 6, 6},     {3, 0x004, 1, 1},     {3, 0x004, 2, 2},     {3, 0x004, 3, 3},     {4, 0x001, 10, 10},
-    {4, 0x002, 7, 7},     {4, 0x003, 8, 8},     {4, 0x003, 9, 9},     {4, 0x004, 4, 4},     {4, 0x004, 5, 5},
-    {4, 0x006, 6, 6},     {4, 0x00C, 3, 3},     {5, 0x001, 10, 10},   {5, 0x002, 7, 7},     {5, 0x003, 8, 8},
-    {5, 0x003, 9, 9},     {5, 0x004, 4, 4},     {5, 0x004, 5, 5},     {5, 0x006, 6, 6},     {5, 0x008, 2, 2},
-    {6, 0x002, 7, 7},     {6, 0x002, 8, 8},     {6, 0x004, 4, 4},     {6, 0x004, 5, 5},     {6, 0x006, 6, 6},
-    {6, 0x00C, 3, 3},     {7, 0x002, 7, 7},     {7, 0x004, 4, 4},     {7, 0x004, 5, 5},     {7, 0x006, 6, 6},
-    {7, 0x008, 1, 1},     {7, 0x008, 2, 2},     {7, 0x00C, 3, 3},     {8, 0x004, 4, 4},     {8, 0x004, 5, 5},
-    {8, 0x006, 6, 6},     {9, 0x004, 4, 4},     {9, 0x004, 5, 5},     {9, 0x008, 2, 2},     {9, 0x00C, 3, 3},
-    {10, 0x004, 4, 4},    {10, 0x004, 5, 5},    {10, 0x00C, 3, 3},    {12, 0x004, 4, 4},    {12, 0x008, 1, 1},
-    {12, 0x008, 2, 2},    {12, 0x00C, 3, 3},    {13, 0x004, 4, 4},    {13, 0x00C, 3, 3},    {14, 0x008, 2, 2},
-    {15, 0x00C, 3, 3},    {17, 0x008, 1, 1},    {17, 0x008, 2, 2},    {17, 0x008, 3, 3},    {20, 0x010, 3, 3},
-    {21, 0x010, 2, 2},    {25, 0x010, 1, 1},    {25, 0x010, 2, 2},    {29, 0x00C, 4, 7},    {29, 0x010, 2, 2},
-    {34, 0x020, 1, 1},    {34, 0x020, 2, 2},    {36, 0x038, 4, 7},    {39, 0x020, 2, 2},    {44, 0x070, 4, 7},
-    {46, 0x040, 1, 1},    {53, 0x070, 4, 7},    {56, 0x060, 4, 7},    {63, 0x080, 1, 1},    {67, 0x060, 4, 7},
-    {80, 0x040, 7, 9},    {80, 0x060, 7, 11},   {92, 0x1E0, 7, 11},   {97, 0x380, 7, 9},    {97, 0x3C0, 7, 11},
-    {98, 0x260, 6, 14},   {106, 0x3C0, 7, 11},  {112, 0x7C0, 7, 11},  {117, 0x7F0, 8, 14},  {118, 0x6F0, 6, 14},
-    {127, 0x7C8, 8, 17},  {128, 0x7C0, 7, 11},  {133, 0x7B0, 8, 14},  {144, 0x7E4, 8, 17},  {146, 0x798, 7, 15},
-    {151, 0x7E4, 8, 17},  {164, 0x0F4, 12, 17}, {175, 0x7F8, 10, 14}, {186, 0x331, 12, 23}, {186, 0x3F4, 12, 17},
-    {189, 0x332, 11, 21}, {189, 0x3F2, 10, 19}, {195, 0x3F4, 12, 17}, {196, 0x312, 11, 21}, {196, 0x3E4, 9, 17},
-    {197, 0x3F2, 10, 19},
+    {1, 0x001, 7, 7, IMBE_TONE_EXACT},      {1, 0x001, 8, 8, IMBE_TONE_EXACT},
+    {1, 0x001, 9, 9, IMBE_TONE_EXACT},      {1, 0x002, 4, 4, IMBE_TONE_EXACT},
+    {1, 0x002, 5, 5, IMBE_TONE_EXACT},      {1, 0x002, 6, 6, IMBE_TONE_EXACT},
+    {1, 0x004, 2, 2, IMBE_TONE_EXACT},      {1, 0x004, 3, 3, IMBE_TONE_EXACT},
+    {2, 0x001, 7, 7, IMBE_TONE_EXACT},      {2, 0x001, 8, 8, IMBE_TONE_EXACT},
+    {2, 0x001, 9, 9, IMBE_TONE_EXACT},      {2, 0x002, 4, 4, IMBE_TONE_EXACT},
+    {2, 0x002, 5, 5, IMBE_TONE_EXACT},      {2, 0x002, 6, 6, IMBE_TONE_EXACT},
+    {2, 0x004, 3, 3, IMBE_TONE_EXACT},      {3, 0x001, 7, 7, IMBE_TONE_EXACT},
+    {3, 0x001, 8, 8, IMBE_TONE_EXACT},      {3, 0x001, 9, 9, IMBE_TONE_EXACT},
+    {3, 0x002, 4, 4, IMBE_TONE_EXACT},      {3, 0x002, 5, 5, IMBE_TONE_EXACT},
+    {3, 0x002, 6, 6, IMBE_TONE_EXACT},      {3, 0x004, 1, 1, IMBE_TONE_EXACT},
+    {3, 0x004, 2, 2, IMBE_TONE_EXACT},      {3, 0x004, 3, 3, IMBE_TONE_EXACT},
+    {4, 0x001, 10, 10, IMBE_TONE_EXACT},    {4, 0x002, 7, 7, IMBE_TONE_EXACT},
+    {4, 0x003, 8, 8, IMBE_TONE_EXACT},      {4, 0x003, 9, 9, IMBE_TONE_EXACT},
+    {4, 0x004, 4, 4, IMBE_TONE_EXACT},      {4, 0x004, 5, 5, IMBE_TONE_EXACT},
+    {4, 0x006, 6, 6, IMBE_TONE_EXACT},      {4, 0x00C, 3, 3, IMBE_TONE_EXACT},
+    {5, 0x001, 10, 10, IMBE_TONE_EXACT},    {5, 0x002, 7, 7, IMBE_TONE_EXACT},
+    {5, 0x003, 8, 8, IMBE_TONE_EXACT},      {5, 0x003, 9, 9, IMBE_TONE_EXACT},
+    {5, 0x004, 4, 4, IMBE_TONE_EXACT},      {5, 0x004, 5, 5, IMBE_TONE_EXACT},
+    {5, 0x006, 6, 6, IMBE_TONE_EXACT},      {5, 0x008, 2, 2, IMBE_TONE_EXACT},
+    {6, 0x002, 7, 7, IMBE_TONE_EXACT},      {6, 0x002, 8, 8, IMBE_TONE_EXACT},
+    {6, 0x004, 4, 4, IMBE_TONE_EXACT},      {6, 0x004, 5, 5, IMBE_TONE_EXACT},
+    {6, 0x006, 6, 6, IMBE_TONE_EXACT},      {6, 0x00C, 3, 3, IMBE_TONE_EXACT},
+    {7, 0x002, 7, 7, IMBE_TONE_EXACT},      {7, 0x004, 4, 4, IMBE_TONE_EXACT},
+    {7, 0x004, 5, 5, IMBE_TONE_EXACT},      {7, 0x006, 6, 6, IMBE_TONE_EXACT},
+    {7, 0x008, 1, 1, IMBE_TONE_EXACT},      {7, 0x008, 2, 2, IMBE_TONE_EXACT},
+    {7, 0x00C, 3, 3, IMBE_TONE_EXACT},      {8, 0x004, 4, 4, IMBE_TONE_EXACT},
+    {8, 0x004, 5, 5, IMBE_TONE_EXACT},      {8, 0x006, 6, 6, IMBE_TONE_EXACT},
+    {9, 0x004, 4, 4, IMBE_TONE_EXACT},      {9, 0x004, 5, 5, IMBE_TONE_EXACT},
+    {9, 0x008, 2, 2, IMBE_TONE_EXACT},      {9, 0x00C, 3, 3, IMBE_TONE_EXACT},
+    {10, 0x004, 4, 4, IMBE_TONE_EXACT},     {10, 0x004, 5, 5, IMBE_TONE_EXACT},
+    {10, 0x00C, 3, 3, IMBE_TONE_EXACT},     {12, 0x004, 4, 4, IMBE_TONE_EXACT},
+    {12, 0x008, 1, 1, IMBE_TONE_EXACT},     {12, 0x008, 2, 2, IMBE_TONE_EXACT},
+    {12, 0x00C, 3, 3, IMBE_TONE_EXACT},     {13, 0x004, 4, 4, IMBE_TONE_EXACT},
+    {13, 0x00C, 3, 3, IMBE_TONE_EXACT},     {14, 0x008, 2, 2, IMBE_TONE_EXACT},
+    {15, 0x00C, 3, 3, IMBE_TONE_EXACT},     {17, 0x008, 1, 1, IMBE_TONE_EXACT},
+    {17, 0x008, 2, 2, IMBE_TONE_EXACT},     {17, 0x008, 3, 3, IMBE_TONE_EXACT},
+    {20, 0x010, 3, 3, IMBE_TONE_EXACT},     {21, 0x010, 2, 2, IMBE_TONE_EXACT},
+    {25, 0x010, 1, 1, IMBE_TONE_EXACT},     {25, 0x010, 2, 2, IMBE_TONE_EXACT},
+    {29, 0x00C, 4, 7, IMBE_TONE_EXACT},     {29, 0x010, 2, 2, IMBE_TONE_EXACT},
+    {34, 0x020, 1, 1, IMBE_TONE_EXACT},     {34, 0x020, 2, 2, IMBE_TONE_EXACT},
+    {36, 0x038, 4, 7, IMBE_TONE_EXACT},     {39, 0x020, 2, 2, IMBE_TONE_EXACT},
+    {44, 0x070, 4, 7, IMBE_TONE_EXACT},     {46, 0x040, 1, 1, IMBE_TONE_EXACT},
+    {53, 0x070, 4, 7, IMBE_TONE_EXACT},     {56, 0x060, 4, 7, IMBE_TONE_EXACT},
+    {63, 0x080, 1, 1, IMBE_TONE_EXACT},     {67, 0x060, 4, 7, IMBE_TONE_EXACT},
+    {80, 0x040, 7, 9, IMBE_TONE_EXACT},     {80, 0x060, 7, 11, IMBE_TONE_EXACT},
+    {92, 0x100, 4, 5, IMBE_TONE_PROGRESS},  {92, 0x1E0, 7, 11, IMBE_TONE_EXACT},
+    {97, 0x380, 7, 9, IMBE_TONE_EXACT},     {97, 0x3C0, 7, 11, IMBE_TONE_EXACT},
+    {98, 0x260, 6, 14, IMBE_TONE_EXACT},    {106, 0x3C0, 7, 11, IMBE_TONE_EXACT},
+    {112, 0x7C0, 7, 11, IMBE_TONE_EXACT},   {117, 0x7F0, 8, 14, IMBE_TONE_EXACT},
+    {118, 0x6F0, 6, 14, IMBE_TONE_EXACT},   {127, 0x7C8, 8, 17, IMBE_TONE_EXACT},
+    {128, 0x7C0, 7, 11, IMBE_TONE_EXACT},   {133, 0x7B0, 8, 14, IMBE_TONE_EXACT},
+    {143, 0xE00, 4, 5, IMBE_TONE_PROGRESS}, {144, 0x7E4, 8, 17, IMBE_TONE_EXACT},
+    {146, 0x798, 7, 15, IMBE_TONE_EXACT},   {151, 0x7E4, 8, 17, IMBE_TONE_EXACT},
+    {164, 0x0F4, 12, 17, IMBE_TONE_EXACT},  {175, 0x7F8, 10, 14, IMBE_TONE_EXACT},
+    {186, 0x331, 12, 23, IMBE_TONE_EXACT},  {186, 0x3C0, 6, 7, IMBE_TONE_PROGRESS},
+    {186, 0x3F4, 12, 17, IMBE_TONE_EXACT},  {189, 0x332, 11, 21, IMBE_TONE_EXACT},
+    {189, 0x3F2, 10, 19, IMBE_TONE_EXACT},  {189, 0xFC0, 5, 7, IMBE_TONE_PROGRESS},
+    {195, 0x3F4, 12, 17, IMBE_TONE_EXACT},  {196, 0x312, 11, 21, IMBE_TONE_EXACT},
+    {196, 0x3E4, 9, 17, IMBE_TONE_EXACT},   {197, 0x3F2, 10, 19, IMBE_TONE_EXACT},
 };
 
 /* The rows of pitch code b0 are imbe_tone_rows[imbe_tone_first_row[b0]] up to
@@ -802,16 +854,18 @@ static const struct imbe_tone_row imbe_tone_rows[] = {
  * of each code 0..197 and the end; a code past 197 has none. Derived from the
  * rows: adding or removing a row moves every entry after its code. */
 #define IMBE_TONE_LAST_CODE 197
+/* P25's pitch codes, 0..207: a word's code past them names none. */
+#define IMBE_TONE_CODES     208
 static const unsigned char imbe_tone_first_row[IMBE_TONE_LAST_CODE + 2] = {
     0,   0,   8,   15,  24,  32,  40,  46,  53,  56,  60,  63,  63,  67,  69,  70,  71,  71,  74,  74,  74,  75,  76,
     76,  76,  76,  78,  78,  78,  78,  80,  80,  80,  80,  80,  82,  82,  83,  83,  83,  84,  84,  84,  84,  84,  85,
     85,  86,  86,  86,  86,  86,  86,  86,  87,  87,  87,  88,  88,  88,  88,  88,  88,  88,  89,  89,  89,  89,  90,
     90,  90,  90,  90,  90,  90,  90,  90,  90,  90,  90,  90,  92,  92,  92,  92,  92,  92,  92,  92,  92,  92,  92,
-    92,  93,  93,  93,  93,  93,  95,  96,  96,  96,  96,  96,  96,  96,  96,  97,  97,  97,  97,  97,  97,  98,  98,
-    98,  98,  98,  99,  100, 100, 100, 100, 100, 100, 100, 100, 100, 101, 102, 102, 102, 102, 102, 103, 103, 103, 103,
-    103, 103, 103, 103, 103, 103, 103, 104, 104, 105, 105, 105, 105, 105, 106, 106, 106, 106, 106, 106, 106, 106, 106,
-    106, 106, 106, 106, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 107, 108, 108, 108, 108, 108, 108, 108, 108,
-    108, 108, 108, 110, 110, 110, 112, 112, 112, 112, 112, 112, 113, 115, 116,
+    92,  94,  94,  94,  94,  94,  96,  97,  97,  97,  97,  97,  97,  97,  97,  98,  98,  98,  98,  98,  98,  99,  99,
+    99,  99,  99,  100, 101, 101, 101, 101, 101, 101, 101, 101, 101, 102, 103, 103, 103, 103, 103, 104, 104, 104, 104,
+    104, 104, 104, 104, 104, 104, 105, 106, 106, 107, 107, 107, 107, 107, 108, 108, 108, 108, 108, 108, 108, 108, 108,
+    108, 108, 108, 108, 109, 109, 109, 109, 109, 109, 109, 109, 109, 109, 109, 110, 110, 110, 110, 110, 110, 110, 110,
+    110, 110, 110, 113, 113, 113, 116, 116, 116, 116, 116, 116, 117, 119, 120,
 };
 
 static void
@@ -835,6 +889,14 @@ mbe_imbe4400_tone_row(int i, int* b0, int* b1, int* l1, int* l2) {
 }
 
 int
+mbe_imbe4400_tone_row_progress(int i) {
+    if (i < 0 || (size_t)i >= sizeof(imbe_tone_rows) / sizeof(imbe_tone_rows[0])) {
+        return -1;
+    }
+    return imbe_tone_rows[i].kind == IMBE_TONE_PROGRESS;
+}
+
+int
 mbe_imbe4400_tone_first_row(int b0) {
     return (b0 >= 0 && b0 <= IMBE_TONE_LAST_CODE + 1) ? imbe_tone_first_row[b0] : -1;
 }
@@ -843,7 +905,7 @@ mbe_imbe4400_tone_first_row(int b0) {
  * magnitudes is under a share of the rms of the tone's. For a dual tone: DVSI's
  * tone frames reach at most 0.296 (99.9% under 0.242) and the frames of the
  * speech vectors whose (b0, b1) is a dual tone's start at 0.482. */
-#define IMBE_TONE_SHARE_DUAL   0.375
+#define IMBE_TONE_SHARE_DUAL     0.375
 /* For a single tone, whose pairs also hold speech frames of high voices with a
  * dominant fundamental. On the isolated speech frames of the 25 development and
  * validation vectors that pass a single-tone row, those with a share up to
@@ -852,20 +914,50 @@ mbe_imbe4400_tone_first_row(int b0) {
  * every case, with one exception at 0.0289: the limit lies between, not at a
  * clean split. 98.9% of the single-tone frames of DVSI's tone vectors lie under
  * it (median 0.003). */
-#define IMBE_TONE_SHARE_SINGLE 0.0235
+#define IMBE_TONE_SHARE_SINGLE   0.0235
+/* For a call-progress tone (IMBE_TONE_PROGRESS), between the shares of the
+ * frames DVSI's decoder plays as tones and of those it plays as speech, found
+ * by forcing single speech frames of DVSI's development and validation
+ * vectors at a call-progress row's code or group and word to the tone path one
+ * at a time (docs/dvsi-parity.md, "P25 tones sent as voice frames"): six play
+ * as tones at shares of 0.228 to 0.316, two as speech at 0.353 and 0.365; the
+ * dual tones' 0.375 would take both. */
+#define IMBE_TONE_SHARE_PROGRESS 0.33
 /* The word a tone frame's decode leaves in the otherwise unused Vl[0] (Vl is
  * indexed from 1, and P25 keeps nothing there): the flag, b0 in bits 16-23,
  * l2 in bits 8-15 and l1 in bits 0-7. */
-#define IMBE_TONE_FLAG         (1 << 24)
+#define IMBE_TONE_FLAG           (1 << 24)
 
 /* The frame's voicing word as transmitted, band 1 the most significant bit:
  * band j holds harmonics 3j - 2 .. 3j, the last band the rest
  * (imbe_decode_voicing()). */
+/* The harmonic whose voicing stands for band `band` (1..K) in the word: its
+ * first, 3 band - 2. */
+static int
+imbe_band_harmonic(int band) {
+    return (3 * band) - 2;
+}
+
+/* The band (1..K) of harmonic l (1..L): band j holds 3j - 2 .. 3j, the last
+ * band the rest. */
+static int
+imbe_harmonic_band(const mbe_parms* mp, int l) {
+    const int band = (l + 2) / 3;
+    return (band > mp->K) ? mp->K : band;
+}
+
+/* Whether harmonic l's band is voiced, read where the voicing word reads it
+ * (imbe_voicing_word()), not at harmonic l itself. */
+static int
+imbe_band_voiced(const mbe_parms* mp, int l) {
+    return mp->Vl[imbe_band_harmonic(imbe_harmonic_band(mp, l))] != 0;
+}
+
 static unsigned
 imbe_voicing_word(const mbe_parms* mp) {
     unsigned word = 0u;
     for (int band = 1; band <= mp->K; band++) {
-        word = (word << 1) | (mp->Vl[(3 * band) - 2] != 0 ? 1u : 0u);
+        word = (word << 1) | (mp->Vl[imbe_band_harmonic(band)] != 0 ? 1u : 0u);
     }
     return word;
 }
@@ -917,36 +1009,100 @@ imbe_tone_share2(const mbe_parms* mp, int l1, int l2) {
     return (others / (double)(mp->L - tones)) / (tone / (double)tones);
 }
 
+/* P25's pitch codes in groups of four: the codes 4k - 40 .. 4k - 37 of one
+ * floor(pi / w0 + 0.25) for eq 46's w0 = 4 pi / (b0 + 39.5), which is
+ * (b0 + 40) / 4, so of one harmonic count and one band count (eqs 47 and
+ * 48): a voicing word means the same bands at every code of a group. */
+#define IMBE_TONE_GROUP 4
+
+static int
+imbe_tone_group(int b0) {
+    return (b0 + 40) / IMBE_TONE_GROUP;
+}
+
+/* Whether a row is tested at pitch code b0: a row of b0 itself, or a
+ * call-progress row of b0's group (DVSI's decoder plays a call-progress tone
+ * at any code of the group of the row's own code, with the row's own word;
+ * the DTMF, KNOX and single-tone rows only at their own code). */
+static int
+imbe_tone_row_tested(const struct imbe_tone_row* row, int b0) {
+    return row->b0 == b0 || (row->kind == IMBE_TONE_PROGRESS && imbe_tone_group(row->b0) == imbe_tone_group(b0));
+}
+
+/* The rows a frame at pitch code b0 (0..207) is tested against lie in
+ * imbe_tone_rows[*first .. *end): those of the codes of b0's group that the
+ * table holds (each still to be checked, imbe_tone_row_tested()). Returns
+ * whether there is any. */
+static int
+imbe_tone_scan(int b0, unsigned* first, unsigned* end) {
+    int lo = (IMBE_TONE_GROUP * imbe_tone_group(b0)) - 40;
+    int hi = lo + IMBE_TONE_GROUP;
+    lo = (lo < 0) ? 0 : lo; /* b0 is a code, 0..207, so lo is 0 or more: for the analyzers */
+    hi = (hi < 0) ? 0 : hi;
+    lo = (lo > IMBE_TONE_LAST_CODE + 1) ? IMBE_TONE_LAST_CODE + 1 : lo;
+    hi = (hi > IMBE_TONE_LAST_CODE + 1) ? IMBE_TONE_LAST_CODE + 1 : hi;
+    *first = imbe_tone_first_row[lo];
+    *end = imbe_tone_first_row[hi];
+    return *first < *end;
+}
+
 /*
  * The tone a decoded P25 voice frame carries, as the word to keep in Vl[0], or
- * 0: among the rows of the frame's pitch code and voicing word whose harmonics
- * are within L and whose tone magnitudes are positive, finite and normal
- * (imbe_positive_normal()), the one whose tone harmonics dominate most, if the
- * others' rms is under the row's share of the tone's (IMBE_TONE_SHARE_DUAL,
- * IMBE_TONE_SHARE_SINGLE; decoded magnitudes, before enhancement). The rows of
- * one pair are all dual or all single tones. Every voice frame passes here, so
- * a code with no row returns after one lookup and the scan covers only the
- * rows the index gives for the frame's code (each row's code still checked, so
- * an index that is off can drop a row but never add one). The synthesis runs
- * it again on the model a word sits in (imbe4400_take_tone()): one body, not
- * inlined, so that the two runs on the same model give the same word in every
- * build (fast-math or x87 could round an inlined copy otherwise).
+ * 0: among the rows tested at the frame's pitch code (its own code's, and the
+ * call-progress rows of its group, imbe_tone_row_tested()) whose voicing word
+ * is the frame's, whose harmonics are within L and whose tone magnitudes are
+ * positive, finite and normal (imbe_positive_normal()), the one whose tone
+ * harmonics dominate most, if the others' rms is under the row's share of the
+ * tone's (IMBE_TONE_SHARE_PROGRESS, IMBE_TONE_SHARE_DUAL,
+ * IMBE_TONE_SHARE_SINGLE; decoded magnitudes, before enhancement). The word
+ * holds the frame's own code, whichever code of the group the row's is: the
+ * tone plays at the frame's pitch (on DVSI's decodes the two components lie at
+ * the frame's harmonics), and imbe4400_take_tone() finds the model at that
+ * code's pitch. The rows of one pair are all dual or all single tones. Every
+ * voice frame passes here, so a code whose group holds no row returns after
+ * one lookup and the scan covers only the rows the index gives for the
+ * group's codes (each row's code still checked, so an index that is off can
+ * drop a row but never add one). The synthesis runs it again on the model a
+ * word sits in (imbe4400_take_tone()): one body, not inlined, so that the two
+ * runs on the same model give the same word in every build (fast-math or x87
+ * could round an inlined copy otherwise).
  */
+/* The dominance limit of a row: its kind's, a call-progress row's
+ * (IMBE_TONE_SHARE_PROGRESS), a single tone's (IMBE_TONE_SHARE_SINGLE) or a
+ * dual tone's (IMBE_TONE_SHARE_DUAL). */
+static double
+imbe_tone_limit(const struct imbe_tone_row* row) {
+    if (row->kind == IMBE_TONE_PROGRESS) {
+        return IMBE_TONE_SHARE_PROGRESS;
+    }
+    return (row->l1 == row->l2) ? IMBE_TONE_SHARE_SINGLE : IMBE_TONE_SHARE_DUAL;
+}
+
+/* Whether a row is one the frame at pitch code b0 with voicing word `word`
+ * can pass: tested at that code (imbe_tone_row_tested()), of that word, its
+ * harmonics within L and their decoded magnitudes positive, finite and
+ * normal. */
+static int
+imbe_tone_row_fits(const struct imbe_tone_row* row, const mbe_parms* mp, int b0, unsigned word) {
+    return imbe_tone_row_tested(row, b0) && row->b1 == word && row->l2 <= mp->L
+           && imbe_positive_normal(&mp->Ml[row->l1]) && imbe_positive_normal(&mp->Ml[row->l2]);
+}
+
 static MBE_NOINLINE int
 imbe_tone_word(const mbe_parms* mp, int b0) {
-    if (b0 < 0 || b0 > IMBE_TONE_LAST_CODE || imbe_tone_first_row[b0] == imbe_tone_first_row[b0 + 1]) {
+    unsigned first, end;
+    if (b0 < 0 || b0 > IMBE_TONE_CODES - 1 || !imbe_tone_scan(b0, &first, &end)) {
         return 0;
     }
     const unsigned word = imbe_voicing_word(mp);
     double best = -1.0;
     int found = 0;
-    for (unsigned i = imbe_tone_first_row[b0]; i < imbe_tone_first_row[b0 + 1]; i++) {
+    for (unsigned i = first; i < end; i++) {
         const struct imbe_tone_row* row = &imbe_tone_rows[i];
-        if (row->b0 != b0 || row->b1 != word || row->l2 > mp->L || !imbe_positive_normal(&mp->Ml[row->l1])
-            || !imbe_positive_normal(&mp->Ml[row->l2])) {
+        if (!imbe_tone_row_fits(row, mp, b0, word)) {
             continue;
         }
-        const double limit = (row->l1 == row->l2) ? IMBE_TONE_SHARE_SINGLE : IMBE_TONE_SHARE_DUAL;
+        const double limit = imbe_tone_limit(row);
         const double share = imbe_tone_share2(mp, row->l1, row->l2);
         if (share >= 0.0 && share < limit * limit && (found == 0 || share < best)) {
             best = share;
@@ -1259,10 +1415,12 @@ imbe4400_mute_noise(const mbe_process_result* result) {
 }
 
 /* The tone model's level: the tone harmonics' rms (decoded magnitudes) times
- * this, then times DVSI's synthesis table droop (imbe4400_play_tone()). DVSI's
+ * this, then times DVSI's synthesis table droop (imbe4400_play_tone(); a
+ * call-progress tone's two levels take it too, imbe_progress_levels()). DVSI's
  * dual tones measure a median 2.0974 times that rms on the 3,574 steady DTMF
- * and KNOX frames (2.0975 with the 143 call-progress frames the tone path
- * leaves out) and its single tones 2.114, where this library renders a voiced
+ * and KNOX frames (2.0975 with the 143 call-progress frames, read so before
+ * those were known to play at levels of their own) and its single tones 2.114,
+ * where this library renders a voiced
  * harmonic at 2.1308 times its magnitude; at
  * 0.988 the steady tone frames of knox_1..16 and dtone_1..16 play a median
  * 0.012 dB above DVSI's (0.9866 would be exact there) and those of the DTMF,
@@ -1276,15 +1434,24 @@ imbe4400_mute_noise(const mbe_process_result* result) {
  * test, run again on the model it sits in, gives exactly that word: the model
  * at the pitch its code decodes to (w0 by its bits, L and K:
  * imbe_code_pitch()), and imbe_tone_word() on the model's voicing and decoded
- * magnitudes equal to the word. A decode's own word passes on its frame and on
- * every repeat of it; a caller's state can hold any other word, and it plays
- * as no tone. */
+ * magnitudes equal to the word. A decode's own word of one amplitude (DTMF,
+ * KNOX, single) passes on its frame and on every repeat of it; a decode's own
+ * call-progress word plays its tone only where the frame's stored magnitudes
+ * lie inside the take test's range (imbe_progress_takes(): the two tone
+ * magnitudes in [2^-20, 2^20], the others at most 2^20), and plays as the
+ * speech it is outside it (three clean frames from an initialised state reach
+ * the call-progress word of code 92's row, 0x015c0504, with magnitudes of
+ * about 1.2e6 and 2.2e6, and play
+ * as speech, as before call-progress rows existed: test_p25_tones,
+ * test_decoded_progress_word_past_the_range); a caller's state can hold any
+ * other word, and it plays as no tone. */
 struct imbe_tone {
     int b0;
     int l1;
     int l2;
-    float level1; /* the magnitudes imbe4400_play_tone() writes at l1 and l2: the rms of */
-    float level2; /* the decoded magnitudes, times IMBE_TONE_LEVEL, times the droop at l */
+    float level1; /* the magnitudes imbe4400_play_tone() writes at l1 and l2 (imbe4400_take_tone(): */
+    float level2; /* one amplitude times the droop, or a call-progress tone's own two) */
+    int progress; /* a call-progress tone (IMBE_TONE_PROGRESS), which takes the quiet-frame gain */
 };
 
 /* sinc^2(pi l / 256), sinc(x) = sin(x) / x: the droop of DVSI's synthesis
@@ -1312,54 +1479,126 @@ imbe_model_at_code(const mbe_parms* mp, int b0) {
     return want == have;
 }
 
+/* The kind of the rows tested at pitch code b0 (0..207, imbe_tone_row_tested())
+ * with harmonics l1 and l2 (IMBE_TONE_EXACT or IMBE_TONE_PROGRESS), or -1 for
+ * none. The rows a word can name are all of one kind (test_p25_tones pins
+ * it), so the first one found decides. */
 static int
-imbe4400_take_tone(const mbe_parms* mp, struct imbe_tone* tone) {
-    const int word = mp->Vl[0];
-    if ((word & ~0x00FFFFFF) != IMBE_TONE_FLAG) {
-        return 0;
+imbe_tone_row_kind(int b0, int l1, int l2) {
+    unsigned first, end;
+    if (b0 < 0 || b0 > IMBE_TONE_CODES - 1 || !imbe_tone_scan(b0, &first, &end)) {
+        return -1;
     }
-    const int b0 = (word >> 16) & 0xFF;
-    /* A code without rows returns after one lookup, before any pitch. */
-    if (b0 > IMBE_TONE_LAST_CODE || imbe_tone_first_row[b0] == imbe_tone_first_row[b0 + 1]
-        || !imbe_model_at_code(mp, b0) || imbe_tone_word(mp, b0) != word) {
-        return 0;
-    }
-    /* imbe_tone_word() gave this word: l1 and l2 are within L, their
-     * magnitudes positive, finite and normal. */
-    tone->b0 = b0;
-    tone->l2 = (word >> 8) & 0xFF;
-    tone->l1 = word & 0xFF;
-    const double p1 = (double)mp->Ml[tone->l1] * (double)mp->Ml[tone->l1];
-    const double p2 = (double)mp->Ml[tone->l2] * (double)mp->Ml[tone->l2];
-    const double amplitude = IMBE_TONE_LEVEL * sqrt((tone->l1 == tone->l2) ? p1 : 0.5 * (p1 + p2));
-    /* The two magnitudes the player writes, decided here once: the tone is
-     * taken only if both are positive normal floats (a subnormal level is no
-     * magnitude, and mbe_imbe4400_tone_model() would refuse the model), so
-     * the model played and the model the predicate reads are one. A refused
-     * tone plays as the decoded or repeated speech it is. */
-    tone->level1 = mbe_round_to_float((float)(amplitude * imbe_tone_droop(tone->l1)));
-    tone->level2 = mbe_round_to_float((float)(amplitude * imbe_tone_droop(tone->l2)));
-    return imbe_positive_normal(&tone->level1) && imbe_positive_normal(&tone->level2);
-}
-
-/* Whether pitch code b0 (0..IMBE_TONE_LAST_CODE) has a row of harmonics l1
- * and l2. */
-static int
-imbe_tone_row_exists(int b0, int l1, int l2) {
-    for (unsigned i = imbe_tone_first_row[b0]; i < imbe_tone_first_row[b0 + 1]; i++) {
-        if (imbe_tone_rows[i].l1 == l1 && imbe_tone_rows[i].l2 == l2) {
-            return 1;
+    for (unsigned i = first; i < end; i++) {
+        if (imbe_tone_row_tested(&imbe_tone_rows[i], b0) && imbe_tone_rows[i].l1 == l1 && imbe_tone_rows[i].l2 == l2) {
+            return imbe_tone_rows[i].kind;
         }
     }
-    return 0;
+    return -1;
 }
 
-/* The largest relative departure of a tone model's two levels from the ratio
- * imbe4400_play_tone() writes, droop(l2) / droop(l1): 2^-20. A played model
- * departs by at most about 1.2e-7 (two float roundings); the droops are
- * computed in double in both places, and any difference between the two
- * computations in a build (x87, fast-math) lies near 1e-16, far inside it. */
-#define IMBE_TONE_RATIO_TOLERANCE 9.5367431640625e-07 /* 2^-20 */
+/*
+ * A call-progress tone's two levels (DVSI's decoder plays each of its two
+ * harmonics at an amplitude of its own: docs/dvsi-parity.md, "P25 tones sent
+ * as voice frames"): the magnitude the spectral enhancement leaves at each
+ * (mbe_spectralAmpEnhanceWithRm0() with P25's high-band gain, run on a copy of
+ * the decoded model, the frame's own enhancement), a harmonic the frame decodes
+ * as unvoiced taken across the unvoiced factor of the model's pitch into the
+ * voiced domain (divided by MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt(w0), the
+ * float P25's rendering moves a band across when its 500 Hz columns turn it
+ * voiced), then times IMBE_TONE_LEVEL and the harmonic's droop
+ * sinc^2(pi l / 256), formed in double and rounded to float once. Measured on
+ * DVSI's call-progress vectors: by the scoreboard's tone balance and level,
+ * the decoded magnitudes (times the level and the droop) miss the balance
+ * where the enhancement weights one of the two harmonics and not the other
+ * (cp31: harmonic 7 of 52 weighted, 5 not), the enhanced magnitudes without
+ * the level and the droop play loud where it weights neither (cp0, cp2), and
+ * the enhancement run on the two harmonics alone misses cp31's level; by a fit
+ * of the two components frame by frame, only the unvoiced factor brings cp1,
+ * whose harmonic 6 lies in a band its word leaves unvoiced and which the
+ * scoreboard's detector does not measure, to DVSI's balance and level. With
+ * the quiet-frame gain the synthesis then applies (imbe4400_render()), what
+ * this makes of DVSI's call-progress path, as far as its output shows it, is
+ * the speech path's magnitudes at the two tone harmonics (the enhancement over
+ * the whole spectrum, the unvoiced factor as the column reading takes it, the
+ * quiet gain), every other harmonic and the noise silent, the pitch held at the
+ * code's; how DVSI's decoder computes it is not known beyond that.
+ */
+static float
+imbe_progress_level(const mbe_parms* mp, const mbe_parms* enhanced, float factor, int l) {
+    const double across = imbe_band_voiced(mp, l) ? 1.0 : (double)factor;
+    /* Formed and compared in at least binary64 precision (an x87 build compares
+     * the product from the register, unrounded); within [2^-21.3, 2^21.9] for
+     * every model imbe_progress_takes() passes (its derivation), checked against
+     * [2^-30, 2^30] before the one cast all the same: the margins, 2^8.7 and
+     * 2^8.2, are what the check rests on, not the precision. */
+    const double level = IMBE_TONE_LEVEL * imbe_tone_droop(l) * ((double)enhanced->Ml[l] / across);
+    return (level > 0x1p-30 && level < 0x1p30) ? mbe_round_to_float((float)level) : 0.0f;
+}
+
+static void
+imbe_progress_levels(const mbe_parms* mp, struct imbe_tone* tone) {
+    mbe_parms enhanced = *mp;
+    (void)mbe_spectralAmpEnhanceWithRm0(&enhanced, MBE_HIGH_BAND_GAIN_IMBE);
+    /* The model is at its code's pitch (imbe_model_at_code()): positive and normal. */
+    const float factor = mbe_round_to_float(MBE_UNVOICED_MAGNITUDE_FACTOR / sqrtf(mp->w0));
+    tone->level1 = imbe_progress_level(mp, &enhanced, factor, tone->l1);
+    tone->level2 = imbe_progress_level(mp, &enhanced, factor, tone->l2);
+}
+
+/*
+ * The stored range of a call-progress tone's two decoded magnitudes, by bit
+ * pattern: [IMBE_PROGRESS_LO, IMBE_PROGRESS_HI] = [2^-20, 2^20]; every other
+ * magnitude 1..L is +0 or positive, normal and at most 2^20. Derived from every
+ * factor between a stored magnitude M and the level the synthesis renders, at
+ * the call-progress rows' harmonics (4 to 7) and codes (the groups of 92, 143,
+ * 186 and 189: 92..95, 140..143, 184..187, 188..191; f0 at most 121.7 Hz, so
+ * the tone harmonics lie under 852 Hz):
+ *  - the spectral enhancement (mbe_spectralAmpEnhanceWithRm0(), float or wide
+ *    path alike): a weight W in [0.5, 1.2] (1 where 8 l <= L), then the energy
+ *    scale gamma = sqrt(sum M^2 / sum (W M)^2) in [1 / 1.2, 2]; the high-band
+ *    shelf (MBE_HIGH_BAND_GAIN_IMBE, 1.25892541f from 2500 Hz) does not reach
+ *    the tone harmonics: E / M in [0.5 / 1.2, 1.2 x 2] = [0.4167, 2.4]. No sum
+ *    or square of the enhancement overflows (56 (2^20)^2 is 2^45.8); a tiny
+ *    other magnitude's square can underflow (FLT_MIN squared is 2^-252, raising
+ *    FE_UNDERFLOW in the scalar path), which contributes nothing to the sums;
+ *  - IMBE_TONE_LEVEL, 0.988, and the droop sinc^2(pi l / 256) in [0.99754,
+ *    0.99920] for l 4 to 7;
+ *  - across the unvoiced factor, a reciprocal 1 / (0.2046 / sqrt(w0)) of 1 for
+ *    a harmonic the word voices and in [1.141, 1.511] for one it does not, at
+ *    those codes;
+ *  so a taken level lies in [0.4107 M, 3.5796 M], [3.92e-7, 3.75e6] (2^-21.3 to
+ *  2^21.9: imbe_progress_level()'s check, [2^-30, 2^30], holds with 2^8.7 and
+ *  2^8.2 to spare);
+ *  - adaptive smoothing's scale: P25 renders under MBE_AMPLITUDE_LIMIT_NONE,
+ *    whose ceiling is the 1e9 guard (MBE_AMPLITUDE_SAFETY_LIMIT) on the sum of
+ *    the model's magnitudes, here the two levels, at most 7.6e6: not reached, a
+ *    scale of 1;
+ *  - the quiet-frame gain, in [1/4, 1].
+ * A rendered call-progress level therefore lies in [9.8e-8, 3.75e6], about
+ * 2^-23.3 to 2^21.9, positive and normal in every build, inside the
+ * predicate's range for those levels, [2^-64, 2^30] (mbe_imbe4400_tone_model()),
+ * by 2^40.7 and 2^8.2. The implication runs one way: every level the player
+ * leaves lies in that range, but not every level in it can be played (the
+ * range is wider than the derivation's on purpose, a margin, not a
+ * description of what playback reaches). The frames of DVSI's vectors that play
+ * call-progress tone models have tone magnitudes of 0.886 to 5924 and other
+ * magnitudes of at most 3113 (506 frames).
+ */
+#define IMBE_PROGRESS_LO_BITS        UINT32_C(0x35800000) /* 2^-20 */
+#define IMBE_PROGRESS_HI_BITS        UINT32_C(0x49800000) /* 2^20 */
+/* The range of a played call-progress model's levels the predicate accepts. */
+#define IMBE_PROGRESS_PLAYED_LO_BITS UINT32_C(0x1F800000) /* 2^-64 */
+#define IMBE_PROGRESS_PLAYED_HI_BITS UINT32_C(0x4E800000) /* 2^30 */
+
+/* Whether a magnitude's bit pattern lies in [lo, hi] (both positive normal
+ * floats' patterns): a negative value, a NaN or an infinity does not. */
+static int
+imbe_bits_within(const float* x, uint32_t lo, uint32_t hi) {
+    uint32_t bits;
+    memcpy(&bits, x, sizeof(bits));
+    return bits >= lo && bits <= hi;
+}
 
 /* Whether every log2Ml[1..L] is finite, by its bit pattern (a decode never
  * leaves another value there). */
@@ -1374,6 +1613,88 @@ imbe_log2_finite(const mbe_parms* mp) {
     }
     return 1;
 }
+
+/*
+ * Whether a model whose word names call-progress harmonics l1 and l2 may play
+ * as that tone, decided on its stored values only, by bit pattern, before any
+ * arithmetic on them: the two tone magnitudes in [2^-20, 2^20], every other
+ * magnitude 1..L +0 or positive, normal and at most 2^20 (the derivation
+ * above), and the voicing of every harmonic 1..L 0 or 1 and its band's, as the
+ * word reads the band (a decode's own model always is; the level calculation
+ * reads a harmonic's voicing where the word reads it, imbe_band_voiced()).
+ * log2Ml is checked for every row in imbe4400_take_tone().
+ */
+static int
+imbe_progress_takes(const mbe_parms* mp, int l1, int l2) {
+    for (int l = 1; l <= mp->L; l++) {
+        const int tone = (l == l1) || (l == l2);
+        uint32_t bits;
+        memcpy(&bits, &mp->Ml[l], sizeof(bits));
+        const int fits =
+            tone ? imbe_bits_within(&mp->Ml[l], IMBE_PROGRESS_LO_BITS, IMBE_PROGRESS_HI_BITS)
+                 : (bits == 0u || imbe_bits_within(&mp->Ml[l], UINT32_C(0x00800000), IMBE_PROGRESS_HI_BITS));
+        const int voicing = mp->Vl[l];
+        if (!fits || (voicing != 0 && voicing != 1) || (voicing != 0) != imbe_band_voiced(mp, l)) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int
+imbe4400_take_tone(const mbe_parms* mp, struct imbe_tone* tone) {
+    const int word = mp->Vl[0];
+    if ((word & ~0x00FFFFFF) != IMBE_TONE_FLAG) {
+        return 0;
+    }
+    const int b0 = (word >> 16) & 0xFF;
+    unsigned first, end;
+    /* A code whose group holds no row returns after one lookup, before any
+     * pitch. */
+    if (b0 > IMBE_TONE_CODES - 1 || !imbe_tone_scan(b0, &first, &end) || !imbe_model_at_code(mp, b0)
+        || imbe_tone_word(mp, b0) != word) {
+        return 0;
+    }
+    /* imbe_tone_word() gave this word: l1 and l2 are within L, their
+     * magnitudes positive, finite and normal, and a row tested at the code
+     * names them. */
+    tone->b0 = b0;
+    tone->l2 = (word >> 8) & 0xFF;
+    tone->l1 = word & 0xFF;
+    /* Every row: log2Ml finite, which the predicate requires (and the phase
+     * source reads), by bit pattern. */
+    if (!imbe_log2_finite(mp)) {
+        return 0;
+    }
+    tone->progress = imbe_tone_row_kind(b0, tone->l1, tone->l2) == IMBE_TONE_PROGRESS;
+    if (tone->progress) {
+        /* Decided on the stored values (imbe_progress_takes()); the levels
+         * then lie inside the derivation's range in every build. */
+        if (!imbe_progress_takes(mp, tone->l1, tone->l2)) {
+            return 0;
+        }
+        imbe_progress_levels(mp, tone);
+    } else {
+        const double p1 = (double)mp->Ml[tone->l1] * (double)mp->Ml[tone->l1];
+        const double p2 = (double)mp->Ml[tone->l2] * (double)mp->Ml[tone->l2];
+        const double amplitude = IMBE_TONE_LEVEL * sqrt((tone->l1 == tone->l2) ? p1 : 0.5 * (p1 + p2));
+        tone->level1 = mbe_round_to_float((float)(amplitude * imbe_tone_droop(tone->l1)));
+        tone->level2 = mbe_round_to_float((float)(amplitude * imbe_tone_droop(tone->l2)));
+    }
+    /* The two magnitudes the player writes, decided here once: the tone is
+     * taken only if both are positive normal floats (a subnormal level is no
+     * magnitude, and mbe_imbe4400_tone_model() would refuse the model), so
+     * the model played and the model the predicate reads are one. A refused
+     * tone plays as the decoded or repeated speech it is. */
+    return imbe_positive_normal(&tone->level1) && imbe_positive_normal(&tone->level2);
+}
+
+/* The largest relative departure of a tone model's two levels from the ratio
+ * imbe4400_play_tone() writes, droop(l2) / droop(l1): 2^-20. A played model
+ * departs by at most about 1.2e-7 (two float roundings); the droops are
+ * computed in double in both places, and any difference between the two
+ * computations in a build (x87, fast-math) lies near 1e-16, far inside it. */
+#define IMBE_TONE_RATIO_TOLERANCE 9.5367431640625e-07 /* 2^-20 */
 
 /* Whether the two levels of a dual tone model stand in the ratio
  * imbe4400_play_tone() writes (IMBE_TONE_RATIO_TOLERANCE); a single tone has
@@ -1415,12 +1736,18 @@ imbe_tone_structure(const mbe_parms* mp, int l1, int l2) {
  * of one of its rows), the model at that code's pitch, L and K
  * (imbe_model_at_code(): imbe_code_pitch(), the decode's own body, the pitch
  * by its bits), the voicing and magnitudes imbe4400_play_tone() writes (the
- * tone harmonics voiced at positive normal levels, two of them in the ratio
- * of their droops within IMBE_TONE_RATIO_TOLERANCE, every other harmonic
- * 1..L unvoiced at 0 by its bits), and log2Ml[1..L] finite. What the test
- * does not constrain: the common level of the two harmonics (any positive
- * normal value plays as a tone at that level; one past the renderer's
- * magnitude limit is capped there as any magnitude is), the finite values of
+ * tone harmonics voiced at positive normal levels, two of them, for a row of
+ * one amplitude, in the ratio of their droops within
+ * IMBE_TONE_RATIO_TOLERANCE, every other harmonic 1..L unvoiced at 0 by its
+ * bits), and log2Ml[1..L] finite. What the test does not constrain: the
+ * common level of the two harmonics (any positive normal value plays as a
+ * tone at that level; one past the renderer's magnitude limit is capped there
+ * as any magnitude is), and for a call-progress row (IMBE_TONE_PROGRESS) the
+ * ratio of its two levels (the player writes the two that the frame's decoded
+ * magnitudes give, imbe_progress_levels(); each level must lie in [2^-64,
+ * 2^30] by its bits, which every level a taken tone renders lies inside: the
+ * implication runs from playback to acceptance only, and a pair in that range
+ * the player cannot leave, {2^-64, 2^30} among them, passes all the same), the finite values of
  * log2Ml (the decoded frame's, which the phase source reads as for any
  * model), Vl and Ml above L, gamma, the pulse train and the rest of the
  * synthesis state. Those are state like any other: changing them changes the
@@ -1441,7 +1768,8 @@ mbe_imbe4400_tone_model(const mbe_parms* mp) {
         return 0;
     }
     const int b0 = (word >> 16) & 0xFF, l2 = (word >> 8) & 0xFF, l1 = word & 0xFF;
-    if (b0 > IMBE_TONE_LAST_CODE || !imbe_tone_row_exists(b0, l1, l2) || !imbe_model_at_code(mp, b0)) {
+    const int kind = imbe_tone_row_kind(b0, l1, l2);
+    if (kind < 0 || !imbe_model_at_code(mp, b0)) {
         return 0;
     }
     /* imbe_model_at_code() has put L in 9..56; a row's harmonics lie within
@@ -1449,7 +1777,19 @@ mbe_imbe4400_tone_model(const mbe_parms* mp) {
     if (l1 < 1 || l1 > l2 || l2 > mp->L) {
         return 0;
     }
-    return imbe_tone_structure(mp, l1, l2) && imbe_tone_levels(mp, l1, l2) && imbe_log2_finite(mp);
+    /* A call-progress tone's two levels are its own (imbe_progress_levels()):
+     * free in their ratio, each in [2^-64, 2^30] by its bits, a range the
+     * rendered levels of every call-progress tone the decoder takes lie inside
+     * with 2^40.7 and 2^8.2 to spare (the derivation at IMBE_PROGRESS_LO_BITS:
+     * their sum is at most 7.6e6, under the 1e9 guard). Not every pair in the
+     * range can be played: the test accepts what playback leaves, not only
+     * that. */
+    const int levels =
+        (kind == IMBE_TONE_PROGRESS)
+            ? imbe_bits_within(&mp->Ml[l1], IMBE_PROGRESS_PLAYED_LO_BITS, IMBE_PROGRESS_PLAYED_HI_BITS)
+                  && imbe_bits_within(&mp->Ml[l2], IMBE_PROGRESS_PLAYED_LO_BITS, IMBE_PROGRESS_PLAYED_HI_BITS)
+            : imbe_tone_levels(mp, l1, l2);
+    return imbe_tone_structure(mp, l1, l2) && levels && imbe_log2_finite(mp);
 }
 
 /*
@@ -1460,7 +1800,8 @@ mbe_imbe4400_tone_model(const mbe_parms* mp) {
  * (imbe_grid_fundamental(), for speech as for tones; imbe4400_take_tone() has
  * found the model at that pitch by its bits, so it is kept); the tone's harmonics are
  * voiced at one amplitude, the rms of their decoded magnitudes times
- * IMBE_TONE_LEVEL, times sinc^2(pi l / 256) (on DVSI's P25 decodes the upper
+ * IMBE_TONE_LEVEL, times sinc^2(pi l / 256), but for a call-progress tone, whose
+ * two keep levels of their own (imbe_progress_levels()) (on DVSI's P25 decodes the upper
  * component over the lower is a median 0.9999 of the droop's ratio; the bound
  * of 0.0004 is the rate-33 and D-STAR measurement, docs/dvsi-parity.md); and every other
  * harmonic is unvoiced at 0, the library's choice, as TIA-102.BABA-1 clause 8
@@ -1590,8 +1931,14 @@ mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
 
 /*
  * The frame's synthesis, as DVSI's P25 decoder without eq 116's scaling, with
- * P25's quiet-frame gain where quiet_allowed (not on a tone model, whose level
- * is its own rule, nor in ProVoice): read from the decoded log2 magnitudes of
+ * P25's quiet-frame gain where quiet_allowed (not on a tone model of one
+ * amplitude, whose level is its own rule, nor in ProVoice; a call-progress tone
+ * model takes it as speech does: on the steady call-progress frames of DVSI's
+ * tone vectors whose decoded mean lies under the knee, DVSI's decode plays a
+ * median 7.6 dB under the library's without the gain and 0.3 dB over it with
+ * it, following the law bin by bin, while the one-amplitude tone models under
+ * the knee play at DVSI's level without it; docs/dvsi-parity.md, "P25 tones
+ * sent as voice frames"): read from the decoded log2 magnitudes of
  * the model the frame plays (neither the enhancement nor the tone model writes
  * log2Ml) and applied once, inside the synthesis, to the magnitudes adaptive
  * smoothing leaves. It is never stored where a model is decoded or repeated
@@ -1600,8 +1947,9 @@ mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
  * it, plays the repeated frame's magnitudes at that frame's gain, applied once
  * (the repeat limit's reset model has log2Ml 0: no gain).
  * A tone model is what imbe4400_take_tone() takes (quiet_allowed is false
- * exactly then): a tone it refuses, its levels not positive normal floats,
- * plays as speech and takes the gain as speech. The gain multiplies the
+ * exactly then, for a tone of one amplitude; a call-progress tone model takes
+ * the gain): a tone it refuses plays as speech and takes the gain as speech. The
+ * gain multiplies the
  * model's magnitudes before P25's rendering reads its own models by the 500
  * Hz columns (mbe_subframe.c, p25_column_voicing()), so a band whose voicing
  * the columns turn moves its scaled magnitude across the unvoiced factor;
@@ -1662,8 +2010,27 @@ imbe4400_synthesize_frame(float* aout_buf, mbe_process_result* result, enum mbe_
      * DVSI ProVoice material shows any of them). */
     const enum mbe_voiced_synthesis rendering =
         imbe4400_is_provoice(result) ? MBE_VOICED_SYNTHESIS_DVSI_PROVOICE : MBE_VOICED_SYNTHESIS_DVSI_IMBE;
+    /* P25's quiet-frame gain on speech and on a call-progress tone model, not
+     * on a tone model of one amplitude (DTMF, KNOX, single tones), nor in
+     * ProVoice. */
     imbe4400_render(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, mute_noise, rendering,
-                    !plays_tone && !imbe4400_is_provoice(result));
+                    (!plays_tone || tone.progress) && !imbe4400_is_provoice(result));
+
+    /* The tone mark stands only on a model the decoder's own test accepts,
+     * whatever adaptive smoothing and the quiet-frame gain did to it: for every
+     * row. No input is known to make it act: a taken call-progress tone's
+     * levels lie inside the predicate's range (the derivation at
+     * IMBE_PROGRESS_LO_BITS), and a one-amplitude tone's two levels are scaled,
+     * if at all, by one float factor (smoothing's, when their sum passes the
+     * 1e9 guard, which a rendered sum can exceed by a rounding: 1,000,000,032
+     * seen), which keeps their ratio within the 2^-20 the test allows (1.6e-7
+     * seen). It is the guarantee, in one place, that the mark and the
+     * predicate cannot disagree whatever a later change does; the mutation
+     * that removes it survives every test for that reason. A model it clears
+     * is no tone model for the frame after either. */
+    if (mbe_frame_mark(cur_mp) == MBE_FRAME_MARK_TONE && !mbe_imbe4400_tone_model(cur_mp)) {
+        mbe_set_frame_mark(cur_mp, imbe_has_voiced_band(cur_mp) ? MBE_FRAME_MARK_ONSET_COLUMNS : MBE_FRAME_MARK_NONE);
+    }
 
     if (frame_muted) {
         mbe_result_set_flag(result, MBE_PROCESS_FLAG_MUTE);

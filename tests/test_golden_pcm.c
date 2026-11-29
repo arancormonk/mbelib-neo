@@ -12,6 +12,12 @@
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+/* __GLIBC__, on a C library that has the header (glibc's own place for it). */
+#if defined(__has_include)
+#if __has_include(<features.h>)
+#include <features.h>
+#endif
+#endif
 
 #include "golden_sequences.h"
 #include "mbe_compiler.h"
@@ -105,6 +111,15 @@
  * and AVX2, s16 0x57511F5A -> 0x5500FFE4): the sequence's voice frames carry
  * random parameter bits (golden_fill_ambe_voice_frame()), so odd gain
  * indices among them. No other hash moved.
+ * Which sequence is exact where: the AMBE sequences and the public
+ * synthesizer's as above; ProVoice's int16 hash wherever the int16 hashes are
+ * strict on x86 and its float hashes in the strict float builds; the P25 loud,
+ * quiet and tone sequences only under glibc and with a measured evaluation
+ * method of 0 (the standard hashes) or 2 (x87: the loud sequence's int16 hash
+ * its own), never with an indeterminate one (-1: GCC's -mfpmath=sse,387,
+ * MSVC's /fp:fast), where they check determinism and the sanity bounds. The
+ * tone sequence (quiet voice, eight dial-tone frames at code 141 under a
+ * quiet-frame gain, voice) renders a P25 tone model and the frames after it.
  */
 #if defined(MBE_ARCH_X86_64) && defined(GOLDEN_FLOAT_EXACT) && defined(MBELIB_TEST_STRICT_INT16)
 #define GOLDEN_AMBE_STRICT 1
@@ -120,14 +135,50 @@
 #define GOLDEN_IMBE_STRICT_INT16 0
 #endif
 
+/* The P25 sequences this series added (loud, quiet and tone) have exact hashes
+ * only under glibc: they render through the platform's single-precision libm
+ * (a correctly rounded cosf moves the tone sequence's float hash, another C
+ * library's libm its int16 hash on the same frame bits), and their hashes have
+ * run under glibc 2.39 and 2.44 only. Elsewhere they check determinism and the
+ * sanity bounds. ProVoice's sequence and the AMBE sequences keep their
+ * conditions. */
+#if defined(__GLIBC__)
+#define GOLDEN_P25_LIBM_KNOWN 1
+#else
+#define GOLDEN_P25_LIBM_KNOWN 0
+#endif
+
+/* The evaluation method, measured: 0 when float arithmetic rounds to float
+ * (SSE), 2 when it is carried in x87's 64-bit significand, -1 otherwise (a
+ * double evaluation, a mixed one such as GCC's -mfpmath=sse,387, MSVC's
+ * /fp:fast, which declares -1): the declared FLT_EVAL_METHOD and two probes on
+ * volatile operands must agree. The P25 sequences' exact hashes are selected
+ * by it: 0 the standard hashes, 2 the x87 one where it differs, -1 none. */
+static int
+measured_eval_method(void) {
+    volatile float one = 1.0f, half_ulp = 0x1p-24f, tiny = 0x1p-60f;
+    const int wider_than_float = ((one + half_ulp) - one) != 0.0f;
+    const int wider_than_double = ((one + tiny) - one) != 0.0f;
+#if defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 0
+    return (!wider_than_float && !wider_than_double) ? 0 : -1;
+#elif defined(FLT_EVAL_METHOD) && FLT_EVAL_METHOD == 2
+    return (wider_than_float && wider_than_double) ? 2 : -1;
+#else
+    (void)wider_than_float;
+    (void)wider_than_double;
+    return -1;
+#endif
+}
+
 struct golden_ambe_expect {
     uint32_t ambe2450_f32, ambe2450_s16, ambe2400_f32, ambe2400_s16;
     uint32_t imbe_loud_f32, imbe_loud_s16, imbe_quiet_f32, imbe_quiet_s16, provoice_quiet_f32, provoice_quiet_s16;
+    uint32_t imbe_tone_f32, imbe_tone_s16;
 };
 
 static struct golden_ambe_expect
-golden_ambe_expected(int isa) {
-    struct golden_ambe_expect e = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+golden_ambe_expected(int isa, int method) {
+    struct golden_ambe_expect e = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
         e.ambe2450_f32 = 0x835A58CBu;
@@ -137,6 +188,7 @@ golden_ambe_expected(int isa) {
         e.imbe_loud_f32 = 0x0AEBE54Fu;
         e.imbe_quiet_f32 = 0x0EB8EE64u;
         e.provoice_quiet_f32 = 0xE8B7AA45u;
+        e.imbe_tone_f32 = 0x441625C9u;
     } else {
         e.ambe2450_f32 = 0xC5E039D5u;
         e.ambe2450_s16 = 0x93807CBCu;
@@ -145,16 +197,20 @@ golden_ambe_expected(int isa) {
         e.imbe_loud_f32 = 0x5CCDC192u;
         e.imbe_quiet_f32 = 0x28546228u;
         e.provoice_quiet_f32 = 0xF356E69Cu;
+        e.imbe_tone_f32 = 0x38BFE8B1u;
     }
     e.imbe_loud_s16 = 0xA081D020u;
-#if defined(MBE_ARCH_X86_32)
-    /* x87 (the 32-bit Debug build): the four rules of DVSI's P25 decoder round some of the loud sequence's
-     * intermediates otherwise in extended precision, which moves 16-bit samples; the quiet and ProVoice
-     * sequences' int16 hashes are the 64-bit builds'. */
-    e.imbe_loud_s16 = 0xA705BBCBu;
-#endif
+    if (method == 2) {
+        /* x87 (the measured method 2: the 32-bit builds without SSE arithmetic): the four rules of DVSI's P25
+         * decoder round some of the loud sequence's intermediates otherwise in extended precision, which moves
+         * 16-bit samples. The cause is the evaluation method, not the architecture: a 32-bit build with SSE
+         * arithmetic (method 0) computes the 64-bit builds' hash. The quiet, ProVoice and tone sequences' int16
+         * hashes are the 64-bit builds' under x87 too. */
+        e.imbe_loud_s16 = 0xA705BBCBu;
+    }
     e.imbe_quiet_s16 = 0x6D04AF5Du;
     e.provoice_quiet_s16 = 0xDBC888BCu;
+    e.imbe_tone_s16 = 0x29F78940u;
     return e;
 }
 
@@ -205,12 +261,16 @@ check_ambe_sequence(const char* name, const struct golden_ambe_codec* codec, uin
  * @return 0 on success, 1 on failure.
  */
 static int
-check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, uint32_t exp_f32, uint32_t exp_s16) {
+check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, uint32_t exp_f32, uint32_t exp_s16,
+                    int method) {
     struct golden_hashes first;
     struct golden_hashes second;
 
-    if (golden_hash_imbe_voice_sequence(seed, quiet, provoice, &first) != 0
-        || golden_hash_imbe_voice_sequence(seed, quiet, provoice, &second) != 0) {
+    /* quiet < 0: the sequence with a call-progress tone (golden_hash_imbe_tone_sequence()). */
+    if ((quiet < 0)
+            ? (golden_hash_imbe_tone_sequence(seed, &first) != 0 || golden_hash_imbe_tone_sequence(seed, &second) != 0)
+            : (golden_hash_imbe_voice_sequence(seed, quiet, provoice, &first) != 0
+               || golden_hash_imbe_voice_sequence(seed, quiet, provoice, &second) != 0)) {
         fprintf(stderr, "%s: sequence decode failed\n", name);
         return 1;
     }
@@ -223,7 +283,10 @@ check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, ui
         fprintf(stderr, "%s: sanity: mean square out of range: %g\n", name, mean_sq);
         return 1;
     }
-    if ((GOLDEN_AMBE_STRICT && first.f32 != exp_f32) || (GOLDEN_IMBE_STRICT_INT16 && first.s16 != exp_s16)) {
+    /* ProVoice keeps its conditions; the P25 sequences need glibc and a measured method (0 or 2). */
+    const int p25_exact = provoice || (GOLDEN_P25_LIBM_KNOWN && (method == 0 || method == 2));
+    if ((GOLDEN_AMBE_STRICT && p25_exact && first.f32 != exp_f32)
+        || (GOLDEN_IMBE_STRICT_INT16 && p25_exact && first.s16 != exp_s16)) {
         fprintf(stderr, "%s: hash mismatch: f32 got=0x%08X exp=0x%08X, s16 got=0x%08X exp=0x%08X\n", name,
                 (unsigned)first.f32, (unsigned)exp_f32, (unsigned)first.s16, (unsigned)exp_s16);
         return 1;
@@ -273,15 +336,20 @@ main(int argc, char** argv) {
     }
     const int isa = mbe_cpu_isa();
     printf("kernel ISA %d (dispatch %s)\n", isa, mbe_cpu_dispatch_enabled() ? "on" : "off");
-    const struct golden_ambe_expect ambe = golden_ambe_expected(isa);
+    const int method = measured_eval_method();
+    printf("evaluation method %d (measured)\n", method);
+    const struct golden_ambe_expect ambe = golden_ambe_expected(isa, method);
     if (check_ambe_sequence("ambe2450", &golden_ambe2450_codec, GOLDEN_AMBE2450_SEED, ambe.ambe2450_f32,
                             ambe.ambe2450_s16)
         || check_ambe_sequence("ambe2400", &golden_ambe2400_codec, GOLDEN_AMBE2400_SEED, ambe.ambe2400_f32,
                                ambe.ambe2400_s16)
-        || check_imbe_sequence("imbe-loud", GOLDEN_IMBE_LOUD_SEED, 0, 0, ambe.imbe_loud_f32, ambe.imbe_loud_s16)
-        || check_imbe_sequence("imbe-quiet", GOLDEN_IMBE_QUIET_SEED, 1, 0, ambe.imbe_quiet_f32, ambe.imbe_quiet_s16)
+        || check_imbe_sequence("imbe-loud", GOLDEN_IMBE_LOUD_SEED, 0, 0, ambe.imbe_loud_f32, ambe.imbe_loud_s16, method)
+        || check_imbe_sequence("imbe-quiet", GOLDEN_IMBE_QUIET_SEED, 1, 0, ambe.imbe_quiet_f32, ambe.imbe_quiet_s16,
+                               method)
         || check_imbe_sequence("provoice-quiet", GOLDEN_IMBE_QUIET_SEED, 1, 1, ambe.provoice_quiet_f32,
-                               ambe.provoice_quiet_s16)) {
+                               ambe.provoice_quiet_s16, method)
+        || check_imbe_sequence("imbe-tone", GOLDEN_IMBE_TONE_SEED, -1, 0, ambe.imbe_tone_f32, ambe.imbe_tone_s16,
+                               method)) {
         return 1;
     }
 

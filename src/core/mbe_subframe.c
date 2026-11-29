@@ -165,7 +165,10 @@ unvoiced_log2_factor(float w0) {
  * and a mark only that function earns is checked where it is read. One body
  * serves every reader in P25's rendering that spares a tone model (the phase
  * source, p25_phase_log2_inputs(), and the column reading,
- * p25_reads_by_columns()).
+ * p25_reads_by_columns()) and the one that reads it on the previous model to
+ * give the frame after a tone model its own model at mid-frame
+ * (mbe_subframe_mid_model()). A caller's previous model that passes it is the
+ * state of a stream that played that tone model, and plays as one.
  */
 static int
 p25_tone_model(const mbe_parms* mp) {
@@ -1565,6 +1568,24 @@ mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int la
                        enum mbe_voiced_synthesis rendering, struct mbe_subframe_model* model) {
     memset(model, 0, sizeof(*model));
     if (!mbe_harmonic_count_is_valid(prev_mp->L) || !mbe_harmonic_count_is_valid(cur_mp->L)) {
+        return;
+    }
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE && p25_tone_model(prev_mp)) {
+        /* The frame after a P25 tone model, in P25's rendering: its own model
+         * stands at mid-frame too, whatever it is (docs/dvsi-parity.md, "P25
+         * tones sent as voice frames"). DVSI's decoder plays that frame's own
+         * model from mid-frame on, the tone fading out under it over the first
+         * subframe, where the ordinary mid-frame model (the pitch between the
+         * tone's and the frame's, the voicing by the columns, the log mean of
+         * the magnitudes) runs the pulse train at another rate through the
+         * frame and leaves the voiced run after it out of line. The previous
+         * model is caller state: it counts only by the decoder's own test of a
+         * tone model (p25_tone_model()), never by its mark alone. Tested
+         * before the current model's marks: a caller's MBE_FRAME_MARK_PREVIOUS_HELD
+         * there does not hold the tone model at mid-frame (the marks of the
+         * current model still act elsewhere: the pulsed state's mid-frame
+         * pattern, the low cut's tracker, the next frame's train). */
+        mbe_subframe_rendered_own_model(cur_mp, rendering, model);
         return;
     }
     if (mbe_frame_mark(cur_mp) == MBE_FRAME_MARK_PREVIOUS_HELD) {

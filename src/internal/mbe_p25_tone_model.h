@@ -31,13 +31,25 @@
  * count that code decodes to; exactly harmonics l1 and l2 voiced (Vl 1), every
  * other harmonic 1..L unvoiced (Vl 0); the tone harmonics' magnitudes
  * positive, finite and normal, a dual tone's two in the ratio of their droops
- * sinc^2(pi l / 256) the player writes (within 2^-20 of it), and every other
- * magnitude 0 by its bit pattern; log2Ml[1..L] finite. Not constrained: the
- * tone's common level, the finite values of log2Ml, Vl and Ml above L,
- * gamma, the pulse train and the rest of the synthesis state, which are state
- * like any other (changing them changes the next frame). Every model the
- * player marks passes (imbe4400_take_tone() takes a tone only where the two
- * levels it will write are positive normal floats).
+ * sinc^2(pi l / 256) the player writes (within 2^-20 of it) but for a
+ * call-progress row's, which keeps two levels of its own, free in their ratio
+ * but each in [2^-64, 2^30] by its bit pattern (every level a taken tone
+ * renders lies in about [2^-23.3, 2^21.9]: the derivation at
+ * IMBE_PROGRESS_LO_BITS in imbe7200x4400.c; the implication runs from playback
+ * to acceptance only: a pair the player cannot leave, {2^-64, 2^30} among
+ * them, passes too), and every other magnitude 0 by
+ * its bit pattern; log2Ml[1..L] finite. Not constrained: a one-amplitude
+ * tone's common level, the ratio of a call-progress tone's two levels, the
+ * finite values of log2Ml, Vl and Ml above L, gamma, the pulse train and the
+ * rest of the synthesis state, which are state like any other (changing them
+ * changes the next frame). Every model the player marks passes:
+ * imbe4400_take_tone() takes a one-amplitude tone only where the two levels it
+ * will write are positive normal floats and a call-progress tone only on its
+ * stored values within bounds, and after the frame's synthesis the data path
+ * keeps the mark only on a model this test accepts. A decode's own
+ * call-progress word plays its tone only where the frame's stored magnitudes
+ * lie inside the take test's range (two tone magnitudes in [2^-20, 2^20], the
+ * others at most 2^20); outside it the frame plays as speech.
  * @param mp A model; any state (its harmonic count is checked).
  * @return 1 for a tone model, 0 otherwise.
  */
