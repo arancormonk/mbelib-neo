@@ -3352,8 +3352,9 @@ check_null_frame_not_held(const struct triple* base, const char test[49], const 
  *    synthesis without the mark, as rendered here from the same states;
  *  - with an uncorrectable C0 word, by hard or soft decisions: a lost frame;
  *  - with one state object in two roles, in every pairing.
- * A stored tone word whose index D-STAR does not play is no tone: the frame
- * holds, as after the same stream without the word.
+ * A lost frame that repeats a b0 124 model is not held either: it is a
+ * repeat. A stored tone word whose index D-STAR does not play is no tone: the
+ * frame holds, as after the same stream without the word.
  */
 static void
 test_null_frame_unheld_cases(void) {
@@ -3428,6 +3429,19 @@ test_null_frame_unheld_cases(void) {
         apart[n] = want_held[n] - want_unheld[n];
     }
     assert(span_rms(apart, 160) > 0.1 * span_rms(want_held, 160));
+
+    /* A lost frame that repeats a b0 124 model is a repeat, not a b0 124
+     * frame: the model in the current state is the null model, and the frame's
+     * class alone says that it is not this frame's own. With a last
+     * synthesized model that a held rendering and an unheld one tell apart
+     * (voiced at harmonic 3 alone, as a caller's state can hold it), the lost
+     * frame plays as its twin. */
+    lead_in(LEAD_VOICED, &base);
+    (void)clean_frame(out, null, &base);
+    for (int l = 1; l <= 56; ++l) {
+        base.enh.Vl[l] = (l == 3);
+    }
+    check_null_frame_not_held(&base, lost, &clean, 0, "a lost frame that repeats a b0 124 model");
 
     lead_in(LEAD_VOICED, &base);
     make_uncorrectable_result(&bad, 4);
