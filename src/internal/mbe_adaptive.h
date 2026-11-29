@@ -101,6 +101,10 @@ float mbe_spectralAmpEnhanceWithRm0(mbe_parms* cur_mp, float high_band_gain);
  * outside 1..56 not at all; idempotent (mbelib.c). */
 void mbe_clear_untrusted_magnitudes(mbe_parms* mp);
 
+/* mbe_applyAdaptiveSmoothing()'s smoothing proper, run after its clearing;
+ * not inlined and not static, so that it compiles as before (mbe_adaptive.c). */
+void mbe_adaptive_smoothing_from_model(mbe_parms* cur_mp, const mbe_parms* prev_mp);
+
 /* The enhancement proper, which mbe_spectralAmpEnhanceWithRm0() runs after it
  * has cleared the magnitudes it takes as none; not inlined and not static, so
  * that it compiles as the enhancement did before the clearing (mbelib.c). */
