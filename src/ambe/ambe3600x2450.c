@@ -611,6 +611,64 @@ ambe2450_set_silence_model(mbe_parms* cur_mp, int* L, float* f0, int* silence) {
 }
 
 /*
+ * The fundamental each voice pitch code plays (docs/dvsi-parity.md, "Rate 33:
+ * pitch"), in steps of 2^-19 cycle per sample, the pitch the decoder stores;
+ * the law (mbe_ambe2450_f0()) stays each code's nominal pitch, which the
+ * harmonic count, the decoded voicing of each harmonic and the encoder read.
+ * Every entry is the value of the series law floor(2^19 2^-(I+1) T5(u ln 2) +
+ * 0.62), u = 1 - r / 4096, I 4096 + r = round(17705.62 + 90.2838 b0), T5 the
+ * series of e^x cut after x^5 (a description of the values found by scanning,
+ * not DVSI's arithmetic), but codes 78 and 116 (7956 and 4452 where the law
+ * gives 7957 and 4453). The comments' letters say what evidence stands behind
+ * each value, not how it was chosen: A, a run reading (DVSI's mean
+ * fundamental over runs of 20 or more frames of the one code in DVSI's
+ * pulse-train vectors, from the slope of its train's delay against the
+ * library's: within 0.083 step of the entry, code 53 reading 11658.082, every
+ * other within 0.022); B, one regression of the train's delay at each frame's
+ * end on each code's exposure over every voiced stretch of the 13 vectors,
+ * within 0.2 step of a whole number in that fit; C, a speech estimate (frames
+ * between two voice frames of one code, development and validation vectors)
+ * within about a step: on the library's decode the estimates lie from -0.66
+ * (code 41) to +0.73 (code 16) step of the entries, which are not all the
+ * nearest whole numbers to them, and one step either way by correlation
+ * changed none; D, the series law's value, no measurement deciding it (the
+ * speech estimator reads six of them, 19 to 22, 29 and 42, and by the class C
+ * rule none changes: docs/dvsi-parity.md, "Rate 33: pitch"). No log-linear law comes within 1.8
+ * steps of all 95 entries of classes A to C (the least largest absolute step
+ * error; minimising the largest log error instead leaves 3.08 steps).
+ */
+static const unsigned short ambe2450_played_steps[MBE_AMBE2450_PITCH_CODES] = {
+    26199, 25803, 25413, 25029, 24647, 24274, 23907, 23542, 23186, 22836, /*   0 DDDDDDDDDA */
+    22491, 22147, 21812, 21483, 21154, 20835, 20520, 20209, 19901, 19600, /*  10 DDDDDDCDDD */
+    19304, 19009, 18721, 18438, 18160, 17882, 17612, 17346, 17081, 16822, /*  20 DDDCCCCACD */
+    16568, 16316, 16067, 15824, 15585, 15347, 15115, 14887, 14662, 14438, /*  30 CCCCCCACCC */
+    14220, 14005, 13791, 13583, 13377, 13175, 12974, 12778, 12585, 12392, /*  40 CCDCCABBBB */
+    12205, 12021, 11839, 11658, 11482, 11308, 11136, 10967, 10801, 10638, /*  50 ABBABABBAB */
+    10476, 10317, 10161, 10008, 9855,  9706,  9559,  9413,  9271,  9131,  /*  60 AAABBAABAA */
+    8993,  8855,  8721,  8590,  8458,  8331,  8205,  8080,  7956,  7836,  /*  70 AAAABBAABA */
+    7718,  7600,  7485,  7372,  7261,  7150,  7042,  6935,  6829,  6726,  /*  80 AAABAABAAA */
+    6625,  6524,  6425,  6328,  6232,  6137,  6044,  5953,  5863,  5773,  /*  90 AAAAAAAAAA */
+    5686,  5600,  5514,  5431,  5349,  5268,  5188,  5109,  5032,  4955,  /* 100 AAAAAAAABB */
+    4880,  4806,  4734,  4661,  4591,  4522,  4452,  4385,  4319,  4254,  /* 110 AAAAAABDDC */
+};
+
+/*
+ * The pitch voice code b0 (0..119) stores: *f0 the code's nominal fundamental
+ * (cycles per sample, the law), which the harmonic count and the decoded voicing
+ * read, and *w0 the one it plays, 2 pi N / 2^19 for the table's N, formed in
+ * double and rounded to float once. One body, not inlined, so that nothing
+ * that asks a code's played pitch can round it otherwise. Every entry's 2 pi N
+ * / 2^19 lies far enough from a float's rounding edge (docs/dvsi-parity.md)
+ * that any build's double arithmetic, x87's wider one and fast-math's reordering
+ * included, rounds it to the same float.
+ */
+static MBE_NOINLINE void
+ambe2450_code_pitch(int b0, float* f0, float* w0) {
+    *f0 = mbe_ambe2450_f0(b0);
+    *w0 = mbe_round_to_float((float)((2.0 * M_PI * (double)ambe2450_played_steps[b0]) / 524288.0));
+}
+
+/*
  * V/UV rows 18-31 (Annex B: every band unvoiced, as row 16). DVSI's decoder
  * plays them on a band grid whose L bands always span 3.58 kHz, w0 = 2.81 / L
  * radians per sample, the pitch code setting only L (the published AMBE-3000R
@@ -662,8 +720,7 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
     if (kind == MBE_AMBE2450_FRAME_SILENCE) {
         ambe2450_set_silence_model(cur_mp, L, f0, silence);
     } else if (kind == MBE_AMBE2450_FRAME_VOICE) {
-        *f0 = mbe_ambe2450_f0(*b0);
-        cur_mp->w0 = *f0 * (float)2 * M_PI;
+        ambe2450_code_pitch(*b0, f0, &cur_mp->w0);
         *L = mbe_ambe2450_harmonic_count(*b0);
         cur_mp->L = *L;
         if (ambe2450_field(ambe_d, 1) >= MBE_AMBE2450_GRID_FIRST_ROW) {

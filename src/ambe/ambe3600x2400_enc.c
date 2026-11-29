@@ -354,8 +354,11 @@ ambe2400_enc_pack(const struct ambe_enc_frame* q, char ambe_d[49]) {
 
 static void
 ambe2400_enc_fill_parms(const struct ambe_enc_frame* q, mbe_parms* cur_mp) {
-    /* Write quantized parameters to cur_mp (decoder-equivalent state) */
-    cur_mp->w0 = q->f0q * (float)2 * M_PI;
+    /* Write quantized parameters to cur_mp (decoder-equivalent state): the
+     * pitch the decoder stores for the code, the one it plays (the analysis
+     * and the voicing read the code's nominal f0q). */
+    float nominal;
+    mbe_ambe2400_code_pitch(q->b[0], &nominal, &cur_mp->w0);
     cur_mp->L = q->L;
     cur_mp->K = 0;
     cur_mp->mutingThreshold = MBE_MUTING_THRESHOLD_AMBE;

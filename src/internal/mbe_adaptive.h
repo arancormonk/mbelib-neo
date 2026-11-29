@@ -149,10 +149,10 @@ enum mbe_voiced_synthesis {
     MBE_VOICED_SYNTHESIS_DVSI,
     /** MBE_VOICED_SYNTHESIS_DVSI as DVSI's rate-33 (AMBE 3600x2450) decoder
      * renders it, whose mid-frame pitch between two voiced frames of
-     * different pitch is their geometric mean times a factor and a
-     * half-octave wave in their periods, within -0.11% and +0.06% of it
-     * (mbe_subframe_mid_model(); docs/dvsi-parity.md, "Rate 33: mid-frame
-     * pitch"), and which honours the marks of the rate-33 rows 13, 15 and 17
+     * different pitch is the quadratic for the square root of the two
+     * fundamentals' product floored to the 2^-19 grid (ambe2450_mid_pitch();
+     * docs/dvsi-parity.md, "Rate 33: mid-frame pitch"; the factor and
+     * half-octave wave it replaced are gone), and which honours the marks of the rate-33 rows 13, 15 and 17
      * (MBE_FRAME_MARK_MID_COLUMNS_0_1, MBE_FRAME_MARK_LATE_ONSET whatever the
      * frame before, MBE_FRAME_MARK_MID_COLUMN_0, which on the frame before
      * also carries the pulse train). Every rate-33 synthesis call. */

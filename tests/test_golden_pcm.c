@@ -130,18 +130,18 @@ golden_ambe_expected(int isa) {
     struct golden_ambe_expect e = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
-        e.ambe2450_f32 = 0xAE5328B0u;
-        e.ambe2450_s16 = 0xD2EB6902u;
-        e.ambe2400_f32 = 0x1D77E471u;
-        e.ambe2400_s16 = 0x5500FFE4u;
+        e.ambe2450_f32 = 0x835A58CBu;
+        e.ambe2450_s16 = 0x93807CBCu;
+        e.ambe2400_f32 = 0xCE4BA534u;
+        e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0x0AEBE54Fu;
         e.imbe_quiet_f32 = 0x0EB8EE64u;
         e.provoice_quiet_f32 = 0xE8B7AA45u;
     } else {
-        e.ambe2450_f32 = 0x77F99B90u;
-        e.ambe2450_s16 = 0xD2EB6902u;
-        e.ambe2400_f32 = 0xAC56DA08u;
-        e.ambe2400_s16 = 0x5500FFE4u;
+        e.ambe2450_f32 = 0xC5E039D5u;
+        e.ambe2450_s16 = 0x93807CBCu;
+        e.ambe2400_f32 = 0x759D85DFu;
+        e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0x5CCDC192u;
         e.imbe_quiet_f32 = 0x28546228u;
         e.provoice_quiet_f32 = 0xF356E69Cu;

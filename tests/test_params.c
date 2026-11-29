@@ -18,11 +18,13 @@
 #include <string.h>
 
 #include "ambe3600x2400_const.h"
+#include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
 #include "mbe_adaptive.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
+#include "mbe_pulsed.h"
 #include "mbe_subframe.h"
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
@@ -1099,8 +1101,6 @@ test_ambe2450_pitch_law(void) {
         set_bits_zero(ambe_d, 49);
         set_ambe2450_b0(ambe_d, b0);
         expect_status(mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev), 0);
-        double f0 = pow(2.0, -4.322605 - (0.0220427 * b0));
-        assert(fabs(((double)cur.w0 / (2.0 * M_PI * f0)) - 1.0) < 2e-6);
         assert(cur.L == (b0 == 17 ? 12 : annex_a_L[b0]));
     }
 }
@@ -1111,6 +1111,26 @@ static float
 imbe_nominal_w0(int b0) {
     /* Rounded to float, also under x87 excess precision. */
     return mbe_round_to_float((float)(4 * M_PI) / (float)((float)b0 + 39.5));
+}
+
+/* Whether a lies within `ulps` units in the last place of float of b, a and
+ * b (as a float) both finite: an infinity or a NaN is within no ulps of
+ * anything (by the bit patterns, which fast-math cannot fold away); at FLT_MAX
+ * the ulp below it. */
+static int
+within_ulps(float a, double b, double ulps) {
+    const float near = (float)b;
+    uint32_t a_bits, b_bits;
+    memcpy(&a_bits, &a, sizeof(a_bits));
+    memcpy(&b_bits, &near, sizeof(b_bits));
+    if ((a_bits & 0x7FFFFFFFu) >= 0x7F800000u || (b_bits & 0x7FFFFFFFu) >= 0x7F800000u) {
+        return 0;
+    }
+    const float magnitude = fabsf(near);
+    const double ulp = ((b_bits & 0x7FFFFFFFu) == 0x7F7FFFFFu)
+                           ? (double)magnitude - (double)nextafterf(magnitude, 0.0f)
+                           : (double)nextafterf(magnitude, INFINITY) - (double)magnitude;
+    return fabs((double)a - b) <= ulps * ulp;
 }
 
 /* x rounded to double, also under x87 excess precision. */
@@ -1146,13 +1166,346 @@ static const unsigned char k_imbe_L[208] = {
     50, 50, 51, 51, 51, 51, 52, 52, 52, 52, 53, 53, 53, 53, 54, 54, 54, 54, 55, 55, 55, 55, 56, 56, 56, 56,
 };
 
-/* Whether two floats are the same, by their bit patterns. */
+/* Whether two floats have the same bit pattern. */
+static int
+same_float_bits(float a, float b) {
+    uint32_t x, y;
+    memcpy(&x, &a, sizeof(x));
+    memcpy(&y, &b, sizeof(y));
+    return x == y;
+}
+
+/* Whether the library is built with fast-math (CMake defines
+ * MBELIB_TEST_LIBRARY_FAST_MATH): it may then evaluate an expression otherwise
+ * than this test does. */
+#if defined(MBELIB_TEST_LIBRARY_FAST_MATH) || defined(__FAST_MATH__) || defined(_M_FP_FAST)
+#define LIBRARY_FAST_MATH 1
+#else
+#define LIBRARY_FAST_MATH 0
+#endif
+
+/* Whether two floats are the same, by their bit patterns, both finite
+ * (matching infinities or NaNs are no pitch). */
 static int
 pitch_matches(float stored, float want) {
     uint32_t a, b;
     memcpy(&a, &stored, sizeof(a));
     memcpy(&b, &want, sizeof(b));
+    if ((a & 0x7FFFFFFFu) >= 0x7F800000u || (b & 0x7FFFFFFFu) >= 0x7F800000u) {
+        return 0; /* matching infinities or NaNs are no pitch */
+    }
     return a == b;
+}
+
+/* Whether the pitch law's float may be rounded otherwise in the library than
+ * in this test (fast-math, x87 excess precision). */
+#if LIBRARY_FAST_MATH || !defined(FLT_EVAL_METHOD) || (FLT_EVAL_METHOD != 0)
+#define LAW_INEXACT 1
+#else
+#define LAW_INEXACT 0
+#endif
+
+/*
+ * The fundamentals the rate-33 and D-STAR voice codes play (docs/dvsi-parity.md,
+ * "Rate 33: pitch", "D-STAR pitch"): whole numbers N of 2^-19 cycle per sample,
+ * this test's own copies of the two tables (D-STAR's 0 for a code with no
+ * measurement, which plays the law's pitch). The decoder stores 2 pi N / 2^19,
+ * formed in double and rounded to float once, compared by bit pattern.
+ */
+static const unsigned short k_r33_played[120] = {
+    26199, 25803, 25413, 25029, 24647, 24274, 23907, 23542, 23186, 22836, 22491, 22147, 21812, 21483, 21154,
+    20835, 20520, 20209, 19901, 19600, 19304, 19009, 18721, 18438, 18160, 17882, 17612, 17346, 17081, 16822,
+    16568, 16316, 16067, 15824, 15585, 15347, 15115, 14887, 14662, 14438, 14220, 14005, 13791, 13583, 13377,
+    13175, 12974, 12778, 12585, 12392, 12205, 12021, 11839, 11658, 11482, 11308, 11136, 10967, 10801, 10638,
+    10476, 10317, 10161, 10008, 9855,  9706,  9559,  9413,  9271,  9131,  8993,  8855,  8721,  8590,  8458,
+    8331,  8205,  8080,  7956,  7836,  7718,  7600,  7485,  7372,  7261,  7150,  7042,  6935,  6829,  6726,
+    6625,  6524,  6425,  6328,  6232,  6137,  6044,  5953,  5863,  5773,  5686,  5600,  5514,  5431,  5349,
+    5268,  5188,  5109,  5032,  4955,  4880,  4806,  4734,  4661,  4591,  4522,  4452,  4385,  4319,  4254};
+static const unsigned short k_dstar_played[124] = {
+    0,     0,     0,     0,     0,     0,     0,     0,     0,     0,     0,     0,     22856, 22519, 0,     0,
+    0,     0,     0,     20566, 0,     0,     0,     19362, 0,     0,     18502, 18231, 17954, 17688, 17421, 17159,
+    16902, 16648, 16404, 16155, 15910, 15675, 15437, 15210, 14979, 14758, 14535, 14315, 14104, 0,     13687, 13478,
+    13280, 13079, 12880, 12690, 12499, 12313, 12128, 11949, 11769, 11590, 11418, 11246, 11079, 10912, 10747, 10588,
+    10428, 10275, 10118, 9970,  9818,  9671,  9527,  9383,  9244,  9105,  8970,  8834,  8701,  8572,  8443,  8318,
+    8193,  8071,  7949,  7829,  7713,  7597,  7484,  7371,  7262,  7152,  7044,  6940,  6835,  6734,  6632,  6532,
+    6436,  6338,  6245,  6150,  6060,  5968,  5877,  5791,  5703,  5619,  5534,  5452,  5369,  5288,  5210,  5131,
+    5056,  4979,  4905,  4831,  4758,  4688,  4617,  4549,  4480,  0,     0,     4281};
+/* D-STAR's harmonic count of every voice code, as at the change's base (the
+ * law's, unchanged). */
+static const unsigned char k_dstar_L[124] = {
+    9,  9,  9,  9,  9,  9,  9,  9,  9,  10, 10, 10, 10, 10, 10, 11, 11, 11, 11, 11, 11, 12, 12, 12, 12,
+    12, 13, 13, 13, 13, 13, 14, 14, 14, 14, 15, 15, 15, 15, 15, 16, 16, 16, 16, 17, 17, 17, 17, 18, 18,
+    18, 19, 19, 19, 20, 20, 20, 20, 21, 21, 21, 22, 22, 22, 23, 23, 23, 24, 24, 25, 25, 25, 26, 26, 27,
+    27, 27, 28, 28, 29, 29, 30, 30, 30, 31, 31, 32, 32, 33, 33, 34, 34, 35, 36, 36, 37, 37, 38, 38, 39,
+    40, 40, 41, 41, 42, 43, 43, 44, 45, 45, 46, 47, 47, 48, 49, 50, 50, 51, 52, 53, 54, 54, 55, 56};
+
+/* 2 pi N / 2^19 in double, rounded to float once (volatile: also under x87). */
+static float
+played_w0(unsigned steps) {
+    volatile float w0 = (float)((2.0 * M_PI * (double)steps) / 524288.0);
+    return w0;
+}
+
+/* The series law that reproduces rate 33's table but at codes 78 and 116:
+ * N = floor(2^19 2^-(I+1) T5(u ln 2) + 0.5 + 0.12), u = 1 - r / 4096, with
+ * I 4096 + r = round(17705.62 + 90.2838 b0) and T5 the series of e^x cut after
+ * x^5, in double. A description found by scanning, not DVSI's arithmetic. */
+static int
+r33_series_steps(int b0) {
+    const double q = floor(17705.62 + (90.2838 * (double)b0) + 0.5);
+    const double octave = floor(q / 4096.0);
+    const double x = (1.0 - ((q - (4096.0 * octave)) / 4096.0)) * log(2.0);
+    double sum = 1.0, term = 1.0;
+    for (int k = 1; k <= 5; ++k) {
+        term *= x / (double)k;
+        sum += term;
+    }
+    return (int)floor((524288.0 * ldexp(sum, -(int)octave - 1)) + 0.5 + 0.12);
+}
+
+static uint64_t
+voicing_hash(uint64_t h, const mbe_parms* mp) {
+    for (int l = 0; l <= mp->L; ++l) {
+        h = (h ^ (uint64_t)(unsigned)mp->Vl[l]) * 1099511628211ull;
+    }
+    return (h ^ (uint64_t)(unsigned)mp->L) * 1099511628211ull;
+}
+
+/*
+ * Rate 33: every voice code at every V/UV row stores its table pitch (rows
+ * 18..31 the band grid, as before), every code's harmonic count is Annex A's
+ * (test_ambe2450_pitch_law()), and the decoded voicing of every harmonic of
+ * every code and row is the one the code's nominal pitch gives, pinned by a
+ * hash of all of them as at the change's base. The series law gives every
+ * table entry but 78 and 116.
+ */
+static void
+test_ambe2450_played_pitches(void) {
+    uint64_t h = 1469598103934665603ull;
+    int agree = 0;
+    for (int b0 = 0; b0 < 120; ++b0) {
+        const int law = r33_series_steps(b0);
+        agree += law == (int)k_r33_played[b0];
+        assert(law == (int)k_r33_played[b0] || (b0 == 78 && law == 7957) || (b0 == 116 && law == 4453));
+        for (int row = 0; row < 32; ++row) {
+            char ambe_d[49];
+            mbe_parms cur, prev, dummy;
+            mbe_initMbeParms(&cur, &prev, &dummy);
+            set_bits_zero(ambe_d, 49);
+            set_ambe2450_b0(ambe_d, b0);
+            ambe_d[4] = (char)((row >> 4) & 1);
+            ambe_d[5] = (char)((row >> 3) & 1);
+            ambe_d[6] = (char)((row >> 2) & 1);
+            ambe_d[7] = (char)((row >> 1) & 1);
+            ambe_d[35] = (char)(row & 1);
+            expect_status(mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev), 0);
+            if (row < 18) {
+                assert(pitch_matches(cur.w0, played_w0(k_r33_played[b0])));
+            } else {
+                const volatile float grid = 2.81f / (float)cur.L;
+                assert(pitch_matches(cur.w0, grid));
+            }
+            h = voicing_hash(h, &cur);
+        }
+    }
+    assert(agree == 118);
+    (void)agree;
+    assert(h == UINT64_C(0x17239538B1FDD0AF));
+}
+
+/*
+ * D-STAR: every voice code stores its table pitch, or, for a code with no
+ * entry, the law's f0 2 pi as before (by bit pattern against the law's float
+ * formed here); every code's harmonic count is the base's; the decoded
+ * voicing of every harmonic at every b1 is the nominal pitch's, pinned by a
+ * hash as at the base; and the pulsed state's code lookup finds every reserved
+ * code (b0 64..119) at its stored pitch and no code at any other code's pitch
+ * or at either neighbouring float of a reserved one.
+ */
+static void
+test_dstar_played_pitches(void) {
+    uint64_t h = 1469598103934665603ull;
+    for (int b0 = 0; b0 < 124; ++b0) {
+        float pitch = 0.0f;
+        for (int b1 = 0; b1 < 16; ++b1) {
+            char ambe_d[49] = {0};
+            mbe_parms cur, prev, dummy;
+            mbe_initMbeParms(&cur, &prev, &dummy);
+            for (int i = 0; i < 6; ++i) {
+                ambe_d[i] = (char)((b0 >> (6 - i)) & 1);
+            }
+            ambe_d[48] = (char)(b0 & 1);
+            ambe_d[38] = (char)((b1 >> 3) & 1);
+            ambe_d[39] = (char)((b1 >> 2) & 1);
+            ambe_d[40] = (char)((b1 >> 1) & 1);
+            ambe_d[41] = (char)(b1 & 1);
+            expect_status(mbe_decodeAmbe2400Parms(ambe_d, &cur, &prev), 0);
+            assert(cur.L == k_dstar_L[b0]);
+            pitch = cur.w0;
+            h = voicing_hash(h, &cur);
+        }
+        volatile float law = exp2f(-4.24738f - (0.0217705f * ((float)b0 + 0.5f)));
+        volatile float law_w0 = law * (float)2 * M_PI;
+        /* A table pitch by bits in every build. A class D pitch (no table
+         * entry) by bits, in every build, as the library's own nominal f0
+         * (mbe_ambe2400_code_pitch()) times 2 pi, formed as the decoder forms
+         * it; and that nominal f0 the law's by bits where this test can form
+         * the law as the library does (the 64-bit Debug builds: dev-debug,
+         * asan-ubsan-debug, notones-debug, simd-debug, v3-debug), within 8
+         * ulps where it cannot (LAW_INEXACT: the fast-math builds evaluate
+         * the law's exp2f otherwise, GCC's dev-release by 3 ulps at b0 10 and
+         * 5 at b0 121 and 122; the 32-bit builds' excess precision). What the
+         * tolerance cannot catch there is a change of the law's own value by
+         * under 8 ulps; a class D pitch that departs from the nominal f0 fails
+         * in every build. */
+        float nominal, stored;
+        mbe_ambe2400_code_pitch(b0, &nominal, &stored);
+        assert(same_float_bits(stored, pitch));
+        if (k_dstar_played[b0] != 0) {
+            assert(pitch_matches(pitch, played_w0(k_dstar_played[b0])));
+        } else {
+            volatile float from_nominal = (float)((double)(nominal * 2.0f) * M_PI);
+            assert(same_float_bits(pitch, from_nominal));
+            assert(same_float_bits(nominal, law) || (LAW_INEXACT && within_ulps(nominal, (double)law, 8.0)));
+            (void)from_nominal;
+        }
+        (void)law_w0;
+        const int reserved = (b0 >= 64 && b0 < 120) ? b0 - 64 : -1;
+        const int code = mbe_ambe2400_pulsed_code(pitch);
+        const int code_below = mbe_ambe2400_pulsed_code(nextafterf(pitch, 0.0f));
+        const int code_above = mbe_ambe2400_pulsed_code(nextafterf(pitch, 1.0f));
+        assert(code == reserved && code_below == -1 && code_above == -1);
+        (void)code;
+        (void)code_below;
+        (void)code_above;
+    }
+    assert(h == UINT64_C(0xA8A85AC377D64763));
+}
+
+/* Whether this test can expect the encoders' bits as an x86-64 IEEE build
+ * gives them: no fast-math, no excess precision, no fused multiply-adds an
+ * optimizer may form (Debug builds compile with -ffp-contract=off). */
+#if !LIBRARY_FAST_MATH && defined(FLT_EVAL_METHOD) && (FLT_EVAL_METHOD == 0)                                           \
+    && (!defined(__FP_FAST_FMA) || !defined(__OPTIMIZE__)) && (defined(__x86_64__) || defined(_M_X64))
+#define ENCODER_BITS_EXACT 1
+#else
+#define ENCODER_BITS_EXACT 0
+#endif
+
+/* One frame of the pinned encoder input. Frames 0..2999: a harmonic glide
+ * (70 to 300 Hz and back, 8 to 24 harmonics falling 3 dB each) with noise,
+ * every fourth group of 25 frames noise alone. Frames 3000..10999: mixed
+ * frames, strong harmonics of a slow 90 to 250 Hz glide up to a cut that moves
+ * between 600 and 3000 Hz, over a high-passed noise whose level and colour
+ * change every frame, so that many bands lie unvoiced next to voiced ones
+ * (rate 33's encoder with its unvoiced offset read 4e-5 above the nominal
+ * pitch first changes its bits in these frames, between frame 9,000 and
+ * 10,000). */
+struct pinned_input {
+    uint32_t seed;
+    double phase, lp;
+};
+
+static void
+pinned_frame(struct pinned_input* in, int f, float x[160]) {
+    if (f < 3000) {
+        const double hz = 70.0 + (230.0 * fabs((double)(f % 140) - 70.0) / 70.0);
+        const int harmonics = 8 + (f % 17);
+        for (int n = 0; n < 160; ++n) {
+            in->phase += 2.0 * M_PI * hz / 8000.0;
+            double v = 0.0;
+            for (int k = 1; k <= harmonics && ((f / 25) % 4) != 3; ++k) {
+                v += 2000.0 * pow(10.0, -0.15 * (double)(k - 1)) * cos((double)k * in->phase);
+            }
+            in->seed = (in->seed * 1103515245u) + 12345u;
+            v += ((f % 7) == 3 ? 900.0 : 300.0) * ((double)((in->seed >> 16) & 0x7FFFu) / 16384.0 - 1.0);
+            x[n] = (float)v;
+        }
+        return;
+    }
+    const int g = f - 3000;
+    const double hz = 90.0 + 160.0 * (0.5 + 0.5 * sin(0.013 * g));
+    in->seed = (in->seed * 1103515245u) + 12345u;
+    const double level = 200.0 + 3000.0 * (double)((in->seed >> 16) & 0xFFu) / 255.0;
+    const double tilt = 0.2 + 0.75 * (double)((in->seed >> 8) & 0xFFu) / 255.0;
+    const double cut = 600.0 + 2400.0 * (0.5 + 0.5 * sin(0.0071 * g + 1.0));
+    const int top = (int)(cut / hz);
+    for (int n = 0; n < 160; ++n) {
+        in->phase += 2.0 * M_PI * hz / 8000.0;
+        double v = 0.0;
+        for (int k = 1; k <= top; ++k) {
+            v += 2500.0 * pow(10.0, -0.06 * (double)(k - 1)) * cos((double)k * in->phase);
+        }
+        in->seed = (in->seed * 1103515245u) + 12345u;
+        const double w = ((double)((in->seed >> 16) & 0x7FFFu) / 16384.0 - 1.0);
+        const double hp = w - in->lp;
+        in->lp = tilt * in->lp + (1.0 - tilt) * w;
+        x[n] = (float)(v + level * hp);
+    }
+}
+
+/* The bits the encoder emits for the pinned input (pinned_frame(), 11,000
+ * frames) from the encoder's reset state, FNV-1a over each frame's 49 bits and
+ * status, each call asserted to succeed and to write 0s and 1s before its bits
+ * are read. Pinned at the change set that tabulates the AMBE decoders' played
+ * fundamentals, whose tables are the decoders' alone: the encoder's analysis,
+ * pitch decision and bits read the code's nominal pitch (the law), so the hash
+ * must not move: the branch below this change set (ea9cc05, with the AMBE
+ * block lengths at 20 harmonics, which change the encoders' bits from
+ * e345239's 0x47B8E63951440F30 and 0xD399149D6354E93B, and D-STAR's gain
+ * levels at odd indices, which change D-STAR's from 7c6a506's
+ * 0x5B8ACE73AFA58A9D) gives the same two hashes. */
+static uint64_t
+pinned_bits_hash(int (*encode)(void*, const float*, char*, mbe_parms*, mbe_parms*), void* enc) {
+    mbe_parms cur, prev, enhanced;
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    uint64_t h = 1469598103934665603ull;
+    struct pinned_input in = {0x2468ACE1u, 0.0, 0.0};
+    for (int f = 0; f < 11000; ++f) {
+        float x[160];
+        char bits[49];
+        pinned_frame(&in, f, x);
+        memset(bits, 0x5A, sizeof(bits));
+        const int rc = encode(enc, x, bits, &cur, &prev);
+        /* Every frame of the input is valid, so every call succeeds, in every
+         * configuration (an error may leave the bits unwritten: they are read
+         * only after the status says they were written), and each bit is 0 or 1. */
+        assert(rc == 0);
+        for (int i = 0; i < 49; ++i) {
+            assert(bits[i] == 0 || bits[i] == 1);
+            h = (h ^ (uint64_t)(unsigned char)bits[i]) * 1099511628211ull;
+        }
+        h = (h ^ (uint64_t)(unsigned)rc) * 1099511628211ull;
+        prev = cur;
+    }
+    return h;
+}
+
+static int
+encode_ambe2400(void* enc, const float* x, char* bits, mbe_parms* cur, mbe_parms* prev) {
+    return mbe_encodeAmbe2400Parms((mbe_ambe2400_encoder*)enc, x, bits, cur, prev);
+}
+
+static int
+encode_ambe2450(void* enc, const float* x, char* bits, mbe_parms* cur, mbe_parms* prev) {
+    return mbe_encodeAmbe2450Parms((mbe_ambe2450_encoder*)enc, x, bits, cur, prev);
+}
+
+/* The D-STAR and rate-33 encoders' bits on the input above, pinned where the
+ * build gives an x86-64 IEEE build's arithmetic (ENCODER_BITS_EXACT): the
+ * played fundamentals' tables must not reach the encoders' bits. */
+static void
+test_encoder_bits_pinned(void) {
+    mbe_ambe2400_encoder* dstar = mbe_ambe2400EncoderAlloc();
+    mbe_ambe2450_encoder* r33 = mbe_ambe2450EncoderAlloc();
+    assert(dstar != NULL && r33 != NULL);
+    const uint64_t a = pinned_bits_hash(encode_ambe2400, dstar);
+    const uint64_t b = pinned_bits_hash(encode_ambe2450, r33);
+    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0xC11CD1AF0DDCCD79) && b == UINT64_C(0xE49947694B92E9A0)));
+    (void)a;
+    (void)b;
+    mbe_ambe2400EncoderFree(dstar);
+    mbe_ambe2450EncoderFree(r33);
 }
 
 /* P25 plays every pitch code at DVSI's pitch, eq 46 on the 2^-19 grid, while
@@ -1507,13 +1860,13 @@ relative_close(double a, double b, double tol) {
  * the unvoiced factor 0.2046 / sqrt(w0) taken from that w0. Against the same
  * bits at row 16 (all unvoiced at the coded pitch) the prediction gives the
  * same log2Ml, and Ml differs by the two unvoiced factors alone. Rows 0-17
- * keep the pitch law. */
+ * keep the code's played pitch (test_ambe2450_played_pitches()). */
 static void
 test_ambe2450_unvoiced_row_grid(void) {
     static const int b0s[] = {0, 17, 40, 60, 100, 119};
     for (size_t i = 0; i < sizeof(b0s) / sizeof(b0s[0]); ++i) {
         const int b0 = b0s[i];
-        const double coded_w0 = 2.0 * M_PI * pow(2.0, -4.322605 - (0.0220427 * b0));
+        const double coded_w0 = 2.0 * M_PI * (double)k_r33_played[b0] / 524288.0;
         int b[9] = {b0, 16, 20, 100, 30, 10, 5, 5, 3};
         mbe_parms row16, prev16;
         const int row16_type = ambe2450_decode_fresh(b, &row16, &prev16);
@@ -1531,7 +1884,7 @@ test_ambe2450_unvoiced_row_grid(void) {
                 assert(float_bits_equal(cur.log2Ml[l], row16.log2Ml[l]));
             }
             if (b1 < 18) {
-                /* The pitch law, bit for bit as row 16 decodes it. */
+                /* The played pitch, bit for bit as row 16 decodes it. */
                 assert(float_bits_equal(cur.w0, row16.w0));
                 assert(relative_close((double)cur.w0, coded_w0, 2e-6));
                 continue;
@@ -1744,6 +2097,9 @@ main(void) {
     test_ambe2450_layout();
     test_ambe2450_prba_reconstruction();
     test_ambe2450_pitch_law();
+    test_ambe2450_played_pitches();
+    test_dstar_played_pitches();
+    test_encoder_bits_pinned();
     test_imbe_pitch_law();
     test_ambe2400_absolute_gain();
     test_ambe2450_differential_gain();

@@ -1020,10 +1020,16 @@ dstar_f0(int b0) {
     return exp2(-4.24738 - 0.0217705 * (b0 + 0.5));
 }
 
-/* The decoder reconstructs w0 from b0 with the calibrated law across the voice
- * range, and sizes L like the AMBE+2 table: every harmonic at or below
- * 0.9254 x 4 kHz, the top harmonic DVSI's D-STAR decoder synthesizes. b0 124,
- * the silence frame, decodes as voice with the AMBE+2 silence model instead. */
+/* A check of the D-STAR DECODER that this encoder test keeps beside its own
+ * (the encoder's stored model is compared with the decoder's by bit pattern in
+ * test_state_parity()): the decoder sizes L from b0 with the calibrated law
+ * (the code's nominal pitch) across the voice range, like the AMBE+2 table:
+ * every harmonic at or below 0.9254 x 4 kHz, the top harmonic DVSI's D-STAR
+ * decoder synthesizes; it stores the fundamental the table gives the code, a
+ * whole number N of 2^-19 cycle per sample (here b0 13, 40, 76, 100 and 123),
+ * and the law's where the table has no entry (b0 0): test_params.c checks
+ * every code. b0 124, the silence frame, decodes as voice with the AMBE+2
+ * silence model instead. */
 static int
 test_pitch_law(void) {
     for (int code = 0; code <= 123; code++) {
@@ -1045,6 +1051,7 @@ test_pitch_law(void) {
         }
     }
     static const int codes[] = {0, 13, 40, 76, 100, 123};
+    static const int steps[] = {0, 22519, 14979, 8701, 6060, 4281};
     for (size_t i = 0; i < sizeof(codes) / sizeof(codes[0]); i++) {
         mbe_parms cur, prev, enhanced;
         char d[49] = {0};
@@ -1057,8 +1064,8 @@ test_pitch_law(void) {
             printf("pitch law: b0 %d did not decode as voice\n", codes[i]);
             return 1;
         }
-        double want = 2.0 * M_PI * dstar_f0(codes[i]);
-        if (fabs((double)cur.w0 / want - 1.0) > 1e-5) {
+        double want = (steps[i] != 0) ? 2.0 * M_PI * (double)steps[i] / 524288.0 : 2.0 * M_PI * dstar_f0(codes[i]);
+        if (!(fabs((double)cur.w0 / want - 1.0) <= ((steps[i] != 0) ? 1e-7 : 1e-5))) { /* a NaN fails */
             printf("pitch law: b0 %d gives w0 %.7f, want %.7f\n", codes[i], (double)cur.w0, want);
             return 1;
         }
