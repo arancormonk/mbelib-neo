@@ -1184,10 +1184,25 @@ ambe2400_last_frame_audible(const mbe_parms* prev_mp) {
     return !ambe2400_last_frame_muted(prev_mp) && prev_mp->repeatCount < MBE_MAX_FRAME_REPEATS;
 }
 
+/* Whether a decoded voice model is the one b0 124 decodes to
+ * (ambe2400_setup_voice_model()): the silence pitch, by its bit pattern, with
+ * its 14 harmonics. No other pitch code decodes to that pitch (the predicate's
+ * table in tests/test_ambe2400_frame_types.c decodes all 128; test_low_cut_range
+ * in tests/test_subframe_synthesis.c), so the model says what the frame's bits
+ * said. */
+static int
+ambe2400_null_model(const mbe_parms* mp) {
+    const float silence_w0 = MBE_AMBE_SILENCE_W0;
+    uint32_t have, want;
+    memcpy(&have, &mp->w0, sizeof(have));
+    memcpy(&want, &silence_w0, sizeof(want));
+    return mp->L == MBE_AMBE_SILENCE_L && have == want;
+}
+
 int
-mbe_ambe2400_null_frame_holds(const char* ambe_d, int frame_class, int leaving_tone, const mbe_parms* cur_mp,
-                              const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced) {
-    if (frame_class != 0 || ambe2400_decode_b0(ambe_d) != MBE_AMBE2400_SILENCE_B0) {
+mbe_ambe2400_null_frame_holds(int frame_class, int leaving_tone, const mbe_parms* cur_mp, const mbe_parms* prev_mp,
+                              const mbe_parms* prev_mp_enhanced) {
+    if (frame_class != 0 || !ambe2400_null_model(cur_mp)) {
         return 0;
     }
     if (leaving_tone || !ambe2400_last_frame_audible(prev_mp) || (cur_mp->Vl[0] & MBE_AMBE2400_FRAME_MUTED) != 0) {
@@ -1425,7 +1440,7 @@ ambe2400_synthesize_frame(float* aout_buf, mbe_process_result* result, const cha
     if (leaving && repeat) {
         ambe2400_silence_after_tone(cur_mp, prev_mp_enhanced);
     }
-    const int holds = mbe_ambe2400_null_frame_holds(ambe_d, bad, leaving, cur_mp, prev_mp, prev_mp_enhanced);
+    const int holds = mbe_ambe2400_null_frame_holds(bad, leaving, cur_mp, prev_mp, prev_mp_enhanced);
     ambe2400_synthesize_voice(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced, holds);
     /* The tone that went on fades out under the repeat limit's mute. */
     const int fades_out =
