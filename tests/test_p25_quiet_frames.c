@@ -1170,7 +1170,7 @@ test_exact_arithmetic(void) {
         double gain;
         memcpy(&gain, &gb, sizeof(gain));
         mbe_synthesizeSpeechScaledf(out, &cur, &prev, 10.0f, gain, MBE_MUTE_NOISE_SPEC, MBE_VOICED_SYNTHESIS_DVSI_IMBE,
-                                    MBE_AMPLITUDE_LIMIT_NONE);
+                                    MBE_AMPLITUDE_LIMIT_NONE, MBE_OUTPUT_LIMITED_FULL_SCALE);
         assert(same_float(cur.Ml[1], 0x1.86e8dcp-1f));
         assert(same_float(own_product(0x1.4affa2p+0f, gain), 0x1.86e8dcp-1f));
     }

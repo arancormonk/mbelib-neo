@@ -5123,7 +5123,7 @@ test_output_limit_option(void) {
         }
         assert(past);
         assert(!same_bits(limited, unlimited, 160));
-        mbe_clipFloatBuffer(unlimited, 160);
+        mbe_clipFloatBuffer(unlimited, 160, MBE_OUTPUT_LIMITED);
         assert(same_or_close(limited, unlimited, 160));
         assert(same_or_close(a.Ml, b.Ml, 57) && same_or_close(a.PSIl, b.PSIl, 57) && same_or_close(a.PHIl, b.PHIl, 57));
         assert(pulse_state_same_or_close(a.noiseOverlap, b.noiseOverlap)
@@ -5167,12 +5167,12 @@ assert_plays_huge_overlap(const float bad[160], const float clean[160], int firs
     assert(apart > 0);
 }
 
-/* The output limit of the codec paths and mbe_synthesizeSpeechf(), with the
- * sign of `bits`. */
+/* The output limit `output` (the P25 path's full scale, mbe_synthesizeSpeechf()'s
+ * headroom), with the sign of `bits`. */
 static float
-limit_with_sign_of(uint32_t bits) {
+limit_with_sign_of(uint32_t bits, enum mbe_output_limit output) {
     float limit = ((bits >> 31) != 0u) ? -FLT_MAX : FLT_MAX;
-    mbe_clipFloatBuffer(&limit, 1);
+    mbe_clipFloatBuffer(&limit, 1, output);
     return limit;
 }
 
@@ -5278,7 +5278,8 @@ test_untrusted_unvoiced_overlap(void) {
         assert(all_finite(out[0], 160));
         assert(!zeroed || same_or_close(out[0], out[1], 160));
         if (!zeroed) {
-            assert_plays_huge_overlap(out[0], out[1], 0, MBE_SUBFRAME - 1, limit_with_sign_of(bits));
+            assert_plays_huge_overlap(out[0], out[1], 0, MBE_SUBFRAME - 1,
+                                      limit_with_sign_of(bits, MBE_OUTPUT_LIMITED_FULL_SCALE));
         }
 
         /* The TIA-102.BABA rendering: previousUw, then the noise overlap,
@@ -5288,7 +5289,7 @@ test_untrusted_unvoiced_overlap(void) {
         assert(!zeroed || same_or_close(out[0], out[1], 160));
         if (!zeroed) {
             /* Where its overlap window is whole (WOLA, mbe_synthesisWindow()). */
-            assert_plays_huge_overlap(out[0], out[1], 0, 55, limit_with_sign_of(bits));
+            assert_plays_huge_overlap(out[0], out[1], 0, 55, limit_with_sign_of(bits, MBE_OUTPUT_LIMITED));
         }
         spec_frame_after(out, &mixed, 1, bits);
         assert(all_finite(out[0], 160));
@@ -10625,7 +10626,7 @@ dstar_tone_samples(float out[160], const mbe_parms* phases) {
         tone.swn = phases->swn;
         tone.tonePhase = phases->tonePhase;
     }
-    mbe_renderToneDstarf(out, &tone, 130, 0x40);
+    mbe_renderToneDstarf(out, &tone, 130, 0x40, MBE_OUTPUT_LIMITED_FULL_SCALE);
 }
 
 /*

@@ -42,6 +42,29 @@ to_int16(const float* pcm, short* out) {
     mbe_floattoshort_nearest(pcm, out);
 }
 
+/* The D-STAR path's float output limit, int16 full scale on the float scale
+ * (32767 / 7 and the float nearest -32768 / 7), applied by the test itself. */
+#define DSTAR_UPPER 4681.0f
+#define DSTAR_LOWER (-4681.14306640625f)
+
+static float
+full_scale(float v) {
+    return (v > DSTAR_UPPER) ? DSTAR_UPPER : ((v < DSTAR_LOWER) ? DSTAR_LOWER : v);
+}
+
+/* The tone of D-STAR index `index` at the volume `bits` carry, as the D-STAR
+ * path plays it: the library's tone renderer unlimited, from the phases
+ * `state` carries (updated), then limited at full scale here (the test's
+ * own full-scale limit, full_scale()). The public synthesizer,
+ * mbe_synthesizeTonefdstar(), limits at 0.95 of full scale instead. */
+static void
+dstar_path_tone(float out[160], const char bits[49], mbe_parms* state, int index) {
+    mbe_renderToneDstarf(out, state, index, mbe_tone_dstar_volume(bits), MBE_OUTPUT_UNLIMITED);
+    for (int n = 0; n < 160; ++n) {
+        out[n] = full_scale(out[n]);
+    }
+}
+
 /* A call's status: the call is made by the caller, outside assert(). */
 static void
 assert_status(int got, int want) {
@@ -940,14 +963,14 @@ test_noise_overlap_across_a_tone(void) {
     assert(energy > 160.0f); /* the speech is there to compare */
     mbe_parms tone_state = cur;
     mbe_startToneDstar(&tone_state, 130); /* after a frame that was not a tone */
-    mbe_synthesizeTonefdstar(tail, tone, &tone_state, 130);
+    dstar_path_tone(tail, tone, &tone_state, 130);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
     assert((r.flags & MBE_PROCESS_FLAG_TONE) != 0u);
     assert_same_pcm(&cur.noiseSeed, &ucur.noiseSeed, 1, "noise seed through a tone frame");
     assert_same_pcm(enh.previousUw, uenh.previousUw, 256, "unvoiced overlap through a tone frame");
     /* The tone goes on from its phases through the first 80 samples of the next frame. */
-    mbe_synthesizeTonefdstar(tail, tone, &tone_state, 130);
+    dstar_path_tone(tail, tone, &tone_state, 130);
     for (int i = 4; i < 6; ++i) {
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i], &cur, &prev, &enh), 0);
@@ -1249,12 +1272,14 @@ test_one_state_held_history(void) {
  * frame plays there) to the tone, and the first voice frame after it from the
  * tone, which goes on, to the voice (what it plays after that lost frame).
  * Outside the crossfades the output is the plain tone and the plain voice.
+ * At volume 255 the tone passes full scale: its tail fades out from full
+ * scale, and each crossfade is limited after the blend (full_scale()).
  */
 static void
-test_tone_transitions(void) {
+tone_transitions_at(int volume) {
     char voice[NVOICE][49], tone[49], lost[49];
     make_voice(voice);
-    pack_tone(tone, 126, 130, 180);
+    pack_tone(tone, 126, 130, volume);
     memcpy(lost, voice[3], sizeof(lost));
     put_b0(lost, 125);
     mbe_parms cur, prev, enh, lcur, lprev, lenh;
@@ -1271,7 +1296,7 @@ test_tone_transitions(void) {
     /* The tone frame: the lost frame's speech fading out, the tone fading in. */
     mbe_parms tone_state = cur;
     mbe_startToneDstar(&tone_state, 130); /* after a frame that was not a tone */
-    mbe_synthesizeTonefdstar(plain, tone, &tone_state, 130);
+    dstar_path_tone(plain, tone, &tone_state, 130);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
     assert(r.flags == (MBE_PROCESS_FLAG_C0_VALID | MBE_PROCESS_FLAG_TONE));
@@ -1280,7 +1305,7 @@ test_tone_transitions(void) {
     assert_status(mbe_processAmbe2400Dataf(ref, &r, lost, &lcur, &lprev, &lenh), 0);
     for (int n = 0; n < 160; ++n) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
-        const float want = (gain * plain[n]) + ((1.0f - gain) * ref[n]);
+        const float want = full_scale((gain * plain[n]) + ((1.0f - gain) * ref[n]));
         assert_close_sample(out[n], want, "tone frame crossfade", n);
     }
     /* A tone frame draws no unvoiced noise (DVSI's generator stands still
@@ -1292,7 +1317,8 @@ test_tone_transitions(void) {
     lcur.noiseSeed = seed_before_lost;
     lenh.noiseSeed = seed_before_lost;
     /* The voice after it: the tone going on and fading out, the voice fading in. */
-    mbe_synthesizeTonefdstar(plain, tone, &tone_state, 130);
+    int tail_past = 0;
+    dstar_path_tone(plain, tone, &tone_state, 130);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, voice[4], &cur, &prev, &enh), 0);
     assert((r.flags & (MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_MUTE)) == 0u);
@@ -1300,8 +1326,9 @@ test_tone_transitions(void) {
     assert_status(mbe_processAmbe2400Dataf(ref, &r, voice[4], &lcur, &lprev, &lenh), 0);
     for (int n = 0; n < 160; ++n) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
-        const float want = (gain * ref[n]) + ((1.0f - gain) * plain[n]);
+        const float want = full_scale((gain * ref[n]) + ((1.0f - gain) * plain[n]));
         assert_close_sample(out[n], want, "voice after the tone crossfade", n);
+        tail_past += (n < 80) && (fabsf(plain[n]) > ((32767.0f * 0.95f) / 7.0f));
     }
     /* And the voice after that plays as after the lost frame. */
     make_result(&r, 0);
@@ -1318,15 +1345,30 @@ test_tone_transitions(void) {
     assert((r.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
     tone_state = cur;
     mbe_startToneDstar(&tone_state, 130); /* after a frame that was not a tone */
-    mbe_synthesizeTonefdstar(plain, tone, &tone_state, 130);
+    dstar_path_tone(plain, tone, &tone_state, 130);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
     for (int n = 0; n < 160; ++n) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
-        const float want = (gain * plain[n]) + ((1.0f - gain) * 0.0f);
+        const float want = full_scale((gain * plain[n]) + ((1.0f - gain) * 0.0f));
         assert_close_sample(out[n], want, "tone after the mute", n);
     }
-    puts("tones: crossfade in and out over the first 80 samples, as on DVSI's decoder");
+    /* At volume 255 the tail faded out passes the old limit (0.95 of full
+     * scale), which a tail limited there would not; a build without AMBE
+     * tones (NOTONES, the build option) plays none. */
+#ifdef MBELIB_TEST_NOTONES
+    assert(tail_past == 0);
+#else
+    assert((volume < 255) || (tail_past > 0));
+#endif
+    (void)tail_past;
+}
+
+static void
+test_tone_transitions(void) {
+    tone_transitions_at(180);
+    tone_transitions_at(255);
+    puts("tones: crossfade in and out over the first 80 samples, as on DVSI's decoder, a tone past full scale too");
 }
 
 /*
@@ -1353,7 +1395,7 @@ test_tone_transitions_after_mute(void) {
     assert((r.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
     mbe_parms tone_state = cur;
     mbe_startToneDstar(&tone_state, 32); /* after a frame that was not a tone */
-    mbe_synthesizeTonefdstar(plain, tone, &tone_state, 32);
+    dstar_path_tone(plain, tone, &tone_state, 32);
     make_result(&r, 0);
     r.flags |= MBE_PROCESS_FLAG_SOFT_INPUT;
     assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
@@ -2359,11 +2401,11 @@ lost_after_tone_run(int unvoiced) {
     tone_state = cur;
     mbe_startToneDstar(&tone_state, 32); /* after a frame that was not a tone */
     for (int i = 0; i < 2; ++i) {
-        mbe_synthesizeTonefdstar(plain, tone, &tone_state, 32);
+        dstar_path_tone(plain, tone, &tone_state, 32);
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
     }
-    mbe_synthesizeTonefdstar(plain, tone, &tone_state, 32);
+    dstar_path_tone(plain, tone, &tone_state, 32);
     for (int i = 0; i < 6; ++i) {
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, b125, &cur, &prev, &enh), 0);
@@ -2426,12 +2468,12 @@ lost_after_dual_tone_run(int index) {
     tone_state = cur;
     mbe_startToneDstar(&tone_state, index); /* after a frame that was not a tone */
     for (int i = 0; i < 2; ++i) {
-        mbe_synthesizeTonefdstar(plain, tone, &tone_state, index);
+        dstar_path_tone(plain, tone, &tone_state, index);
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
     }
     for (int i = 0; i < 6; ++i) {
-        mbe_synthesizeTonefdstar(plain, tone, &tone_state, index);
+        dstar_path_tone(plain, tone, &tone_state, index);
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, b125, &cur, &prev, &enh), 0);
         assert((r.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
@@ -2456,14 +2498,13 @@ lost_after_dual_tone_run(int index) {
 }
 
 /* Expected output of a tone frame whose volume moves from `from` to `to`:
- * the gain ramps over the first 80 samples, then the 0.95 full-scale clip. */
+ * the gain ramps over the first 80 samples, then the full-scale clip, from
+ * the tone at the new volume before its limit. */
 static float
 volume_ramp_sample(float plain_to, int from, int to, int n) {
-    const float limit = (32767.0f * 0.95f) / 7.0f;
     const float ratio = (float)pow(10.0, (mbe_tone_dstar_level_db(from) - mbe_tone_dstar_level_db(to)) / 20.0);
     const float g = (n < 80) ? (ratio + ((1.0f - ratio) * ((float)n / 80.0f))) : 1.0f;
-    const float v = g * plain_to;
-    return (v > limit) ? limit : ((v < -limit) ? -limit : v);
+    return full_scale(g * plain_to);
 }
 
 /*
@@ -2491,14 +2532,16 @@ test_tone_volume_step(void) {
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, tone_from, &cur, &prev, &enh), 0);
         tone_state = cur;
-        mbe_synthesizeTonefdstar(plain, tone_to, &tone_state, index);
+        /* The ramp scales the tone before its limit: the tone at the new
+         * volume unlimited, the clip applied to the ramped samples. */
+        mbe_renderToneDstarf(plain, &tone_state, index, to, MBE_OUTPUT_UNLIMITED);
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, tone_to, &cur, &prev, &enh), 0);
         for (int n = 0; n < 160; ++n) {
             assert_close_sample(out[n], volume_ramp_sample(plain[n], from, to, n), "tone volume step", n);
         }
         /* Held at the new volume, the next frame is the plain tone. */
-        mbe_synthesizeTonefdstar(plain, tone_to, &tone_state, index);
+        dstar_path_tone(plain, tone_to, &tone_state, index);
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, tone_to, &cur, &prev, &enh), 0);
         for (int n = 0; n < 160; ++n) {
@@ -2519,7 +2562,7 @@ test_tone_volume_step(void) {
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, a, &cur, &prev, &enh), 0);
     tone_state = cur;
-    mbe_synthesizeTonefdstar(plain, b, &tone_state, 40);
+    dstar_path_tone(plain, b, &tone_state, 40);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, b, &cur, &prev, &enh), 0);
     for (int n = 0; n < 160; ++n) {

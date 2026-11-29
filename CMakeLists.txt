@@ -1495,6 +1495,7 @@ if(MBELIB_BUILD_TESTS)
             test_ambe2450_frame_types
             test_ambe2450_gain_cap
             test_pcm_rounding
+            test_output_clip
             test_p25_tones
             test_p25_quiet_frames
             test_p25_rendering_copies
@@ -1645,6 +1646,18 @@ if(MBELIB_BUILD_TESTS)
     )
     if(NOTONES)
         target_compile_definitions(test_tones PRIVATE MBELIB_TEST_NOTONES=1)
+    endif()
+    if(NOTONES)
+        foreach(
+            _mbelib_notones_test
+            IN
+            ITEMS test_output_clip test_ambe2400_frame_types
+        )
+            target_compile_definitions(
+                ${_mbelib_notones_test}
+                PRIVATE MBELIB_TEST_NOTONES=1
+            )
+        endforeach()
     endif()
     if(_SAN_CFLAGS)
         target_compile_options(test_tones PRIVATE ${_SAN_CFLAGS})
@@ -2164,6 +2177,7 @@ if(MBELIB_BUILD_TESTS)
         test_input_validation
         test_floattoshort_parity
         test_pcm_rounding
+        test_output_clip
         test_ambe2450_frame_types
         test_ambe2450_gain_cap
         test_ambe2400_frame_types
