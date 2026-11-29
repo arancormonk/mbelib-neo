@@ -1494,6 +1494,7 @@ if(MBELIB_BUILD_TESTS)
             test_ambe2400_frame_types
             test_ambe2450_frame_types
             test_ambe2450_gain_cap
+            test_untrusted_magnitudes
             test_pcm_rounding
             test_p25_tones
             test_p25_quiet_frames
@@ -2166,6 +2167,7 @@ if(MBELIB_BUILD_TESTS)
         test_pcm_rounding
         test_ambe2450_frame_types
         test_ambe2450_gain_cap
+        test_untrusted_magnitudes
         test_ambe2400_frame_types
         test_p25_tones
         test_p25_quiet_frames
