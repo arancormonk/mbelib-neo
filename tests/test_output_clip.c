@@ -388,16 +388,16 @@ fill(struct stream* st, void (*gen)(char*, int), uint32_t seed) {
     }
 }
 
-/* The float samples within the old limit and reaching it; mbe_floattoshort()
- * on them within +-31128, reaching both. */
+/* The float samples of `frames` frames within the old limit and reaching it;
+ * mbe_floattoshort() on them within +-31128, reaching it. */
 static void
-check_headroom(const float* x, int n, const char* what) {
+check_headroom(const float x[][160], int frames, const char* what) {
     int at = 0, pcm_at = 0;
-    for (int i = 0; i < n; i += 160) {
+    for (int k = 0; k < frames; ++k) {
         short pcm[160];
-        mbe_floattoshort(x + i, pcm);
+        mbe_floattoshort(x[k], pcm);
         for (int j = 0; j < 160; ++j) {
-            const float v = x[i + j];
+            const float v = x[k][j];
             require(fabsf(v) <= HEADROOM);
             at += same_float(fabsf(v), HEADROOM);
             require(pcm[j] == truncated16(v) && pcm[j] >= -HEADROOM_PCM && pcm[j] <= HEADROOM_PCM);
@@ -474,28 +474,28 @@ tones_sound(void) {
 static void
 test_public_tones(void) {
     char d[49];
-    float out[160 * 4];
+    float out[4][160];
     mbe_parms tone;
 
     r33_tone(d, 0);
     memset(&tone, 0, sizeof(tone));
     for (int k = 0; k < 4; ++k) {
-        mbe_synthesizeTonef(out + (160 * k), d, &tone);
+        mbe_synthesizeTonef(out[k], d, &tone);
     }
-    check_headroom(out, 160 * 4, "mbe_synthesizeTonef()");
+    check_headroom((const float (*)[160])out, 4, "mbe_synthesizeTonef()");
 
     dstar_tone(d, 0);
     memset(&tone, 0, sizeof(tone));
     for (int k = 0; k < 4; ++k) {
-        mbe_synthesizeTonefdstar(out + (160 * k), d, &tone, 130);
+        mbe_synthesizeTonefdstar(out[k], d, &tone, 130);
     }
-    check_headroom(out, 160 * 4, "mbe_synthesizeTonefdstar()");
+    check_headroom((const float (*)[160])out, 4, "mbe_synthesizeTonefdstar()");
 }
 
 /* The public speech synthesizer driven past the limit: the old limit. */
 static void
 test_public_speech(void) {
-    float out[160 * 4];
+    float out[4][160];
 
     /* The TIA-102.BABA synthesis (mbe_synthesizeSpeechf(), float, and
      * mbe_synthesizeSpeech(), 16-bit) of the P25 loud speech's last decoded
@@ -521,14 +521,14 @@ test_public_speech(void) {
         mbe_parms cs = c, ps = prev;
         short pcm[160];
         mbe_setThreadRngSeed(7u);
-        mbe_synthesizeSpeechf(out + (160 * k), &c, &prev);
+        mbe_synthesizeSpeechf(out[k], &c, &prev);
         mbe_setThreadRngSeed(7u);
         mbe_synthesizeSpeech(pcm, &cs, &ps);
         for (int n = 0; n < 160; ++n) {
-            require(pcm[n] == truncated16(out[(160 * k) + n]));
+            require(pcm[n] == truncated16(out[k][n]));
         }
     }
-    check_headroom(out, 160 * 4, "mbe_synthesizeSpeechf()");
+    check_headroom((const float (*)[160])out, 4, "mbe_synthesizeSpeechf()");
 }
 
 int
