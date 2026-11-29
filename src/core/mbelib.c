@@ -1915,7 +1915,9 @@ mbe_synthesizeRepeatedSpeechf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* pre
 void
 mbe_synthesizeSpeechf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp) {
     /* This path renders the caller's models without the enhancement: on a
-     * call the core accepts (a rejected one leaves both models as they were),
+     * call the core accepts (a rejected one leaves both models as they were,
+     * given an output buffer that is no part of either model: the silence a
+     * rejected call writes goes to the buffer),
      * such magnitudes of the previous model are set to +0 here, and those of
      * the current model by mbe_applyAdaptiveSmoothing(), which the core runs
      * on it before anything else reads its magnitudes (one model passed as

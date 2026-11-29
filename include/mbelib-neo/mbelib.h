@@ -1284,9 +1284,11 @@ MBE_API void mbe_synthesizeSilence(short* aout_buf);
  * @brief Synthesize one speech frame into float PCM.
  *
  * If `cur_mp` or `prev_mp` has an out-of-range harmonic count `L`, the output
- * buffer is filled with silence. A magnitude `Ml[1..L]` of either model that
- * is negative (other than -0), a NaN or infinite is taken as none: it is set
- * to +0 first.
+ * buffer is filled with silence. On a call it accepts (an output buffer, both
+ * models and both harmonic counts valid), a magnitude `Ml[1..L]` of either
+ * model that is negative (other than -0), a NaN or infinite is taken as none:
+ * it is set to +0 before the models are rendered; a rejected call leaves both
+ * models as they were, given an output buffer that is no part of either.
  * @param aout_buf Output buffer of 160 float samples.
  * @param cur_mp   Current parameter set.
  * @param prev_mp  Previous parameter set.
@@ -1296,9 +1298,11 @@ MBE_API void mbe_synthesizeSpeechf(float* aout_buf, mbe_parms* cur_mp, mbe_parms
  * @brief Synthesize one speech frame into 16-bit PCM.
  *
  * If `cur_mp` or `prev_mp` has an out-of-range harmonic count `L`, the output
- * buffer is filled with silence. A magnitude `Ml[1..L]` of either model that
- * is negative (other than -0), a NaN or infinite is taken as none: it is set
- * to +0 first.
+ * buffer is filled with silence. On a call it accepts (an output buffer, both
+ * models and both harmonic counts valid), a magnitude `Ml[1..L]` of either
+ * model that is negative (other than -0), a NaN or infinite is taken as none:
+ * it is set to +0 before the models are rendered; a rejected call leaves both
+ * models as they were, given an output buffer that is no part of either.
  * @param aout_buf Output buffer of 160 16-bit samples.
  * @param cur_mp   Current parameter set.
  * @param prev_mp  Previous parameter set.
