@@ -218,9 +218,12 @@ void mbe_ambe2400_mark_unvoiced_pitch(mbe_parms* cur_mp, int b0);
  * of the frame stays MBE_FRAME_MARK_PITCH_ABSENT in every state it leaves).
  * It holds when all of these do, and any other b0 124 frame renders as it did
  * before the rule:
- *  - the frame plays its own decoded model: `frame_class` 0 (voice), no
- *    MBE_PROCESS_FLAG_REPEAT in `flags` (so no uncorrectable C0 word, by hard
- *    or soft decisions), b0 124 in `ambe_d`;
+ *  - the frame plays its own decoded model: `frame_class` 0 (voice), b0 124
+ *    in `ambe_d`. A lost frame has the class MBE_AMBE2400_FRAME_LOST by the
+ *    time the path asks, one with an uncorrectable C0 word included, by hard
+ *    or soft decisions (ambe2400_take_lost_frame()), and it alone carries
+ *    MBE_PROCESS_FLAG_REPEAT there (a caller's status flags are cleared on
+ *    entry), so the class says all the flag would;
  *  - the frame before left no tone: `leaving_tone` is the caller's reading of
  *    the word it stored, counted only with an index D-STAR plays (at any
  *    volume, 0 included, and with tones built out, NOTONES);
@@ -236,8 +239,8 @@ void mbe_ambe2400_mark_unvoiced_pitch(mbe_parms* cur_mp, int b0);
  * stands; no float is compared. The states are caller state: a word or a
  * count a caller forged decides as the decoder's own would.
  */
-int mbe_ambe2400_null_frame_holds(const char* ambe_d, int frame_class, unsigned flags, int leaving_tone,
-                                  const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced);
+int mbe_ambe2400_null_frame_holds(const char* ambe_d, int frame_class, int leaving_tone, const mbe_parms* cur_mp,
+                                  const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced);
 
 /* Preserve the decoder's full update loop, including its previous-spectrum
  * fix-ups and Ml scaling. The encoder passes a private copy of prev_mp. */

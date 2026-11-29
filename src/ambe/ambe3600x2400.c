@@ -1185,10 +1185,9 @@ ambe2400_last_frame_audible(const mbe_parms* prev_mp) {
 }
 
 int
-mbe_ambe2400_null_frame_holds(const char* ambe_d, int frame_class, unsigned flags, int leaving_tone,
-                              const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced) {
-    if (frame_class != 0 || (flags & MBE_PROCESS_FLAG_REPEAT) != 0u
-        || ambe2400_decode_b0(ambe_d) != MBE_AMBE2400_SILENCE_B0) {
+mbe_ambe2400_null_frame_holds(const char* ambe_d, int frame_class, int leaving_tone, const mbe_parms* cur_mp,
+                              const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced) {
+    if (frame_class != 0 || ambe2400_decode_b0(ambe_d) != MBE_AMBE2400_SILENCE_B0) {
         return 0;
     }
     if (leaving_tone || !ambe2400_last_frame_audible(prev_mp) || (cur_mp->Vl[0] & MBE_AMBE2400_FRAME_MUTED) != 0) {
@@ -1426,8 +1425,7 @@ ambe2400_synthesize_frame(float* aout_buf, mbe_process_result* result, const cha
     if (leaving && repeat) {
         ambe2400_silence_after_tone(cur_mp, prev_mp_enhanced);
     }
-    const int holds =
-        mbe_ambe2400_null_frame_holds(ambe_d, bad, result->flags, leaving, cur_mp, prev_mp, prev_mp_enhanced);
+    const int holds = mbe_ambe2400_null_frame_holds(ambe_d, bad, leaving, cur_mp, prev_mp, prev_mp_enhanced);
     ambe2400_synthesize_voice(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced, holds);
     /* The tone that went on fades out under the repeat limit's mute. */
     const int fades_out =
