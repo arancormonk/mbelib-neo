@@ -126,6 +126,10 @@ mbe_applyAdaptiveSmoothing(mbe_parms* cur_mp, const mbe_parms* prev_mp) {
     if (!valid_harmonics(cur_mp) || !valid_harmonics(prev_mp)) {
         return;
     }
+    /* A caller's model, which this public function smooths without the
+     * enhancement: a magnitude that is negative, a NaN or infinite is none
+     * (set to +0). prev_mp's magnitudes are not read. */
+    mbe_clear_untrusted_magnitudes(cur_mp);
     float rm0 = 0.0f;
     for (int l = 1; l <= cur_mp->L; ++l) {
         rm0 = mbe_round_to_float(rm0 + mbe_round_to_float(cur_mp->Ml[l] * cur_mp->Ml[l]));

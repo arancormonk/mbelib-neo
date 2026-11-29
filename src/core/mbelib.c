@@ -908,29 +908,36 @@ mbe_spectral_enhance_wide_range(mbe_parms* cur_mp, float high_band_gain) {
 }
 
 /*
- * A magnitude that is negative, a NaN or infinite is none: Ml[1..L] holding
- * one is set to +0 before the enhancement reads it (a caller's state, which a
- * lost frame replays, can hold one; no decoder writes one). Decided on the bit
- * pattern, so that fast-math cannot fold the test: a negative value other than
- * -0 (its sign bit and any other bit), or an exponent of all ones. -0 is left
- * as it is: every reader already takes it as 0 (the weights skip it as equal
- * to 0, its square is +0, the synthesis's positive_normal() refuses it), and
- * it is kept in the returned model as before. A positive finite magnitude is
- * never written. The pass runs in mbe_spectralAmpEnhanceWithRm0(), before the
+ * A magnitude that is negative, a NaN or infinite is none (mbe_adaptive.h):
+ * Ml[1..L] holding one is set to +0, so that no arithmetic of the library
+ * reads it. Only a caller's state holds one, or a decode from such a state (a
+ * history with a log magnitude of 65536 decodes to an infinite magnitude).
+ * Decided on the bit pattern, so that fast-math cannot fold the test: a
+ * negative value other than -0 (its sign bit and any other bit), or an
+ * exponent of all ones. -0 is left as it is (the arithmetic takes it as 0; a
+ * decision that reads stored magnitudes by their bits, P25's tone tests,
+ * still sees it, as it sees the values this pass leaves where no model is
+ * rewritten). A positive finite magnitude is never written, nor a slot above
+ * L. Run where the library already rewrites the model: the model the
+ * enhancement is given (mbe_spectralAmpEnhanceWithRm0(), before the
  * enhancement proper, mbe_spectral_enhance(), which keeps the enhancement's
- * body as it was (its checks included), not inlined and not static, so that
- * it compiles as before: with the pass at the head of one function GCC's
+ * body as it was, its checks included, not inlined and not static, so that it
+ * compiles as before: with the pass at the head of one function GCC's
  * fast-math LTO build, and with the body static and without its checks the
  * 32-bit Release build, compiled the enhancement otherwise and moved the
- * samples of valid streams in every codec (the differential harness).
+ * samples of valid streams in every codec, the differential harness), the two
+ * models of the public mbe_synthesizeSpeechf(), which does not enhance, and
+ * the model of the public mbe_applyAdaptiveSmoothing(). A model whose L is
+ * outside 1..56 is left alone.
  */
-static MBE_NOINLINE void
-mbe_spectral_clear_untrusted_magnitudes(mbe_parms* cur_mp) {
-    for (int l = 1; l <= cur_mp->L; l++) {
+MBE_NOINLINE void
+mbe_clear_untrusted_magnitudes(mbe_parms* mp) {
+    const int L = mbe_harmonic_count_is_valid(mp->L) ? mp->L : 0;
+    for (int l = 1; l <= L; l++) {
         uint32_t bits;
-        memcpy(&bits, &cur_mp->Ml[l], sizeof(bits));
+        memcpy(&bits, &mp->Ml[l], sizeof(bits));
         if ((bits > UINT32_C(0x80000000)) || ((bits & UINT32_C(0x7F800000)) == UINT32_C(0x7F800000))) {
-            cur_mp->Ml[l] = 0.0f;
+            mp->Ml[l] = 0.0f;
         }
     }
 }
@@ -971,14 +978,15 @@ mbe_spectral_enhance(mbe_parms* cur_mp, float high_band_gain) {
  * @param cur_mp In/out parameter set to enhance.
  *
  * Uses SIMD optimizations for accumulation and scaling loops when available.
- * A magnitude that is negative, a NaN or infinite is none (set to +0 first).
+ * A magnitude that is negative (other than -0), a NaN or infinite is none:
+ * it is set to +0 first.
  */
 float
 mbe_spectralAmpEnhanceWithRm0(mbe_parms* cur_mp, float high_band_gain) {
     if (MBE_UNLIKELY(!cur_mp || !mbe_harmonic_count_is_valid(cur_mp->L))) {
         return 0.0f;
     }
-    mbe_spectral_clear_untrusted_magnitudes(cur_mp);
+    mbe_clear_untrusted_magnitudes(cur_mp);
     return mbe_spectral_enhance(cur_mp, high_band_gain);
 }
 
@@ -1892,6 +1900,14 @@ mbe_synthesizeRepeatedSpeechf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* pre
 
 void
 mbe_synthesizeSpeechf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp) {
+    /* This path renders the caller's models without the enhancement: such
+     * magnitudes of both are none here (one model passed as both, once). */
+    if (aout_buf != NULL && cur_mp != NULL && prev_mp != NULL) {
+        mbe_clear_untrusted_magnitudes(cur_mp);
+        if (prev_mp != cur_mp) {
+            mbe_clear_untrusted_magnitudes(prev_mp);
+        }
+    }
     const struct mbe_speech_options options = {MBE_MUTE_NOISE_COMFORT,   MBE_VOICED_SYNTHESIS_SPEC,
                                                MBE_AMPLITUDE_LIMIT_SPEC, MBE_SYNTHESIS_CONTINUES,
                                                MBE_OUTPUT_LIMITED,       NULL};
