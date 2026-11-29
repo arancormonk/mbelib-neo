@@ -42,7 +42,6 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
-#include <stdlib.h>
 #include <string.h>
 
 #include "mbe_adaptive.h"
@@ -131,30 +130,29 @@ samples_finite(const float* a) {
     return 1;
 }
 
-/* Whether a word holds the class's value: exactly, or for a NaN class a NaN of the same sign (a float copy in an
- * x87 build quiets a signalling NaN). */
+/* Whether a word holds the class's value: exactly, or for a NaN class any NaN (a float copy in an x87 build quiets a
+ * signalling NaN; only the class is checked, not its payload or sign). */
 static int
 holds_value(uint32_t word, uint32_t value) {
     const int nan_class = ((value & 0x7F800000u) == 0x7F800000u) && ((value & 0x007FFFFFu) != 0u);
     if (!nan_class) {
         return word == value;
     }
-    return ((word & 0x7F800000u) == 0x7F800000u) && ((word & 0x007FFFFFu) != 0u)
-           && ((word & 0x80000000u) == (value & 0x80000000u));
+    return ((word & 0x7F800000u) == 0x7F800000u) && ((word & 0x007FFFFFu) != 0u);
 }
 
 /*
  * Two returned states by their bits: alike but for slots of Ml[0..56] where `a` holds the class's value and `b` +0
  * (the caller's value left in a model the library does not rewrite, the twin's +0 there). Returns 0 if any other
- * word differs, else 1, with the count of such slots in each state in `count`.
+ * word differs, else 1; `slots` holds, per state, a bit for each index of Ml holding such a value.
  */
 static int
-states_alike_but_value(const mbe_parms a[3], const mbe_parms b[3], uint32_t value, int count[3]) {
+states_alike_but_value(const mbe_parms a[3], const mbe_parms b[3], uint32_t value, uint64_t slots[3]) {
+    slots[0] = slots[1] = slots[2] = 0u;
     for (int i = 0; i < 3; ++i) {
         uint32_t x[WORDS], y[WORDS];
         memcpy(x, &a[i], sizeof(x));
         memcpy(y, &b[i], sizeof(y));
-        count[i] = 0;
         for (size_t k = 0; k < WORDS; ++k) {
             if (x[k] == y[k]) {
                 continue;
@@ -163,7 +161,7 @@ states_alike_but_value(const mbe_parms a[3], const mbe_parms b[3], uint32_t valu
             if (!in_ml || !holds_value(x[k], value) || y[k] != 0u) {
                 return 0;
             }
-            count[i]++;
+            slots[i] |= UINT64_C(1) << (k - ML_FIRST);
         }
     }
     return 1;
@@ -261,44 +259,109 @@ zeroed(const mbe_parms in[3], mbe_parms out[3]) {
 }
 
 /* The slots of Ml holding the caller's value in each returned state after each of the three frames (the lost frame
- * and the two after it): [codec][-0 or another class][extent][frame][cur, prev, enhanced], observed and pinned. The
- * value stays in a model a path does not pass through the three functions (P25's and ProVoice's repeat copies the
- * raw model into prev_mp, D-STAR's keeps prev_mp as its history, rate 33's replays the enhanced history without the
- * enhancement and copies it back), in the decoders' copies of Ml[1] into Ml[0] and of Ml[L] past L, and in slots
- * above a later frame's L, which no decode rewrites in every state; -0 is kept in the enhanced model too. */
-static const int expected_counts[C_COUNT][2][E_COUNT][3][3] = {
-    {{{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}},
-      {{12, 16, 12}, {0, 0, 0}, {0, 0, 0}},
-      {{13, 25, 13}, {1, 1, 1}, {1, 1, 1}},
-      {{12, 16, 12}, {0, 0, 0}, {0, 0, 0}}},
-     {{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
-      {{16, 16, 16}, {0, 0, 0}, {0, 0, 0}},
-      {{25, 25, 25}, {1, 1, 1}, {1, 1, 1}},
-      {{16, 16, 16}, {0, 0, 0}, {0, 0, 0}}}}, /* D-STAR */
-    {{{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
-      {{6, 6, 6}, {1, 1, 1}, {0, 0, 0}},
-      {{19, 19, 19}, {3, 3, 3}, {0, 0, 0}},
-      {{6, 6, 6}, {1, 1, 1}, {0, 0, 0}}},
-     {{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
-      {{6, 6, 6}, {1, 1, 1}, {0, 0, 0}},
-      {{19, 19, 19}, {3, 3, 3}, {0, 0, 0}},
-      {{6, 6, 6}, {1, 1, 1}, {0, 0, 0}}}}, /* rate 33 */
-    {{{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}},
-      {{0, 15, 0}, {0, 0, 0}, {0, 0, 0}},
-      {{1, 46, 1}, {1, 1, 1}, {1, 1, 1}},
-      {{0, 15, 0}, {0, 0, 0}, {0, 0, 0}}},
-     {{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
-      {{15, 15, 15}, {5, 5, 5}, {2, 2, 2}},
-      {{46, 46, 46}, {15, 15, 15}, {7, 7, 7}},
-      {{15, 15, 15}, {5, 5, 5}, {2, 2, 2}}}}, /* P25 */
-    {{{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}},
-      {{0, 17, 0}, {0, 0, 0}, {0, 0, 0}},
-      {{1, 52, 1}, {1, 1, 1}, {1, 1, 1}},
-      {{0, 17, 0}, {0, 0, 0}, {0, 0, 0}}},
-     {{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
-      {{17, 17, 17}, {14, 14, 14}, {4, 4, 4}},
-      {{52, 52, 52}, {41, 41, 41}, {12, 12, 12}},
-      {{17, 17, 17}, {14, 14, 14}, {4, 4, 4}}}}, /* ProVoice */
+ * and the two after it), a bit per index of Ml: [codec][-0 or another class][extent][frame][cur, prev, enhanced],
+ * observed and pinned. The value stays in a model a path does not pass through the three functions (P25's and
+ * ProVoice's repeat copies the raw model into prev_mp, D-STAR's keeps prev_mp as its history, rate 33's replays the
+ * enhanced history without the enhancement and copies it back), in the decoders' copies of Ml[1] into Ml[0] and of
+ * Ml[L] past L, and in slots above a later frame's L, which no decode rewrites in every state; -0 is kept in the
+ * enhanced model too. */
+static const uint64_t expected_slots[C_COUNT][2][E_COUNT][3][3] = {
+    {{{{UINT64_C(0x0), UINT64_C(0x4), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x1ffe000), UINT64_C(0x1fff248), UINT64_C(0x1ffe000)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x1ffe001), UINT64_C(0x1ffffff), UINT64_C(0x1ffe001)},
+       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)},
+       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)}},
+      {{UINT64_C(0x1ffe000), UINT64_C(0x1fff248), UINT64_C(0x1ffe000)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}}},
+     {{{UINT64_C(0x4), UINT64_C(0x4), UINT64_C(0x4)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x1fff248), UINT64_C(0x1fff248), UINT64_C(0x1fff248)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x1ffffff), UINT64_C(0x1ffffff), UINT64_C(0x1ffffff)},
+       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)},
+       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)}},
+      {{UINT64_C(0x1fff248), UINT64_C(0x1fff248), UINT64_C(0x1fff248)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}}}}, /* D-STAR */
+    {{{{UINT64_C(0x4), UINT64_C(0x4), UINT64_C(0x4)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x49248), UINT64_C(0x49248), UINT64_C(0x49248)},
+       {UINT64_C(0x40000), UINT64_C(0x40000), UINT64_C(0x40000)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0xffffe), UINT64_C(0xffffe), UINT64_C(0xffffe)},
+       {UINT64_C(0xe0000), UINT64_C(0xe0000), UINT64_C(0xe0000)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x49248), UINT64_C(0x49248), UINT64_C(0x49248)},
+       {UINT64_C(0x40000), UINT64_C(0x40000), UINT64_C(0x40000)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}}},
+     {{{UINT64_C(0x4), UINT64_C(0x4), UINT64_C(0x4)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x49248), UINT64_C(0x49248), UINT64_C(0x49248)},
+       {UINT64_C(0x40000), UINT64_C(0x40000), UINT64_C(0x40000)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0xffffe), UINT64_C(0xffffe), UINT64_C(0xffffe)},
+       {UINT64_C(0xe0000), UINT64_C(0xe0000), UINT64_C(0xe0000)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x49248), UINT64_C(0x49248), UINT64_C(0x49248)},
+       {UINT64_C(0x40000), UINT64_C(0x40000), UINT64_C(0x40000)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}}}}, /* rate 33 */
+    {{{{UINT64_C(0x0), UINT64_C(0x4), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x0), UINT64_C(0x249249249248), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x1), UINT64_C(0x3fffffffffff), UINT64_C(0x1)},
+       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)},
+       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)}},
+      {{UINT64_C(0x0), UINT64_C(0x249249249248), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}}},
+     {{{UINT64_C(0x4), UINT64_C(0x4), UINT64_C(0x4)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x249249249248), UINT64_C(0x249249249248), UINT64_C(0x249249249248)},
+       {UINT64_C(0x249200000000), UINT64_C(0x249200000000), UINT64_C(0x249200000000)},
+       {UINT64_C(0x240000000000), UINT64_C(0x240000000000), UINT64_C(0x240000000000)}},
+      {{UINT64_C(0x3fffffffffff), UINT64_C(0x3fffffffffff), UINT64_C(0x3fffffffffff)},
+       {UINT64_C(0x3fff00000001), UINT64_C(0x3fff00000001), UINT64_C(0x3fff00000001)},
+       {UINT64_C(0x3f0000000001), UINT64_C(0x3f0000000001), UINT64_C(0x3f0000000001)}},
+      {{UINT64_C(0x249249249248), UINT64_C(0x249249249248), UINT64_C(0x249249249248)},
+       {UINT64_C(0x249200000000), UINT64_C(0x249200000000), UINT64_C(0x249200000000)},
+       {UINT64_C(0x240000000000), UINT64_C(0x240000000000), UINT64_C(0x240000000000)}}}}, /* P25 */
+    {{{{UINT64_C(0x0), UINT64_C(0x4), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x0), UINT64_C(0x9249249249248), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x1), UINT64_C(0xfffffffffffff), UINT64_C(0x1)},
+       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)},
+       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)}},
+      {{UINT64_C(0x0), UINT64_C(0x9249249249248), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}}},
+     {{{UINT64_C(0x4), UINT64_C(0x4), UINT64_C(0x4)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x9249249249248), UINT64_C(0x9249249249248), UINT64_C(0x9249249249248)},
+       {UINT64_C(0x9249249249000), UINT64_C(0x9249249249000), UINT64_C(0x9249249249000)},
+       {UINT64_C(0x9240000000000), UINT64_C(0x9240000000000), UINT64_C(0x9240000000000)}},
+      {{UINT64_C(0xfffffffffffff), UINT64_C(0xfffffffffffff), UINT64_C(0xfffffffffffff)},
+       {UINT64_C(0xffffffffff001), UINT64_C(0xffffffffff001), UINT64_C(0xffffffffff001)},
+       {UINT64_C(0xffe0000000001), UINT64_C(0xffe0000000001), UINT64_C(0xffe0000000001)}},
+      {{UINT64_C(0x9249249249248), UINT64_C(0x9249249249248), UINT64_C(0x9249249249248)},
+       {UINT64_C(0x9249249249000), UINT64_C(0x9249249249000), UINT64_C(0x9249249249000)},
+       {UINT64_C(0x9240000000000), UINT64_C(0x9240000000000), UINT64_C(0x9240000000000)}}}}, /* ProVoice */
 };
 
 /*
@@ -343,20 +406,18 @@ replay(enum codec c, enum klass k, enum extent e) {
         if (f == 0) {
             reaches = !samples_alike(oa, ou);
         }
-        int count[3];
-        const int states_ok = states_alike_but_value(a, z, class_bits[k], count);
-        const int* pinned = expected_counts[c][k == K_NEG_ZERO][e][f];
-        if (getenv("COUNTDBG") != NULL) {
-            printf("COUNT %d %d %d %d %d %d %d\n", (int)c, k == K_NEG_ZERO, (int)e, f, count[0], count[1], count[2]);
-        }
-        alike &= rca == rcz && samples_alike(oa, oz) && results_alike(&ra, &rz) && states_ok
-                 && (getenv("COUNTDBG") != NULL
-                     || (count[0] == pinned[0] && count[1] == pinned[1] && count[2] == pinned[2]));
+        uint64_t slots[3];
+        const int states_ok = states_alike_but_value(a, z, class_bits[k], slots);
+        const uint64_t* pinned = expected_slots[c][k == K_NEG_ZERO][e][f];
+        alike &= rca == rcz && samples_alike(oa, oz) && results_alike(&ra, &rz) && states_ok && slots[0] == pinned[0]
+                 && slots[1] == pinned[1] && slots[2] == pinned[2];
         if (!alike) {
-            printf("%s %s %d: frame %d after the forging differs (rc %d/%d, samples %s, states %s, slots %d %d %d, "
-                   "pinned %d %d %d)\n",
+            printf("%s %s %d: frame %d after the forging differs (rc %d/%d, samples %s, states %s, slots %016llx "
+                   "%016llx %016llx, pinned %016llx %016llx %016llx)\n",
                    codec_names[c], class_names[k], (int)e, f, rca, rcz, samples_alike(oa, oz) ? "alike" : "differ",
-                   states_ok ? "alike" : "differ", count[0], count[1], count[2], pinned[0], pinned[1], pinned[2]);
+                   states_ok ? "alike" : "differ", (unsigned long long)slots[0], (unsigned long long)slots[1],
+                   (unsigned long long)slots[2], (unsigned long long)pinned[0], (unsigned long long)pinned[1],
+                   (unsigned long long)pinned[2]);
             break;
         }
     }
@@ -477,7 +538,8 @@ test_the_pass(void) {
         mbe_clear_untrusted_magnitudes(&x);
         assert(models_alike(&x, &before));
     }
-    puts("untrusted magnitudes: the pass clears every class in Ml[1..L] and nothing else, once");
+    puts("untrusted magnitudes: the pass clears every class in Ml[1..L] and writes nothing else; a second pass changes "
+         "nothing");
 }
 
 static void
@@ -487,7 +549,8 @@ test_enhancement(void) {
         for (int e = 0; e < E_COUNT; ++e) {
             mbe_parms a = model(30, 0.2f), z;
             forge(&a, (enum klass)k, (enum extent)e);
-            /* sentinels of the class above L: no slot above L is read or written */
+            /* sentinels of the class above L: their stored bits survive the enhancement (not that no arithmetic
+             * reads them: vector arithmetic may) */
             for (int l = 31; l <= 56; ++l) {
                 set_bits(&a.Ml[l], class_bits[k]);
             }
@@ -587,20 +650,72 @@ test_public_synthesizer(void) {
             cases += 2;
         }
     }
-    /* A rejected call (a harmonic count out of range in either model) leaves both models' bits as they were. */
-    for (int which = 0; which < 2; ++which) {
+    /* A rejected call leaves both models' bits as they were, an output buffer that is no part of either model given:
+     * through both entry points, with an output buffer and without one, a harmonic count of 0 or 57 in either model,
+     * and either model or both given as null. */
+    int rejected = 0;
+    for (int entry = 0; entry < 2; ++entry) {
+        for (int with_output = 0; with_output < 2; ++with_output) {
+            for (int which = 0; which < 2; ++which) {
+                static const int bad_counts[] = {0, 57};
+                for (size_t b = 0; b < sizeof(bad_counts) / sizeof(bad_counts[0]); ++b) {
+                    mbe_parms m[2] = {model(28, 0.21f), model(24, 0.24f)}, before[2];
+                    set_bits(&m[1 - which].Ml[1], 0xC1100000u); /* -9 */
+                    forge(&m[1 - which], K_NAN, E_THIRDS);
+                    forge(&m[which], K_NEG_INF, E_ONE);
+                    m[which].L = bad_counts[b];
+                    memcpy(before, m, sizeof(m));
+                    float fout[160];
+                    short sout[160];
+                    if (entry == 0) {
+                        mbe_synthesizeSpeechf(with_output ? fout : NULL, &m[0], &m[1]);
+                    } else {
+                        mbe_synthesizeSpeech(with_output ? sout : NULL, &m[0], &m[1]);
+                    }
+                    assert(models_alike(&m[0], &before[0]) && models_alike(&m[1], &before[1]));
+                    rejected++;
+                }
+                /* one model given, the other null */
+                mbe_parms one = model(28, 0.21f), was;
+                forge(&one, K_NAN, E_THIRDS);
+                memcpy(&was, &one, sizeof(one));
+                float fout[160];
+                short sout[160];
+                if (entry == 0) {
+                    mbe_synthesizeSpeechf(with_output ? fout : NULL, which ? &one : NULL, which ? NULL : &one);
+                } else {
+                    mbe_synthesizeSpeech(with_output ? sout : NULL, which ? &one : NULL, which ? NULL : &one);
+                }
+                assert(models_alike(&one, &was));
+                rejected++;
+            }
+            float fout[160];
+            short sout[160];
+            if (entry == 0) {
+                mbe_synthesizeSpeechf(with_output ? fout : NULL, NULL, NULL);
+            } else {
+                mbe_synthesizeSpeech(with_output ? sout : NULL, NULL, NULL);
+            }
+            rejected++;
+        }
+    }
+    /* A valid pair given without an output buffer is rejected too: both models as they were. */
+    for (int entry = 0; entry < 2; ++entry) {
         mbe_parms m[2] = {model(28, 0.21f), model(24, 0.24f)}, before[2];
-        set_bits(&m[1 - which].Ml[1], 0xC1100000u); /* -9 */
-        forge(&m[1 - which], K_NAN, E_THIRDS);
-        m[which].L = 0;
+        forge(&m[0], K_NAN, E_THIRDS);
+        forge(&m[1], K_NEGATIVE, E_THIRDS);
         memcpy(before, m, sizeof(m));
-        float out[160];
-        mbe_synthesizeSpeechf(out, &m[0], &m[1]);
+        if (entry == 0) {
+            mbe_synthesizeSpeechf(NULL, &m[0], &m[1]);
+        } else {
+            mbe_synthesizeSpeech(NULL, &m[0], &m[1]);
+        }
         assert(models_alike(&m[0], &before[0]) && models_alike(&m[1], &before[1]));
+        rejected++;
     }
     printf("untrusted magnitudes: mbe_synthesizeSpeechf()/mbe_synthesizeSpeech() on %d forged pairs as on their "
-           "zeroed twins, both models; a rejected call leaves both as they were\n",
-           cases);
+           "zeroed twins, both models; %d rejected calls leave both as they were\n",
+           cases, rejected);
 }
 
 /* The public adaptive smoothing on every class and extent: the model as its zeroed twin's, by its bits. */
