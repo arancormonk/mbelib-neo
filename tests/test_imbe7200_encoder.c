@@ -367,7 +367,8 @@ struct tone_run {
     double mean[TONE_FRAMES];  /* the mean of the frame's decoded log2 magnitudes */
     int bands[TONE_FRAMES];    /* the decoded band voicing word, band 1 the most significant bit */
     double share[TONE_FRAMES]; /* a tone model's other decoded magnitudes' rms over its tone harmonics', else -1 */
-    float out[TONE_FRAMES][160];
+    double tone[TONE_FRAMES];  /* a tone model's tone harmonics' decoded rms, else -1 */
+    float out[TONE_FRAMES * 160]; /* one flat buffer, which the frequency search reads across frames */
 };
 
 static int
@@ -380,7 +381,7 @@ tone_run(void* enc, const float* pcm, int frames, struct tone_run* r) {
         char bits[88];
         mbe_parms history = ep, model = ec;
         if (mbe_encodeImbe4400Parms(enc, pcm + (size_t)160 * (size_t)f, bits, &ec, &ep) != 0
-            || mbe_processImbe4400Dataf(r->out[f], NULL, bits, &dc, &dp, &dh) < 0
+            || mbe_processImbe4400Dataf(r->out + (size_t)160 * (size_t)f, NULL, bits, &dc, &dp, &dh) < 0
             || mbe_decodeImbe4400Parms(bits, &model, &history) != 0 || !enc_parms_identical(&model, &ec)) {
             printf("IMBE tone run: frame %d failed or its returned model is not the public decoder's\n", f);
             return 1;
@@ -397,6 +398,7 @@ tone_run(void* enc, const float* pcm, int frames, struct tone_run* r) {
             r->bands[f] = (r->bands[f] << 1) | (ec.Vl[(3 * k) - 2] != 0);
         }
         r->share[f] = -1.0;
+        r->tone[f] = -1.0;
         if ((ec.Vl[0] >> 24) == 1) {
             const int l1 = ec.Vl[0] & 0xFF, l2 = (ec.Vl[0] >> 8) & 0xFF;
             double others = 0.0;
@@ -409,9 +411,10 @@ tone_run(void* enc, const float* pcm, int frames, struct tone_run* r) {
             }
             const double tone = 0.5 * (((double)ec.Ml[l1] * ec.Ml[l1]) + ((double)ec.Ml[l2] * ec.Ml[l2]));
             r->share[f] = (n > 0 && tone > 0.0) ? sqrt(others / n / tone) : -1.0;
+            r->tone[f] = sqrt(tone);
         }
         for (int i = 0; i < 160; i++) {
-            r->out[f][i] *= 7.0f;
+            r->out[(160 * f) + i] *= 7.0f;
         }
         mbe_moveMbeParms(&ec, &ep);
     }
@@ -510,11 +513,11 @@ test_tone_kinds(void* enc) {
                 loss += r.loss[f] / 30.0;
                 for (int i = 0; i < 160; i++) {
                     in += (double)pcm[(160 * (f - 1)) + i] * pcm[(160 * (f - 1)) + i] * 32768.0 * 32768.0;
-                    out += (double)r.out[f][i] * r.out[f][i];
+                    out += (double)r.out[(160 * f) + i] * r.out[(160 * f) + i];
                 }
             }
             for (int c = 0; c < tones[t].count; c++) {
-                g[c] = tone_peak(&r.out[20][0], 30 * 160, tones[t].f[c], &p[c]);
+                g[c] = tone_peak(r.out + (size_t)160 * 20u, 30 * 160, tones[t].f[c], &p[c]);
             }
             const double level = 10.0 * log10((out + 1e-30) / (in + 1e-30));
             double shares[30];
@@ -532,6 +535,24 @@ test_tone_kinds(void* enc) {
                 }
             }
             const double share = (counted > 0) ? shares[counted / 2] : -1.0;
+            /* the decoded tone level against the encoder's target, the kind's level times the detector's
+             * amplitude, which for a clean tone is its peak (the test's own copy of the levels) */
+            double tones_db[30];
+            int tcount = 0;
+            const double kind_level = (tones[t].count == 1) ? 0.517 : ((tones[t].id >= 160) ? 0.549 : 0.515);
+            for (int f = 20; f < 50; f++) {
+                if (r.tone[f] > 0.0) {
+                    tones_db[tcount++] = 20.0 * log10(r.tone[f] / (kind_level * peak));
+                }
+            }
+            for (int i = 1; i < tcount; i++) {
+                for (int j = i; j > 0 && tones_db[j - 1] > tones_db[j]; j--) {
+                    const double swap = tones_db[j];
+                    tones_db[j] = tones_db[j - 1];
+                    tones_db[j - 1] = swap;
+                }
+            }
+            const double reach = (tcount > 0) ? tones_db[tcount / 2] : -99.0;
             const double twist = (tones[t].count == 2) ? 10.0 * log10((p[0] + 1e-30) / (p[1] + 1e-30)) : 0.0;
             int bad = 0;
             if (levels[k] > -60.0) {
@@ -541,18 +562,21 @@ test_tone_kinds(void* enc) {
                  * call-progress frames keep 0.1 */
                 const double share_limit = tones[t].share_limit;
                 bad = coded != TONE_FRAMES - 3 || worded != TONE_FRAMES - 3 || !(fabs(level) <= 3.0)
-                      || !(fabs(twist) <= 3.0) || !(share >= 0.0 && share <= share_limit);
+                      || !(fabs(twist) <= 3.0) || !(share >= 0.0 && share <= share_limit) || !(fabs(reach) <= 1.0);
                 for (int c = 0; c < tones[t].count; c++) {
                     bad |= !(fabs(g[c] - tones[t].f[c]) <= 0.015 * tones[t].f[c]);
                 }
-            } else if (coded == 0) {
-                /* under the tracker's reach: coded as speech, played under the decoder's quiet-frame loss */
-                bad = !(fabs(level + loss) <= 2.0);
+            } else {
+                /* under the tracker's reach (-56 to -61 dBFS by kind, test_quiet_tone_frames()): no frame is played
+                 * as a tone model, and the frames, coded as speech (some at the row's code by the speech analysis'
+                 * own pitch: the dial tone's 87.5 Hz fundamental), play under the decoder's quiet-frame loss */
+                bad = worded != 0 || !(fabs(level + loss) <= 2.0);
             }
             printf("IMBE tone %s at %.0f dBFS: code %d on %d of %d frames, the tone word on %d, played %+.2f dB "
                    "from the input (the decoder's loss on its models %.2f dB) at %.1f Hz (and %.1f Hz; twist %+.2f "
-                   "dB), the others' decoded share %.4f\n",
-                   tones[t].name, levels[k], b0, coded, TONE_FRAMES - 3, worded, level, loss, g[0], g[1], twist, share);
+                   "dB), the others' decoded share %.4f, the decoded tone level %+.2f dB from the target\n",
+                   tones[t].name, levels[k], b0, coded, TONE_FRAMES - 3, worded, level, loss, g[0], g[1], twist, share,
+                   reach);
             fails += bad;
         }
     }
@@ -584,17 +608,23 @@ test_tone_trailing(void* enc) {
                 last = f;
             }
         }
+        /* the tone ends with frame 29 of the input: its last tone model lies there or a frame or two on */
+        if (last < 27 || last > 33) {
+            printf("IMBE tone trailing frame, %s: the last tone model at frame %d\n", kind ? "single" : "DTMF", last);
+            fails++;
+            continue;
+        }
         double tone = 0.0, trail = 0.0;
         for (int i = 0; i < 160; i++) {
-            tone += (double)r.out[last][i] * r.out[last][i];
-            trail += (double)r.out[last + 2][i] * r.out[last + 2][i];
+            tone += (double)r.out[(160 * last) + i] * r.out[(160 * last) + i];
+            trail += (double)r.out[(160 * (last + 2)) + i] * r.out[(160 * (last + 2)) + i];
         }
-        const int trailing = last >= 0 && last + 2 < TONE_FRAMES && r.b0[last + 1] == b0 && r.b0[last + 2] != b0;
+        const int trailing = r.b0[last + 1] == b0 && r.b0[last + 2] != b0;
         printf("IMBE tone trailing frame, %s: the last tone frame %d, the frame after %s the row's code (%d, %d); "
                "frame %d, after it, %.1f dB under the last tone frame's\n",
                kind ? "single" : "DTMF", last, (r.b0[last + 1] == b0) ? "keeps" : "leaves", r.b0[last + 1],
                r.b0[last + 2], last + 2, 10.0 * log10((tone + 1e-30) / (trail + 1e-30)));
-        fails += kind ? (last < 0 || r.b0[last + 1] == b0) : !trailing;
+        fails += kind ? (r.b0[last + 1] == b0) : !trailing;
     }
     return fails != 0;
 }
@@ -641,7 +671,8 @@ tone_speech_pass(void* enc, const float* pcm, const int inject[TONE_FRAMES], cha
 
 /*
  * A DTMF burst and a dial-tone burst inside a voice: the encoder sends the tone's row only on the tone's frames and
- * the one trailing frame after it, returns to speech codes after it (no stuck tone), and frames rejected for an
+ * the one trailing frame after it, by the input's construction and the tracker's timing (below), returns to speech
+ * codes after it (no stuck tone), and frames rejected for an
  * untrusted history leave no trace: the stream with the rejected calls is the stream without them, frame for frame.
  * The classes of the bad-history test, one per frame inside the tone (rejected before any state moves), and a
  * history whose model overflows (rejected after the analysis and the tracker have moved, so that both must be rolled
@@ -673,18 +704,28 @@ test_tone_inside_speech(void* enc) {
         if (tone_speech_pass(enc, pcm, inject, reference) != 0) {
             return 1;
         }
-        int first = -1, last = -1, outside = 0;
+        /* The tone fills input frames 20 to 39: the tracker sends a DTMF tone from its first span (frame 20 or
+         * 21), a call-progress tone once it has filled three spans (frame 23 or 24; the speech analysis can code the
+         * dial tone's frames before at its 87.5 Hz fundamental, the row's code, as speech), each to its last span
+         * (a call-progress tone held up to two frames after), and the trailing frame follows: every frame from 22
+         * (24) to 38 must carry the row, none before 20 or after 44. */
+        const int from = (bursts[t].id >= 160) ? 24 : 22;
+        int first = -1, last = -1, inside = 0, outside = 0;
         for (int f = 0; f < TONE_FRAMES; f++) {
             if (frame_b0(reference[f]) == b0) {
                 first = (first < 0) ? f : first;
                 last = f;
+                inside += f >= from && f <= 38;
+                outside += f < 20 || f > 44;
             }
         }
-        for (int f = 0; f < TONE_FRAMES; f++) {
-            outside += frame_b0(reference[f]) == b0 && (f < first || f > last);
-        }
-        if (first < 2 || last - first < 16 || last + 1 >= TONE_FRAMES) {
-            printf("IMBE tone inside speech, %s: the row's code on frames %d to %d\n", bursts[t].name, first, last);
+        if (inside != 39 - from || outside != 0 || first < 20 || last > 44) {
+            printf("IMBE tone inside speech, %s: the row's code on %d of frames %d to 38, %d outside 20 to 44:",
+                   bursts[t].name, inside, from, outside);
+            for (int f = 18; f < 46; f++) {
+                printf(" %d", frame_b0(reference[f]));
+            }
+            printf("\n");
             return 1;
         }
         for (int c = 1; c <= 6; c++) {
@@ -699,9 +740,9 @@ test_tone_inside_speech(void* enc) {
             differ += memcmp(reference[f], observed[f], 88) != 0;
         }
         printf("IMBE tone inside speech, %s: the row's code on frames %d to %d (the last the trailing frame), none "
-               "outside; rejected calls before 12 of them change %d frames\n",
+               "outside 20 to 44; rejected calls before 12 of them change %d frames\n",
                bursts[t].name, first, last, differ);
-        fails += outside != 0 || differ != 0 || frame_b0(reference[last + 1]) == b0;
+        fails += differ != 0;
     }
     return fails != 0;
 }
@@ -745,7 +786,7 @@ test_quiet_tone_frames(void* enc) {
                 loss += r.loss[f] / 30.0;
                 for (int i = 0; i < 160; i++) {
                     in += (double)pcm[(160 * (f - 1)) + i] * pcm[(160 * (f - 1)) + i] * 32768.0 * 32768.0;
-                    out += (double)r.out[f][i] * r.out[f][i];
+                    out += (double)r.out[(160 * f) + i] * r.out[(160 * f) + i];
                 }
             }
             printf("IMBE quiet tone frames: %s at %d dBFS: %d of 30 frames at the row's code, %d tone models, played "
