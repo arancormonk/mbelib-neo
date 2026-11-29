@@ -476,6 +476,8 @@ replica(float out[160], const mbe_parms* history, const mbe_parms* enh_before, d
     const float rm0 = mbe_spectralAmpEnhanceWithRm0(&cur, MBE_HIGH_BAND_GAIN_IMBE);
     const enum mbe_voiced_synthesis rendering =
         provoice ? MBE_VOICED_SYNTHESIS_DVSI_PROVOICE : MBE_VOICED_SYNTHESIS_DVSI_IMBE;
+    /* The limit the data path names: P25's full scale, ProVoice's headroom (imbe4400_render()). */
+    const enum mbe_output_limit output = provoice ? MBE_OUTPUT_LIMITED : MBE_OUTPUT_LIMITED_FULL_SCALE;
     if (smooth) {
         mbe_applyAdaptiveSmoothingWithRm0Limit(&cur, enh_after, rm0, MBE_AMPLITUDE_LIMIT_NONE);
     }
@@ -487,12 +489,11 @@ replica(float out[160], const mbe_parms* history, const mbe_parms* enh_before, d
     if (smooth) {
         /* Rendered, not muted, whatever the error rate: the muted case's state is compared with this one. */
         cur.mutingThreshold = 1e9f;
-        mbe_synthesizeRepeatedSpeechStartf(out, &cur, enh_after, rendering, MBE_SYNTHESIS_CONTINUES,
-                                           MBE_OUTPUT_LIMITED);
+        mbe_synthesizeRepeatedSpeechStartf(out, &cur, enh_after, rendering, MBE_SYNTHESIS_CONTINUES, output);
     } else {
-        mbe_synthesizeSpeechWithPreEnhRm0f(out, &cur, enh_after, rm0,
-                                           provoice ? MBE_MUTE_NOISE_COMFORT : MBE_MUTE_NOISE_SPEC, rendering,
-                                           MBE_AMPLITUDE_LIMIT_NONE);
+        mbe_synthesizeSpeechWithPreEnhRm0Startf(out, &cur, enh_after, rm0,
+                                                provoice ? MBE_MUTE_NOISE_COMFORT : MBE_MUTE_NOISE_SPEC, rendering,
+                                                MBE_AMPLITUDE_LIMIT_NONE, MBE_SYNTHESIS_CONTINUES, output);
     }
     *rendered = cur;
     *enh_after = cur;

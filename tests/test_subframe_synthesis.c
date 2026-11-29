@@ -67,12 +67,15 @@
  * statement as the library stores them, and no multiply-add contracted where
  * the target fuses them (CMake defines MBELIB_TEST_FP_CONTRACT_OFF where it
  * builds library and tests with -ffp-contract=off, the Debug builds of GCC and
- * Clang). Elsewhere the test compares within a tolerance, which cannot tell
- * the pulse times formed in double from the same times formed in float. */
+ * Clang), nor in the library alone (MBELIB_TEST_LIBRARY_NATIVE_FMA: a natively
+ * tuned Release library on a host that fuses them, whose samples came out up
+ * to 6.5e-7 of the pair's peak from this test's). Elsewhere the test compares within a
+ * tolerance, which cannot tell the pulse times formed in double from the same
+ * times formed in float. */
 #if MID_PITCH_FAST_MATH || !defined(FLT_EVAL_METHOD)
 #define PULSE_REPLICA_EXACT 0
 #elif (FLT_EVAL_METHOD == 0 || (FLT_EVAL_METHOD == 2 && !defined(__OPTIMIZE__)))                                       \
-    && (!defined(__FP_FAST_FMA) || defined(MBELIB_TEST_FP_CONTRACT_OFF))
+    && (!defined(__FP_FAST_FMA) || defined(MBELIB_TEST_FP_CONTRACT_OFF)) && !defined(MBELIB_TEST_LIBRARY_NATIVE_FMA)
 #define PULSE_REPLICA_EXACT 1
 #else
 #define PULSE_REPLICA_EXACT 0

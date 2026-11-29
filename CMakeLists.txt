@@ -621,6 +621,38 @@ set(_mbelib_native_config "0")
 if(_mbelib_native_flags)
     set(_mbelib_native_config "${_mbelib_release_like_config}")
 endif()
+# Whether the native flags give the libraries a target that fuses
+# multiply-adds. GCC and Clang then contract a * b + c in the release-like
+# configurations (Debug's -ffp-contract=off does not reach them), while the
+# tests, compiled for the default target, do not: a test that forms the
+# library's float arithmetic itself cannot expect its bits there
+# (MBELIB_TEST_LIBRARY_NATIVE_FMA, below).
+set(MBELIB_NATIVE_FUSES_MULTIPLY_ADD OFF)
+if(
+    _mbelib_native_flags
+    AND CMAKE_C_COMPILER_ID MATCHES "Clang|GNU"
+    AND NOT CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "MSVC"
+)
+    list(JOIN _mbelib_native_flags " " _mbelib_native_fma_flags)
+    set(_mbelib_native_fma_saved_flags "${CMAKE_REQUIRED_FLAGS}")
+    set(CMAKE_REQUIRED_FLAGS "${_mbelib_native_fma_flags}")
+    unset(MBELIB_NATIVE_HAS_FMA CACHE)
+    check_c_source_compiles(
+        [=[
+#if !defined(__FP_FAST_FMA) && !defined(__FP_FAST_FMAF) && !defined(__FMA__) && !defined(__ARM_FEATURE_FMA)
+#error no fused multiply-add
+#endif
+int main(void) { return 0; }
+]=]
+        MBELIB_NATIVE_HAS_FMA
+    )
+    set(CMAKE_REQUIRED_FLAGS "${_mbelib_native_fma_saved_flags}")
+    if(MBELIB_NATIVE_HAS_FMA)
+        set(MBELIB_NATIVE_FUSES_MULTIPLY_ADD ON)
+    endif()
+    unset(_mbelib_native_fma_flags)
+    unset(_mbelib_native_fma_saved_flags)
+endif()
 function(_mbelib_apply_native target)
     set(_mbelib_native_target_flags ${_mbelib_native_flags})
     if("-Wa,-muse-unaligned-vector-move" IN_LIST _mbelib_native_flags)
@@ -2206,6 +2238,15 @@ if(MBELIB_BUILD_TESTS)
             )
         elseif(CMAKE_C_COMPILER_ID MATCHES "Clang|GNU|IntelLLVM")
             target_compile_options(${_mbelib_test_target} PRIVATE -UNDEBUG)
+        endif()
+        # The natively tuned libraries may contract multiply-adds that a test
+        # compiled for the default target evaluates as written.
+        if(MBELIB_NATIVE_FUSES_MULTIPLY_ADD)
+            target_compile_definitions(
+                ${_mbelib_test_target}
+                PRIVATE
+                    "$<${_mbelib_native_config}:MBELIB_TEST_LIBRARY_NATIVE_FMA=1>"
+            )
         endif()
     endforeach()
     unset(_MBELIB_TEST_TARGETS)

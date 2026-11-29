@@ -1391,7 +1391,9 @@ passes_at(int b0, unsigned word, int l1, int l2, char imbe_d[88]) {
     float logm[57];
     int K;
     tone_amplitudes(logm, harmonics_of(b0, &K), l1, l2, 11.0f, 2.0f);
-    return settled(imbe_d, b0, word, logm).Vl[0] == tone_word(b0, l1, l2);
+    /* A named copy: an array member of a struct returned by value is no lvalue (MSVC's C4223). */
+    const mbe_parms frame = settled(imbe_d, b0, word, logm);
+    return frame.Vl[0] == tone_word(b0, l1, l2);
 }
 
 /*

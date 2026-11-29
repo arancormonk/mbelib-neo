@@ -2042,7 +2042,11 @@ static void
 imbe4400_synthesize_frame(float* aout_buf, mbe_process_result* result, enum mbe_mute_noise mute_noise,
                           mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced) {
     int frame_muted = mbe_isMaxFrameRepeat(cur_mp) || mbe_requiresMuting(cur_mp);
-    struct imbe_tone tone;
+    /* Read only behind plays_tone: when imbe4400_take_tone() returns 1 it has
+     * written every field read here (a tone it refuses may have written some,
+     * and none of them is read). Initialised for MSVC, whose C4701 does not
+     * follow the flag. */
+    struct imbe_tone tone = {0};
 
     /* Only imbe4400_play_tone() marks a frame MBE_FRAME_MARK_TONE, on the
      * frame it plays: the decoders never do, and the history never holds the
