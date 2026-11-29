@@ -4,11 +4,11 @@
 The 2.6.0 review began from commit
 `8cc203314419ae38377bfc469041c3b2d534d9c5` on 2026-10-17. Historical source,
 integration changes and exposure records were examined by the integrating
-Codex agent and retained in a local sibling audit directory. They are excluded
+agent and retained in a local sibling audit directory. They are excluded
 from release artifacts. This engineering procedure is not a legal certification
 or a finding that historical releases were cleared.
 
-An independent Codex implementation agent received no inherited conversation
+An independent implementation agent received no inherited conversation
 or prior implementation source. Its separate workspace contained the
 TIA-102.BABA and BABA-1 specifications, public/private interface declarations,
 project portability macros, pinned pffft-neo, and mathematical/state contracts
