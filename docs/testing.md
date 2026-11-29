@@ -770,27 +770,44 @@ The CTest suite includes:
   entries shifted by 1/4096 (`test_ambe2400_encoder`, `test_golden_pcm`); the gain offset -0.072
   (`test_ambe2400_encoder`, `test_params`, `test_golden_pcm`); the encoder on a copy of the old table
   with the decoder on the new (`test_ambe2400_encoder`, `test_ambe_block_lengths`).
-- untrusted magnitudes at the spectral enhancement (`test_untrusted_magnitudes`; [DVSI
-  parity](dvsi-parity.md#untrusted-magnitudes)): seven classes (a negative value, a NaN of either
-  sign, both infinities, -0, a negative subnormal) at one harmonic, on every third, on all of them and
-  in the review's dial shape (`Ml[4]` 327680, `Ml[5]` 655360, every third other harmonic the class,
-  the rest 0, `log2Ml` -4), in all three states of a D-STAR, rate-33, P25 and ProVoice stream through
-  the public data paths after three frames of random bits, replayed by a lost frame (C0 uncorrectable
-  for the AMBE codecs, C0 and total errors over P25's repeat threshold for P25 and ProVoice): the lost
-  frame and the two frames after it play exactly as the same states with those magnitudes at +0
-  (status, result flags and errors, samples and returned states by their bits, -0 counted as +0 in the
-  states; no tolerance: both sides run the same library), 112 replays; `mbe_spectralAmpEnhance()` on
-  the same 28 forgeries of a 30-harmonic model as on their zeroed twins, a model all of whose
-  magnitudes are such values enhancing to all zero (-0 kept where it was), and positive finite
-  magnitudes up to `FLT_MAX` staying positive. Mutations, each built in Debug with
-  `test_untrusted_magnitudes`, `test_golden_pcm`, `test_frame_paths` and `test_p25_tones` run (the
-  function whose assertion fails in brackets): the pass removed, negative values only, NaNs only,
-  infinities kept, the pass after the enhancement instead of before it, the absolute value taken
-  instead of 0 (`test_codec_paths`), -0 written as +0 and huge positive magnitudes written
-  (`test_enhancement`); the comparison as a float comparison (`!(m >= 0) || m > FLT_MAX`) survives in
-  Debug, where the IEEE comparisons decide alike, and fails in dev-release's configuration
-  (`test_codec_paths`); surviving by construction: the pass after the cosines (the cosines read no
-  magnitude). No golden hash moved.
+- untrusted magnitudes (`test_untrusted_magnitudes`, and in `test_p25_tones`
+  `test_tone_tests_see_untrusted_magnitudes`; [DVSI parity](dvsi-parity.md#untrusted-magnitudes)):
+  nine classes (a negative value, a quiet and a signalling NaN of either sign, both infinities, -0,
+  a negative subnormal), every value written and read with `memcpy` (a float copy in an x87 build
+  quiets a signalling NaN), at one harmonic, on every third, on all of them and in the review's dial
+  shape (`Ml[4]` 327680, `Ml[5]` 655360, every third other harmonic the class, the rest 0, `log2Ml`
+  -4). The pass itself, `mbe_clear_untrusted_magnitudes()`, by the stored bits right after it: every
+  class in `Ml[1..L]` at +0, +0, the least and the largest subnormal, FLT_MIN, 100, FLT_MAX, -0 and
+  every slot above L as written, a model of L 0, 57 or -1 untouched, a second pass a no-op. Each
+  codec's public data path (D-STAR, rate 33, P25, ProVoice) after three frames of random bits, every
+  class in all three states, replayed by a lost frame and the two frames after it: status, the whole
+  result and the samples by their bits as the zeroed twin's (no tolerance: both sides run the same
+  library in one build), the returned states by their bits but for slots of Ml that hold the caller's
+  value (a NaN class by its class alone) where the twin holds +0, which slots of each state hold it
+  pinned per codec, kind of class, extent and frame (144 replays), and the forgery changing the
+  stream's samples. A decoded infinity (a history `log2Ml[4]` of 65536, an all-zero P25 frame): finite
+  samples, the history keeping it, the model played +0. The enhancement on every class with
+  sentinels of the class above L (kept), a model of nothing but such values (all zero, -0 kept), and
+  a clean model through `mbe_spectralAmpEnhanceWithRm0()` bit for bit as through
+  `mbe_spectral_enhance()`, the energy too. The public synthesizer, float and 16-bit, every class in
+  the current model, the previous one, both and one model passed as both: finite samples and both
+  returned models as the zeroed twin's (-0 kept on both sides), 72 cases; 30 rejected calls (both
+  entry points, with and without an output buffer, a harmonic count of 0 or 57 in either model, either
+  model or both null, a valid pair without an output buffer) leave both models' bits as they were. The public adaptive smoothing on every class
+  and extent: the model as its twin's. A dial history with a negative or -0 off-tone magnitude plays
+  as speech, its zeroed twin the tone. Mutations, each built in Debug with `test_untrusted_magnitudes`,
+  `test_golden_pcm`, `test_frame_paths`, `test_p25_tones` and `test_adaptive_equations` run (the
+  function whose assertion fails in brackets): the pass removed from the enhancement and the pass after
+  the enhancement (`test_codec_paths`); negative values only, NaNs only, infinities kept, the absolute
+  value instead of 0, -0 written as +0, huge positive values written, all 56 slots scanned, signalling
+  NaNs let through, 100 written as 101 and positive subnormals erased (`test_the_pass`); the public
+  synthesizer's previous model not cleared and the smoothing's guard removed (`synth_case`), and the
+  synthesizer clearing before the core accepts the call and writing the current model on a call
+  without an output buffer (`test_public_synthesizer`); the comparison as
+  a float comparison (`!(m >= 0) || m > FLT_MAX`) survives in Debug, where the IEEE comparisons decide
+  alike, and fails in dev-release's configuration (`test_the_pass`); surviving by construction: the
+  pass after the cosines (the cosines read no magnitude) and an aliased model cleared a second time
+  (the pass is idempotent). No golden hash moved.
 - rate 33's gain cap (`test_ambe2450_gain_cap`, `test_ambe2450_encoder`; [DVSI
   parity](dvsi-parity.md#rate-33-the-gain-cap)): through the public decoder, repeated frames at the top
   gain index rise to 13.0 exactly (by bits) from the fifth frame and stay, the frames before it the
