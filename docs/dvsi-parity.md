@@ -2695,8 +2695,10 @@ sends a pure tone as such frames: a 140 Hz tone at -33.468 dBFS goes out at gain
 60. `test_imbe7200_encoder`, measured: the models sent at -32.882, -52.777 and -72.644 dBFS (read from
 their decoded parameters, calibrated on a loud voice), the decode at -41.261, -64.851 and -84.633 dBFS,
 7.793, 11.383 and 11.165 dB under the input; predicted by the test's own copy of the rule from the
-frames' decoded means, 8.693, 12.041 and 12.041 dB (the test allows 2 dB between the two). DVSI's encoder sends the tone form its decoder plays at full level
-([Known differences](#known-differences)).
+frames' decoded means, 8.693, 12.041 and 12.041 dB (the test allows 2 dB between the two). 140 Hz is no
+Table 9 tone; a Table 9 tone that the tracker takes is sent since the IMBE encoder's tone frames in the
+form its decoder plays at full level, as DVSI's encoder sends it ([The IMBE encoder's tone
+frames](#the-imbe-encoders-tone-frames); [Known differences](#known-differences)).
 
 **Not known**: what DVSI's decoder computes; whether the level is the mean log2 magnitude or the gain
 index's level (they fit alike on these vectors); the knee's exact shape (a clamp fits to an rms of 0.056
@@ -4197,6 +4199,208 @@ quadratic, which between two frames of one code still differs from the code's pi
 for seconds drifts out of phase with DVSI's (`cp2` in anti-phase); DVSI's decoder holds the pitch, as
 the tone path does. `noisy` 1944 to 1946, the dial tone at code 141 and the two frames after it:
 residual 0.869, 0.249, 0.980 → 0.011, 0.003, 0.002 (the study's scratch build kept 0.58 on 1945).
+
+### The IMBE encoder's tone frames
+
+[P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames) is the decoder's side: DVSI's P25
+encoder sends a tone as voice frames at the pitch code and voicing word of its row in the decoder's
+table. On DVSI's own bit streams of its 52 tone vectors it sends them on the frames its rate-33
+encoder sends tone frames: over the runs of three or more rate-33 tone frames of one index, the P25
+frame of each run's middle frame carries one code and one word per index, the same for every run of
+it, for all 154 indices of those streams (a scratch script on DVSI's bits, decoded by the library's
+decoder for the voicing). Until this change the library's IMBE encoder had no tone detection: it coded
+a tone by the speech analysis, at another code and level, so the decoder hardly ever played its tone
+model for the library's own encodings (on the same frames, below: 26 of DVSI's 638 steady single-tone
+frames and 1,501 of 12,540 dual-tone ones; no call-progress frame).
+
+**The rule.** The IMBE encoder runs the tone detector and tracker the D-STAR and AMBE+2 encoders run
+(`mbe_tone_track()`, the same span offset; the tracker is encoder state, reset with the encoder and
+rolled back with the analysis when a frame fails). On a frame the tracker gives a tone it sends a
+voice frame at the tone's row, found from the index by one lookup in the decoder's file,
+`mbe_imbe4400_tone_row_of_id()`, which reads the decoder's own table (`imbe_tone_rows`, the one source
+of codes and words): the row at the code and harmonics of the index, the code a single tone's
+`floor((512 l - 39 ID) / ID)` (the code `floor(4 pi / w0 - 39)` of the fundamental `31.25 ID / l` Hz,
+l Annex J's harmonic number, in integers) or a dual tone's `floor((2^20 - 39 s) / s)` with s Annex
+J's fundamental on the 2^-19 grid (`mbe_tone_dual_harmonics()` in `mbe_tone.h`, which the played
+steps read too; IDs 145 and 147 DVSI's own). These integer forms reproduce the code and word of
+DVSI's P25 bit streams for all 151 indices that have a row; they are not known to be DVSI's
+arithmetic. Single tones 120 to 122, whose harmonic lies past their code's harmonic count (DVSI sends
+them at b0 2 and 3), have no row and are coded as speech, as before. The frame's amplitudes:
+
+| | Single tone | DTMF, KNOX | Call progress |
+|---|---|---|---|
+| Tone harmonics (l1, l2), over the detector's amplitude (peak per component, 16-bit scale) | 0.516 | 0.516 | 0.549 |
+| Every other harmonic, over a tone harmonic: the first share tried | 0.0012 | 0.0212 | 0.1 |
+| ... the most (each further try doubles the share) | 0.0012 | 0.05 | 0.1 |
+
+Each share is quantized in up to six passes from the same history, each pass moving the tone
+harmonics' targets by the error of the decoded tone level (the rms of the decoded magnitudes at l1
+and l2), since how closely the quantizer reaches a lone harmonic depends on its block and on the
+prediction; the correction is halved each time a pass lands on the other side of the target from the
+pass before (in full, the passes oscillated where the quantizer reaches two levels either side of the
+target: a steady dial tone at -33 dBFS, frame 33, 3.3 dB over). A trial counts only if the encoder may
+return its decoded model and both tone harmonics decode to positive normal magnitudes (a trial that
+does not ends its share's passes at once; with no usable trial the call fails, the context and
+`cur_mp` rolled back as on any history the encoder cannot code, the 88 output bits already written).
+Of every trial of every share tried the one whose decoded tone level lies nearest the target is sent
+(the smaller share on a tie), and the share stops rising once a trial lies within 1 dB of the target
+on either side, or at the ceiling, where every trial can still lie outside it. The single
+tone's and the pair's levels, calibrated at 0.517 and 0.515, are one, 0.516: their frames' spread
+cannot tell them apart. A pair's first share is DVSI's own, the median decoded
+share of DVSI's steady pair frames (0.0212); a single tone's 0.0012 decodes at 0.0024 of the tone,
+DVSI's 0.0026. A call-progress frame keeps 0.1: from DVSI's share (0.0133) up, this library's decoder
+plays the dial tone's two components about 4 dB apart (`test_imbe7200_encoder`: twist +4.2 to +4.4 dB
+at -13 to -53 dBFS), at 0.1 within 1.7 dB. A call-progress tone model takes the decoder's quiet-frame
+gain ([P25: quiet frames](#p25-quiet-frames)), but on the histories the encoder's own decoded frames
+leave no call-progress frame the tracker takes decodes with its mean under the gain's knee (each
+call-progress tone from -45 dBFS down to the tracker's limit, -61 dBFS, at least 2.46 over it in log2),
+so none is raised; a caller's extreme history can bring one under it, and the decoder then plays it
+lower by the gain, as speech or, where its take test takes the frame, as a call-progress tone model
+(the review's cases, frame 8 of a -60 dBFS dial tone: on a history of `log2Ml[1..6]` +16 and
+`[7..41]` -16 a mean of -2.138, played as speech; on one of `log2Ml[4]` and `[5]` 30, every other 0,
+-2.013, played as a call-progress tone model); a raise by the law's inverse was built and removed,
+code no input reached. The invariant rests on the share of 0.1: at DVSI's 0.0133 the same
+tones' quietest frames decode with their means 0.13 under the knee, and a raise would be needed again. A tone model of one amplitude takes no gain. The frame after a
+DTMF, KNOX or call-progress tone that no tone follows keeps the row's code and word once, its
+amplitudes quantized toward the gain table's lowest level, near silence (a target: in the review's
+case the decoded log2 magnitudes lie from -3.38 to -1.98; DVSI's trailing frames decode near silence,
+below). With the tracker's hold, the tone frames and the trailing frame replace the first frames of
+whatever follows the tone, speech included (a dial tone ending with frame 69 and speech from frame 70:
+the trailing frame goes out on frame 72, when the analysis' frame holds speech alone). A single tone
+has none.
+Speech frames, the D-STAR and AMBE+2 encoders and every decoder are unchanged; the encoder's returned
+model is the public decoder's on the bits it sends, as before.
+
+**How the levels and the other harmonics were chosen.** Frame by frame over the 52 tone vectors
+(a scratch script, both encodings decoded by this library's decoder): DVSI's row frames are
+the frames of DVSI's P25 bits whose code and word are a row's (of several rows of one code and word,
+the one whose harmonics hold the most decoded energy); the library's frame f is compared with
+DVSI's frame f + k, k per vector of -2..2 by the most agreement of code and word on DVSI's row
+frames (k = -1 on 36 vectors, +1 on 9, +2 on 6, -2 on 1); a steady frame is one whose two neighbours
+are DVSI row frames of the same row. Each level is the one that brings the median, over the steady
+frames of its kind, of the library's decoded tone level from its own encoding over the same from
+DVSI's encoding to 0 dB. For the other harmonics two forms were tried with the passes: what the
+analysis measures on the row's grid (`mbe_analysis_measure_at()`, as the fixed unvoiced code's
+amplitudes are measured) and a fixed share. The fixed share keeps the decoded tone level nearer
+DVSI's (steady dual tones, levels recalibrated in each form: the share -0.01 dB [10th, 90th
+percentile -2.07, +1.23], the measured spectrum -3.69 [-11.50, +0.40]; single tones +0.07 [-1.17,
++0.65] against +0.74 [-2.18, +2.04]) and was kept; the measured spectrum agrees with DVSI's gain index
+more often (499 of 12,457 steady dual frames against 1), since DVSI's decoded others follow a smooth
+envelope falling from the tone harmonics. DVSI's own decoded share for a single tone, 0.0012,
+serves; DVSI's shares for a pair (0.002 to 0.027 in its decodes) left the quantizer unable to reach
+a pair's tone level on codes of many harmonics (up to 20 dB low: `dtone_2`, code 189, 52 harmonics),
+and 0.05 lets it; with the share chosen per frame from 0.0212 up (below), the steady pairs' decoded
+share is 0.0255 [10th, 90th percentile 0.0212, 0.0624] (DVSI's 0.0212 [0.0041, 0.0575]) where the fixed
+0.05 left 0.0543 [0.0458, 0.0691], the tone level +0.02 → +0.02 dB in the median (its 10th to 90th
+percentile spread 2.11 → 1.82 dB) and the first and edge frames' level -1.68 → -1.33 dB, at a mean of
+8.79 quantizations per pair frame (18 at most) against 6 (the frames of other kinds take
+6). A first form of the ladder took any trial over the target as reached (the review's case: DTMF 0 at
+-29 dBFS, frame 13, 1.67 dB low at 0.0212 and 2.35 dB high at 0.0424, the latter sent); against that
+form, the nearest-trial rule moved the steady pairs' level +0.04 → +0.03 dB [-0.93, +1.01 → -0.96,
++0.87], the decoded share 0.0255 → 0.0262, the first frames -1.40 → -1.31 dB, the gain index's agreement
+not at all; the halved correction then +0.03 → +0.02 dB [-0.96, +0.87 → -0.96, +0.87], the share
+0.0262 → 0.0255, the first frames -1.31 → -1.33 dB, the gain index 16 → 17 frames, and the
+call-progress played level +0.27 → +0.22 dB [-1.80, +2.14 → -1.84, +1.89]. The fixed shares' pair frames would carry, at a decoder that does
+not take them as tone models (the first frames here; other implementations always), about a tenth of
+the pair's power in the other harmonics, where DVSI's carry a few hundredths; and their decoded share
+lay nearer the decoder's tone limits, which this library brackets from DVSI's decoder only.
+
+**How close the passes come.** The decoded tone level against the encoder's own target (the kind's
+level times the detector's amplitude), over a sweep outside the tone vectors: four single tones (500,
+1000, 2000 and 3000 Hz), the 16 DTMF and 16 KNOX pairs and the four call-progress tones, each from
+silence for 60 frames at -13, -23, -29, -33, -43 and -53 dBFS per component, every frame the tracker
+takes (14,376; a scratch driver on scratch copies of the library, the error the encoder's own of the
+trial sent). Decoded over target, median, the 90th percentile and the worst of its magnitude (the
+worst's sign), with the correction halved (in brackets, in full, the form before):
+
+| | First frame of a run | Second and third | Steady (fourth on) |
+|---|---|---|---|
+| Single tone (24, 48, 1,368 frames) | -2.97; 5.21; -5.46 (same) | -0.33; 0.74; -1.05 (same) | -0.20; 0.43; +0.69 (-0.20; 0.41; +0.69) |
+| DTMF (96, 192, 5,472) | -2.57; 6.05; -7.32 (same) | -0.41; 2.74; -4.29 (-0.42; 2.74; -4.29) | -0.07; 0.75; +1.53 (-0.08; 0.78; -2.34) |
+| KNOX (96, 192, 5,472) | -3.39; 5.53; -7.44 (same) | -0.40; 1.41; -4.55 (-0.41; 1.41; -4.55) | -0.08; 0.80; -2.04 (-0.09; 0.81; -2.70) |
+| Call progress (24, 48, 1,344) | -0.31; 1.17; -2.09 (-0.31; 1.30; -2.09) | -0.19; 0.64; -0.98 (-0.20; 0.80; -2.52) | -0.01; 0.84; +2.43 (+0.04; 1.38; -3.34) |
+
+Quantizations per frame are the same or fewer (pairs' steady frames 7.83 and 7.49 against 8.13 and
+7.85). The halved correction was kept: the call-progress and pair steady frames' worst cases and 90th
+percentiles fall, the medians stay, and DVSI's frames' medians stay (above). A second form, six
+open-loop trials per share beside the passes (the first target moved by -3, -2, -1, +1, +2 and +3
+dB), was measured and left out: it doubled the quantizations and moved the steady pairs' 90th
+percentile 0.79 → 0.78 dB and the call-progress one 1.39 → 1.07 dB (worst 3.34 → 2.77), less than the
+halving alone (0.77 and 0.84, worst 2.43); the two together 0.77 and 0.79 at the doubled cost. Neither form changes the first frames: from
+silence the passes raise the targets by 50 to 75 dB and the decoded level still rises by only 1 to 2
+dB a pass, the reach of six passes from the history of the frame before. DVSI's own first frames stand
+at full level (a run's first frame over its middle, median 1.007, the study's reading of DVSI's bits),
+so the first frames are a difference from DVSI's encoder that the search does not close (below, Not
+known; the first frames from silence here lie lower than on DVSI's vectors, -1.33 dB from DVSI's
+there for pairs).
+
+**What it does** (the change's code, `606f13c`; before, a build of `90abf2d`, whose code `2502960`
+keeps; DVSI's figures by the same selection):
+
+| | Single tone | DTMF, KNOX | Call progress |
+|---|---|---|---|
+| Steady frames (DVSI's) | 638 | 12,540 | 381 |
+| ... the library's frame at the same code and word, before → after | 26 → 631 | 1,470 → 12,457 | 0 → 364 |
+| ... played as a tone model, the library's bits, before → after (DVSI's bits) | 26 → 631 (632) | 1,501 → 12,407 (12,534) | 0 → 364 (381) |
+| ... decoded tone level, the library's over DVSI's, median [10th, 90th], before → after | -7.73 → +0.05 dB [-0.62, +0.53] | -11.16 → +0.02 dB [-0.96, +0.87] | none → +0.22 dB played [-1.84, +1.89] |
+| ... the other harmonics' decoded share (DVSI's) | 0.0024 (0.0026) | 0.0255 (0.0212) | 0.0960 (0.0133) |
+| ... the same gain index (b2) | 9 | 17 | 0 |
+| ... whole rows equal | 0 | 0 | 0 |
+| A run's first frame (DVSI's), the library's at the same code and word | 135 of 148 | 1,084 of 1,223 | 6 of 17 |
+| ... the library's frame before it already at the row | 14 | 70 | 2 |
+| ... level of the first and other edge frames, median [10th, 90th] | -2.35 dB [-5.05, +0.13] | -1.33 dB [-5.66, +0.88] | +0.30 dB (12 frames) |
+
+(The call-progress level is the played one, the decoded tone level times the decoder's quiet-frame
+gain at the frame's decoded mean by the script's own copy of the law: DVSI's call-progress tone
+models' decoded means lie under the knee on 138 of its 381 steady frames, the library's on none, so
+DVSI's decoded level is the higher and its played level the same; decoded, the median is -0.11 dB
+[-10.30, +1.89].) Of DVSI's 1,083 dual trailing frames (the last row frame of a run, the frame after
+it no row frame) the library's frame carries the row's code and word on 920; DVSI's decodes 77.8 dB
+under its frame before's tone (median), the library's 84.4 dB. The library sends a row's code and word
+on 197 frames where DVSI's frame carries none, 95 of them next to DVSI's row frames. Where DVSI's
+first tone frame comes a frame after the rate-33 run's first (112 runs in the brief's count of DVSI's
+bits), the library's frame before DVSI's first already carries the row in 86 runs (70 dual, 14 single,
+2 call progress), DVSI's frame there carrying speech; no rule was found and the library is left as it
+is. Of the library's frames at a call-progress row's code and word over the 52 vectors, the 429 its
+decoder plays as tone models all decode with their means over the knee (DVSI's steady frames under it
+on 138 of 381), as the invariant above says; the 10 under it are trailing frames, which play as no
+tone model.
+
+**Quiet tones** (`test_imbe7200_encoder`, a 1000 Hz single tone, DTMF "1" and the dial tone, the
+peak of each component; frames 20 to 49): the tracker takes the single tone down to -56 dBFS, the
+pair and the dial tone down to -59; there every frame plays as a tone model, at +0.6 to +0.9 dB
+(single, DTMF) and +1.3 to +1.4 dB (dial) from the input's level. Under the tracker's limit the
+tone is coded as speech and plays 10 to 14 dB under the input, under the decoder's quiet-frame gain,
+as before the change (the test checks the level against the loss its own copy of the law predicts).
+A tone frame whose mean falls under the gain table's floor, whose flattening would spoil the
+decoder's tone test, is not reached: the tracker's limit lies above it. At -13, -33 and -53 dBFS
+every frame from the third of the tone on carries the row's code and the decoder's tone word, the
+played level lies 0.36 to 1.51 dB over the input's, a pair's two components within 1.61 dB of each
+other, and the played frequencies within 1.5% of the nominal ones (the decoder plays a tone at its
+code's pitch: 989.8 Hz for 1000 Hz, as DVSI's decoder does).
+
+**Builds.** The encoders' output is not claimed to be the same in every build, and the tone detector
+the three encoders now share decides at its threshold on values whose last places differ between
+builds: for identical samples of a 1 kHz sine at a peak of 39.8031055 (16-bit scale), the IMBE
+encoder's frame 2 is a speech frame at code 24 in GCC's Debug build and a tone frame at code 9 in both
+Clang fast-math LTO builds, and at `2502960` the same input already gave D-STAR speech at code 34
+against a tone frame (126), and AMBE+2 speech at code 27 against a tone frame (126), with the same
+band of amplitudes, about 1.56e-6 of a peak unit wide (the review's measurement). This change set
+brings the detector's existing property to a third encoder.
+
+**Open.** A call-progress frame's other harmonics stand at 0.1 of the tone, where DVSI's decoded
+others stand at 0.013 (a decoder that does not take the frame as a tone model plays them, and the
+share lies nearer the decoder's call-progress limit, 0.33, than DVSI's frames do); at DVSI's share this
+library's decoder plays the dial tone's components about 4 dB apart. Correcting each tone harmonic
+separately against the level the decoder plays for it (its own call-progress levels) would probably
+allow DVSI's share with the balance kept; not done.
+
+**Not known**: what DVSI's encoder computes for a tone frame's amplitudes (its decoded others form a
+smooth envelope around the tone harmonics; the library's are flat, so the gain index and the other
+harmonics' bits differ on nearly every frame and no whole row is equal); why its first tone frame
+comes a frame later on some runs; what DVSI's decoder plays for the library's tone frames (both
+encodings were decoded by this library); the frames at a tone's edges, whose levels lie under DVSI's
+(the prediction from the frame before limits what six passes reach).
 
 ### P25: the bands that start with the frame
 
@@ -7388,6 +7592,27 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   and `dam80` aside, whose input lies 40 and 80 dB down), and the loudest quarter sat within 2.0 dB
   on every vector but `dam10` (+4.2). The encoder changes of 2.6.12 move the level of the quietest
   quarter by a few tenths of a dB.
+- The encoders' noise suppression and quiet levels. DVSI's P25 chain (its encoder, then its
+  decoder: the vector's `p25/<name>.pcm` against its input) plays the pauses of ordinary recordings
+  far under the input, and noise as well, which the library's chain does not: the median, over an
+  input's frames of rms (16-bit units) under 16, of the decoded frame's rms over the input's (the
+  decode delayed 320 samples, the library's 160; frames of non-zero input rms, all but the last 12):
+  `dam` -22.7 dB, `tambf22b` -18.4, `tambf22a` -18.2, `tia11` -16.3, `tambf32e` -11.9, `tambf32b`
+  -10.9, `clean` -9.5, `p01mirs` -9.5, `fambf22c` -6.3, `dam20` -5.8, `fambm22a` -0.4; at rms 128 to
+  512, in the noisy recordings, `lvl` -21.2 dB, `ucarf15a` -17.1, `damcar` -14.3, `ucarm15a` -13.8,
+  `noisy` -13.6, `ucarm20a` -12.6, `dam_10ov` -11.3, where no quiet-frame law acts: the encoder's
+  noise suppression, not modelled. On the two near-silent recordings, which hold low-level speech and
+  nothing for a suppressor to act on, DVSI's chain plays near the input (`dam40` -1.2 dB, `dam80`
+  -0.3 at rms under 16), where the library's chain plays 6.0 and 5.4 dB under since the decoder's
+  quiet-frame law ([P25: quiet frames](#p25-quiet-frames)). A general raise of quiet frames by the
+  law's inverse in the IMBE encoder was built and withdrawn: it brought `dam40` and `dam80` to -0.3
+  and +0.3 dB, and moved the pauses of the other recordings away from DVSI's level (rms under 16, DVSI
+  / the library / with the raise: `tambf22b` -18.4 / -11.4 / -3.4 dB, `tia11` -16.3 / -4.4 / -3.8,
+  `clean` -9.5 / -5.7 / +0.4, `dam` -22.7 / -9.8 / -7.5; over all 25 development and validation inputs,
+  53,479 frames, by input rms 0..2, 2..4, 4..8, 8..16: DVSI -4.85, -11.87, -12.92, -9.56 dB, the
+  library -5.53, -10.84, -9.11, -2.96, with the raise +0.19, -0.86, -1.40, -1.53). A raise is right
+  only on top of a noise suppressor. The library keeps its IMBE encoder's speech frames as they were,
+  and no tone frame is raised either ([The IMBE encoder's tone frames](#the-imbe-encoders-tone-frames)).
 - DVSI hard-clips at full scale; this library clips at 0.95 of full scale. Clipping at full
   scale moved no metric, so it is not adopted.
 - D-STAR's gain levels ([D-STAR gain](#d-star-gain)). With the odd entries fitted to DVSI's decodes the
@@ -7548,16 +7773,17 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   truncation are not told apart; and the plateau, frames with no voiced band above the knee playing a
   few per cent under the library's level in DVSI's decode (0.97 to 0.99 up to a mean of 1.5), which is
   not modelled. D-STAR and rate 33 show no law like it.
-- The library's IMBE encoder sends a pure tone as a voice frame of a few strong harmonics and a low
-  mean log2 magnitude, which the rule plays lower: a 140 Hz tone at -33.468, -53.468 and -73.468 dBFS
+- The library's IMBE encoder sends a pure tone that is no Table 9 tone (or one under its tracker's
+  limit, [The IMBE encoder's tone frames](#the-imbe-encoders-tone-frames)) as a voice frame of a few
+  strong harmonics and a low mean log2 magnitude, which the rule plays lower: a 140 Hz tone at -33.468, -53.468 and -73.468 dBFS
   decodes 7.793, 11.383 and 11.165 dB under the input, measured (the rule predicts 8.693, 12.041 and
   12.041 dB from the frames' decoded means; `test_imbe7200_encoder`; the level of the models sent lies
   within 0.9 dB of the input). DVSI's encoder sends such a tone in the form its decoder plays at full
   level, the tone sent as voice frames ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames));
   on DVSI's vectors the 277 loud frames of a low mean that are not tone models (244 of them tone
   boundaries) are lower in DVSI's decode than in the branch point's (bin medians 0.31 to 0.92) and about
-  at the library's level now (0.96 to 1.16). That the library's encoder could send the tone form is
-  future work.
+  at the library's level now (0.96 to 1.16). Since the IMBE encoder's tone frames it sends a Table 9
+  tone that its tracker takes in that form.
 
 ## Measured results
 
