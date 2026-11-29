@@ -54,9 +54,9 @@ full_scale(float v) {
 
 /* The tone of D-STAR index `index` at the volume `bits` carry, as the D-STAR
  * path plays it: the library's tone renderer unlimited, from the phases
- * `state` carries (updated), then limited at full scale here.
- * (dstar_path_tone(), the public synthesizer, limits at 0.95 of full
- * scale instead.) */
+ * `state` carries (updated), then limited at full scale here (the test's
+ * own full-scale limit, full_scale()). The public synthesizer,
+ * mbe_synthesizeTonefdstar(), limits at 0.95 of full scale instead. */
 static void
 dstar_path_tone(float out[160], const char bits[49], mbe_parms* state, int index) {
     mbe_renderToneDstarf(out, state, index, mbe_tone_dstar_volume(bits), MBE_OUTPUT_UNLIMITED);

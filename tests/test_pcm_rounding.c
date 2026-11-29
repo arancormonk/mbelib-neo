@@ -32,12 +32,12 @@
 #include "mbe_pcm_convert.h"
 #include "mbelib-neo/mbelib.h"
 
-#define FRAME     160
-#define LIMIT     (32767.0f * 0.95f)
-#define MAX_INPUT 600000
-#define CANARY    12345
+#define FRAME          160
+#define LIMIT          (32767.0f * 0.95f)
+#define INPUT_CAPACITY 600000
+#define CANARY         12345
 
-static float inputs[MAX_INPUT];
+static float inputs[INPUT_CAPACITY];
 static size_t input_count;
 
 /* NaN, read from the bit pattern: a float compared with itself is folded
@@ -118,7 +118,7 @@ reference_truncate(float sample) {
 
 static void
 add_input(float value) {
-    assert(input_count < MAX_INPUT);
+    assert(input_count < INPUT_CAPACITY);
     inputs[input_count] = value;
     ++input_count;
 }
@@ -348,10 +348,11 @@ check_named_cases(void) {
         {-32767.0f, -32767, -31128},
         {-32767.5f, -32768, -31128}, /* -32768, not -32767 */
         {32767.5f, 32767, 31128},    /* would round to 32768: saturates */
-        {32767.496f, 32767, 31128},  /* the float under 32767.5 */
+        {32767.496f, 32767, 31128},  /* the largest 7 x of a float under 32767.5 (32767.49609375; the float just
+                                      * under 32767.5, 32767.498046875, is no float's 7 x) */
         {32768.0f, 32767, 31128},
         {-32768.0f, -32768, -31128},
-        {-32768.496f, -32768, -31128}, /* the float above -32768.5 */
+        {-32768.496f, -32768, -31128}, /* the float just above -32768.5 (-32768.49609375), a 7 x */
         {-32768.5f, -32768, -31128},   /* would round to -32769: saturates */
         {-32769.0f, -32768, -31128},
     };
@@ -417,7 +418,7 @@ check_named_cases(void) {
         }
     }
     /* -32768 / 7 as a float (the D-STAR, P25 and AMBE 3600x2450 paths' lower
-     * float limit): 7 x is -32768.0015, -32768 in float. */
+     * float limit): 7 x is -32768.00146484375 exactly, -32768 in float. */
     for (int lane = 0; lane < 8; ++lane) {
         short nearest, truncated;
         convert_one(-4681.14306640625f, lane, &nearest, &truncated);

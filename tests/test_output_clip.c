@@ -260,7 +260,9 @@ play(enum codec c, enum entry e, const char* d, float* out, short* pcm, mbe_parm
         char fr[4][24], ad[49];
         mbe_soft_bit soft[4][24];
         require(((c == DSTAR) ? mbe_encodeAmbe3600x2400Frame(d, fr) : mbe_encodeAmbe3600x2450Frame(d, fr)) == 0);
-        soft_of(&fr[0][0], &soft[0][0], 4 * 24);
+        for (int row = 0; row < 4; ++row) {
+            soft_of(fr[row], soft[row], 24);
+        }
         if (c == DSTAR) {
             if (e == DATA) {
                 rc = pcm ? mbe_processAmbe2400Data(pcm, &r, d, &s[0], &s[1], &s[2])
@@ -292,7 +294,9 @@ play(enum codec c, enum entry e, const char* d, float* out, short* pcm, mbe_parm
         char fr[8][23], pd[88];
         mbe_soft_bit soft[8][23];
         require(mbe_encodeImbe7200x4400Frame(d, fr) == 0);
-        soft_of(&fr[0][0], &soft[0][0], 8 * 23);
+        for (int row = 0; row < 8; ++row) {
+            soft_of(fr[row], soft[row], 23);
+        }
         if (c == PROVOICE_DATA) {
             r.flags |= MBE_PROCESS_FLAG_PROVOICE;
             rc = pcm ? mbe_processImbe4400Data(pcm, &r, d, &s[0], &s[1], &s[2])
@@ -388,24 +392,26 @@ fill(struct stream* st, void (*gen)(char*, int), uint32_t seed) {
     }
 }
 
-/* The float samples of `frames` frames within the old limit and reaching it;
- * mbe_floattoshort() on them within +-31128, reaching it. */
+/* The float samples of `frames` frames within the old limit and reaching it
+ * on each side; mbe_floattoshort() on them within +-31128, reaching both. */
 static void
 check_headroom(const float x[][160], int frames, const char* what) {
-    int at = 0, pcm_at = 0;
+    int upper = 0, lower = 0, pcm_upper = 0, pcm_lower = 0;
     for (int k = 0; k < frames; ++k) {
         short pcm[160];
         mbe_floattoshort(x[k], pcm);
         for (int j = 0; j < 160; ++j) {
             const float v = x[k][j];
             require(fabsf(v) <= HEADROOM);
-            at += same_float(fabsf(v), HEADROOM);
+            upper += same_float(v, HEADROOM);
+            lower += same_float(v, -HEADROOM);
             require(pcm[j] == truncated16(v) && pcm[j] >= -HEADROOM_PCM && pcm[j] <= HEADROOM_PCM);
-            pcm_at += (pcm[j] == HEADROOM_PCM) || (pcm[j] == -HEADROOM_PCM);
+            pcm_upper += pcm[j] == HEADROOM_PCM;
+            pcm_lower += pcm[j] == -HEADROOM_PCM;
         }
     }
-    printf("%s: %d samples at the old limit\n", what, at);
-    require(at > 0 && pcm_at > 0);
+    printf("%s: %d samples at +(32767 * 0.95) / 7, %d at -(32767 * 0.95) / 7\n", what, upper, lower);
+    require(upper > 0 && lower > 0 && pcm_upper > 0 && pcm_lower > 0);
 }
 
 static void
@@ -415,16 +421,17 @@ test_codec(enum codec c, void (*gen)(char*, int), uint32_t seed, const char* wha
     play_stream(st, c, ENTRIES);
     (void)check_full_scale(st, what);
     /* mbe_floattoshort() on the same float samples: the old limit. */
-    int pcm_at = 0;
+    int pcm_upper = 0, pcm_lower = 0;
     for (int k = 0; k < FRAMES; ++k) {
         short pcm[160];
         mbe_floattoshort(st->out[DATA][k], pcm);
         for (int n = 0; n < 160; ++n) {
             require(pcm[n] == truncated16(st->out[DATA][k][n]));
-            pcm_at += (pcm[n] == HEADROOM_PCM) || (pcm[n] == -HEADROOM_PCM);
+            pcm_upper += pcm[n] == HEADROOM_PCM;
+            pcm_lower += pcm[n] == -HEADROOM_PCM;
         }
     }
-    require(pcm_at > 0);
+    require(pcm_upper > 0 && pcm_lower > 0);
 }
 
 /* ProVoice on the P25 loud speech's bits, through the IMBE 4400 data path
@@ -438,7 +445,7 @@ test_provoice(void) {
     mbe_parms f[3], p[3];
     mbe_initMbeParms(&f[0], &f[1], &f[2]);
     mbe_initMbeParms(&p[0], &p[1], &p[2]);
-    int at = 0;
+    int upper = 0, lower = 0;
     for (int k = 0; k < FRAMES; ++k) {
         play(PROVOICE_DATA, DATA, st->bits[k], st->out[0][k], NULL, f);
         play(PROVOICE_DATA, DATA, st->bits[k], NULL, st->pcm[0][k], p);
@@ -446,11 +453,142 @@ test_provoice(void) {
             const float x = st->out[0][k][n];
             require(fabsf(x) <= HEADROOM);
             require(st->pcm[0][k][n] == truncated16(x));
-            at += same_float(fabsf(x), HEADROOM);
+            upper += same_float(x, HEADROOM);
+            lower += same_float(x, -HEADROOM);
         }
     }
-    printf("provoice: %d samples at the old limit\n", at);
-    require(at > 0);
+    printf("provoice: %d samples at +(32767 * 0.95) / 7, %d at -(32767 * 0.95) / 7\n", upper, lower);
+    require(upper > 0 && lower > 0);
+}
+
+/* ---- D-STAR's mixes ---- */
+
+static int tones_sound(void);
+
+/* One D-STAR frame through the float and the 16-bit data entry points from
+ * twin states, the mute noise's generator seeded alike. */
+static void
+dstar_twin_frame(const char d[49], mbe_parms f[3], mbe_parms p[3], uint32_t seed, float out[160], short pcm[160]) {
+    mbe_process_result r;
+    mbe_initProcessResult(&r);
+    mbe_setThreadRngSeed(seed);
+    require(mbe_processAmbe2400Dataf(out, &r, d, &f[0], &f[1], &f[2]) >= 0);
+    mbe_initProcessResult(&r);
+    mbe_setThreadRngSeed(seed);
+    require(mbe_processAmbe2400Data(pcm, &r, d, &p[0], &p[1], &p[2]) >= 0);
+}
+
+/* A mixed frame's samples within the full-scale bounds and its 16-bit twin
+ * their conversion; returns how many of samples [0, span) pass the old limit
+ * by more than 1 (more than the mute noise can add: 0.75 / 7). */
+static int
+check_mix(const float out[160], const short pcm[160], int span, const char* what) {
+    int past = 0;
+    for (int n = 0; n < 160; ++n) {
+        if (!(out[n] <= UPPER && out[n] >= LOWER) || pcm[n] != nearest16(out[n])) {
+            printf("%s: sample %d %.9g, 16-bit %d\n", what, n, (double)out[n], pcm[n]);
+            require(0);
+        }
+        past += (n < span) && (fabsf(out[n]) > HEADROOM + 1.0f);
+    }
+    return past;
+}
+
+/* The three states of a D-STAR stream after one loud voice frame, with a
+ * caller's huge unvoiced overlap (1e7) in the last synthesized frame, which
+ * drives the next frame's output past full scale. */
+static void
+dstar_loud_start(mbe_parms s[3], const char voice[49]) {
+    float out[160];
+    mbe_process_result r;
+    mbe_initMbeParms(&s[0], &s[1], &s[2]);
+    mbe_initProcessResult(&r);
+    require(mbe_processAmbe2400Dataf(out, &r, voice, &s[0], &s[1], &s[2]) >= 0);
+}
+
+static void
+dstar_loud_overlap(mbe_parms s[3]) {
+    for (int i = 0; i < 256; ++i) {
+        s[2].previousUw[i] = 1e7f;
+    }
+}
+
+/*
+ * D-STAR's mixes limited after the sum, each driven past full scale, over 64
+ * seeds of the mute noise: the repeat limit's fade of the last frame under
+ * the mute noise (the 4th lost frame), a tone's first frame (index 6 at
+ * volume 255) fading in over the repeat of the last frame, and the voice
+ * frame after a loud tone fading in under the tone's tail. Every sample within
+ * the bounds and its 16-bit twin its conversion; and the faded part reaching
+ * past the old limit by more than the noise could add (a fade or a tail left
+ * at the old limit does not).
+ */
+static void
+test_dstar_mixes(void) {
+    char voice[49], lost[49], tone[49];
+    memset(voice, 0, 49);
+    dstar_put(voice, 40, 63);
+    voice[38] = voice[39] = voice[40] = voice[41] = 1;
+    memset(lost, 0, 49);
+    dstar_put(lost, 125, 0);
+    memset(tone, 0, 49);
+    dstar_put(tone, 126, 0);
+    mbe_ambe2400_set_tone_index(tone, 6);
+    mbe_tone_dstar_set_volume(tone, 255);
+    int fade_past = 0, enter_past = 0, tail_past = 0;
+    for (uint32_t seed = 1; seed <= 64; ++seed) {
+        mbe_parms f[3], p[3];
+        float out[160];
+        short pcm[160];
+        /* The repeat limit's fade. */
+        dstar_loud_start(f, voice);
+        for (int k = 0; k < 3; ++k) {
+            dstar_twin_frame(lost, f, f, seed, out, pcm);
+        }
+        dstar_loud_overlap(f);
+        memcpy(p, f, sizeof(p));
+        dstar_twin_frame(lost, f, p, seed, out, pcm);
+        fade_past += check_mix(out, pcm, 80, "dstar repeat-limit fade");
+        /* A tone's first frame over the repeat. */
+        dstar_loud_start(f, voice);
+        dstar_loud_overlap(f);
+        memcpy(p, f, sizeof(p));
+        dstar_twin_frame(tone, f, p, seed, out, pcm);
+        enter_past += check_mix(out, pcm, 80, "dstar tone over speech");
+        /* The voice after the tone, under its tail. */
+        if (tones_sound()) {
+            dstar_twin_frame(tone, f, p, seed, out, pcm);
+            dstar_twin_frame(voice, f, p, seed, out, pcm);
+            tail_past += check_mix(out, pcm, 80, "dstar voice under a tone's tail");
+        }
+    }
+    printf("dstar mixes: samples past the old limit by more than 1, repeat-limit fade %d, tone over speech %d, "
+           "voice under a tone's tail %d\n",
+           fade_past, enter_past, tail_past);
+    require(fade_past > 0 && enter_past > 0 && (!tones_sound() || tail_past > 0));
+}
+
+/* In a build without AMBE tones (NOTONES) the D-STAR and rate-33 tone streams
+ * play no tone through any entry point: every 16-bit sample 0, every float
+ * sample under half a 16-bit step, but for the first 80 samples of the first
+ * tone frame, which fade out a repeat of the frame before in both codecs. */
+static void
+test_tones_silent(void) {
+    struct stream* st = &stream_buffer;
+    for (int c = 0; c < 2; ++c) {
+        fill(st, (c == 0) ? dstar_tone : r33_tone, 1u);
+        play_stream(st, (c == 0) ? DSTAR : R33, ENTRIES);
+        for (int e = 0; e < ENTRIES; ++e) {
+            for (int k = 0; k < FRAMES; ++k) {
+                /* A tone's first frame fades the repeat of the last frame
+                 * (the initial state's) out over its first 80 samples. */
+                for (int n = (k == 0) ? 80 : 0; n < 160; ++n) {
+                    require(fabsf(st->out[e][k][n]) < 0.5f / 7.0f && st->pcm[e][k][n] == 0);
+                }
+            }
+        }
+    }
+    puts("tones: this build plays no AMBE tone (NOTONES): the tone streams are silent at 16 bits");
 }
 
 /* Whether this build plays tones: one built with NOTONES renders them as
@@ -551,8 +689,9 @@ main(void) {
     if (tones) {
         test_public_tones();
     } else {
-        puts("tones: this build plays no AMBE tone (NOTONES); their cases are skipped");
+        test_tones_silent();
     }
+    test_dstar_mixes();
     test_public_speech();
     puts("output clip: D-STAR, P25 and rate 33 at int16 full scale through every entry point; ProVoice, the public "
          "synthesizers and mbe_floattoshort() at 0.95 of full scale");
