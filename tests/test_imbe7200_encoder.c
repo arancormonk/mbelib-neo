@@ -913,6 +913,41 @@ test_tone_overflowing_history(void* enc) {
     return differ != 0;
 }
 
+/*
+ * The share's ladder sends, of every trial, the one nearest its target: for DTMF "0" (ID 128, 941 + 1336 Hz) at -29
+ * dBFS per component (the review's case: frame 13 lies 1.67 dB under its target at the pair's first share and 2.35 dB
+ * over at the next), every frame from the third of the tone on decodes its tone level within 1.3 dB of the target,
+ * the pair's level times the tone's peak (the test's own copy), on either side: the encoder's 1 dB, about its own
+ * target, the detector's amplitude, which lies a little off the peak (-1.02 dB the worst found; the rule that took
+ * any trial over the target as reached sends one frame 1.79 dB over).
+ */
+static int
+test_tone_nearest_trial(void* enc) {
+    static float pcm[TONE_FRAMES * 160];
+    static struct tone_run r;
+    static const double dtmf[2] = {941.0, 1336.0};
+    const double peak = 32768.0 * pow(10.0, -29.0 / 20.0);
+    memset(pcm, 0, sizeof(pcm));
+    add_tone(pcm, 0, TONE_FRAMES * 160, dtmf, 2, peak);
+    if (tone_run(enc, pcm, TONE_FRAMES, &r) != 0) {
+        return 1;
+    }
+    double worst = 0.0;
+    int frames = 0;
+    for (int f = 3; f < TONE_FRAMES; f++) {
+        if (r.tone[f] > 0.0) {
+            const double db = 20.0 * log10(r.tone[f] / (0.516 * peak));
+            worst = (fabs(db) > fabs(worst)) ? db : worst;
+
+            frames++;
+        }
+    }
+    printf("IMBE tone nearest trial: DTMF 0 at -29 dBFS, %d tone frames, the decoded tone level at most %+.2f dB from "
+           "the target\n",
+           frames, worst);
+    return frames != TONE_FRAMES - 3 || !(fabs(worst) <= 1.3);
+}
+
 static int
 test_invalid_arguments(void* enc) {
     float pcm[160] = {0};
@@ -970,6 +1005,7 @@ main(void) {
     fails += test_tone_kinds(enc);
     fails += test_tone_trailing(enc);
     fails += test_tone_without_row(enc);
+    fails += test_tone_nearest_trial(enc);
     fails += test_tone_overflowing_history(enc);
     fails += test_tone_inside_speech(enc);
     fails += test_quiet_tone_frames(enc);
