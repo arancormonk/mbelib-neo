@@ -201,6 +201,39 @@ and disconnected mode, and both release/VCS recipes generated the expected
 `.SRCINFO` with makepkg. Windows, macOS and ARM execution remains covered by
 the existing CI matrix and was not run on this Linux x86 host.
 
+### pffft-neo update to ac99e75
+
+The update from `0a3abd8` to `ac99e75` changes no output. The fork's commits in
+between run a twiddle-free radix-8 first pass for every real length with a lone
+factor 2 (not only powers of two), a radix-6 real pass for small lengths with a
+factor 3, a radix-6 last pass for complex lengths with a lone 2 and a 3, and
+the real radix-8 backward pass in two sweeps where its strides are multiples of
+4 KiB (among powers of two, from 8192 points with 4 lanes), with bit-identical
+results; they choose the 4-lane depth-first threshold of large complex
+transforms by CPU vendor and add output prefetching to the 4-lane passes on
+Intel CPUs, in a new translation unit, `src/pffft_prefetch_tu.c`; they also add
+an A/B accuracy driver and its comparison script. The fork states that real
+plans of powers of two are unchanged and bit identical; the 256- and 512-point
+real transforms this project runs are powers of two, and it runs no complex
+transform. `src/pffft_prefetch_tu.c` is not compiled here: the prefetching
+passes exist only where both it and `pffft.c` are built with
+`PFFFT_PREFETCH_TU`, and a build of `pffft.c` alone has none, so the compiled
+set (`src/pffft.c`, `src/pffft_common.c` and the headers they include) is the
+same list of files as before, and the source lists stay as they are. The fork's
+`LICENSE` and `third_party/pffft/LicenseRef-PFFFT.txt` are unchanged, so
+`LICENSES/LicenseRef-PFFFT.txt` and the notice hashes in
+`legal/components.json` stay as they are. Both pins were regenerated from the
+immutable archive.
+
+The suite passed in Debug (scalar, SIMD, `-march=x86-64-v3`), Release,
+ASan/UBSan, NOTONES, Clang Release with fast-math and LTO (portable and
+`-march=x86-64-v3`) and 32-bit x87 Debug and Release builds, each fetching the
+new pin, with every golden hash (scalar, SSE2, AVX2) unchanged. GCC Release
+tool builds with native tuning and SIMD, one per pin, decoded the 315 available
+DVSI bit files other than the final partition (106 D-STAR, 103 P25, 106 AMBE+2,
+12 of them soft-decision) to byte-identical frames and PCM (53,156,000 samples)
+and encoded their 315 inputs to byte-identical rows.
+
 ### PFFFT update to b7ed3cd
 
 The update from `80b9c01` to `b7ed3cd` changes no output. The fork's two new
