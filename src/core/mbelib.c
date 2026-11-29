@@ -907,14 +907,38 @@ mbe_spectral_enhance_wide_range(mbe_parms* cur_mp, float high_band_gain) {
     return (rm0 > (double)FLT_MAX) ? FLT_MAX : (float)rm0;
 }
 
-/**
- * @brief Apply spectral amplitude enhancement to the current parameters.
- * @param cur_mp In/out parameter set to enhance.
- *
- * Uses SIMD optimizations for accumulation and scaling loops when available.
+/*
+ * A magnitude that is negative, a NaN or infinite is none: Ml[1..L] holding
+ * one is set to +0 before the enhancement reads it (a caller's state, which a
+ * lost frame replays, can hold one; no decoder writes one). Decided on the bit
+ * pattern, so that fast-math cannot fold the test: a negative value other than
+ * -0 (its sign bit and any other bit), or an exponent of all ones. -0 is left
+ * as it is: every reader already takes it as 0 (the weights skip it as equal
+ * to 0, its square is +0, the synthesis's positive_normal() refuses it), and
+ * it is kept in the returned model as before. A positive finite magnitude is
+ * never written. The pass runs in mbe_spectralAmpEnhanceWithRm0(), before the
+ * enhancement proper, mbe_spectral_enhance(), which keeps the enhancement's
+ * body as it was (its checks included), not inlined and not static, so that
+ * it compiles as before: with the pass at the head of one function GCC's
+ * fast-math LTO build, and with the body static and without its checks the
+ * 32-bit Release build, compiled the enhancement otherwise and moved the
+ * samples of valid streams in every codec (the differential harness).
  */
-float
-mbe_spectralAmpEnhanceWithRm0(mbe_parms* cur_mp, float high_band_gain) {
+static MBE_NOINLINE void
+mbe_spectral_clear_untrusted_magnitudes(mbe_parms* cur_mp) {
+    for (int l = 1; l <= cur_mp->L; l++) {
+        uint32_t bits;
+        memcpy(&bits, &cur_mp->Ml[l], sizeof(bits));
+        if ((bits > UINT32_C(0x80000000)) || ((bits & UINT32_C(0x7F800000)) == UINT32_C(0x7F800000))) {
+            cur_mp->Ml[l] = 0.0f;
+        }
+    }
+}
+
+/* The enhancement proper (mbe_adaptive.h), of a model whose magnitudes the
+ * pass above has cleared: the body as it was, not inlined. */
+MBE_NOINLINE float
+mbe_spectral_enhance(mbe_parms* cur_mp, float high_band_gain) {
 
     float Rm0, Rm1;
     float cos_tab[57];
@@ -940,6 +964,22 @@ mbe_spectralAmpEnhanceWithRm0(mbe_parms* cur_mp, float high_band_gain) {
     mbe_apply_high_band_gain(cur_mp, high_band_gain);
 
     return Rm0;
+}
+
+/**
+ * @brief Apply spectral amplitude enhancement to the current parameters.
+ * @param cur_mp In/out parameter set to enhance.
+ *
+ * Uses SIMD optimizations for accumulation and scaling loops when available.
+ * A magnitude that is negative, a NaN or infinite is none (set to +0 first).
+ */
+float
+mbe_spectralAmpEnhanceWithRm0(mbe_parms* cur_mp, float high_band_gain) {
+    if (MBE_UNLIKELY(!cur_mp || !mbe_harmonic_count_is_valid(cur_mp->L))) {
+        return 0.0f;
+    }
+    mbe_spectral_clear_untrusted_magnitudes(cur_mp);
+    return mbe_spectral_enhance(cur_mp, high_band_gain);
 }
 
 void

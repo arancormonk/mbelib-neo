@@ -96,6 +96,11 @@ void mbe_applyAdaptiveSmoothingWithRm0Limit(mbe_parms* cur_mp, const mbe_parms* 
  */
 float mbe_spectralAmpEnhanceWithRm0(mbe_parms* cur_mp, float high_band_gain);
 
+/* The enhancement proper, which mbe_spectralAmpEnhanceWithRm0() runs after it
+ * has cleared the magnitudes it takes as none; not inlined and not static, so
+ * that it compiles as the enhancement did before the clearing (mbelib.c). */
+float mbe_spectral_enhance(mbe_parms* cur_mp, float high_band_gain);
+
 /*
  * High-band shelf heights per codec (linear amplitude gain above 3 kHz; see
  * mbe_apply_high_band_gain), each matched to DVSI's AMBE-3000 decoder for that

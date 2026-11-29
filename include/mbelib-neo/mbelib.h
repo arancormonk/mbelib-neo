@@ -1236,7 +1236,10 @@ MBE_API void mbe_initMbeParms(mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* 
  * @brief Apply spectral amplitude enhancement in-place.
  *
  * Invalid parameter state, including an out-of-range harmonic count `L`, is
- * ignored.
+ * ignored. A magnitude `Ml[1..L]` that is negative (other than -0), a NaN or
+ * infinite is taken as none: it is set to +0 before the enhancement reads it,
+ * so that the model enhances, in every build, as the same model with that
+ * magnitude at 0.
  * @param cur_mp In/out parameter set to enhance.
  */
 MBE_API void mbe_spectralAmpEnhance(mbe_parms* cur_mp);
