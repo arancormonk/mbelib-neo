@@ -217,15 +217,23 @@ enum mbe_synthesis_start {
     MBE_SYNTHESIS_FROM_SILENCE,
 };
 
-/** Whether the synthesis core limits the frame it renders; chosen per call. */
+/** Whether the synthesis core (or a tone renderer) limits the frame it
+ * renders, and where; chosen per call. */
 enum mbe_output_limit {
-    /** Limited to the float output limit (mbe_clipFloatBuffer()), as every
-     * frame the core renders otherwise is. */
+    /** Limited to the library's headroom, 95% of int16 full scale on the
+     * float scale (mbe_clipFloatBuffer()): ProVoice, the TIA-102.BABA
+     * rendering of mbe_synthesizeSpeechf() and the public tone synthesizers. */
     MBE_OUTPUT_LIMITED,
     /** Left unlimited: the caller mixes another signal into the frame (a
      * tone's tail, a crossfade with a tone, mute noise) and limits the sum
      * once, after the mix. */
     MBE_OUTPUT_UNLIMITED,
+    /** Limited at int16 full scale on the float scale, 32767 / 7 and the
+     * float nearest -32768 / 7, where DVSI's decoders clip (docs/dvsi-parity.md
+     * "16-bit output"): the D-STAR, P25 and AMBE 3600x2450 paths, whose
+     * 16-bit conversion (mbe_floattoshort_nearest()) saturates at -32768 and
+     * +32767. */
+    MBE_OUTPUT_LIMITED_FULL_SCALE,
 };
 
 /* The onset delay mbe_set_voicing_onset_delay() can give a model (samples):
@@ -453,7 +461,10 @@ void mbe_regenerate_phases(const float Ml[57], int L, float phi[57]);
 void mbe_regenerate_phases_log2(const float log2_amplitude[57], int L, float phi[57]);
 
 /**
- * @brief Synthesize speech using a captured pre-enhancement RM0 value.
+ * @brief Synthesize speech using a captured pre-enhancement RM0 value, the
+ *        output limited at the library's headroom (MBE_OUTPUT_LIMITED; the
+ *        codec paths name their limit through
+ *        mbe_synthesizeSpeechWithPreEnhRm0Startf()).
  * @param aout_buf Output buffer of 160 float samples.
  * @param cur_mp Current frame parameters.
  * @param prev_mp Previous enhanced frame parameters.
@@ -481,18 +492,22 @@ void mbe_synthesizeSpeechWithPreEnhRm0f(float* aout_buf, mbe_parms* cur_mp, mbe_
  * synthesis state it leaves (previousUw, the overlap) are those of the scaled
  * magnitudes.
  * @param magnitude_gain The gain; the caller passes a positive finite value.
+ * @param output Where the rendered frame is limited (a frame the core mutes
+ *               is noise either way).
  */
 void mbe_synthesizeSpeechScaledf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0,
                                  double magnitude_gain, enum mbe_mute_noise mute_noise,
-                                 enum mbe_voiced_synthesis voiced, enum mbe_amplitude_limit limit);
+                                 enum mbe_voiced_synthesis voiced, enum mbe_amplitude_limit limit,
+                                 enum mbe_output_limit output);
 
 /**
  * @brief mbe_synthesizeSpeechWithPreEnhRm0f() with the way its rendering starts
  *        and whether its output is limited.
  * @param start  How the frame's rendering starts (the subframe renderings only;
  *               a frame the core mutes moves its state on the same way).
- * @param output Whether the rendered frame is limited (a frame the core mutes
- *               is noise either way). The state the call leaves is the same.
+ * @param output Whether and where the rendered frame is limited (a frame the
+ *               core mutes is noise either way). The state the call leaves is
+ *               the same.
  */
 void mbe_synthesizeSpeechWithPreEnhRm0Startf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0,
                                              enum mbe_mute_noise mute_noise, enum mbe_voiced_synthesis voiced,
@@ -503,7 +518,9 @@ void mbe_synthesizeSpeechWithPreEnhRm0Startf(float* aout_buf, mbe_parms* cur_mp,
  * @brief Synthesize a frame-repeat model as-is, without adaptive smoothing.
  *
  * TIA-102.BABA-1 5.6 synthesizes the repeated model parameters unchanged;
- * smoothing them again could change their voicing and amplitudes.
+ * smoothing them again could change their voicing and amplitudes. The output
+ * is limited at the library's headroom (MBE_OUTPUT_LIMITED; the codec paths
+ * name their limit through mbe_synthesizeRepeatedSpeechStartf()).
  *
  * @param aout_buf Output buffer of 160 float samples.
  * @param cur_mp Repeated (already enhanced) frame parameters.
@@ -517,7 +534,7 @@ void mbe_synthesizeRepeatedSpeechf(float* aout_buf, mbe_parms* cur_mp, mbe_parms
  * @brief mbe_synthesizeRepeatedSpeechf() with the way its rendering starts and
  *        whether its output is limited.
  * @param start  How the frame's rendering starts (the subframe renderings only).
- * @param output Whether the rendered frame is limited.
+ * @param output Whether and where the rendered frame is limited.
  */
 void mbe_synthesizeRepeatedSpeechStartf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp,
                                         enum mbe_voiced_synthesis voiced, enum mbe_synthesis_start start,
@@ -529,16 +546,18 @@ void mbe_synthesizeRepeatedSpeechStartf(float* aout_buf, mbe_parms* cur_mp, mbe_
  * mbe_synthesizeTonef() without the frame's bits, for a tone known by its
  * fields. Both play the frequencies DVSI's decoders play for the ID
  * (mbe_tone_played_steps(), mbe_tone.h), not Table 9's nominal ones. An ID
- * with no tone renders silence. Limited, it equals mbe_synthesizeTonef() bit
- * for bit; unlimited, it is the same samples before
- * their limit, for a caller that fades or mixes the tone and limits the
- * result. The oscillator phases it leaves are the same either way.
+ * with no tone renders silence. Limited at the library's headroom
+ * (MBE_OUTPUT_LIMITED), it equals mbe_synthesizeTonef() bit for bit; limited
+ * at int16 full scale, it is the rate-33 path's tone; unlimited, it is the
+ * same samples before their limit, for a caller that fades or mixes the tone
+ * and limits the result. The oscillator phases it leaves are the same either
+ * way.
  *
  * @param aout_buf Output buffer of 160 float samples.
  * @param mp Parameter set carrying the tone phases (updated).
  * @param id Tone ID (TIA-102.BABA-1 Table 9).
  * @param ad Tone amplitude field, 0..127.
- * @param output Whether the samples are limited.
+ * @param output Whether and where the samples are limited.
  */
 void mbe_renderToneAmbe2450f(float* aout_buf, mbe_parms* mp, int id, int ad, enum mbe_output_limit output);
 
@@ -557,22 +576,27 @@ void mbe_startToneAmbe2450(mbe_parms* mp, int id);
  * @brief Render 160 samples of a D-STAR tone, continuing the tone phases in @p mp.
  *
  * mbe_synthesizeTonefdstar() without the bit validation, for a tone known by
- * its index and volume. An index with no D-STAR tone renders silence.
+ * its index and volume. An index with no D-STAR tone renders silence. Limited
+ * at the library's headroom (MBE_OUTPUT_LIMITED), it is
+ * mbe_synthesizeTonefdstar()'s tone; at int16 full scale, the D-STAR path's.
  *
  * @param aout_buf Output buffer of 160 float samples.
  * @param mp Parameter set carrying the tone phases (updated).
  * @param index D-STAR tone index.
  * @param volume D-STAR tone volume, 0..255.
+ * @param output Whether and where the samples are limited.
  */
-void mbe_renderToneDstarf(float* aout_buf, mbe_parms* mp, int index, int volume);
+void mbe_renderToneDstarf(float* aout_buf, mbe_parms* mp, int index, int volume, enum mbe_output_limit output);
 
 /**
  * @brief mbe_renderToneDstarf() with the tone's level moving from @p from_volume
  * to @p volume over the first @p ramp samples, before the output is clipped.
  *
  * @param ramp Samples of the level ramp, 1..160 (anything else: none).
+ * @param output Whether and where the samples are limited.
  */
-void mbe_renderToneDstarFromf(float* aout_buf, mbe_parms* mp, int index, int from_volume, int volume, int ramp);
+void mbe_renderToneDstarFromf(float* aout_buf, mbe_parms* mp, int index, int from_volume, int volume, int ramp,
+                              enum mbe_output_limit output);
 
 /** @brief mbe_startToneAmbe2450() for a D-STAR tone index. */
 void mbe_startToneDstar(mbe_parms* mp, int index);
@@ -628,16 +652,20 @@ void mbe_startToneDstar(mbe_parms* mp, int index);
 void mbe_synthesizeUniformNoisef(float* aout_buf, float amplitude);
 
 /**
- * @brief Limit float output samples to the library's headroom (95% of full
- *        scale), as the synthesis core limits a frame; NaN passes through.
+ * @brief Limit float output samples as the synthesis core limits a frame: to
+ *        the library's headroom (95% of full scale, MBE_OUTPUT_LIMITED) or to
+ *        int16 full scale (MBE_OUTPUT_LIMITED_FULL_SCALE); an infinity is
+ *        limited, NaN passes through, MBE_OUTPUT_UNLIMITED leaves the samples
+ *        as they are.
  *
  * For codec paths that add two signals the core rendered separately (a tone's
  * tail and speech, a fading frame and mute noise): the sum is limited.
  *
  * @param samples Samples, limited in place.
  * @param count   Number of samples.
+ * @param limit   Where they are limited.
  */
-void mbe_clipFloatBuffer(float* samples, int count);
+void mbe_clipFloatBuffer(float* samples, int count, enum mbe_output_limit limit);
 
 /**
  * @brief Seed the comfort-noise RNG used by mbe_synthesizeComfortNoisef().

@@ -5,17 +5,21 @@
 
 /**
  * @file
- * @brief The AMBE paths' 16-bit conversion, mbe_floattoshort_nearest(),
- *        against an independent roundf() reference.
+ * @brief The AMBE and P25 paths' 16-bit conversion, mbe_floattoshort_nearest(),
+ *        against an independent reference in integer arithmetic.
  *
  * The library compiles one variant of the conversion (scalar, SSE2, AVX2 or
  * NEON, chosen at compile time), and this test checks whichever one it holds:
  * exact halves of the scaled value and the floats next to each half on both
- * sides, both signs, small and large magnitudes, the limit, values beyond it,
- * infinities, NaN, signed zero and subnormals, a strided sweep over every float
- * bit pattern, each value in every lane position, at unaligned addresses, with
- * canaries around the frame. mbe_floattoshort() must still truncate on the
- * same inputs.
+ * sides, both signs, small and large magnitudes up to full scale, the edges of
+ * int16's range (32766.5, the floats under 32767.5, 32767.5, 32768, -32767.5,
+ * the floats above -32768.5, -32768.5 and beyond), floats past 2^31,
+ * infinities, NaN, signed zero and subnormals, a strided sweep over every
+ * float bit pattern, each value in every lane position, at unaligned
+ * addresses, with canaries around the frame. The nearest conversion rounds 7 x
+ * (the float product) to nearest, halves away from zero, and saturates at
+ * -32768 and +32767; mbe_floattoshort() must still limit at 0.95 of full
+ * scale and truncate on the same inputs.
  */
 
 #include <assert.h>
@@ -28,12 +32,12 @@
 #include "mbe_pcm_convert.h"
 #include "mbelib-neo/mbelib.h"
 
-#define FRAME     160
-#define LIMIT     (32767.0f * 0.95f)
-#define MAX_INPUT 600000
-#define CANARY    12345
+#define FRAME          160
+#define LIMIT          (32767.0f * 0.95f)
+#define INPUT_CAPACITY 600000
+#define CANARY         12345
 
-static float inputs[MAX_INPUT];
+static float inputs[INPUT_CAPACITY];
 static size_t input_count;
 
 /* NaN, read from the bit pattern: a float compared with itself is folded
@@ -45,13 +49,20 @@ is_nan_bits(float x) {
     return (bits & UINT32_C(0x7FFFFFFF)) > UINT32_C(0x7F800000);
 }
 
-/* The scaled, limited sample both conversions start from. The product is
- * stored to a volatile float, so that excess precision (x87) cannot keep a
- * value the float product is not. */
+/* The scaled sample, 7 x as a float. The product is stored to a volatile
+ * float, so that excess precision (x87) cannot keep a value the float
+ * product is not. */
+static float
+reference_scaled(float sample) {
+    volatile float scaled = sample * 7.0f;
+    return scaled;
+}
+
+/* The scaled, limited sample of the truncating conversion (0.95 of full
+ * scale). */
 static float
 reference_limited(float sample) {
-    volatile float scaled = sample * 7.0f;
-    const float value = scaled;
+    const float value = reference_scaled(sample);
     if (is_nan_bits(value)) {
         return 0.0f;
     }
@@ -64,10 +75,40 @@ reference_limited(float sample) {
     return value;
 }
 
-/* roundf() rounds halves away from zero whatever the rounding mode. */
+/* The nearest conversion in integer arithmetic, from the scaled float's bit
+ * pattern: its magnitude as m 2^e (m the 24-bit significand), rounded to the
+ * nearest integer with halves away from zero (the bit below the binary point
+ * set rounds up), then saturated at -32768 and +32767. NaN is 0; an infinity
+ * and any magnitude of 2^16 or more saturate. */
 static short
 reference_nearest(float sample) {
-    return (short)roundf(reference_limited(sample));
+    const float scaled = reference_scaled(sample);
+    uint32_t bits;
+    memcpy(&bits, &scaled, sizeof(bits));
+    const int negative = (bits >> 31) != 0u;
+    const uint32_t magnitude = bits & UINT32_C(0x7FFFFFFF);
+    if (magnitude > UINT32_C(0x7F800000)) {
+        return 0;
+    }
+    int64_t rounded;
+    if (magnitude >= UINT32_C(0x47800000)) { /* 2^16 and above, infinity included */
+        rounded = 65536;
+    } else {
+        const int exponent = (int)(magnitude >> 23);
+        const uint64_t significand = (exponent == 0) ? (magnitude & UINT32_C(0x7FFFFF))
+                                                     : ((magnitude & UINT32_C(0x7FFFFF)) | UINT32_C(0x800000));
+        /* value = significand 2^(e - 150), e - 150 < 0 here */
+        const int shift = 150 - ((exponent == 0) ? 1 : exponent);
+        if (shift > 40) {
+            rounded = 0; /* under a quarter in magnitude */
+        } else {
+            const uint64_t whole = significand >> shift;
+            const uint64_t half_bit = (significand >> (shift - 1)) & 1u;
+            rounded = (int64_t)(whole + half_bit);
+        }
+    }
+    const int64_t value = negative ? -rounded : rounded;
+    return (short)((value > 32767) ? 32767 : ((value < -32768) ? -32768 : value));
 }
 
 static short
@@ -77,7 +118,7 @@ reference_truncate(float sample) {
 
 static void
 add_input(float value) {
-    assert(input_count < MAX_INPUT);
+    assert(input_count < INPUT_CAPACITY);
     inputs[input_count] = value;
     ++input_count;
 }
@@ -147,30 +188,40 @@ static void
 build_inputs(void) {
     struct half_coverage coverage = {0, 0, 0};
     input_count = 0;
-    /* Every half up to 1024.5, then halves spread up to the limit. */
+    /* Every half up to 1024.5, then halves spread up to full scale, every half
+     * around the old limit (31128.65) and every half from 32700.5 to 32769.5,
+     * where the nearest conversion saturates. */
     for (int k = 0; k <= 1024; ++k) {
         add_half((float)k + 0.5f, &coverage);
     }
-    for (int k = 1025; k < 31140; k += 37) {
+    for (int k = 1025; k < 32700; k += 37) {
         add_half((float)k + 0.5f, &coverage);
     }
     for (int k = 31100; k < 31140; ++k) {
         add_half((float)k + 0.5f, &coverage);
     }
+    for (int k = 32700; k < 32770; ++k) {
+        add_half((float)k + 0.5f, &coverage);
+    }
     printf("halves: %zu exact, %zu just below, %zu just above\n", coverage.exact, coverage.below, coverage.above);
     assert(coverage.exact > 1000 && coverage.below > 1000 && coverage.above > 1000);
 
-    /* Around the limit, beyond it and the special values. */
-    float x = LIMIT / 7.0f;
-    for (int step = 0; step < 8; ++step) {
-        x = nextafterf(x, -INFINITY);
+    /* Around the old limit, around full scale on both sides (32767 / 7 and
+     * -32768 / 7), beyond them and the special values. */
+    static const float edges[] = {LIMIT / 7.0f, 32767.0f / 7.0f, -32768.0f / 7.0f, 32767.5f / 7.0f, 32768.5f / 7.0f};
+    for (size_t e = 0; e < sizeof(edges) / sizeof(edges[0]); ++e) {
+        float x = edges[e];
+        for (int step = 0; step < 8; ++step) {
+            x = nextafterf(x, -INFINITY);
+        }
+        for (int step = 0; step < 17; ++step) {
+            add_input(x);
+            add_input(-x);
+            x = nextafterf(x, INFINITY);
+        }
     }
-    for (int step = 0; step < 17; ++step) {
-        add_input(x);
-        add_input(-x);
-        x = nextafterf(x, INFINITY);
-    }
-    static const float specials[] = {0.0f, 1.0f, 1000.0f, 4447.0f, 4448.0f, 1e6f, 1e30f, FLT_MAX, FLT_MIN, INFINITY};
+    static const float specials[] = {0.0f,   1.0f,    1000.0f, 4447.0f, 4448.0f, 4681.0f, 4682.0f,  1e6f,
+                                     3.1e8f, 3.07e8f, 6.2e8f,  1e30f,   FLT_MAX, FLT_MIN, INFINITY, 2.1474836e9f};
     for (size_t i = 0; i < sizeof(specials) / sizeof(specials[0]); ++i) {
         add_input(specials[i]);
         add_input(-specials[i]);
@@ -286,6 +337,24 @@ check_named_cases(void) {
         {1000.5f, 1001, 1000},
         {-1000.5f, -1001, -1000},
         {31127.5f, 31128, 31127},
+        /* Past the old limit (31128.65) the truncating conversion stays at
+         * its limit and the nearest one goes on to int16's range. */
+        {31128.5f, 31129, 31128},
+        {31129.5f, 31130, 31128},
+        {-31129.5f, -31130, -31128},
+        {32766.5f, 32767, 31128},
+        {-32766.5f, -32767, -31128},
+        {32767.0f, 32767, 31128},
+        {-32767.0f, -32767, -31128},
+        {-32767.5f, -32768, -31128}, /* -32768, not -32767 */
+        {32767.5f, 32767, 31128},    /* would round to 32768: saturates */
+        {32767.496f, 32767, 31128},  /* the largest 7 x of a float under 32767.5 (32767.49609375; the float just
+                                      * under 32767.5, 32767.498046875, is no float's 7 x) */
+        {32768.0f, 32767, 31128},
+        {-32768.0f, -32768, -31128},
+        {-32768.496f, -32768, -31128}, /* the float just above -32768.5 (-32768.49609375), a 7 x */
+        {-32768.5f, -32768, -31128},   /* would round to -32769: saturates */
+        {-32769.0f, -32768, -31128},
     };
 
     for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); ++c) {
@@ -324,16 +393,36 @@ check_named_cases(void) {
             assert(truncated == raw[c].truncated);
         }
     }
-    /* The limit 31128.65 rounds to 31129 and truncates to 31128. */
-    static const float beyond[] = {INFINITY, 1e30f, 4448.0f, LIMIT / 7.0f};
+
+    /* The truncating conversion's limit, 31128.65, rounds to 31129 in the
+     * nearest one and truncates to 31128; 7 x 4448 is 31136, which the
+     * nearest conversion keeps. Beyond full scale (4682: 32774; 2^31 and
+     * more, 1e30, infinity) the nearest conversion saturates at +32767 and
+     * -32768, the truncating one stays at +-31128. */
+    static const struct {
+        float x;
+        short nearest, negative, truncated;
+    } beyond[] = {
+        {LIMIT / 7.0f, 31129, -31129, 31128}, {4448.0f, 31136, -31136, 31128}, {4681.0f, 32767, -32767, 31128},
+        {4682.0f, 32767, -32768, 31128},      {3.07e8f, 32767, -32768, 31128}, {6.2e8f, 32767, -32768, 31128},
+        {2.1474836e9f, 32767, -32768, 31128}, {1e30f, 32767, -32768, 31128},   {INFINITY, 32767, -32768, 31128},
+    };
+
     for (size_t i = 0; i < sizeof(beyond) / sizeof(beyond[0]); ++i) {
         for (int lane = 0; lane < 8; ++lane) {
             short nearest, truncated;
-            convert_one(beyond[i], lane, &nearest, &truncated);
-            assert(nearest == 31129 && truncated == 31128);
-            convert_one(-beyond[i], lane, &nearest, &truncated);
-            assert(nearest == -31129 && truncated == -31128);
+            convert_one(beyond[i].x, lane, &nearest, &truncated);
+            assert(nearest == beyond[i].nearest && truncated == beyond[i].truncated);
+            convert_one(-beyond[i].x, lane, &nearest, &truncated);
+            assert(nearest == beyond[i].negative && truncated == -beyond[i].truncated);
         }
+    }
+    /* -32768 / 7 as a float (the D-STAR, P25 and AMBE 3600x2450 paths' lower
+     * float limit): 7 x is -32768.00146484375 exactly, -32768 in float. */
+    for (int lane = 0; lane < 8; ++lane) {
+        short nearest, truncated;
+        convert_one(-4681.14306640625f, lane, &nearest, &truncated);
+        assert(nearest == -32768 && truncated == -31128);
     }
     for (int lane = 0; lane < 8; ++lane) {
         short nearest, truncated;
@@ -357,6 +446,7 @@ main(void) {
     if (check_all_lanes()) {
         return 1;
     }
-    puts("mbe_floattoshort_nearest(): equals roundf() of the limited 7x value; mbe_floattoshort() truncates");
+    puts("mbe_floattoshort_nearest(): the integer reference (7x rounded, halves away from zero, saturated at int16); "
+         "mbe_floattoshort() limits at 0.95 and truncates");
     return 0;
 }

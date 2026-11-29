@@ -15,31 +15,48 @@
  *
  * @note The `*f` (float) PCM APIs return samples in mbelib's historical float
  *       scale (roughly int16/7), not normalized `[-1, +1]`. Use
- *       mbe_floattoshort() to convert to `int16_t` PCM as the IMBE `short`
- *       entry points do (the D-STAR and AMBE 3600x2450 ones round instead; see
- *       the 16-bit output note below), or scale by `(7.0f / 32768.0f)` for
- *       normalized floats (approximately `[-0.95, +0.95]` after soft clipping).
+ *       mbe_floattoshort() to convert to `int16_t` PCM as the ProVoice `short`
+ *       entry points do (the D-STAR, AMBE 3600x2450 and P25 ones round and
+ *       clip otherwise; see the output limits note below), or scale by
+ *       `(7.0f / 32768.0f)` for normalized floats (about `[-1, +1)` for the
+ *       D-STAR, AMBE 3600x2450 and P25 paths, approximately `[-0.95, +0.95]`
+ *       for ProVoice and the public synthesizers).
  *
- * @note 16-bit output: every `short` entry point scales by 7 and limits to
- *       +-(32767 * 0.95) as mbe_floattoshort() does (NaN becomes 0). Those of
- *       the D-STAR (AMBE 3600x2400), AMBE 3600x2450 and P25 (IMBE 7200x4400)
- *       paths then round to the nearest integer, halves away from zero, as
- *       DVSI's D-STAR and AMBE 3600x2450 decoders round (P25's at every
- *       level, a choice resting on DVSI's quiet P25 frames, where rounding is
- *       identified, and on louder ones, where it is favoured; see
- *       docs/dvsi-parity.md "16-bit output"); ProVoice (IMBE
- *       7100x4400, and the IMBE 4400 data path with MBE_PROCESS_FLAG_PROVOICE),
- *       mbe_synthesizeSpeech(), mbe_synthesizeComfortNoise() and
- *       mbe_floattoshort() itself truncate toward zero. So the `short` output
- *       of the AMBE and P25 paths is not mbe_floattoshort() of their float
- *       twins' output: a caller of their float entry points who wants the same 16-bit
- *       samples rounds `7 * x` to nearest (halves away from zero, e.g. with
- *       `roundf()`) after the same limit. DVSI's output separates rounding to
- *       nearest from truncation, not one tie rule from another; halves away
- *       from zero is this library's choice. The mute noise of both AMBE paths
- *       is under one 16-bit step in the float output (at most 0.75 / 7), so a
- *       caller who truncates it gets silence wherever a muted frame plays the
- *       noise alone.
+ * @note Output limits: the D-STAR (AMBE 3600x2400), AMBE 3600x2450 and P25
+ *       (IMBE 7200x4400) paths clip where DVSI's decoders clip, at int16
+ *       full scale: their float entry points limit their samples to
+ *       [-32768 / 7, 32767 / 7] (32767 / 7 is 4681 exactly; the lower bound
+ *       is the float nearest -32768 / 7, -4681.14306640625, whose product with
+ *       7 rounds to -32768; every mix of theirs, a fade under mute noise or
+ *       a crossfade with a tone, is limited again after the sum), and their
+ *       `short` entry points scale by 7 in float (the product `7.0f * x`
+ *       rounded to binary32), round that to the nearest integer, halves away
+ *       from zero, and saturate at -32768 and +32767 (NaN becomes 0). DVSI's D-STAR and AMBE 3600x2450 decoders
+ *       round so, and DVSI's decoders of all three saturate at int16's range;
+ *       the library rounds P25's output at every level, a choice resting on
+ *       DVSI's quiet P25 frames, where rounding is identified, and on louder
+ *       ones, where it is favoured (docs/dvsi-parity.md "16-bit output"). A
+ *       caller of their float entry points who wants the same 16-bit samples
+ *       forms `7.0f * x` in binary32 (not in a wider type: for the input
+ *       whose bits are 0x3f249249 the exact product is
+ *       4.499999940395355224609375 and the float product 4.5, which round to
+ *       4 and 5), rounds that to nearest
+ *       (halves away from zero, e.g. with `roundf()`) and saturates at
+ *       int16's range, in the default rounding mode. ProVoice (IMBE
+ *       7100x4400, and the IMBE 4400 data path with
+ *       MBE_PROCESS_FLAG_PROVOICE), mbe_synthesizeSpeechf() and
+ *       mbe_synthesizeSpeech(), the public tone synthesizers
+ *       mbe_synthesizeTonef() and mbe_synthesizeTonefdstar(),
+ *       mbe_synthesizeComfortNoise() and mbe_floattoshort() keep the library's
+ *       limit at 95% of full scale, +-(32767 * 0.95) on the 16-bit scale, and
+ *       their 16-bit output truncates toward zero (mbe_floattoshort()). So the
+ *       `short` output of the D-STAR, AMBE 3600x2450 and P25 paths is not
+ *       mbe_floattoshort() of their float twins' output. DVSI's output
+ *       separates rounding to nearest from truncation, not one tie rule from
+ *       another; halves away from zero is this library's choice. The mute
+ *       noise of both AMBE paths is under one 16-bit step in the float output
+ *       (at most 0.75 / 7), so a caller who truncates it gets silence wherever
+ *       a muted frame plays the noise alone.
  *
  * @note Process and decode APIs validate public hard and soft bit arrays
  *       strictly. Hard bits must be exactly 0 or 1, and soft bit `bit` fields
@@ -400,7 +417,8 @@ MBE_API int mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result
                                      mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced);
 /**
  * @brief Process AMBE 2400 parameters into 8 kHz 16-bit PCM.
- * The samples round to nearest (see the 16-bit output note at the top of this header).
+ * The samples round to nearest and saturate at int16's range (see the output limits note at the top of this
+ * header).
  * @see mbe_processAmbe2400Dataf for details.
  */
 MBE_API int mbe_processAmbe2400Data(short* aout_buf, mbe_process_result* result, const char ambe_d[49],
@@ -578,7 +596,8 @@ MBE_API int mbe_processAmbe3600x2400Framef(float* aout_buf, mbe_process_result* 
                                            mbe_parms* prev_mp_enhanced);
 /**
  * @brief Process a complete AMBE 3600x2400 frame into 8 kHz 16-bit PCM.
- * The samples round to nearest (see the 16-bit output note at the top of this header).
+ * The samples round to nearest and saturate at int16's range (see the output limits note at the top of this
+ * header).
  * @see mbe_processAmbe3600x2400Framef for details.
  */
 MBE_API int mbe_processAmbe3600x2400Frame(short* aout_buf, mbe_process_result* result, const char ambe_fr[4][24],
@@ -594,7 +613,8 @@ MBE_API int mbe_processAmbe3600x2400SoftFramef(float* aout_buf, mbe_process_resu
                                                mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced);
 /**
  * @brief Process a soft AMBE 3600x2400 frame into int16 PCM; see float variant for result semantics.
- * The samples round to nearest (see the 16-bit output note at the top of this header).
+ * The samples round to nearest and saturate at int16's range (see the output limits note at the top of this
+ * header).
  */
 MBE_API int mbe_processAmbe3600x2400SoftFrame(short* aout_buf, mbe_process_result* result,
                                               const mbe_soft_bit ambe_fr[4][24], char ambe_d[49], mbe_parms* cur_mp,
@@ -740,7 +760,8 @@ MBE_API int mbe_processAmbe2450Dataf(float* aout_buf, mbe_process_result* result
                                      mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced);
 /**
  * @brief Process AMBE 2450 parameters into 16-bit PCM.
- * The samples round to nearest (see the 16-bit output note at the top of this header).
+ * The samples round to nearest and saturate at int16's range (see the output limits note at the top of this
+ * header).
  */
 MBE_API int mbe_processAmbe2450Data(short* aout_buf, mbe_process_result* result, const char ambe_d[49],
                                     mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced);
@@ -758,7 +779,8 @@ MBE_API int mbe_processAmbe3600x2450Framef(float* aout_buf, mbe_process_result* 
                                            mbe_parms* prev_mp_enhanced);
 /**
  * @brief Process AMBE 3600x2450 frame into 16-bit PCM.
- * The samples round to nearest (see the 16-bit output note at the top of this header).
+ * The samples round to nearest and saturate at int16's range (see the output limits note at the top of this
+ * header).
  */
 MBE_API int mbe_processAmbe3600x2450Frame(short* aout_buf, mbe_process_result* result, const char ambe_fr[4][24],
                                           char ambe_d[49], mbe_parms* cur_mp, mbe_parms* prev_mp,
@@ -773,7 +795,8 @@ MBE_API int mbe_processAmbe3600x2450SoftFramef(float* aout_buf, mbe_process_resu
                                                mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced);
 /**
  * @brief Process a soft AMBE 3600x2450 frame into int16 PCM; see float variant for result semantics.
- * The samples round to nearest (see the 16-bit output note at the top of this header).
+ * The samples round to nearest and saturate at int16's range (see the output limits note at the top of this
+ * header).
  */
 MBE_API int mbe_processAmbe3600x2450SoftFrame(short* aout_buf, mbe_process_result* result,
                                               const mbe_soft_bit ambe_fr[4][24], char ambe_d[49], mbe_parms* cur_mp,
@@ -987,8 +1010,9 @@ MBE_API int mbe_processImbe4400Dataf(float* aout_buf, mbe_process_result* result
 /**
  * @brief Process IMBE 4400 parameters into 16-bit PCM.
  *
- * The samples of a P25 frame round to nearest (see the 16-bit output note at the top of this header); those of a
- * frame whose result carries MBE_PROCESS_FLAG_PROVOICE truncate toward zero.
+ * The samples of a P25 frame round to nearest and saturate at int16's range (see the output limits note at the top
+ * of this header); those of a frame whose result carries MBE_PROCESS_FLAG_PROVOICE are limited at 95% of full
+ * scale and truncate toward zero.
  */
 MBE_API int mbe_processImbe4400Data(short* aout_buf, mbe_process_result* result, const char imbe_d[88],
                                     mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced);
@@ -1007,7 +1031,8 @@ MBE_API int mbe_processImbe7200x4400Framef(float* aout_buf, mbe_process_result* 
 /**
  * @brief Process IMBE 7200x4400 frame into 16-bit PCM.
  *
- * The samples round to nearest (see the 16-bit output note at the top of this header).
+ * The samples round to nearest and saturate at int16's range (see the output limits note at the top of this
+ * header).
  */
 MBE_API int mbe_processImbe7200x4400Frame(short* aout_buf, mbe_process_result* result, const char imbe_fr[8][23],
                                           char imbe_d[88], mbe_parms* cur_mp, mbe_parms* prev_mp,
@@ -1023,7 +1048,8 @@ MBE_API int mbe_processImbe7200x4400SoftFramef(float* aout_buf, mbe_process_resu
 /**
  * @brief Process a soft IMBE 7200x4400 frame into int16 PCM; see float variant for result semantics.
  *
- * The samples round to nearest (see the 16-bit output note at the top of this header).
+ * The samples round to nearest and saturate at int16's range (see the output limits note at the top of this
+ * header).
  */
 MBE_API int mbe_processImbe7200x4400SoftFrame(short* aout_buf, mbe_process_result* result,
                                               const mbe_soft_bit imbe_fr[8][23], char imbe_d[88], mbe_parms* cur_mp,
@@ -1311,16 +1337,20 @@ MBE_API void mbe_synthesizeSpeech(short* aout_buf, mbe_parms* cur_mp, mbe_parms*
 /**
  * @brief Convert 160 float samples to clipped/scaled 16-bit PCM.
  *
- * Applies the same scaling used by the `short` entry points: a fixed gain of
- * `7.0` and soft clipping at 95% of int16 full-scale, then truncates toward
- * zero. Non-finite input samples are handled before conversion: NaN becomes
+ * Applies the scaling of the ProVoice `short` entry points: a fixed gain of
+ * `7.0`, a hard limit at +-(32767 * 0.95) (31128.65), then truncation toward
+ * zero, so that every value past the limit gives +-31128 (4447.0f and 4681.0f
+ * alike). Non-finite input samples are handled before conversion: NaN becomes
  * zero and infinities clip to the corresponding bound. The output equals that
  * of the ProVoice `short` entry points and mbe_synthesizeSpeech() with the
  * same input state. The `short` entry points of the D-STAR, AMBE 3600x2450
- * and P25 paths round to nearest instead (halves away from zero), so
- * their output differs from this conversion of their float twins' output by
- * one step wherever the fraction of `7 * x` is at least a half; see the
- * 16-bit output note at the top of this header.
+ * and P25 paths round to nearest instead (halves away from zero) and saturate
+ * at int16's range, so where the limit does not act their output differs
+ * from this conversion of their float twins' output by one step wherever the
+ * fraction of `7 * x` is at least a half; past the limit the two differ by
+ * the distance from 31128 to their own rounded sample (five steps at 4447.5f,
+ * whose float product is 31132.5: 31133 against 31128; 1639 at 4681.0f). See
+ * the output limits note at the top of this header.
  * @param float_buf Input 160 float samples.
  * @param aout_buf  Output 160 16-bit samples.
  */

@@ -1224,11 +1224,11 @@ ambe2450_mute(float* aout_buf, mbe_process_result* result, const struct ambe2450
         ambe2450_add_tone_tail(aout_buf, in);
     }
     if (fading || in->held) {
-        mbe_clipFloatBuffer(aout_buf, AMBE2450_TONE_FADE);
+        mbe_clipFloatBuffer(aout_buf, AMBE2450_TONE_FADE, MBE_OUTPUT_LIMITED_FULL_SCALE);
     }
     if (own_model) {
         float unheard[160];
-        ambe2450_synthesize_decoded(unheard, cur_mp, prev_mp_enhanced, in->afresh, MBE_OUTPUT_LIMITED);
+        ambe2450_synthesize_decoded(unheard, cur_mp, prev_mp_enhanced, in->afresh, MBE_OUTPUT_LIMITED_FULL_SCALE);
     } else {
         ambe2450_keep_last(cur_mp, prev_mp_enhanced, fading ? &faded : NULL);
     }
@@ -1299,7 +1299,7 @@ ambe2450_repeat(float* aout_buf, const struct ambe2450_snapshot* in, mbe_parms* 
      * (eqs 59-64), so synthesis continues its WOLA and phase state. */
     ambe2450_load_repeat(cur_mp, prev_mp_enhanced);
     mbe_synthesizeRepeatedSpeechStartf(aout_buf, cur_mp, prev_mp_enhanced, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
-                                       ambe2450_start(in->afresh), MBE_OUTPUT_LIMITED);
+                                       ambe2450_start(in->afresh), MBE_OUTPUT_LIMITED_FULL_SCALE);
     mbe_moveMbeParms(cur_mp, prev_mp_enhanced);
     return 0;
 }
@@ -1319,7 +1319,7 @@ ambe2450_repeat(float* aout_buf, const struct ambe2450_snapshot* in, mbe_parms* 
  */
 static int
 ambe2450_repeat_tone(float* aout_buf, const struct ambe2450_snapshot* in, mbe_parms* cur_mp) {
-    mbe_renderToneAmbe2450f(aout_buf, cur_mp, in->id, in->ad, MBE_OUTPUT_LIMITED);
+    mbe_renderToneAmbe2450f(aout_buf, cur_mp, in->id, in->ad, MBE_OUTPUT_LIMITED_FULL_SCALE);
     return AMBE2450_TONE_HELD | AMBE2450_STARTS_AFRESH | (in->ad << 8) | in->id;
 }
 
@@ -1369,12 +1369,12 @@ ambe2450_process_valid(float* aout_buf, mbe_process_result* result, int silence,
         return ambe2450_mute(aout_buf, result, in, 1, cur_mp, prev_mp_enhanced);
     }
     if (!in->held) {
-        ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, in->afresh, MBE_OUTPUT_LIMITED);
+        ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, in->afresh, MBE_OUTPUT_LIMITED_FULL_SCALE);
         return 0;
     }
     ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, in->afresh, MBE_OUTPUT_UNLIMITED);
     ambe2450_add_tone_tail(aout_buf, in);
-    mbe_clipFloatBuffer(aout_buf, 160);
+    mbe_clipFloatBuffer(aout_buf, 160, MBE_OUTPUT_LIMITED_FULL_SCALE);
     return 0;
 }
 
@@ -1445,7 +1445,8 @@ ambe2450_process_tone(float* aout_buf, mbe_process_result* result, const char am
     }
     if (in->held) {
         /* A tone that goes on mixes nothing: limited as it is rendered. */
-        mbe_synthesizeTonef(aout_buf, ambe_d, cur_mp);
+        mbe_renderToneAmbe2450f(aout_buf, cur_mp, ambe2450_read_tone_id(ambe_d), ambe2450_read_tone_ad(ambe_d),
+                                MBE_OUTPUT_LIMITED_FULL_SCALE);
     } else {
         /* A tone's first frame fades in over the repeat (or silence): the
          * tone is rendered unlimited and the whole frame limited after the
@@ -1458,7 +1459,7 @@ ambe2450_process_tone(float* aout_buf, mbe_process_result* result, const char am
         mbe_renderToneAmbe2450f(aout_buf, cur_mp, ambe2450_read_tone_id(ambe_d), ambe2450_read_tone_ad(ambe_d),
                                 MBE_OUTPUT_UNLIMITED);
         ambe2450_fade_in_over(aout_buf, speech);
-        mbe_clipFloatBuffer(aout_buf, 160);
+        mbe_clipFloatBuffer(aout_buf, 160, MBE_OUTPUT_LIMITED_FULL_SCALE);
     }
     ambe2450_clear_overlap(cur_mp, prev_mp_enhanced);
     return AMBE2450_TONE_HELD | AMBE2450_STARTS_AFRESH | (ambe2450_read_tone_ad(ambe_d) << 8)
