@@ -390,8 +390,11 @@ imbe_enc_speech(mbe_imbe4400_encoder* enc, struct mbe_analysis_result* res, char
  */
 static const float imbe_enc_tone_level[3] = {0.517f, 0.515f, 0.549f}; /* single, DTMF or KNOX, call progress */
 static const float imbe_enc_tone_others[3] = {0.0012f, 0.05f, 0.1f};
-/* Quantizations of a tone frame: the first, then two corrected by the decoded
- * tone level's error (the quantizer's reach depends on the harmonics' blocks). */
+/* Quantizations of a tone frame: the first, then five each corrected by the
+ * decoded tone level's error (how far the quantizer reaches a lone harmonic
+ * depends on its block and on the prediction; on DVSI's tone vectors three
+ * passes left the first frames of a pair's runs 4.0 dB under DVSI's decoded
+ * level and six 1.7 dB, the steady frames' spread 3.3 and 2.1 dB). */
 #define IMBE_ENC_TONE_PASSES 6
 
 /* A tone frame's log2 amplitudes: the tone harmonics l1 and l2 at the

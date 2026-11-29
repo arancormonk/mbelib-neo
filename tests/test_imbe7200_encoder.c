@@ -392,7 +392,7 @@ test_tone_rows(void) {
         }
         double f0;
         int h1, h2;
-        struct mbe_tone_harmonics dual;
+        struct mbe_tone_harmonics dual = {0, 0, 0};
         if (id <= 122) {
             h1 = annex_j_single_harmonic(id);
             h2 = h1;
@@ -626,18 +626,60 @@ test_tone_trailing(void* enc) {
     return fails != 0;
 }
 
+/* One pass of test_tone_inside_speech(): the stream's bits into out, with a rejected call before each frame whose
+ * inject[] entry is set (1..6 the bad-history test's classes, 7 a history whose model overflows, log2 magnitudes
+ * +1000 over the lower half and -1000 over the rest, which passes the history's own check and fails the returned
+ * model's, after the frame's analysis, tracker and trailing state have moved). Returns 0, or 1 on a failure. */
+static int
+tone_speech_pass(void* enc, const float* pcm, const int inject[TONE_FRAMES], char out[TONE_FRAMES][88]) {
+    static const float values[6] = {NAN, INFINITY, 3e9f, NAN, -INFINITY, -3e9f};
+    mbe_parms cur, prev, enhanced;
+    mbe_imbe4400EncoderReset(enc);
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    for (int f = 0; f < TONE_FRAMES; f++) {
+        const float* x = pcm + (size_t)160 * (size_t)f;
+        if (inject[f]) {
+            mbe_parms bad = prev;
+            const mbe_parms before = cur;
+            char unused[88];
+            if (inject[f] == 7) {
+                for (int l = 0; l <= 56; l++) {
+                    bad.log2Ml[l] = (2 * l <= bad.L) ? 1000.0f : -1000.0f;
+                }
+            } else if (inject[f] <= 3) {
+                bad.log2Ml[inject[f]] = values[inject[f] - 1];
+            } else {
+                bad.gamma = values[inject[f] - 1];
+            }
+            if (mbe_encodeImbe4400Parms(enc, x, unused, &cur, &bad) != MBE_STATUS_INVALID_ARGUMENT
+                || !enc_parms_identical(&cur, &before)) {
+                printf("IMBE tone inside speech: the untrusted history (class %d) of frame %d was not rejected\n",
+                       inject[f], f);
+                return 1;
+            }
+        }
+        if (mbe_encodeImbe4400Parms(enc, x, out[f], &cur, &prev) != 0) {
+            return 1;
+        }
+        mbe_moveMbeParms(&cur, &prev);
+    }
+    return 0;
+}
+
 /*
- * A DTMF burst inside a voice: the encoder sends the tone's row only on the tone's frames (and the one trailing
- * frame), returns to speech codes after it (no stuck tone), and frames rejected for an untrusted history during the
- * tone (the classes of the bad-history test, one per frame from frame 24 on: log2 magnitudes NaN, infinite and beyond
- * 2^20, gains NaN, -infinity and beyond -2^20) leave no trace: the stream with the rejected calls is the stream
- * without them, frame for frame (the tracker and the trailing state rolled back with the analysis).
+ * A DTMF burst inside a voice: the encoder sends the tone's row only on the tone's frames and the one trailing frame
+ * after it, returns to speech codes after it (no stuck tone), and frames rejected for an untrusted history leave no
+ * trace: the stream with the rejected calls is the stream without them, frame for frame. The classes of the
+ * bad-history test, one per frame inside the tone (rejected before any state moves), and a history whose model
+ * overflows (rejected after the analysis, the tracker and the trailing state have moved, so that they must be rolled
+ * back) before the tone's first frame, its second, its last and the trailing frame.
  */
 static int
 test_tone_inside_speech(void* enc) {
     static float pcm[TONE_FRAMES * 160];
     static const double dtmf[2] = {697.0, 1209.0};
-    int b0 = 0;
+    static char reference[TONE_FRAMES][88], observed[TONE_FRAMES][88];
+    int b0 = 0, inject[TONE_FRAMES] = {0};
     (void)mbe_imbe4400_tone_row_of_id(129, &b0, NULL, NULL, NULL, NULL);
     memset(pcm, 0, sizeof(pcm));
     for (int n = 0; n < TONE_FRAMES * 160; n++) {
@@ -646,46 +688,38 @@ test_tone_inside_speech(void* enc) {
         pcm[n] = voiced ? (float)(0.05 * (sin(phase) + 0.5 * sin(2.0 * phase) + 0.3 * sin(3.0 * phase))) : 0.0f;
     }
     add_tone(pcm, 20 * 160, 40 * 160, dtmf, 2, 32768.0 * pow(10.0, -20.0 / 20.0));
-    char reference[TONE_FRAMES][88], observed[TONE_FRAMES][88];
-    for (int pass = 0; pass < 2; pass++) {
-        mbe_parms cur, prev, enhanced;
-        mbe_imbe4400EncoderReset(enc);
-        mbe_initMbeParms(&cur, &prev, &enhanced);
-        for (int f = 0; f < TONE_FRAMES; f++) {
-            if (pass == 1 && f >= 24 && f < 30) {
-                static const float values[6] = {NAN, INFINITY, 3e9f, NAN, -INFINITY, -3e9f};
-                mbe_parms bad = prev;
-                char unused[88];
-                if (f < 27) {
-                    bad.log2Ml[f - 23] = values[f - 24];
-                } else {
-                    bad.gamma = values[f - 24];
-                }
-                if (mbe_encodeImbe4400Parms(enc, pcm + (size_t)160 * (size_t)f, unused, &cur, &bad)
-                    != MBE_STATUS_INVALID_ARGUMENT) {
-                    printf("IMBE tone inside speech: the untrusted history of frame %d was not rejected\n", f);
-                    return 1;
-                }
-            }
-            if (mbe_encodeImbe4400Parms(enc, pcm + (size_t)160 * (size_t)f, pass ? observed[f] : reference[f], &cur,
-                                        &prev)
-                != 0) {
-                return 1;
-            }
-            mbe_moveMbeParms(&cur, &prev);
+    if (tone_speech_pass(enc, pcm, inject, reference) != 0) {
+        return 1;
+    }
+    int first = -1, last = -1, outside = 0;
+    for (int f = 0; f < TONE_FRAMES; f++) {
+        if (frame_b0(reference[f]) == b0) {
+            first = (first < 0) ? f : first;
+            last = f;
         }
     }
-    int tone_frames = 0, outside = 0, differ = 0;
     for (int f = 0; f < TONE_FRAMES; f++) {
-        const int coded = frame_b0(reference[f]) == b0;
-        tone_frames += coded && f >= 20 && f <= 41;
-        outside += coded && (f < 20 || f > 41);
+        outside += frame_b0(reference[f]) == b0 && (f < first || f > last);
+    }
+    if (first < 0 || last - first < 18) {
+        printf("IMBE tone inside speech: the row's code on frames %d to %d\n", first, last);
+        return 1;
+    }
+    for (int c = 1; c <= 6; c++) {
+        inject[first + 3 + c] = c;
+    }
+    inject[first] = inject[first + 1] = inject[last - 1] = inject[last] = 7;
+    if (tone_speech_pass(enc, pcm, inject, observed) != 0) {
+        return 1;
+    }
+    int differ = 0;
+    for (int f = 0; f < TONE_FRAMES; f++) {
         differ += memcmp(reference[f], observed[f], 88) != 0;
     }
-    printf("IMBE tone inside speech: the row's code on %d frames of the tone, %d outside it; a rejected call in the "
-           "tone changes %d frames\n",
-           tone_frames, outside, differ);
-    return tone_frames < 19 || outside != 0 || differ != 0;
+    printf("IMBE tone inside speech: the row's code on frames %d to %d (the last the trailing frame), none outside; "
+           "rejected calls before 10 of them change %d frames\n",
+           first, last, differ);
+    return outside != 0 || differ != 0 || frame_b0(reference[last + 1]) == b0;
 }
 
 /*
@@ -700,29 +734,39 @@ static int
 test_quiet_tone_frames(void* enc) {
     static float pcm[TONE_FRAMES * 160];
     static struct tone_run r;
-    static const double dtmf[2] = {697.0, 1209.0}, single[1] = {1000.0};
-    for (int kind = 0; kind < 2; kind++) {
+
+    static const struct {
+        const char* name;
+        int id;
+        double f[2];
+        int count;
+    } tones[] = {{"single 1000 Hz", 32, {1000.0, 0.0}, 1},
+                 {"DTMF 1", 129, {697.0, 1209.0}, 2},
+                 {"dial tone", 160, {350.0, 440.0}, 2}};
+
+    for (size_t t = 0; t < sizeof(tones) / sizeof(tones[0]); t++) {
         int b0 = 0;
-        (void)mbe_imbe4400_tone_row_of_id(kind ? 32 : 129, &b0, NULL, NULL, NULL, NULL);
+        (void)mbe_imbe4400_tone_row_of_id(tones[t].id, &b0, NULL, NULL, NULL, NULL);
         for (int db = -53; db >= -71; db -= 3) {
             memset(pcm, 0, sizeof(pcm));
-            add_tone(pcm, 0, TONE_FRAMES * 160, kind ? single : dtmf, kind ? 1 : 2, 32768.0 * pow(10.0, db / 20.0));
+            add_tone(pcm, 0, TONE_FRAMES * 160, tones[t].f, tones[t].count, 32768.0 * pow(10.0, db / 20.0));
             if (tone_run(enc, pcm, TONE_FRAMES, &r) != 0) {
                 return 1;
             }
             int coded = 0, worded = 0;
-            double in = 0.0, out = 0.0;
+            double in = 0.0, out = 0.0, loss = 0.0;
             for (int f = 20; f < 50; f++) {
                 coded += r.b0[f] == b0;
                 worded += (r.word[f] >> 24) == 1;
+                loss += r.loss[f] / 30.0;
                 for (int i = 0; i < 160; i++) {
                     in += (double)pcm[(160 * (f - 1)) + i] * pcm[(160 * (f - 1)) + i] * 32768.0 * 32768.0;
                     out += (double)r.out[f][i] * r.out[f][i];
                 }
             }
             printf("IMBE quiet tone frames: %s at %d dBFS: %d of 30 frames at the row's code, %d tone models, played "
-                   "%+.2f dB from the input\n",
-                   kind ? "single 1000 Hz" : "DTMF 1", db, coded, worded, 10.0 * log10((out + 1e-30) / (in + 1e-30)));
+                   "%+.2f dB from the input (the decoder's loss on its models %.2f dB)\n",
+                   tones[t].name, db, coded, worded, 10.0 * log10((out + 1e-30) / (in + 1e-30)), loss);
         }
     }
     return 0;

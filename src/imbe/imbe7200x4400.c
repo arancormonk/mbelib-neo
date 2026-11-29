@@ -937,7 +937,7 @@ imbe_single_tone_harmonic(int tone_id) {
 MBE_NOINLINE int
 mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int* progress) {
     int code, h1, h2;
-    struct mbe_tone_harmonics dual;
+    struct mbe_tone_harmonics dual = {0, 0, 0};
     if (tone_id >= 5 && tone_id <= 122) {
         h1 = imbe_single_tone_harmonic(tone_id);
         h2 = h1;
