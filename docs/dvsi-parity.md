@@ -12348,9 +12348,20 @@ are all unchanged and the common-frame distance from DVSI's output falls on each
 `dam_e5_hd` -0.0024 dB), while their waveforms move away (above). Rate 33's development level against
 DVSI's moves by +0.0126 dB on the mean (`lvl` -0.1553 → +0.0003 dB), P25's +0.0034, D-STAR's +0.0010.
 
-**The held-out partition** is to be scored once, after the reviews, against `dvsi-clip-level-final`
-(declared in `6370abe`): a prediction of no harm that asks no gain. Whether `irstia` or `mark` has a
-sample above the old limit in any mode is not known; it was not looked at for this change set.
+**The held-out partition** was scored once, on 2026-11-28 (21:49 CST), after the two review passes
+and their fix rounds: the build of `git archive 2502960` against a clean build of `git archive
+5e70cd0` (the final head), both aligning freely first and then at their joint lags, both runs'
+encodings decoded by the candidate's decoder, against the gate set declared in `6370abe`,
+`dvsi-clip-level-final`: passed, 12 of 12 check lines (the set's four checks in three modes). Every
+paired change is exactly 0: `encoder.rows_changed_vectors` 0 in D-STAR, P25 and rate 33,
+`vs_dvsi.waveform_corr_unshifted` a mean change of +0 and a worst of +0 on both vectors in all three
+modes, `vs_dvsi.lsd_db` a mean change of +0. All six entries (`irstia` and `mark` in three modes) carry
+a PCM hash and an encoder-row hash in both reports, every one equal, and `pcm_rail_samples` is 0 for all
+six in both runs: neither held-out recording has a sample at the old limit, so the partition shows no
+harm and cannot show the gain, whose evidence is the loud recordings, in sample (`lvl`, `dam_10ov`,
+`t03`, `t04`), and the per-file table above. The correlations, the same in both runs: D-STAR `irstia`
+0.999066, `mark` 0.998135; P25 0.998109, 0.997800; rate 33 0.995450, 0.995682. The declared prediction
+(no harm, no gain asked) held. `dvsi-clip-level-final` is scored and is not to be scored again.
 
 **Other modes, the encoders and the checks run.** The differential harness (forged caller states
 through every public path: about 216,900 calls on D-STAR's, P25's and rate 33's 18 paths, ProVoice's six,
