@@ -38,7 +38,6 @@
  * x87 build quiets a signalling NaN).
  */
 #include <assert.h>
-#include <float.h>
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
