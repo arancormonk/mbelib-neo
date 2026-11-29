@@ -497,7 +497,8 @@ tone_power(const float* x, int n, double f) {
 static double
 tone_peak(const float* x, int n, double f, double* power) {
     double best = f, most = -1.0;
-    for (double g = f - 60.0; g <= f + 60.0; g += 0.25) {
+    for (int k = -240; k <= 240; k++) {
+        const double g = f + (0.25 * k);
         const double p = tone_power(x, n, g);
         if (p > most) {
             most = p;
@@ -525,13 +526,13 @@ static int
 test_tone_kinds(void* enc) {
     static const struct {
         const char* name;
-        int id;
         double f[2];
+        int id;
         int count;
-    } tones[] = {{"single 1000 Hz", 32, {1000.0, 0.0}, 1},
-                 {"DTMF 1", 129, {697.0, 1209.0}, 2},
-                 {"KNOX 144", 144, {820.0, 1162.0}, 2},
-                 {"dial tone", 160, {350.0, 440.0}, 2}};
+    } tones[] = {{"single 1000 Hz", {1000.0, 0.0}, 32, 1},
+                 {"DTMF 1", {697.0, 1209.0}, 129, 2},
+                 {"KNOX 144", {820.0, 1162.0}, 144, 2},
+                 {"dial tone", {350.0, 440.0}, 160, 2}};
 
     static const double levels[] = {-13.0, -33.0, -53.0, -73.0};
     static float pcm[TONE_FRAMES * 160];
@@ -681,9 +682,9 @@ test_tone_inside_speech(void* enc) {
 
     static const struct {
         const char* name;
-        int id;
         double f[2];
-    } bursts[] = {{"DTMF 1", 129, {697.0, 1209.0}}, {"dial tone", 160, {350.0, 440.0}}};
+        int id;
+    } bursts[] = {{"DTMF 1", {697.0, 1209.0}, 129}, {"dial tone", {350.0, 440.0}, 160}};
 
     static char reference[TONE_FRAMES][88], observed[TONE_FRAMES][88];
     int fails = 0;
@@ -748,12 +749,12 @@ test_quiet_tone_frames(void* enc) {
 
     static const struct {
         const char* name;
-        int id;
         double f[2];
+        int id;
         int count;
-    } tones[] = {{"single 1000 Hz", 32, {1000.0, 0.0}, 1},
-                 {"DTMF 1", 129, {697.0, 1209.0}, 2},
-                 {"dial tone", 160, {350.0, 440.0}, 2}};
+    } tones[] = {{"single 1000 Hz", {1000.0, 0.0}, 32, 1},
+                 {"DTMF 1", {697.0, 1209.0}, 129, 2},
+                 {"dial tone", {350.0, 440.0}, 160, 2}};
 
     for (size_t t = 0; t < sizeof(tones) / sizeof(tones[0]); t++) {
         int b0 = 0;
