@@ -2030,10 +2030,12 @@ stored_within(const mbe_parms* mp, int slot, float low, float high, float* value
 
 /* Whether a model is the AMBE silence model of its rendering: the pitch both
  * AMBE decoders give a silence frame, 2 pi / 32 (MBE_AMBE_SILENCE_W0), by bit
- * pattern, with D-STAR's 14 harmonics (b0 124, which carries no mark of its own)
- * in D-STAR's rendering and rate 33's 15 in rate 33's. No voice code of either
- * codec, the pulsed rows' band grid included, decodes to that pitch
- * (test_low_cut_range in test_subframe_synthesis.c), so on the decoders' own
+ * pattern, with D-STAR's 14 harmonics (b0 124, which carries a silence frame's
+ * mark only through a synthesis that holds the frame before,
+ * mbe_ambe2400_null_frame_holds()) in D-STAR's rendering and rate 33's 15 in
+ * rate 33's. No voice code of either codec, the pulsed rows' band grid
+ * included, decodes to that pitch (test_low_cut_range in
+ * test_subframe_synthesis.c), so on the decoders' own
  * streams this is the silence frame, a repeat of it, or the fade's silent copy
  * of it; a caller's model of that pitch and count is taken for one too. */
 static int
@@ -2058,8 +2060,9 @@ ambe_silence_model(const mbe_parms* mp, enum mbe_voiced_synthesis rendering) {
  * smoothing, so that a frame decoded as a pulsed row or at a reserved code
  * that smoothing voices throughout moves it), a positive normal pitch, no
  * tone model (a P25 tone sent as voice frames, MBE_FRAME_MARK_TONE), no
- * silence frame (rate 33's carry MBE_FRAME_MARK_PREVIOUS_HELD, which holds
- * the tracker as a mark in every rendering, a caller's included; P25's
+ * silence frame (rate 33's carry MBE_FRAME_MARK_PREVIOUS_HELD, as does a
+ * D-STAR b0 124 frame through a synthesis that holds the frame before; the
+ * mark holds the tracker in every rendering, a caller's included; P25's
  * rendering has replaced the mark of a voiced model before this is read,
  * mark_rendered_model()) and no AMBE silence model (ambe_silence_model()).
  * Its harmonic count is 1..56 here. */
