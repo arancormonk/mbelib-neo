@@ -541,10 +541,11 @@ mbe_encodeImbe4400Parms(mbe_imbe4400_encoder* enc, const float* samples, char im
         || !mbe_encoder_samples_valid(samples) || !mbe_encoder_history_valid(prev_mp)) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    /* A frame that fails (a history whose model would overflow) leaves no trace. */
+    /* A frame that fails (a history whose model would overflow) leaves no
+     * trace: the analysis, the tracker and the band decisions are rolled back
+     * (trail_id is written only after a frame succeeds). */
     const struct mbe_analysis_state saved = enc->fe.analysis;
     const struct mbe_tone_tracker saved_tones = enc->tones;
-    const int saved_trail = enc->trail_id;
     unsigned char saved_bands[MBE_ANALYSIS_BANDS];
     memcpy(saved_bands, enc->bands_prev, sizeof(saved_bands));
     mbe_parms out = *cur_mp;
@@ -552,7 +553,6 @@ mbe_encodeImbe4400Parms(mbe_imbe4400_encoder* enc, const float* samples, char im
     if (status < 0) {
         enc->fe.analysis = saved;
         enc->tones = saved_tones;
-        enc->trail_id = saved_trail;
         memcpy(enc->bands_prev, saved_bands, sizeof(saved_bands));
         return status;
     }

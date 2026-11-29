@@ -629,7 +629,7 @@ test_tone_trailing(void* enc) {
 /* One pass of test_tone_inside_speech(): the stream's bits into out, with a rejected call before each frame whose
  * inject[] entry is set (1..6 the bad-history test's classes, 7 a history whose model overflows, log2 magnitudes
  * +1000 over the lower half and -1000 over the rest, which passes the history's own check and fails the returned
- * model's, after the frame's analysis, tracker and trailing state have moved). Returns 0, or 1 on a failure. */
+ * model's, after the frame's analysis and tracker have moved). Returns 0, or 1 on a failure. */
 static int
 tone_speech_pass(void* enc, const float* pcm, const int inject[TONE_FRAMES], char out[TONE_FRAMES][88]) {
     static const float values[6] = {NAN, INFINITY, 3e9f, NAN, -INFINITY, -3e9f};
@@ -667,59 +667,70 @@ tone_speech_pass(void* enc, const float* pcm, const int inject[TONE_FRAMES], cha
 }
 
 /*
- * A DTMF burst inside a voice: the encoder sends the tone's row only on the tone's frames and the one trailing frame
- * after it, returns to speech codes after it (no stuck tone), and frames rejected for an untrusted history leave no
- * trace: the stream with the rejected calls is the stream without them, frame for frame. The classes of the
- * bad-history test, one per frame inside the tone (rejected before any state moves), and a history whose model
- * overflows (rejected after the analysis, the tracker and the trailing state have moved, so that they must be rolled
- * back) before the tone's first frame, its second, its last and the trailing frame.
+ * A DTMF burst and a dial-tone burst inside a voice: the encoder sends the tone's row only on the tone's frames and
+ * the one trailing frame after it, returns to speech codes after it (no stuck tone), and frames rejected for an
+ * untrusted history leave no trace: the stream with the rejected calls is the stream without them, frame for frame.
+ * The classes of the bad-history test, one per frame inside the tone (rejected before any state moves), and a
+ * history whose model overflows (rejected after the analysis and the tracker have moved, so that both must be rolled
+ * back: a call-progress tone is sent once the tracker has seen it in three spans) before the two frames ahead of the
+ * tone's first, its first and second, its last and the trailing frame.
  */
 static int
 test_tone_inside_speech(void* enc) {
     static float pcm[TONE_FRAMES * 160];
-    static const double dtmf[2] = {697.0, 1209.0};
+
+    static const struct {
+        const char* name;
+        int id;
+        double f[2];
+    } bursts[] = {{"DTMF 1", 129, {697.0, 1209.0}}, {"dial tone", 160, {350.0, 440.0}}};
+
     static char reference[TONE_FRAMES][88], observed[TONE_FRAMES][88];
-    int b0 = 0, inject[TONE_FRAMES] = {0};
-    (void)mbe_imbe4400_tone_row_of_id(129, &b0, NULL, NULL, NULL, NULL);
-    memset(pcm, 0, sizeof(pcm));
-    for (int n = 0; n < TONE_FRAMES * 160; n++) {
-        const double phase = 2.0 * M_PI * 130.0 * n / 8000.0;
-        const int voiced = (n < 20 * 160) || (n >= 40 * 160);
-        pcm[n] = voiced ? (float)(0.05 * (sin(phase) + 0.5 * sin(2.0 * phase) + 0.3 * sin(3.0 * phase))) : 0.0f;
-    }
-    add_tone(pcm, 20 * 160, 40 * 160, dtmf, 2, 32768.0 * pow(10.0, -20.0 / 20.0));
-    if (tone_speech_pass(enc, pcm, inject, reference) != 0) {
-        return 1;
-    }
-    int first = -1, last = -1, outside = 0;
-    for (int f = 0; f < TONE_FRAMES; f++) {
-        if (frame_b0(reference[f]) == b0) {
-            first = (first < 0) ? f : first;
-            last = f;
+    int fails = 0;
+    for (size_t t = 0; t < sizeof(bursts) / sizeof(bursts[0]); t++) {
+        int b0 = 0, inject[TONE_FRAMES] = {0};
+        (void)mbe_imbe4400_tone_row_of_id(bursts[t].id, &b0, NULL, NULL, NULL, NULL);
+        memset(pcm, 0, sizeof(pcm));
+        for (int n = 0; n < TONE_FRAMES * 160; n++) {
+            const double phase = 2.0 * M_PI * 130.0 * n / 8000.0;
+            const int voiced = (n < 20 * 160) || (n >= 40 * 160);
+            pcm[n] = voiced ? (float)(0.05 * (sin(phase) + 0.5 * sin(2.0 * phase) + 0.3 * sin(3.0 * phase))) : 0.0f;
         }
+        add_tone(pcm, 20 * 160, 40 * 160, bursts[t].f, 2, 32768.0 * pow(10.0, -20.0 / 20.0));
+        if (tone_speech_pass(enc, pcm, inject, reference) != 0) {
+            return 1;
+        }
+        int first = -1, last = -1, outside = 0;
+        for (int f = 0; f < TONE_FRAMES; f++) {
+            if (frame_b0(reference[f]) == b0) {
+                first = (first < 0) ? f : first;
+                last = f;
+            }
+        }
+        for (int f = 0; f < TONE_FRAMES; f++) {
+            outside += frame_b0(reference[f]) == b0 && (f < first || f > last);
+        }
+        if (first < 2 || last - first < 16 || last + 1 >= TONE_FRAMES) {
+            printf("IMBE tone inside speech, %s: the row's code on frames %d to %d\n", bursts[t].name, first, last);
+            return 1;
+        }
+        for (int c = 1; c <= 6; c++) {
+            inject[first + 3 + c] = c;
+        }
+        inject[first - 2] = inject[first - 1] = inject[first] = inject[first + 1] = inject[last - 1] = inject[last] = 7;
+        if (tone_speech_pass(enc, pcm, inject, observed) != 0) {
+            return 1;
+        }
+        int differ = 0;
+        for (int f = 0; f < TONE_FRAMES; f++) {
+            differ += memcmp(reference[f], observed[f], 88) != 0;
+        }
+        printf("IMBE tone inside speech, %s: the row's code on frames %d to %d (the last the trailing frame), none "
+               "outside; rejected calls before 12 of them change %d frames\n",
+               bursts[t].name, first, last, differ);
+        fails += outside != 0 || differ != 0 || frame_b0(reference[last + 1]) == b0;
     }
-    for (int f = 0; f < TONE_FRAMES; f++) {
-        outside += frame_b0(reference[f]) == b0 && (f < first || f > last);
-    }
-    if (first < 0 || last - first < 18) {
-        printf("IMBE tone inside speech: the row's code on frames %d to %d\n", first, last);
-        return 1;
-    }
-    for (int c = 1; c <= 6; c++) {
-        inject[first + 3 + c] = c;
-    }
-    inject[first] = inject[first + 1] = inject[last - 1] = inject[last] = 7;
-    if (tone_speech_pass(enc, pcm, inject, observed) != 0) {
-        return 1;
-    }
-    int differ = 0;
-    for (int f = 0; f < TONE_FRAMES; f++) {
-        differ += memcmp(reference[f], observed[f], 88) != 0;
-    }
-    printf("IMBE tone inside speech: the row's code on frames %d to %d (the last the trailing frame), none outside; "
-           "rejected calls before 10 of them change %d frames\n",
-           first, last, differ);
-    return outside != 0 || differ != 0 || frame_b0(reference[last + 1]) == b0;
+    return fails != 0;
 }
 
 /*
