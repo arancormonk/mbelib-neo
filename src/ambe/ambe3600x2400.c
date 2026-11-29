@@ -1184,6 +1184,19 @@ ambe2400_last_frame_audible(const mbe_parms* prev_mp) {
     return !ambe2400_last_frame_muted(prev_mp) && prev_mp->repeatCount < MBE_MAX_FRAME_REPEATS;
 }
 
+int
+mbe_ambe2400_null_frame_holds(const char* ambe_d, int frame_class, unsigned flags, int leaving_tone,
+                              const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced) {
+    if (frame_class != 0 || (flags & MBE_PROCESS_FLAG_REPEAT) != 0u
+        || ambe2400_decode_b0(ambe_d) != MBE_AMBE2400_SILENCE_B0) {
+        return 0;
+    }
+    if (leaving_tone || !ambe2400_last_frame_audible(prev_mp) || (cur_mp->Vl[0] & MBE_AMBE2400_FRAME_MUTED) != 0) {
+        return 0;
+    }
+    return cur_mp != prev_mp && cur_mp != prev_mp_enhanced && prev_mp != prev_mp_enhanced;
+}
+
 /* Under the first tone frame, the last frame repeated, as a lost frame plays
  * it (the prediction history is unchanged), to be faded out. */
 static void
@@ -1342,10 +1355,19 @@ ambe2400_tone_outlasts_lost_frame(int index) {
  * last frame apart from this one to resume from after the repeat limit's
  * mute: the frame plays its own model, and commits it, as any voice frame
  * does with one state.
+ *
+ * With `holds` (mbe_ambe2400_null_frame_holds(): a b0 124 frame after a frame
+ * that was heard) the last synthesized model stands at this frame's mid-frame
+ * too: the model carries MBE_FRAME_MARK_PREVIOUS_HELD through the synthesis
+ * and gets the decoder's mark of such a frame back after it, so the history
+ * committed before and the last synthesized frame left after carry
+ * MBE_FRAME_MARK_PITCH_ABSENT as they always have (a repeat of the model, the
+ * repeat limit's fade and the frame after read what they read before the
+ * rule).
  */
 static void
 ambe2400_synthesize_voice(float* aout_buf, mbe_process_result* result, const struct ambe2400_amplitudes* amp,
-                          mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced) {
+                          mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced, int holds) {
     if (cur_mp->repeatCount < MBE_MAX_FRAME_REPEATS) {
         const int one_state = cur_mp == prev_mp_enhanced;
         if (prev_mp->repeatCount >= MBE_MAX_FRAME_REPEATS && !one_state) {
@@ -1354,9 +1376,16 @@ ambe2400_synthesize_voice(float* aout_buf, mbe_process_result* result, const str
         ambe2400_commit(cur_mp, prev_mp, amp);
         memcpy(cur_mp->log2Ml, amp->played, sizeof(cur_mp->log2Ml));
         float pre_enh_rm0 = mbe_spectralAmpEnhanceWithRm0(cur_mp, MBE_HIGH_BAND_GAIN_AMBE2400);
+        if (holds) {
+            mbe_set_frame_mark(cur_mp, MBE_FRAME_MARK_PREVIOUS_HELD);
+        }
         mbe_synthesizeSpeechWithPreEnhRm0Startf(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_COMFORT,
                                                 MBE_VOICED_SYNTHESIS_DVSI, MBE_AMPLITUDE_LIMIT_SPEC,
                                                 MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
+        if (holds) {
+            /* The mark a b0 124 frame decodes with (mbe_ambe2400_mark_unvoiced_pitch()). */
+            mbe_set_frame_mark(cur_mp, MBE_FRAME_MARK_PITCH_ABSENT);
+        }
         if (!one_state) {
             mbe_moveMbeParms(cur_mp, prev_mp_enhanced);
             memcpy(cur_mp->log2Ml, amp->committed, sizeof(cur_mp->log2Ml));
@@ -1397,7 +1426,9 @@ ambe2400_synthesize_frame(float* aout_buf, mbe_process_result* result, const cha
     if (leaving && repeat) {
         ambe2400_silence_after_tone(cur_mp, prev_mp_enhanced);
     }
-    ambe2400_synthesize_voice(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced);
+    const int holds =
+        mbe_ambe2400_null_frame_holds(ambe_d, bad, result->flags, leaving, cur_mp, prev_mp, prev_mp_enhanced);
+    ambe2400_synthesize_voice(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced, holds);
     /* The tone that went on fades out under the repeat limit's mute. */
     const int fades_out =
         (result->flags & MBE_PROCESS_FLAG_MUTE) == 0u || (outlasts && !ambe2400_error_rate_mutes(result, cur_mp));
