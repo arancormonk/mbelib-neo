@@ -12941,7 +12941,14 @@ static void
 test_low_cut_r33_smoothed(void) {
     char voiced[49], silence[49], row18[49], invalid[49];
     set_ambe2450(voiced, 40, 0);
-    set_ambe2450(silence, 124, 0);
+    {
+        /* A silence frame whose spectrum smoothing voices throughout: since
+         * rate 33's gain cap holds its gain at 13 (the history of 21 gave
+         * 14.42 before), the frame's vector indices are chosen so that its
+         * weakest band still passes the voicing threshold. */
+        const int fields[9] = {124, 0, 20, 76, 0, 10, 5, 5, 3};
+        mbe_ambe2450_pack(fields, silence);
+    }
     set_ambe2450(row18, 37, 18);
     set_ambe2450(invalid, 40, 0);
     for (int kind = 0; kind < 5; ++kind) {

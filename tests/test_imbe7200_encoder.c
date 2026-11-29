@@ -82,6 +82,7 @@ static const struct enc_codec imbe_codec = {
     "0100101111111111111111111100111111111110010000111101001001111111111111110101100001001011",
     NULL,
     codec_predicted_loss_db,
+    0.0,
 };
 
 /* Every data word encodes to a codeword the decoder accepts unchanged, and

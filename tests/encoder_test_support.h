@@ -38,6 +38,9 @@ struct enc_codec {
      * test itself from the frame's decoded model (P25's quiet frames: the documented law of the mean log2
      * magnitude), or NULL for a decoder that plays every frame at its decoded level. */
     double (*predicted_loss_db)(const mbe_parms* decoded);
+    /* The least log2 magnitude the peak frame repeated must reach for the reachable-history test to mean what it
+     * says; 0 for 30 (rate 33's gain cap holds its peak at 29.6, so its codec asks 29). */
+    double peak_log2_min;
 };
 
 static uint32_t enc_rng = 0x2450u;
@@ -849,7 +852,9 @@ enc_test_extreme_history(const struct enc_codec* c, void* enc) {
 }
 
 /* The decoder's own highest state (its peak frame repeated) encodes: no state a
- * decoder reaches is mistaken for a malformed one. */
+ * decoder reaches is mistaken for a malformed one. The peak must reach the
+ * codec's peak_log2_min (30 by default; rate 33's, held lower by its gain cap,
+ * reaches 29.6 and asks 29) for the test to mean that. */
 static inline int
 enc_test_reachable_history(const struct enc_codec* c, void* enc) {
     mbe_parms cur, prev, enhanced;
@@ -885,7 +890,7 @@ enc_test_reachable_history(const struct enc_codec* c, void* enc) {
         }
     }
     printf("%s: the decoder's highest state (log2 amplitude %.1f) encodes\n", c->name, peak);
-    return peak < 30.0;
+    return peak < ((c->peak_log2_min > 0.0) ? c->peak_log2_min : 30.0);
 }
 
 /* Silent and -70 dBFS input is coded as voice frames that decode near silence. */

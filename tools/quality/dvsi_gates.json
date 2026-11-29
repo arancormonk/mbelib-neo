@@ -12022,5 +12022,183 @@
         "every_vector": true
       }
     ]
+  },
+  "r33-gain-cap-development": {
+    "description": "Rate 33's gain cap: this change set is to cap the gain the rate-33 (AMBE 3600x2450) decoder decodes for a frame, gamma(0) = min(13, Dg[b2] + 0.5 gamma(-1)), the capped value being the one the next frame's recursion reads, decided on the stored float by its bit pattern (a positive value above 13.0, +infinity included, becomes 13.0; a NaN and every value at or under 13.0 stay as they are). TIA-102.BABA-1's recursion has no cap; DVSI's decoder's output shows one. D-STAR (whose gain is absolute and tops out at 10.752), P25, ProVoice, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf(), the shared synthesis core and the encoders' code are to stay as they are; the rate-33 encoder takes its state from the public decoder, so its prediction history is capped with it and some of its rows change. How it was found: on DVSI's decodes of the development and validation vectors, by a scratch copy of the library at d8667d8 with the cap behind an environment switch (outside the repository; switch off, every decode equal to d8667d8's by hash): rate 33's worst vector, lvl, plays its overloaded stretches lower in DVSI's decode than in the library's, and the deficit has memory, about halving from frame to frame once the overload ends, as the capped recursion's does; on the 523 measured half-frames with a decoded gamma of 12.0 or more (lvl 425, dam_10ov 98, no other development or validation vector has one) the rms error of the log2 level falls from 0.2562 with no rule to 0.0466 at a cap of 13.00 (0.0462 at 12.99, the least of a 0.01 grid), while capping the played gain alone or the history alone fits worse. On that scratch copy, with the cap at 13.0, lvl's correlation with DVSI's decode rises from 0.991793 to 0.997149 and dam_10ov's from 0.998395 to 0.998660, no other development or validation decode changes, no hard-decision channel-error, DTX or tone decode changes (gamma never passes 13 there), and 31 encoder rows of lvl and 2 of dam_10ov change of 55,346 over the 25 speech inputs. What DVSI's decoder computes is not known; that is what its output shows. The scratch copy was measured on the development, validation, tone, channel and DTX vectors before this set was declared, so none of those partitions is out of sample for the rule, and the limits below were set knowing those results; no build of the change was measured on the held-out partition (irstia and mark). The constant 13.0 is not tuned to any check here. The baseline is the head of the branch below, fix/p25-tone-path (d8667d8). Development: D-STAR's and P25's decodes and encoder rows unchanged; rate 33's decodes changed on no more than the two vectors that reach a gamma of 13 (lvl, dam_10ov) and its encoder rows on no more than those two; rate 33's waveform correlation with DVSI's decode not falling on the mean nor by more than 0.00002 on any vector, its log-spectral distance from DVSI's decode not rising on the mean, and the mean level against DVSI's moving by no more than 0.02 dB (0.3 dB on a vector: the baseline's own report puts lvl's level 0.16 dB and dam_10ov's -0.05 dB from DVSI's, and the cap moves the loud stretches of those two alone).",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "r33",
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 2
+      },
+      {
+        "mode": "r33",
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 2
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 2e-05,
+        "every_vector": true
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.02,
+        "worst": 0.3,
+        "every_vector": true
+      }
+    ]
+  },
+  "r33-gain-cap-validation": {
+    "description": "Rate 33's gain cap: this change set is to cap the gain the rate-33 (AMBE 3600x2450) decoder decodes for a frame, gamma(0) = min(13, Dg[b2] + 0.5 gamma(-1)), the capped value being the one the next frame's recursion reads, decided on the stored float by its bit pattern (a positive value above 13.0, +infinity included, becomes 13.0; a NaN and every value at or under 13.0 stay as they are). TIA-102.BABA-1's recursion has no cap; DVSI's decoder's output shows one. D-STAR (whose gain is absolute and tops out at 10.752), P25, ProVoice, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf(), the shared synthesis core and the encoders' code are to stay as they are; the rate-33 encoder takes its state from the public decoder, so its prediction history is capped with it and some of its rows change. How it was found: on DVSI's decodes of the development and validation vectors, by a scratch copy of the library at d8667d8 with the cap behind an environment switch (outside the repository; switch off, every decode equal to d8667d8's by hash): rate 33's worst vector, lvl, plays its overloaded stretches lower in DVSI's decode than in the library's, and the deficit has memory, about halving from frame to frame once the overload ends, as the capped recursion's does; on the 523 measured half-frames with a decoded gamma of 12.0 or more (lvl 425, dam_10ov 98, no other development or validation vector has one) the rms error of the log2 level falls from 0.2562 with no rule to 0.0466 at a cap of 13.00 (0.0462 at 12.99, the least of a 0.01 grid), while capping the played gain alone or the history alone fits worse. On that scratch copy, with the cap at 13.0, lvl's correlation with DVSI's decode rises from 0.991793 to 0.997149 and dam_10ov's from 0.998395 to 0.998660, no other development or validation decode changes, no hard-decision channel-error, DTX or tone decode changes (gamma never passes 13 there), and 31 encoder rows of lvl and 2 of dam_10ov change of 55,346 over the 25 speech inputs. What DVSI's decoder computes is not known; that is what its output shows. The scratch copy was measured on the development, validation, tone, channel and DTX vectors before this set was declared, so none of those partitions is out of sample for the rule, and the limits below were set knowing those results; no build of the change was measured on the held-out partition (irstia and mark). The constant 13.0 is not tuned to any check here. The baseline is the head of the branch below, fix/p25-tone-path (d8667d8). Validation: no vector reaches a gamma of 13 on the scratch copy, so nothing changes in any mode: every decode and every encoder row of D-STAR, P25 and rate 33 the baseline's.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-gain-cap-tones": {
+    "description": "Rate 33's gain cap: this change set is to cap the gain the rate-33 (AMBE 3600x2450) decoder decodes for a frame, gamma(0) = min(13, Dg[b2] + 0.5 gamma(-1)), the capped value being the one the next frame's recursion reads, decided on the stored float by its bit pattern (a positive value above 13.0, +infinity included, becomes 13.0; a NaN and every value at or under 13.0 stay as they are). TIA-102.BABA-1's recursion has no cap; DVSI's decoder's output shows one. D-STAR (whose gain is absolute and tops out at 10.752), P25, ProVoice, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf(), the shared synthesis core and the encoders' code are to stay as they are; the rate-33 encoder takes its state from the public decoder, so its prediction history is capped with it and some of its rows change. How it was found: on DVSI's decodes of the development and validation vectors, by a scratch copy of the library at d8667d8 with the cap behind an environment switch (outside the repository; switch off, every decode equal to d8667d8's by hash): rate 33's worst vector, lvl, plays its overloaded stretches lower in DVSI's decode than in the library's, and the deficit has memory, about halving from frame to frame once the overload ends, as the capped recursion's does; on the 523 measured half-frames with a decoded gamma of 12.0 or more (lvl 425, dam_10ov 98, no other development or validation vector has one) the rms error of the log2 level falls from 0.2562 with no rule to 0.0466 at a cap of 13.00 (0.0462 at 12.99, the least of a 0.01 grid), while capping the played gain alone or the history alone fits worse. On that scratch copy, with the cap at 13.0, lvl's correlation with DVSI's decode rises from 0.991793 to 0.997149 and dam_10ov's from 0.998395 to 0.998660, no other development or validation decode changes, no hard-decision channel-error, DTX or tone decode changes (gamma never passes 13 there), and 31 encoder rows of lvl and 2 of dam_10ov change of 55,346 over the 25 speech inputs. What DVSI's decoder computes is not known; that is what its output shows. The scratch copy was measured on the development, validation, tone, channel and DTX vectors before this set was declared, so none of those partitions is out of sample for the rule, and the limits below were set knowing those results; no build of the change was measured on the held-out partition (irstia and mark). The constant 13.0 is not tuned to any check here. The baseline is the head of the branch below, fix/p25-tone-path (d8667d8). Tones: gamma never passes 13 on the 52 tone vectors on the scratch copy, so no tone decode changes in any mode (the tone partition carries no encoder-row counter, so the encoders are checked on the other partitions).",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-gain-cap-channel": {
+    "description": "Rate 33's gain cap: this change set is to cap the gain the rate-33 (AMBE 3600x2450) decoder decodes for a frame, gamma(0) = min(13, Dg[b2] + 0.5 gamma(-1)), the capped value being the one the next frame's recursion reads, decided on the stored float by its bit pattern (a positive value above 13.0, +infinity included, becomes 13.0; a NaN and every value at or under 13.0 stay as they are). TIA-102.BABA-1's recursion has no cap; DVSI's decoder's output shows one. D-STAR (whose gain is absolute and tops out at 10.752), P25, ProVoice, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf(), the shared synthesis core and the encoders' code are to stay as they are; the rate-33 encoder takes its state from the public decoder, so its prediction history is capped with it and some of its rows change. How it was found: on DVSI's decodes of the development and validation vectors, by a scratch copy of the library at d8667d8 with the cap behind an environment switch (outside the repository; switch off, every decode equal to d8667d8's by hash): rate 33's worst vector, lvl, plays its overloaded stretches lower in DVSI's decode than in the library's, and the deficit has memory, about halving from frame to frame once the overload ends, as the capped recursion's does; on the 523 measured half-frames with a decoded gamma of 12.0 or more (lvl 425, dam_10ov 98, no other development or validation vector has one) the rms error of the log2 level falls from 0.2562 with no rule to 0.0466 at a cap of 13.00 (0.0462 at 12.99, the least of a 0.01 grid), while capping the played gain alone or the history alone fits worse. On that scratch copy, with the cap at 13.0, lvl's correlation with DVSI's decode rises from 0.991793 to 0.997149 and dam_10ov's from 0.998395 to 0.998660, no other development or validation decode changes, no hard-decision channel-error, DTX or tone decode changes (gamma never passes 13 there), and 31 encoder rows of lvl and 2 of dam_10ov change of 55,346 over the 25 speech inputs. What DVSI's decoder computes is not known; that is what its output shows. The scratch copy was measured on the development, validation, tone, channel and DTX vectors before this set was declared, so none of those partitions is out of sample for the rule, and the limits below were set knowing those results; no build of the change was measured on the held-out partition (irstia and mark). The constant 13.0 is not tuned to any check here. The baseline is the head of the branch below, fix/p25-tone-path (d8667d8). Channel errors: gamma never passes 13 on the four hard-decision channel-error vectors on the scratch copy (dam's bits, whose clean decode does not reach it); the four soft-decision ones were not decoded on it, and the set predicts them alike: nothing changes in any mode, every decode and every encoder row the baseline's.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-gain-cap-final": {
+    "description": "Rate 33's gain cap: this change set is to cap the gain the rate-33 (AMBE 3600x2450) decoder decodes for a frame, gamma(0) = min(13, Dg[b2] + 0.5 gamma(-1)), the capped value being the one the next frame's recursion reads, decided on the stored float by its bit pattern (a positive value above 13.0, +infinity included, becomes 13.0; a NaN and every value at or under 13.0 stay as they are). TIA-102.BABA-1's recursion has no cap; DVSI's decoder's output shows one. D-STAR (whose gain is absolute and tops out at 10.752), P25, ProVoice, TETRA, the TIA-102.BABA rendering of mbe_synthesizeSpeechf(), the shared synthesis core and the encoders' code are to stay as they are; the rate-33 encoder takes its state from the public decoder, so its prediction history is capped with it and some of its rows change. How it was found: on DVSI's decodes of the development and validation vectors, by a scratch copy of the library at d8667d8 with the cap behind an environment switch (outside the repository; switch off, every decode equal to d8667d8's by hash): rate 33's worst vector, lvl, plays its overloaded stretches lower in DVSI's decode than in the library's, and the deficit has memory, about halving from frame to frame once the overload ends, as the capped recursion's does; on the 523 measured half-frames with a decoded gamma of 12.0 or more (lvl 425, dam_10ov 98, no other development or validation vector has one) the rms error of the log2 level falls from 0.2562 with no rule to 0.0466 at a cap of 13.00 (0.0462 at 12.99, the least of a 0.01 grid), while capping the played gain alone or the history alone fits worse. On that scratch copy, with the cap at 13.0, lvl's correlation with DVSI's decode rises from 0.991793 to 0.997149 and dam_10ov's from 0.998395 to 0.998660, no other development or validation decode changes, no hard-decision channel-error, DTX or tone decode changes (gamma never passes 13 there), and 31 encoder rows of lvl and 2 of dam_10ov change of 55,346 over the 25 speech inputs. What DVSI's decoder computes is not known; that is what its output shows. The scratch copy was measured on the development, validation, tone, channel and DTX vectors before this set was declared, so none of those partitions is out of sample for the rule, and the limits below were set knowing those results; no build of the change was measured on the held-out partition (irstia and mark). The constant 13.0 is not tuned to any check here. The baseline is the head of the branch below, fix/p25-tone-path (d8667d8). Final (held out): a prediction of no harm that asks no gain. Whether either recording reaches a gamma of 13 is not known; an unchanged decode shows no harm and cannot show the gain. D-STAR's and P25's decodes and encoder rows unchanged; rate 33's waveform correlation with DVSI's decode not falling on the mean nor by more than 0.00002 on either vector; its log-spectral distance from DVSI's decode not rising by more than 0.002 dB on the mean.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.waveform_corr_unshifted",
+        "rule": "all_no_decrease",
+        "value": 2e-05,
+        "every_vector": true
+      },
+      {
+        "mode": "r33",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "no_increase",
+        "value": 0.002,
+        "every_vector": true
+      }
+    ]
   }
 }

@@ -75,6 +75,13 @@ int mbe_ambe2450_pitch_code(float f0);
  * (most significant bit first).
  */
 void mbe_ambe2450_unpack(const char ambe_d[49], int b[9]);
+
+/* The gain the rate-33 decoder stores and plays for the recursion's sum
+ * Dg[b2] + 0.5 gamma(-1): the sum rounded to float, a positive value above
+ * 13.0f (+infinity included) becoming 13.0f, a NaN and every value at or under
+ * 13.0 kept (ambe3600x2450.c, docs/dvsi-parity.md "Rate 33: the gain cap").
+ * One body, not inlined, for the decoder and the encoder's gain decision. */
+float mbe_ambe2450_capped_gain(float sum);
 void mbe_ambe2450_pack(const int b[9], char ambe_d[49]);
 
 #endif /* MBELIB_NEO_INTERNAL_AMBE3600X2450_INTERNAL_H */

@@ -1493,6 +1493,7 @@ if(MBELIB_BUILD_TESTS)
             test_adaptive_equations
             test_ambe2400_frame_types
             test_ambe2450_frame_types
+            test_ambe2450_gain_cap
             test_pcm_rounding
             test_p25_tones
             test_p25_quiet_frames
@@ -2164,6 +2165,7 @@ if(MBELIB_BUILD_TESTS)
         test_floattoshort_parity
         test_pcm_rounding
         test_ambe2450_frame_types
+        test_ambe2450_gain_cap
         test_ambe2400_frame_types
         test_p25_tones
         test_p25_quiet_frames
