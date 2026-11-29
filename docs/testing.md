@@ -832,30 +832,43 @@ The CTest suite includes:
   under the test's own full-scale limit (`dstar_path_tone()`, `r33_tone()`), the public
   `mbe_synthesizeTonef()` checked at the headroom beside them (`test_unlimited_tone_rendering`), and
   rate 33's mixes limited once, after the sum, at full scale (`limited_once_at()` at each sign's
-  bound). The mutations, each applied to a `git archive` of `ff9a201` and built in Debug (one also in a
-  Debug build with SIMD, one in a fast-math LTO Release build with SIMD, each beside an unmutated
-  control in that build), with the six tests above and
-  `test_golden_pcm` run; each fails a named test unless said: the old limit left on D-STAR (every
-  call, the voice path only, its tone renderer only: `test_output_clip`, the first two
+  bound); D-STAR's mixes past full scale (`test_dstar_mixes`: the repeat limit's fade under the mute
+  noise on the 4th lost frame, a tone's first frame over the repeat and the voice under a loud tone's
+  tail, each driven by a caller's overlap of +1e7 and -1e7 over 64 seeds, the float and the 16-bit
+  streams with histories of their own: every sample within the bounds and its 16-bit twin its conversion,
+  the fade and the tone over speech past the old limit, the tail's first sample, where the voice has no
+  weight, the tail the test renders at full scale, for tones whose tails start past the upper and the
+  lower rail), and D-STAR's tone transitions at a volume past full scale (`tone_transitions_at(255)`,
+  each crossfade against the blend the test limits after the sum); whether AMBE tones play is taken from
+  the build option (`MBELIB_TEST_NOTONES`), and a build without them checks the tone streams silent at 16
+  bits. The mutations, each applied to a `git archive` of `ba5814c` and built in Debug (one also in a
+  Debug build with SIMD, one in a fast-math LTO Release build with SIMD, each beside an unmutated control
+  in that build), with the six tests above and `test_golden_pcm` run; each fails a named test unless
+  said: the old limit left on D-STAR (every call, the voice path only, its tone renderer only, the repeat
+  limit's fade only, the outgoing tone tail only: `test_output_clip`, all but the fade
   `test_ambe2400_frame_types` too), on P25 (`test_output_clip`, `test_subframe_synthesis`), on rate 33
   (every call: `test_output_clip`, `test_ambe2450_frame_types`; its held tone only, its mixes' limits
   only: `test_ambe2450_frame_types`), on the tone renderers after their loop (`test_output_clip`,
   `test_ambe2400_frame_types`, `test_ambe2450_frame_types`, in Debug and in the fast-math LTO build);
-  full scale given to ProVoice (`test_output_clip`), to `mbe_synthesizeSpeechf()` (`test_output_clip`,
-  `test_subframe_synthesis`), to the public tone synthesizers (`test_output_clip`,
-  `test_ambe2450_frame_types`), to `mbe_floattoshort()` (`test_output_clip`, `test_pcm_rounding`);
-  the 16-bit lower bound at -32767 (`test_output_clip`, `test_pcm_rounding`), and with the float lower
-  bound at -32767 / 7 too (+-32767 on both sides: the four tests of the paths), the float lower bound
-  alone at -32767 / 7, the float upper bound past 32767 / 7 (4681.5: `test_output_clip`,
-  `test_ambe2400_frame_types`, `test_ambe2450_frame_types`), the nearest conversion bounded at the old
-  limit (`test_output_clip`, `test_pcm_rounding`); the conversion's bounds at the half-integers
-  32767.5 and -32768.5 before it rounds (a saturation before the rounding that is not the saturated
-  rounding): fails `test_pcm_rounding` in the scalar build, where 32767.5 rounds to 32768 and wraps,
-  and survives in the SIMD build, whose pack instruction saturates the integers, so that its output
-  there is the saturated rounding on every input; the unmutated controls pass every test. Clamping
-  the scaled value at the integer bounds before rounding is no mutation: it is the saturated rounding
-  (the implementation). 18 mutations, two of them run twice: all 18 fail a named test in Debug, the
-tone renderers' also in the fast-math LTO build, and the half-integer bounds survive in the SIMD build.
+  D-STAR's mixes left unlimited after the sum (the mute's sum, on every call and on the first only; both
+  blends; the outgoing blend only: `test_output_clip`); the AMBE tone renderers silenced in a build with
+  tones (`test_output_clip`, `test_ambe2400_frame_types`); full scale given to ProVoice
+  (`test_output_clip`), to `mbe_synthesizeSpeechf()` (`test_output_clip`, `test_subframe_synthesis`), to
+  the public tone synthesizers (`test_output_clip`, `test_ambe2450_frame_types`), to `mbe_floattoshort()`
+  (`test_output_clip`, `test_pcm_rounding`); the 16-bit lower bound at -32767 (`test_output_clip`,
+  `test_pcm_rounding`), and with the float lower bound at -32767 / 7 too (+-32767 on both sides: the four
+  tests of the paths), the float lower bound alone at -32767 / 7, the float upper bound past 32767 / 7
+  (4681.5: `test_output_clip`, `test_ambe2400_frame_types`, `test_ambe2450_frame_types`), the nearest
+  conversion bounded at the old limit (`test_output_clip`, `test_pcm_rounding`); the conversion's bounds
+  at the half-integers 32767.5 and -32768.5 before it rounds (a saturation before the rounding that is
+  not the saturated rounding): fails `test_pcm_rounding` in the scalar build, where 32767.5 rounds to
+  32768 and wraps, and survives in the SIMD build, whose pack instruction saturates the integers, so
+  that its output there is the saturated rounding on every input; the unmutated controls pass every
+  test. Clamping the scaled value at the integer bounds before rounding is no mutation: it is the
+  saturated rounding (the implementation). 25 mutations, two of them run twice: all 25 fail a named test
+  in Debug, the tone renderers' also in the fast-math LTO build, and the half-integer bounds survive in
+  the SIMD build. Two of them, the repeat limit's fade and the outgoing tail left at the old limit,
+  survived the suite of `e7f5548` and were found in review; the mix tests were added for them.
 - the AMBE mid-frame model and played fundamentals (`test_subframe_synthesis`, `test_params`,
   `test_ambe2400_encoder`, `test_golden_pcm`; [DVSI parity](dvsi-parity.md#synthesis-in-subframes),
   [Rate 33: pitch](dvsi-parity.md#rate-33-pitch), [D-STAR pitch](dvsi-parity.md#d-star-pitch),

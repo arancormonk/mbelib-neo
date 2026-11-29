@@ -12152,6 +12152,234 @@ say the encoders' code stays as it is, where the fix rounds changed rate 33's en
 scratch copy's 31 and 2 changed encoder rows on `lvl` and `dam_10ov`, where the library changes 73
 and 14 (and 31 on `grbge`); the file stays as declared.
 
+### November 2026: the clip level
+
+Rate 33's gain cap's head (`2502960`) against the clip level ([The clip level](#the-clip-level)): the
+change (`e7f5548`), the D-STAR mixes limited again after their sums (`4c2f4b6`, after the review), the
+evaluator's float clip count at each codec's own limit (`cb7abb3`), tests (`ff9a201`, `57dca93`,
+`13559f7`, `9a24caf`, `285b080`) and documents. The finding was measured on scratch copies of the library
+at `d8667d8` with both limits at full scale (+-32767 on both sides), on the development, validation, tone
+and channel vectors, before the gate sets were declared in the branch's first commit, `6370abe`, so none
+of those partitions is out of sample here; `irstia` and `mark` were never read.
+
+**What changes.** Decoding DVSI's bits with a clean build of `git archive 2502960` and one of the final
+code, each file in its scoreboard mode (hard decisions, soft for the `_sd` files), 25 of the 315
+permitted decodes change: D-STAR 5 of 106 (`dam_10ov`, `dam_e5_hd`, `lvl`, `t03`, `t04`), P25 13 of 103
+(`dam_10ov`, `dam_e10_hd`, `dam_e10_sd`, `dtmf100`, `dtmf15n`, `dtmf15p`, `dtmf25`, `dtmf50`, `grbge`,
+`lvl`, `ptrain11`, `t03`, `t04`), rate 33 7 of 106 (`dam_10ov`, `dam_e10_sd`, `grbge`, `lvl`,
+`ptrain11`, `t03`, `t04`). Every encoder row of the 95 permitted inputs is equal in all three encoders
+(95,023 rows each). On the changed files, at the lag of best correlation within +-32 samples (0 on all
+but P25 `dam_e10_hd`, 23, and `dam_e10_sd`, 2), of DVSI's samples at +32767 and at -32768 the library's
+final decode has there:
+
+| Codec | DVSI at +32767 | the library there | DVSI at -32768 | the library there | library at a rail where DVSI is not |
+|---|---:|---:|---:|---:|---:|
+| D-STAR | 250 | 207 | 3 | 0 | 35 |
+| P25 | 1,100 | 1,038 | 403 | 368 | 181 |
+| Rate 33 | 5,916 | 5,680 | 4,126 | 3,935 | 397 |
+
+(rate 33 `lvl` 4,067 of 4,168 and 2,968 of 3,075, 221 the other way; P25 `lvl` 573 of 590 and 149 of 161,
+30; D-STAR `lvl` 110 of 131, 13; the baseline is at those rails on none, and no sample of either build
+is -32767 where the change saturates). The decoded rails of D-STAR's negative side are few in DVSI's
+decodes too (3 samples, all on `t04`).
+
+**Parity on the changed frames is mixed.** Every changed 160-sample frame has a sample past the old
+limit in the final decode. Of the 1,526 changed frames, 1,366 come nearer DVSI's decode (squared error at
+lag 0) and 160 go farther; whole-file correlation at lag 0 per changed file (changed frames nearer /
+farther; changed samples nearer / farther):
+
+| Codec, file | Frames nearer / farther | Samples nearer / farther | Correlation at lag 0 |
+|---|---:|---:|---|
+| D-STAR `dam_10ov` | 33 / 2 | 139 / 2 | 0.999302 → 0.999314 |
+| D-STAR `dam_e5_hd` | 0 / 2 | 0 / 23 | 0.739073 → 0.739060 |
+| D-STAR `lvl` | 33 / 3 | 194 / 11 | 0.998660 → 0.998674 |
+| D-STAR `t03` | 4 / 0 | 10 / 0 | 0.999330 → 0.999331 |
+| D-STAR `t04` | 10 / 1 | 41 / 4 | 0.998486 → 0.998493 |
+| P25 `dam_10ov` | 125 / 4 | 491 / 52 | 0.999044 → 0.999132 |
+| P25 `dam_e10_hd` | 0 / 3 | 0 / 12 | 0.012157 → 0.012109 |
+| P25 `dam_e10_sd` | 0 / 7 | 0 / 50 | 0.032917 → 0.032865 |
+| P25 `dtmf100` | 5 / 2 | 52 / 15 | 0.978410 → 0.978412 |
+| P25 `dtmf15n` | 1 / 1 | 8 / 2 | 0.978696 → 0.978695 |
+| P25 `dtmf15p` | 1 / 1 | 8 / 2 | 0.978688 → 0.978687 |
+| P25 `dtmf25` | 6 / 1 | 62 / 15 | 0.978936 → 0.978945 |
+| P25 `dtmf50` | 5 / 2 | 52 / 15 | 0.978410 → 0.978412 |
+| P25 `grbge` | 0 / 1 | 0 / 1 | 0.995239 → 0.995234 |
+| P25 `lvl` | 164 / 9 | 939 / 79 | 0.998297 → 0.998409 |
+| P25 `ptrain11` | 0 / 45 | 0 / 46 | 0.581278 → 0.580891 |
+| P25 `t03` | 2 / 0 | 4 / 0 | 0.999493 → 0.999494 |
+| P25 `t04` | 37 / 2 | 210 / 21 | 0.997559 → 0.997640 |
+| Rate 33 `dam_10ov` | 252 / 7 | 2,590 / 186 | 0.998660 → 0.998899 |
+| Rate 33 `dam_e10_sd` | 0 / 3 | 0 / 17 | 0.228746 → 0.228288 |
+| Rate 33 `grbge` | 245 / 49 | 462 / 102 | 0.989703 → 0.989714 |
+| Rate 33 `lvl` | 411 / 10 | 7,973 / 420 | 0.997149 → 0.997461 |
+| Rate 33 `ptrain11` | 0 / 2 | 0 / 2 | 0.988072 → 0.988072 (-2e-7) |
+| Rate 33 `t03` | 8 / 1 | 31 / 4 | 0.998911 → 0.998917 |
+| Rate 33 `t04` | 24 / 2 | 126 / 21 | 0.995814 → 0.995862 |
+
+The correlation rises on all twelve loud speech decodes (`lvl`, `dam_10ov`, `t03`, `t04` in each codec)
+and falls on D-STAR `dam_e5_hd`, P25 `dam_e10_hd`, `dam_e10_sd`, `dtmf15n`, `dtmf15p`, `grbge` and
+`ptrain11`, and rate 33 `dam_e10_sd` and `ptrain11`. There the library's own peaks stand above DVSI's
+(channel errors; the pulse peaks of `ptrain11`, where every changed sample moves away) and the old limit
+hid part of that: the rule is DVSI's limit, the rail, and what it shows there is the library's
+difference beneath it.
+
+**Gate sets**, declared in `6370abe`, each check of the four in-sample sets first evaluated on the
+baseline's own scoreboard paired with itself (all four pass there). Scored twice, each time in one
+combined run of the four partitions, the baseline a build of `git archive 2502960`, both aligning freely
+first and then at their joint lags, both runs' encodings decoded by the candidate's decoder: first on a
+clean build of `git archive 57dca93` (the change before the review's fixes; that scoring stands for that
+code only), then on one of `git archive ba5814c` (the final library code; `285b080` changes a test and
+the build of the tests only). Both pass all four sets, 99 of 99 checks, every check line the same in the
+two (the D-STAR mixes the fix round limits again reach no permitted vector: all 255 vector records of the
+two candidate reports carry the same hashes). The check lines of the second, as printed:
+
+```text
+PASS dstar/development speech.pcm_changed_vectors max: value=4
+PASS p25/development speech.pcm_changed_vectors max: value=4
+PASS r33/development speech.pcm_changed_vectors max: value=4
+PASS dstar/development encoder.rows_changed_vectors max: value=0
+PASS p25/development encoder.rows_changed_vectors max: value=0
+PASS r33/development encoder.rows_changed_vectors max: value=0
+PASS dstar/development vs_dvsi.waveform_corr_unshifted no_decrease: mean delta=+1.307e-06 ci95=(0.0, 2.6148692167105025e-06) worst=('lvl', 1.4022194241514185e-05)
+PASS p25/development vs_dvsi.waveform_corr_unshifted no_decrease: mean delta=+9.953e-06 ci95=(0.0, 1.990548694317251e-05) worst=('lvl', 0.00011156712982018924)
+PASS r33/development vs_dvsi.waveform_corr_unshifted no_decrease: mean delta=+2.753e-05 ci95=(0.0, 5.50552597906373e-05) worst=('lvl', 0.00031174252911514433)
+PASS dstar/development vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+1.307e-06 ci95=(0.0, 2.6148692167105025e-06) worst=('lvl', 1.4022194241514185e-05) min=+0
+PASS p25/development vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+9.953e-06 ci95=(0.0, 1.990548694317251e-05) worst=('lvl', 0.00011156712982018924) min=+0
+PASS r33/development vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+2.753e-05 ci95=(0.0, 5.50552597906373e-05) worst=('lvl', 0.00031174252911514433) min=+0
+PASS dstar/development vs_dvsi.lsd_db no_increase: mean delta=-0.001258 ci95=(-0.0025155989086209527, 0.0) worst=('lvl', -0.01342169834859086)
+PASS p25/development vs_dvsi.lsd_db no_increase: mean delta=-0.01145 ci95=(-0.02289359511883484, 0.0) worst=('dam_10ov', -0.12557800444978484)
+PASS r33/development vs_dvsi.lsd_db no_increase: mean delta=-0.0236 ci95=(-0.04719584992716855, 0.0) worst=('lvl', -0.24737391808007891)
+PASS dstar/development vs_dvsi.level_offset_db abs_delta_max: mean delta=+0.0009891 ci95=(0.0, 0.0019781149041801296) worst=('lvl', 0.011459563190614017)
+PASS p25/development vs_dvsi.level_offset_db abs_delta_max: mean delta=+0.003428 ci95=(0.0, 0.006855176154681479) worst=('lvl', 0.039427968600697604)
+PASS r33/development vs_dvsi.level_offset_db abs_delta_max: mean delta=+0.01256 ci95=(0.0, 0.02512664021465776) worst=('lvl', 0.1555963503504271)
+gate set dvsi-clip-level-development: PASS
+PASS dstar/validation speech.pcm_changed_vectors max: value=4
+PASS p25/validation speech.pcm_changed_vectors max: value=4
+PASS r33/validation speech.pcm_changed_vectors max: value=4
+PASS dstar/validation encoder.rows_changed_vectors max: value=0
+PASS p25/validation encoder.rows_changed_vectors max: value=0
+PASS r33/validation encoder.rows_changed_vectors max: value=0
+PASS dstar/validation vs_dvsi.waveform_corr_unshifted no_decrease: mean delta=+1.542e-06 ci95=(0.0, 5.188769716973907e-06) worst=('t04', 6.9183596226318755e-06)
+PASS p25/validation vs_dvsi.waveform_corr_unshifted no_decrease: mean delta=+1.621e-05 ci95=(0.0, 6.034237998092662e-05) worst=('t04', 8.045650664123549e-05)
+PASS r33/validation vs_dvsi.waveform_corr_unshifted no_decrease: mean delta=+1.085e-05 ci95=(0.0, 3.630965213513582e-05) worst=('t04', 4.841286951351442e-05)
+PASS dstar/validation vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+1.542e-06 ci95=(0.0, 5.188769716973907e-06) worst=('t04', 6.9183596226318755e-06) min=+0
+PASS p25/validation vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+1.621e-05 ci95=(0.0, 6.034237998092662e-05) worst=('t04', 8.045650664123549e-05) min=+0
+PASS r33/validation vs_dvsi.waveform_corr_unshifted all_no_decrease: mean delta=+1.085e-05 ci95=(0.0, 3.630965213513582e-05) worst=('t04', 4.841286951351442e-05) min=+0
+PASS dstar/validation vs_dvsi.lsd_db no_increase: mean delta=-0.002541 ci95=(-0.008227686781753007, 0.0) worst=('t04', -0.010970249042337343)
+PASS p25/validation vs_dvsi.lsd_db no_increase: mean delta=-0.01238 ci95=(-0.04521720780069996, 0.0) worst=('t04', -0.06028961040093328)
+PASS r33/validation vs_dvsi.lsd_db no_increase: mean delta=-0.009228 ci95=(-0.028692806744442384, 0.0) worst=('t04', -0.03825707565925651)
+PASS dstar/validation vs_dvsi.level_offset_db abs_delta_max: mean delta=+0.001097 ci95=(0.0, 0.003756752046407616) worst=('t04', 0.005009002728543488)
+PASS p25/validation vs_dvsi.level_offset_db abs_delta_max: mean delta=+0.004709 ci95=(0.0, 0.017517759230077406) worst=('t04', 0.023357012306769873)
+PASS r33/validation vs_dvsi.level_offset_db abs_delta_max: mean delta=+0.003688 ci95=(0.0, 0.012190204336668014) worst=('t04', 0.01625360578222402)
+gate set dvsi-clip-level-validation: PASS
+PASS dstar/tones tone.freq_rel_error no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0)
+PASS p25/tones tone.freq_rel_error no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0)
+PASS r33/tones tone.freq_rel_error no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0)
+PASS dstar/tones tone.freq_rel_error all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS p25/tones tone.freq_rel_error all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS r33/tones tone.freq_rel_error all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS dstar/tones tone.balance_abs_error_db no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alltone', 0.0)
+PASS p25/tones tone.balance_abs_error_db no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alltone', 0.0)
+PASS r33/tones tone.balance_abs_error_db no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alltone', 0.0)
+PASS dstar/tones tone.balance_abs_error_db all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alltone', 0.0) max=+0
+PASS p25/tones tone.balance_abs_error_db all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alltone', 0.0) max=+0
+PASS r33/tones tone.balance_abs_error_db all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alltone', 0.0) max=+0
+PASS dstar/tones tone.level_abs_error_db no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0)
+PASS p25/tones tone.level_abs_error_db no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0)
+PASS r33/tones tone.level_abs_error_db no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0)
+PASS dstar/tones tone.level_abs_error_db all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS p25/tones tone.level_abs_error_db all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS r33/tones tone.level_abs_error_db all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS dstar/tones tone.wrong_tone_fraction all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS p25/tones tone.wrong_tone_fraction all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS r33/tones tone.wrong_tone_fraction all_no_increase: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) max=+0
+PASS dstar/tones tone.detector_agreement all_no_decrease: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) min=+0
+PASS p25/tones tone.detector_agreement all_no_decrease: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) min=+0
+PASS r33/tones tone.detector_agreement all_no_decrease: mean delta=+0 ci95=(0.0, 0.0) worst=('alert', 0.0) min=+0
+gate set dvsi-clip-level-tones: PASS
+PASS dstar/channel encoder.rows_changed_vectors max: value=0
+PASS p25/channel encoder.rows_changed_vectors max: value=0
+PASS r33/channel encoder.rows_changed_vectors max: value=0
+PASS dstar/channel channel.hd.mute_agreement abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS p25/channel channel.hd.mute_agreement abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS r33/channel channel.hd.mute_agreement abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS dstar/channel channel.hd.mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS p25/channel channel.hd.mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS r33/channel channel.hd.mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS dstar/channel channel.hd.false_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS p25/channel channel.hd.false_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS r33/channel channel.hd.false_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS dstar/channel channel.hd.missed_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS p25/channel channel.hd.missed_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS r33/channel channel.hd.missed_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0)
+PASS dstar/channel channel.sd.mute_agreement abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS p25/channel channel.sd.mute_agreement abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS r33/channel channel.sd.mute_agreement abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS dstar/channel channel.sd.mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS p25/channel channel.sd.mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS r33/channel channel.sd.mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS dstar/channel channel.sd.false_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS p25/channel channel.sd.false_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS r33/channel channel.sd.false_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS dstar/channel channel.sd.missed_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS p25/channel channel.sd.missed_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS r33/channel channel.sd.missed_mute_rate abs_delta_max: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0)
+PASS dstar/channel channel.hd.lsd_common_db no_increase: mean delta=-0.0005958 ci95=None worst=('dam_e5_hd', -0.002383076159048203) coverage=1.000
+PASS p25/channel channel.hd.lsd_common_db no_increase: mean delta=-9.541e-05 ci95=None worst=('dam_e10_hd', -0.0003816550204991387) coverage=0.974
+PASS r33/channel channel.hd.lsd_common_db no_increase: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0) coverage=0.750
+PASS dstar/channel channel.hd.lsd_common_db all_no_increase: mean delta=-0.0005958 ci95=None worst=('dam_e5_hd', -0.002383076159048203) coverage=1.000 max=+0
+PASS p25/channel channel.hd.lsd_common_db all_no_increase: mean delta=-9.541e-05 ci95=None worst=('dam_e10_hd', -0.0003816550204991387) coverage=0.974 max=+0
+PASS r33/channel channel.hd.lsd_common_db all_no_increase: mean delta=+0 ci95=None worst=('dam_e1_hd', 0.0) coverage=0.750 max=+0
+PASS dstar/channel channel.sd.lsd_common_db no_increase: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0) coverage=0.937
+PASS p25/channel channel.sd.lsd_common_db no_increase: mean delta=-0.0002745 ci95=None worst=('dam_e10_sd', -0.0010980922813228489) coverage=0.971
+PASS r33/channel channel.sd.lsd_common_db no_increase: mean delta=-0.0002172 ci95=None worst=('dam_e10_sd', -0.0008687348104365888) coverage=0.991
+PASS dstar/channel channel.sd.lsd_common_db all_no_increase: mean delta=+0 ci95=None worst=('dam_e1_sd', 0.0) coverage=0.937 max=+0
+PASS p25/channel channel.sd.lsd_common_db all_no_increase: mean delta=-0.0002745 ci95=None worst=('dam_e10_sd', -0.0010980922813228489) coverage=0.971 max=+0
+PASS r33/channel channel.sd.lsd_common_db all_no_increase: mean delta=-0.0002172 ci95=None worst=('dam_e10_sd', -0.0008687348104365888) coverage=0.991 max=+0
+gate set dvsi-clip-level-channel: PASS
+```
+
+The speech counters read 4 in each mode, exactly the four decodes with samples at the old limit in the
+baseline's (`lvl`, `dam_10ov`, `t03`, `t04`); every encoder row is equal (all 75 speech entries carry a
+row hash in both reports). Of the tone decodes 5 change, all P25 (`dtmf100`, `dtmf15n`, `dtmf15p`,
+`dtmf25`, `dtmf50`), and none of the tone detector's measures moves on any vector; of the channel decodes
+D-STAR `dam_e5_hd`, P25 `dam_e10_hd` and `dam_e10_sd` and rate 33 `dam_e10_sd` change, the mute decisions
+are all unchanged and the common-frame distance from DVSI's output falls on each of them (D-STAR
+`dam_e5_hd` -0.0024 dB), while their waveforms move away (above). Rate 33's development level against
+DVSI's moves by +0.0126 dB on the mean (`lvl` -0.1553 → +0.0003 dB), P25's +0.0034, D-STAR's +0.0010.
+
+**The held-out partition** is to be scored once, after the reviews, against `dvsi-clip-level-final`
+(declared in `6370abe`): a prediction of no harm that asks no gain. Whether `irstia` or `mark` has a
+sample above the old limit in any mode is not known; it was not looked at for this change set.
+
+**Other modes, the encoders and the checks run.** The differential harness (forged caller states
+through every public path: about 216,900 calls on D-STAR's, P25's and rate 33's 18 paths, ProVoice's six,
+the public synthesizers and tones, `mbe_spectralAmpEnhance()`, smoothing, the three encoders, TETRA)
+against a clean build of `2502960`, in the ten configurations, on `2ee1335` (the final library code):
+every protected line identical in all ten (ProVoice, TETRA, the public synthesizers, comfort noise, every
+encoder's bits and returned models); on D-STAR, P25 and rate 33 no returned state differs, every call
+whose own output passes the old limit differs, every other call of P25 and rate 33 is identical, and of
+D-STAR's 5 to 11 per configuration differ (dev-debug 6, dev-release 6, asan-ubsan-debug 6, notones-debug
+5, simd-debug 6, v3-debug 6, Clang LTO 11, Clang LTO x86-64-v3 10, 32-bit Release 7, 32-bit Debug 6), each
+shown to have a rendered part past the old limit by instrumented scratch copies of the library (GCC
+Debug, GCC's fast-math LTO Release and Clang's fast-math LTO Release builds) that flag every sample the
+full-scale limit sees past the old one: the identity that holds is a call none of whose parts passes the
+old limit, not a frame none of whose own samples does. The first form of the change chose the limit
+inside the tone renderers' sample loop and moved the D-STAR path's tone samples by an ulp in GCC's
+fast-math LTO build on frames that passed no limit; the harness found it before the first commit. The
+suites pass in the ten configurations (74, 54 or 75 tests each); both preflights pass with `--base
+2502960` on the final head. The emulated 32-bit runs (qemu-i386) were not made for this change set: the
+native suites of the 32-bit Release and Debug builds and the harness in both stand in their place. The
+golden PCM hashes do not move (none of their sequences passes the old limit: a float sample past it
+would move its float hash), in the scalar, SSE2 and AVX2 builds. The mutation list is in
+docs/testing.md, "the clip level".
+
+**Notes on the gate declarations**, which stand as made: the descriptions' first form of the finding
+gives the scratch copies' figures, at +-32767 on both sides; the tones set carries no encoder-row counter
+(the scoreboard gives a tones group none), where the brief of the change asked for one in every set; and
+the first code commit's message (`e7f5548`) says TETRA keeps the 0.95 limit, which it never had: TETRA
+saturates at int16 itself, and its bytes are unchanged.
+
 ### Scoring history
 
 The final partition was scored twice, with the library unchanged in between. The first scoring fixed
