@@ -1354,8 +1354,13 @@ tone_transitions_at(int volume) {
         assert_close_sample(out[n], want, "tone after the mute", n);
     }
     /* At volume 255 the tail faded out passes the old limit (0.95 of full
-     * scale), which a tail limited there would not. */
+     * scale), which a tail limited there would not; a build without AMBE
+     * tones (NOTONES, the build option) plays none. */
+#ifdef MBELIB_TEST_NOTONES
+    assert(tail_past == 0);
+#else
     assert((volume < 255) || (tail_past > 0));
+#endif
     (void)tail_past;
 }
 

@@ -1648,10 +1648,16 @@ if(MBELIB_BUILD_TESTS)
         target_compile_definitions(test_tones PRIVATE MBELIB_TEST_NOTONES=1)
     endif()
     if(NOTONES)
-        target_compile_definitions(
-            test_output_clip
-            PRIVATE MBELIB_TEST_NOTONES=1
+        foreach(
+            _mbelib_notones_test
+            IN
+            ITEMS test_output_clip test_ambe2400_frame_types
         )
+            target_compile_definitions(
+                ${_mbelib_notones_test}
+                PRIVATE MBELIB_TEST_NOTONES=1
+            )
+        endforeach()
     endif()
     if(_SAN_CFLAGS)
         target_compile_options(test_tones PRIVATE ${_SAN_CFLAGS})
