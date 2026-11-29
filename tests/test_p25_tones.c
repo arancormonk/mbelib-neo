@@ -1929,10 +1929,44 @@ test_decoded_progress_word_past_the_range(void) {
     puts("p25 tones: a decode's own call-progress word past the stored range plays as speech");
 }
 
+/*
+ * A decision on stored magnitudes by their bits still sees a caller's value
+ * that the spectral enhancement takes as none (docs/dvsi-parity.md,
+ * "Untrusted magnitudes"): a dial history (b0 143, harmonics 4 and 5 at 10
+ * and 20) whose off-tone magnitudes are a negative value (-6553.6 at every
+ * third harmonic) or -0 plays as speech, sample for sample as the same
+ * history without its word, while its zeroed twin, the off-tone magnitudes at
+ * +0, plays the tone: the take test refuses any off-tone magnitude that is
+ * not +0 or positive normal, in every build.
+ */
+static void
+test_tone_tests_see_untrusted_magnitudes(void) {
+    static const uint32_t off_tone[] = {0xC5CCCCCDu /* -6553.6 */, 0x80000000u /* -0 */};
+    uint32_t ml[57];
+    float out[160];
+    struct stream s;
+    for (size_t k = 0; k < sizeof(off_tone) / sizeof(off_tone[0]); ++k) {
+        for (int l = 0; l < 57; ++l) {
+            ml[l] = (l == 4) ? 0x41200000u : (l == 5) ? 0x41A00000u : ((l % 3) == 0) ? off_tone[k] : 0u;
+        }
+        history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+        assert_repeat_is_speech(&s);
+        for (int l = 0; l < 57; ++l) {
+            ml[l] = (l == 4) ? 0x41200000u : (l == 5) ? 0x41A00000u : 0u;
+        }
+        history_with(&s, 143, 0xE00u, 4, 5, ml, -4.0f);
+        const int tone = repeat_plays_tone(&s, out);
+        assert(tone);
+        (void)tone;
+    }
+    puts("p25 tones: a dial history with negative or -0 off-tone magnitudes plays as speech, its zeroed twin the tone");
+}
+
 int
 main(void) {
     test_decoded_progress_word_past_the_range();
     test_untrusted_call_progress_states();
+    test_tone_tests_see_untrusted_magnitudes();
     test_progress_levels_ladder();
     test_one_amplitude_rows_keep_the_mark();
     test_current_marks_after_tone_model();

@@ -215,6 +215,16 @@ appear here.
   b0d9edd`): passed, 12 of 12 check lines, every paired change 0 and every hash equal, the IMBE
   encoder's rows included (the tracker takes no frame of either recording), so it shows no harm and
   cannot show the gain; it is never to be scored again.
+  The untrusted-magnitude hardening ([Untrusted magnitudes](#untrusted-magnitudes)) holds it out too:
+  a change that no valid stream reaches, its gate sets asking that no decode and no encoder row change,
+  declared in the branch's first commit, `43ef0c8`, before any build of it was measured on any
+  partition; the four non-held-out sets passed, 22 of 22 checks, in one combined run, on the code
+  before the review's fix rounds, on the final code and again after the merge onto the tone frames;
+  the final partition was scored once for it, on 2026-11-28, after the review passes, their fix
+  rounds and the merge onto the tone frames, against `harden-magnitudes-final` (the build of `git
+  archive d8f08c7` against the build of `git archive 220dead`): passed, 6 of 6 check lines, no decode
+  and no encoder output of `irstia` or `mark` changing in any mode, which is what the change claims
+  for every valid stream; it is never to be scored again.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -12720,6 +12730,209 @@ quiet-frame law's inverse and the trailing frame keeps "the amplitudes the input
 shipped code raises no frame and quantizes the trailing frame toward the gain table's floor; the
 identity counters count the whole run whichever partition a set judges (the channel set's encoder-row
 counter holds the speech partitions' rows in the same run); the file stays as declared.
+
+### Untrusted magnitudes
+
+Not a parity change: a hardening of a caller's state. What it claims, and nothing wider:
+
+- **Three functions** take a magnitude `Ml[1..L]` that is negative (other than -0), a NaN or
+  infinite as none and set it to +0 in the model before they compute with it: the spectral
+  enhancement (`mbe_spectralAmpEnhanceWithRm0()` in `src/core/mbelib.c`: rate 33 on a decoded
+  frame, not on its lost frame, whose repeat replays the saved model without it; D-STAR at its voice
+  frame, its repeat and its resume after a mute; P25 at its frame and its repeat and on the copy its
+  call-progress levels are read from; ProVoice through P25's path) and the public
+  `mbe_spectralAmpEnhance()`; the public synthesizer (`mbe_synthesizeSpeechf()` and
+  `mbe_synthesizeSpeech()`, both models, the previous one there and the current one by the smoothing
+  the core runs on it first, on a call the core accepts: a rejected call leaves both models as they
+  were, given an output buffer that is no part of either); and the public
+  `mbe_applyAdaptiveSmoothing()`. Decided on
+  the bit pattern (a sign bit with any other bit, or an exponent of all ones), so that fast-math
+  cannot fold it, by one pass, `mbe_clear_untrusted_magnitudes()` (`src/internal/mbe_adaptive.h`),
+  which writes no positive magnitude, no -0, no slot above L and nothing in a model whose L is out of
+  range, and which a second run leaves as it is.
+- **In each build** such a state then plays as its zeroed twin (the same state with those
+  magnitudes at +0) plays in that build, but for the readers below. Nothing is claimed across builds
+  beyond what holds for a valid state (the review: one such state gave a 16-bit sample of 1154 in the
+  scalar Debug build and 1155 in the fast-math builds, its zeroed twin exactly alike in each). What
+  the change removes is the square root of a negative magnitude: on the review's reproduction, a P25
+  repeat of a history with `Ml[4] = 327680`, `Ml[5] = 655360`, every third other magnitude -6553.6 and
+  the rest 0, the frame played silence (a NaN, which the conversion turns into 0) in nine of the ten
+  local configurations and about 2,900 rms of noise in GCC's fast-math Release build, the frame after
+  it likewise; it now plays the dial model's two tones, about 2,855 rms, in the Debug and the
+  fast-math Release builds measured, by hash its zeroed twin's in each. The public synthesizer gave
+  NaN samples for both infinities and every NaN in either model (smoothing squared the raw current
+  model, the TIA rendering read both); it now plays the twin's samples.
+- **Left as they were**, and named as such: P25's tone decisions on a repeated or previous model
+  (`imbe_power()` squares a finite negative off-tone magnitude and refuses a non-finite one;
+  `imbe_progress_takes()` and `mbe_imbe4400_tone_model()` read stored magnitudes by their bits), so a
+  tone history with such a magnitude plays as speech where its zeroed twin plays the tone, the same
+  decision in every build (the review: a DTMF repeat at code 53, word 0x70, `Ml[4] = Ml[7] = 10`,
+  every third other magnitude -6553.6; a dial history the same way, `test_p25_tones`; and, in the
+  differential harness below, 195 calls a configuration of this kind); a model a path does not pass
+  through the three functions keeps the caller's value (P25's and ProVoice's repeat copies the raw
+  model into `prev_mp` before enhancing, D-STAR keeps its history in `prev_mp`, rate 33's repeat
+  replays the enhanced history without the enhancement or smoothing and copies it back, so
+  `cur_mp` and `prev_mp_enhanced` can come back holding the value while the samples are the twin's);
+  slots above L, which are not cleared and which vector arithmetic may read; a NaN's payload (a
+  float copy quiets a signalling NaN in an x87 build, as the decoders' `Ml[0] = Ml[1]` does); and a
+  pitch (`w0`) that is not finite, which this does not cover at all (the review: `w0` of bits
+  0x7fc00001 gives NaN magnitudes out of the enhancement in GCC's builds and +0, 1, 1 in the Clang
+  LTO builds; an older gap, open). A decode can itself write such a magnitude from a caller's history
+  (a log magnitude of 65536 decodes to an infinite magnitude; that frame plays finite samples, the
+  history keeping the value); a history whose `log2Ml` holds a NaN, an infinity or ±FLT_MAX (whose
+  sums overflow), or whose gain is a NaN, an infinity or 1e6, can do so too, and D-STAR's resume
+  after a mute rebuilds its magnitudes from the history's `log2Ml` likewise.
+
+The placement was chosen by the differential harness (a scratch program of the public API, outside
+the repository, built against a clean `90abf2d` and the change in the ten local configurations):
+every stream of every codec on clean states, the encoders, TETRA and the public synthesizer byte
+for byte. The pass at the head of the enhancement, before the cosines, moved 60,184 of 289,152
+clean calls in GCC's fast-math LTO Release build, the pass writing nothing on them; the pass in a
+wrapper before a static body without its checks moved 237,089 in the 32-bit Release build. What
+ships: `mbe_spectralAmpEnhanceWithRm0()` checks the model, runs the pass and calls
+`mbe_spectral_enhance()`, the enhancement's body as it was, its checks included, global and not
+inlined.
+
+**The first scoring**, for the record: on the code before the review's fix rounds (`d0c880f`, the
+enhancement alone; `9c6df62` changes a test's includes only), the four declared sets were scored once
+in one combined run, a build of `git archive 90abf2d` against a build of `d0c880f`: passed, 22 of 22
+checks. That scoring stands for `9c6df62` only; the code since adds the public synthesizer's and the
+public smoothing's guard, and the sets were scored again on the final code (below). Its lines:
+
+```text
+PASS dstar/development speech.pcm_changed_vectors max: value=0
+PASS p25/development speech.pcm_changed_vectors max: value=0
+PASS r33/development speech.pcm_changed_vectors max: value=0
+PASS dstar/development encoder.rows_changed_vectors max: value=0
+PASS p25/development encoder.rows_changed_vectors max: value=0
+PASS r33/development encoder.rows_changed_vectors max: value=0
+gate set harden-magnitudes-development: PASS
+PASS dstar/validation speech.pcm_changed_vectors max: value=0
+PASS p25/validation speech.pcm_changed_vectors max: value=0
+PASS r33/validation speech.pcm_changed_vectors max: value=0
+PASS dstar/validation encoder.rows_changed_vectors max: value=0
+PASS p25/validation encoder.rows_changed_vectors max: value=0
+PASS r33/validation encoder.rows_changed_vectors max: value=0
+gate set harden-magnitudes-validation: PASS
+PASS dstar/tones tone.pcm_changed_vectors max: value=0
+PASS p25/tones tone.pcm_changed_vectors max: value=0
+PASS r33/tones tone.pcm_changed_vectors max: value=0
+gate set harden-magnitudes-tones: PASS
+PASS dstar/channel channel.pcm_changed_vectors max: value=0
+PASS p25/channel channel.pcm_changed_vectors max: value=0
+PASS r33/channel channel.pcm_changed_vectors max: value=0
+gate set harden-magnitudes-channel: PASS
+```
+
+What ships besides: the public synthesizer clears the previous model on a call it accepts, the
+current one being cleared by the public smoothing it runs first; the public smoothing checks the
+models, runs the pass and calls `mbe_adaptive_smoothing_from_model()`, its body as it was, global
+and not inlined. With the pass at the head of `mbe_applyAdaptiveSmoothing()` both Clang fast-math
+LTO builds moved 603 of 3,000 clean calls of the harness's public-synthesis line, the pass writing
+nothing on them; the wrapper moves none. On the final code (`0d41c7b`; its library the same as
+`9e4a9dc`'s but for comments) the harness's protected lines (4,477) are identical in all ten
+configurations, the public enhancement, smoothing and synthesizer alike to their zeroed twins on
+every forged call (1,586, 1,556 and 1,588 a configuration), and the codecs' forged calls alike to
+theirs but for the 195 P25 tone-decision calls a configuration.
+
+**Checks run**, on the final code: the suites of the ten local configurations pass (74, 54, 74,
+74, 75, 75, 54, 54, 74 and 74 tests); the emulated 32-bit runs (qemu-i386) were not made for this
+change set, the native suites of the 32-bit Release and Debug builds and the harness in both
+standing in their place; both preflights pass with `--base 90abf2d`; no golden hash moved. Decodes by
+SHA-256 of the 16-bit output, a build of `git archive 90abf2d` against one of `9e4a9dc`: the 106
+rate-33, 106 D-STAR and 103 P25 permitted bit files, each hard-decision file decoded hard and soft
+and each of the 12 soft-decision channel files soft, 618 decodes, all equal; the three encoders' rows
+on the 95 permitted inputs (95,023 rows each), all equal. Mutations in docs/testing.md, "untrusted
+magnitudes".
+
+**Gate sets**, declared in the branch's first commit, `43ef0c8`, before any build of the branch was
+scored, each check of the four evaluated first on the baseline's own scoreboard paired with itself
+(all pass there, every counter with a value). Scored on the final code in one combined run of the
+four partitions, a build of `git archive 90abf2d` against a build of `9e4a9dc`, both aligning freely
+first and then at their joint lags, both runs' encodings decoded by the candidate's decoder: passed,
+22 of 22 checks, the lines as printed:
+
+```text
+PASS dstar/development speech.pcm_changed_vectors max: value=0
+PASS p25/development speech.pcm_changed_vectors max: value=0
+PASS r33/development speech.pcm_changed_vectors max: value=0
+PASS dstar/development encoder.rows_changed_vectors max: value=0
+PASS p25/development encoder.rows_changed_vectors max: value=0
+PASS r33/development encoder.rows_changed_vectors max: value=0
+gate set harden-magnitudes-development: PASS
+PASS dstar/validation speech.pcm_changed_vectors max: value=0
+PASS p25/validation speech.pcm_changed_vectors max: value=0
+PASS r33/validation speech.pcm_changed_vectors max: value=0
+PASS dstar/validation encoder.rows_changed_vectors max: value=0
+PASS p25/validation encoder.rows_changed_vectors max: value=0
+PASS r33/validation encoder.rows_changed_vectors max: value=0
+gate set harden-magnitudes-validation: PASS
+PASS dstar/tones tone.pcm_changed_vectors max: value=0
+PASS p25/tones tone.pcm_changed_vectors max: value=0
+PASS r33/tones tone.pcm_changed_vectors max: value=0
+gate set harden-magnitudes-tones: PASS
+PASS dstar/channel channel.pcm_changed_vectors max: value=0
+PASS p25/channel channel.pcm_changed_vectors max: value=0
+PASS r33/channel channel.pcm_changed_vectors max: value=0
+gate set harden-magnitudes-channel: PASS
+```
+
+Each report holds 255 vector records; all 75 speech entries carry a PCM hash and an encoder-row hash
+in both reports, every one equal, and so are the 156 tone and 24 channel decode hashes. The sets ask
+that nothing change and show only that; they cannot show the hardening, which no valid stream
+reaches.
+
+**The held-out partition** was scored once, on 2026-11-28 (23:15 CST), after the review passes, their
+fix rounds and the merge onto the tone frames: `build/score-final.sh` with the baseline a clean tools
+build of `git archive d8f08c7` (the head of `fix/imbe-encoder-tones`) against a clean tools build of
+`git archive 220dead` (the merged head), against the gate set declared in `43ef0c8`,
+`harden-magnitudes-final`: passed, 6 of 6 check lines (the set's 2 checks in three modes),
+`speech.pcm_changed_vectors` 0 and `encoder.rows_changed_vectors` 0 in D-STAR, P25 and rate 33. All
+six entries (`irstia` and `mark` in three modes) carry a PCM hash and an encoder-row hash in both
+reports, every one equal: no decode and no encoder output of either recording changes, which is what
+this change set claims for every valid stream. `harden-magnitudes-final` is never to be scored again.
+
+**After the merge onto the tone frames** (the clip level and the IMBE encoder's tone frames below
+it; merges `cdd1ffd` of `b0d9edd` and `66b176d` of `d8f08c7`, which adds documents only), everything
+was verified again on the merged code against a clean build of `b0d9edd`: the differential harness in
+the ten configurations (every protected line, 4,477, the public synthesizer, smoothing and enhancement
+included, byte for byte `b0d9edd`'s; the forged calls of the three functions alike to their zeroed
+twins, 1,586, 1,556 and 1,588 a configuration, and the codecs' forged calls alike to theirs but for
+the 195 P25 tone-decision calls), the three placements holding in all ten (GCC's fast-math LTO, both
+Clang LTO and the 32-bit Release builds among them); the suites of the ten configurations (75, 55, 75,
+75, 76, 76, 55, 55, 75 and 75 tests); `test_golden_pcm` in the scalar, SSE2 and AVX2 Debug builds;
+both preflights with `--base b0d9edd`; the 618 decodes of the 315 permitted files and the three
+encoders' rows on the 95 inputs, all equal to `b0d9edd`'s by hash; the mutation list, unchanged in
+its results. The three scorings stand for: `d0c880f` (and `9c6df62`), the enhancement alone; `9e4a9dc`,
+the final code before the merge (its library the final head's but for comments); and the merged code
+`cdd1ffd`, a build of `git archive b0d9edd` against a build of `cdd1ffd` in one combined run of the
+four partitions: passed, 22 of 22 checks, each report 255 vector records, all 75 speech entries
+carrying both hashes, every one equal, and the 156 tone and 24 channel decode hashes equal:
+
+```text
+PASS dstar/development speech.pcm_changed_vectors max: value=0
+PASS p25/development speech.pcm_changed_vectors max: value=0
+PASS r33/development speech.pcm_changed_vectors max: value=0
+PASS dstar/development encoder.rows_changed_vectors max: value=0
+PASS p25/development encoder.rows_changed_vectors max: value=0
+PASS r33/development encoder.rows_changed_vectors max: value=0
+gate set harden-magnitudes-development: PASS
+PASS dstar/validation speech.pcm_changed_vectors max: value=0
+PASS p25/validation speech.pcm_changed_vectors max: value=0
+PASS r33/validation speech.pcm_changed_vectors max: value=0
+PASS dstar/validation encoder.rows_changed_vectors max: value=0
+PASS p25/validation encoder.rows_changed_vectors max: value=0
+PASS r33/validation encoder.rows_changed_vectors max: value=0
+gate set harden-magnitudes-validation: PASS
+PASS dstar/tones tone.pcm_changed_vectors max: value=0
+PASS p25/tones tone.pcm_changed_vectors max: value=0
+PASS r33/tones tone.pcm_changed_vectors max: value=0
+gate set harden-magnitudes-tones: PASS
+PASS dstar/channel channel.pcm_changed_vectors max: value=0
+PASS p25/channel channel.pcm_changed_vectors max: value=0
+PASS r33/channel channel.pcm_changed_vectors max: value=0
+gate set harden-magnitudes-channel: PASS
+```
 
 ### Scoring history
 

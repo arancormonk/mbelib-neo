@@ -121,8 +121,13 @@ mbe_applyAdaptiveSmoothingWithRm0Limit(mbe_parms* cur_mp, const mbe_parms* prev_
     }
 }
 
-void
-mbe_applyAdaptiveSmoothing(mbe_parms* cur_mp, const mbe_parms* prev_mp) {
+/* The smoothing proper (mbe_adaptive.h): the body as it was before the
+ * clearing, its checks included, not inlined, so that it compiles as before
+ * (with the pass at the head of one function Clang's fast-math LTO builds
+ * compiled it otherwise and moved the smoothed magnitudes of clean models:
+ * the differential harness). */
+MBE_NOINLINE void
+mbe_adaptive_smoothing_from_model(mbe_parms* cur_mp, const mbe_parms* prev_mp) {
     if (!valid_harmonics(cur_mp) || !valid_harmonics(prev_mp)) {
         return;
     }
@@ -131,6 +136,20 @@ mbe_applyAdaptiveSmoothing(mbe_parms* cur_mp, const mbe_parms* prev_mp) {
         rm0 = mbe_round_to_float(rm0 + mbe_round_to_float(cur_mp->Ml[l] * cur_mp->Ml[l]));
     }
     mbe_applyAdaptiveSmoothingWithRm0(cur_mp, prev_mp, rm0);
+}
+
+void
+mbe_applyAdaptiveSmoothing(mbe_parms* cur_mp, const mbe_parms* prev_mp) {
+    if (!valid_harmonics(cur_mp) || !valid_harmonics(prev_mp)) {
+        return;
+    }
+    /* A caller's model, which this public function smooths without the
+     * enhancement: a magnitude that is negative (other than -0), a NaN or
+     * infinite is none, set to +0 before the sums read it (mbelib.c). The
+     * public synthesizer's current model is cleared here. prev_mp's
+     * magnitudes are not read. */
+    mbe_clear_untrusted_magnitudes(cur_mp);
+    mbe_adaptive_smoothing_from_model(cur_mp, prev_mp);
 }
 
 void

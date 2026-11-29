@@ -12898,5 +12898,115 @@
         "every_vector": true
       }
     ]
+  },
+  "harden-magnitudes-development": {
+    "description": "A magnitude that is negative or not finite is none at the spectral enhancement: this change set is a hardening change, not a parity change. At the entry of the spectral enhancement every codec's speech path runs (mbe_spectralAmpEnhanceWithRm0(), and the public mbe_spectralAmpEnhance()), a magnitude Ml[1..L] that is negative, a NaN or infinite is to be replaced by +0, decided on its bit pattern, so that a model holding such magnitudes enhances in every build exactly as the same model with them at 0. Only caller state holds such a magnitude (a lost frame replays the caller's history: a negative magnitude reached a square root of a negative number, silence in nine of the ten local configurations and noise in GCC's fast-math Release build); no decoder writes one. So nothing a decoder or an encoder produces from valid bits or PCM may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. No build of the change was measured on any partition before these sets were declared; the held-out partition (irstia and mark) is never read before the final set's one scoring. The baseline is the head of the branch below, fix/ambe2450-gain-cap (90abf2d). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Development: every decode and every encoder row of the three modes the baseline's (the counters over the run).",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "harden-magnitudes-validation": {
+    "description": "A magnitude that is negative or not finite is none at the spectral enhancement: this change set is a hardening change, not a parity change. At the entry of the spectral enhancement every codec's speech path runs (mbe_spectralAmpEnhanceWithRm0(), and the public mbe_spectralAmpEnhance()), a magnitude Ml[1..L] that is negative, a NaN or infinite is to be replaced by +0, decided on its bit pattern, so that a model holding such magnitudes enhances in every build exactly as the same model with them at 0. Only caller state holds such a magnitude (a lost frame replays the caller's history: a negative magnitude reached a square root of a negative number, silence in nine of the ten local configurations and noise in GCC's fast-math Release build); no decoder writes one. So nothing a decoder or an encoder produces from valid bits or PCM may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. No build of the change was measured on any partition before these sets were declared; the held-out partition (irstia and mark) is never read before the final set's one scoring. The baseline is the head of the branch below, fix/ambe2450-gain-cap (90abf2d). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Validation: every decode and every encoder row of the three modes the baseline's (the counters over the run).",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "harden-magnitudes-tones": {
+    "description": "A magnitude that is negative or not finite is none at the spectral enhancement: this change set is a hardening change, not a parity change. At the entry of the spectral enhancement every codec's speech path runs (mbe_spectralAmpEnhanceWithRm0(), and the public mbe_spectralAmpEnhance()), a magnitude Ml[1..L] that is negative, a NaN or infinite is to be replaced by +0, decided on its bit pattern, so that a model holding such magnitudes enhances in every build exactly as the same model with them at 0. Only caller state holds such a magnitude (a lost frame replays the caller's history: a negative magnitude reached a square root of a negative number, silence in nine of the ten local configurations and noise in GCC's fast-math Release build); no decoder writes one. So nothing a decoder or an encoder produces from valid bits or PCM may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. No build of the change was measured on any partition before these sets were declared; the held-out partition (irstia and mark) is never read before the final set's one scoring. The baseline is the head of the branch below, fix/ambe2450-gain-cap (90abf2d). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Tones: every tone decode of the three modes the baseline's (the tone partition carries no encoder-row counter).",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "harden-magnitudes-channel": {
+    "description": "A magnitude that is negative or not finite is none at the spectral enhancement: this change set is a hardening change, not a parity change. At the entry of the spectral enhancement every codec's speech path runs (mbe_spectralAmpEnhanceWithRm0(), and the public mbe_spectralAmpEnhance()), a magnitude Ml[1..L] that is negative, a NaN or infinite is to be replaced by +0, decided on its bit pattern, so that a model holding such magnitudes enhances in every build exactly as the same model with them at 0. Only caller state holds such a magnitude (a lost frame replays the caller's history: a negative magnitude reached a square root of a negative number, silence in nine of the ten local configurations and noise in GCC's fast-math Release build); no decoder writes one. So nothing a decoder or an encoder produces from valid bits or PCM may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. No build of the change was measured on any partition before these sets were declared; the held-out partition (irstia and mark) is never read before the final set's one scoring. The baseline is the head of the branch below, fix/ambe2450-gain-cap (90abf2d). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Channel errors: every channel-error decode of the three modes, hard and soft decisions, the baseline's (the encoder rows are checked by the development and validation sets in the same run).",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "harden-magnitudes-final": {
+    "description": "A magnitude that is negative or not finite is none at the spectral enhancement: this change set is a hardening change, not a parity change. At the entry of the spectral enhancement every codec's speech path runs (mbe_spectralAmpEnhanceWithRm0(), and the public mbe_spectralAmpEnhance()), a magnitude Ml[1..L] that is negative, a NaN or infinite is to be replaced by +0, decided on its bit pattern, so that a model holding such magnitudes enhances in every build exactly as the same model with them at 0. Only caller state holds such a magnitude (a lost frame replays the caller's history: a negative magnitude reached a square root of a negative number, silence in nine of the ten local configurations and noise in GCC's fast-math Release build); no decoder writes one. So nothing a decoder or an encoder produces from valid bits or PCM may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. No build of the change was measured on any partition before these sets were declared; the held-out partition (irstia and mark) is never read before the final set's one scoring. The baseline is the head of the branch below, fix/ambe2450-gain-cap (90abf2d). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Final (held out), scored once on a run of its own: a prediction of no change, which asks no gain and can show none: every decode and every encoder row of the three modes the baseline's.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
   }
 }
