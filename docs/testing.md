@@ -2221,10 +2221,18 @@ Schema-2 metrics preserve the original supported formulas:
   produces boundary index +16.61 dB and zero reference-matched join excess.
 - `float_nonfinite_samples`, `float_peak`, and `float_clip_samples` inspect
   **post-library-limiter, pre-int16** PCM, using bitwise finite classification
-  even under fast-math and the existing `(32767 * 0.95) / 7` threshold. They do
+  even under fast-math. `float_clip_samples` counts the samples at or beyond
+  the codec's own float limit: since the clip level, int16 full scale on the
+  D-STAR, P25 and AMBE 3600x2450 paths (`32767 / 7` and the float nearest
+  `-32768 / 7`), `(32767 * 0.95) / 7` on ProVoice's (`imbe7100`); before it,
+  `(32767 * 0.95) / 7` on every path. They do
   not reveal inaccessible pre-limiter peaks. PCM-input mode reports them null.
   `pcm_peak`, `pcm_rail_samples` (`abs(sample) >= 31128`), and
-  `pcm_max_rail_run` are measured before normalization. Tone/erasure/repeat/mute/
+  `pcm_max_rail_run` are measured before normalization. `pcm_rail_samples`
+  keeps its threshold, which declared gate sets read (`ours.pcm_rail_samples`,
+  `encoder.pcm_rail_samples`): on the D-STAR, P25 and AMBE 3600x2450 paths it
+  counts the samples at or above 95% of full scale, which since the clip level
+  are no rail. Tone/erasure/repeat/mute/
   silence frame counts and C0/protected/C4/total error sums retain process-result
   context; clips with any of them are not clean speech for the checkpoint gate.
 

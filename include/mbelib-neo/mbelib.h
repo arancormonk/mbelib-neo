@@ -27,19 +27,21 @@
  *       full scale: their float entry points limit their samples to
  *       [-32768 / 7, 32767 / 7] (32767 / 7 is 4681 exactly; the lower bound
  *       is the float nearest -32768 / 7, -4681.14306640625, whose product with
- *       7 rounds to -32768; D-STAR's fade of the last frame under its mute
- *       noise adds that noise, under one 16-bit step, to a frame limited so,
- *       and its crossfades of a tone with speech blend two limited parts),
- *       and their `short` entry points scale by 7, round to the nearest
- *       integer, halves away from zero, and saturate at -32768 and +32767
- *       (NaN becomes 0). DVSI's D-STAR and AMBE 3600x2450 decoders
+ *       7 rounds to -32768; every mix of theirs, a fade under mute noise or
+ *       a crossfade with a tone, is limited again after the sum), and their
+ *       `short` entry points scale by 7 in float (the product `7.0f * x`
+ *       rounded to binary32), round that to the nearest integer, halves away
+ *       from zero, and saturate at -32768 and +32767 (NaN becomes 0). DVSI's D-STAR and AMBE 3600x2450 decoders
  *       round so, and DVSI's decoders of all three saturate at int16's range;
  *       the library rounds P25's output at every level, a choice resting on
  *       DVSI's quiet P25 frames, where rounding is identified, and on louder
  *       ones, where it is favoured (docs/dvsi-parity.md "16-bit output"). A
  *       caller of their float entry points who wants the same 16-bit samples
- *       scales by 7, rounds to nearest (halves away from zero, e.g. with
- *       `roundf()`) and saturates at int16's range. ProVoice (IMBE
+ *       forms `7.0f * x` in binary32 (not in a wider type: for the input
+ *       whose bits are 0x3f249249 the exact product is 4.4999999404 and the
+ *       float product 4.5, which round to 4 and 5), rounds that to nearest
+ *       (halves away from zero, e.g. with `roundf()`) and saturates at
+ *       int16's range, in the default rounding mode. ProVoice (IMBE
  *       7100x4400, and the IMBE 4400 data path with
  *       MBE_PROCESS_FLAG_PROVOICE), mbe_synthesizeSpeechf() and
  *       mbe_synthesizeSpeech(), the public tone synthesizers
@@ -1332,8 +1334,10 @@ MBE_API void mbe_synthesizeSpeech(short* aout_buf, mbe_parms* cur_mp, mbe_parms*
  * and P25 paths round to nearest instead (halves away from zero) and saturate
  * at int16's range, so their output differs from this conversion of their
  * float twins' output by one step wherever the fraction of `7 * x` is at
- * least a half, and more above 95% of full scale; see the output limits note
- * at the top of this header.
+ * least a half, and, above 95% of full scale, by the distance from this
+ * conversion's limit (31128) to their own rounded sample (one step at
+ * 4447.0f, 31129 against 31128; 1639 at 4681.0f, 32767 against 31128); see
+ * the output limits note at the top of this header.
  * @param float_buf Input 160 float samples.
  * @param aout_buf  Output 160 16-bit samples.
  */

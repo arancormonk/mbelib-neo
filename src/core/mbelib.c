@@ -951,8 +951,8 @@ mbe_spectralAmpEnhance(mbe_parms* cur_mp) {
 #define MBE_FLOAT_LIMIT            ((32767.0f * 0.95f) / 7.0f)
 /* int16 full scale on the float scale (int16 / 7), where DVSI's decoders
  * clip: 32767 / 7 is 4681 exactly, and the lower bound is the float nearest
- * -32768 / 7 (0xc5924925), whose product with 7, -32768.0015 exactly, rounds
- * to -32768 in float and to the nearest integer alike. So the 16-bit sample a
+ * -32768 / 7 (0xc5924925), whose product with 7, -32768.00146484375 exactly,
+ * rounds to -32768 in float and to the nearest integer alike. So the 16-bit sample a
  * float caller forms from a limited sample (7 x, rounded to nearest) is the
  * one the `short` entry points give (mbe_floattoshort_nearest()). */
 #define MBE_FLOAT_FULL_SCALE_UPPER 4681.0f

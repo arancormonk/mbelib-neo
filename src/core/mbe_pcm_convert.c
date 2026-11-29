@@ -44,7 +44,11 @@
  * themselves have no fraction, and a value within a half of a bound steps to
  * it and no further. Adding 0.5 before truncating would not do: 0.49999997f
  * + 0.5f rounds to 1 in float. The vector convert instructions round halves
- * to even or truncate, and the current rounding mode plays no part. Below
+ * to even or truncate, and the current rounding mode plays no part once the
+ * scaled value is formed; the product 7 x itself is a float operation and is
+ * rounded in the current mode (to nearest unless the caller changed it: under
+ * FE_DOWNWARD the input 0x3f249249, whose float product is 4.5 to nearest,
+ * converts to 4 where it gives 5 by default). Below
  * 31128.65 in magnitude neither bound acts, so there the nearest conversion
  * gives what it gave when it took the truncating conversion's limit.
  */

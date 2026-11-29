@@ -2055,9 +2055,10 @@ on a sixth each. DVSI's muted D-STAR output on its vectors is 0 on 66.9% of the 
 16.5% and 16.6%.
 
 The `short` output of the AMBE paths and of P25 is no longer `mbe_floattoshort()` of their float
-output. A caller of their float entry points who wants the same samples scales by 7, rounds to nearest
-(`roundf()`, for example) and saturates at int16's range (-32768, +32767; [the clip
-level](#the-clip-level)). The AMBE mute noise lies under one
+output. A caller of their float entry points who wants the same samples forms `7.0f * x` in binary32,
+rounds that to nearest (`roundf()`, for example) and saturates at int16's range (-32768, +32767; [the
+clip level](#the-clip-level)); the product in a wider type rounds some inputs otherwise (bits
+0x3f249249: 4.5 in float, 4.4999999404 exactly, 5 against 4; 32,767 input patterns differ so). The AMBE mute noise lies under one
 16-bit step in the float output, so a caller who truncates gets silence where a muted frame plays the
 noise alone. `mbe_quality_eval` takes its 16-bit output from the codec's own `short` entry points
 ([Evaluator interface and measurements](testing.md#evaluator-interface-and-measurements)), so the
@@ -2089,9 +2090,12 @@ per-sample limit (kept per sample, the classification that keeps fast-math from 
 sine) and rate 33's single limit after each of its mixes (a tone's first frame over the repeat it
 fades out, a mute's fade and noise, a tail) all take it on these paths; P25's data path chooses by
 its rendering, so ProVoice keeps the headroom. D-STAR adds its mute noise to the fade of the last
-frame at the repeat limit, and crossfades two limited parts into and out of a tone, unlimited after
-the sum as before: those float samples can pass the bound by the noise's amplitude (under one 16-bit
-step) or by a rounding, and the `short` entry points saturate them. The 16-bit conversion bounds the
+frame at the repeat limit, and crossfades two limited parts into and out of a tone; each sum is
+limited again at full scale (a sample under the bound stays as it is, bit for bit), since the noise
+can carry a sample past the bound and the rounded blend of two samples at a bound can pass it by a
+float step (the review found 4681.0732421875 under the noise, whose 7 x rounds to 32768 where the
+`short` entry point gives 32767, and 4681.00048828125 and -4681.1435546875 from blends; the fix
+round's `test_dstar_mixes` drives each mix past full scale). The 16-bit conversion bounds the
 scaled value to [-32768, 32767] before it rounds, which is the rounded value saturated, since
 rounding is monotone and the bounds are integers; every variant (scalar, SSE2, AVX2, NEON) gives the
 same samples, infinities and floats past 2^31 included (`test_pcm_rounding`). Below 0.95 of full
