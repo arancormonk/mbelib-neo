@@ -219,9 +219,12 @@ appear here.
   a change that no valid stream reaches, its gate sets asking that no decode and no encoder row change,
   declared in the branch's first commit, `43ef0c8`, before any build of it was measured on any
   partition; the four non-held-out sets passed, 22 of 22 checks, in one combined run, on the code
-  before the review's fix rounds, on the final code and again after the merge onto the tone frames,
-  and the final partition is to be scored once for it, on a run of its own, against
-  `harden-magnitudes-final`.
+  before the review's fix rounds, on the final code and again after the merge onto the tone frames;
+  the final partition was scored once for it, on 2026-11-28, after the review passes, their fix
+  rounds and the merge onto the tone frames, against `harden-magnitudes-final` (the build of `git
+  archive d8f08c7` against the build of `git archive 220dead`): passed, 6 of 6 check lines, no decode
+  and no encoder output of `irstia` or `mark` changing in any mode, which is what the change claims
+  for every valid stream; it is never to be scored again.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -12877,8 +12880,17 @@ gate set harden-magnitudes-channel: PASS
 Each report holds 255 vector records; all 75 speech entries carry a PCM hash and an encoder-row hash
 in both reports, every one equal, and so are the 156 tone and 24 channel decode hashes. The sets ask
 that nothing change and show only that; they cannot show the hardening, which no valid stream
-reaches. The final set (`harden-magnitudes-final`, the same counters on the held-out partition) is
-to be scored once, on a run of its own.
+reaches.
+
+**The held-out partition** was scored once, on 2026-11-28 (23:15 CST), after the review passes, their
+fix rounds and the merge onto the tone frames: `build/score-final.sh` with the baseline a clean tools
+build of `git archive d8f08c7` (the head of `fix/imbe-encoder-tones`) against a clean tools build of
+`git archive 220dead` (the merged head), against the gate set declared in `43ef0c8`,
+`harden-magnitudes-final`: passed, 6 of 6 check lines (the set's 2 checks in three modes),
+`speech.pcm_changed_vectors` 0 and `encoder.rows_changed_vectors` 0 in D-STAR, P25 and rate 33. All
+six entries (`irstia` and `mark` in three modes) carry a PCM hash and an encoder-row hash in both
+reports, every one equal: no decode and no encoder output of either recording changes, which is what
+this change set claims for every valid stream. `harden-magnitudes-final` is never to be scored again.
 
 **After the merge onto the tone frames** (the clip level and the IMBE encoder's tone frames below
 it; merges `cdd1ffd` of `b0d9edd` and `66b176d` of `d8f08c7`, which adds documents only), everything
