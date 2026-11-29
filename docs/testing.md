@@ -770,6 +770,27 @@ The CTest suite includes:
   entries shifted by 1/4096 (`test_ambe2400_encoder`, `test_golden_pcm`); the gain offset -0.072
   (`test_ambe2400_encoder`, `test_params`, `test_golden_pcm`); the encoder on a copy of the old table
   with the decoder on the new (`test_ambe2400_encoder`, `test_ambe_block_lengths`).
+- untrusted magnitudes at the spectral enhancement (`test_untrusted_magnitudes`; [DVSI
+  parity](dvsi-parity.md#untrusted-magnitudes)): seven classes (a negative value, a NaN of either
+  sign, both infinities, -0, a negative subnormal) at one harmonic, on every third, on all of them and
+  in the review's dial shape (`Ml[4]` 327680, `Ml[5]` 655360, every third other harmonic the class,
+  the rest 0, `log2Ml` -4), in all three states of a D-STAR, rate-33, P25 and ProVoice stream through
+  the public data paths after three frames of random bits, replayed by a lost frame (C0 uncorrectable
+  for the AMBE codecs, C0 and total errors over P25's repeat threshold for P25 and ProVoice): the lost
+  frame and the two frames after it play exactly as the same states with those magnitudes at +0
+  (status, result flags and errors, samples and returned states by their bits, -0 counted as +0 in the
+  states; no tolerance: both sides run the same library), 112 replays; `mbe_spectralAmpEnhance()` on
+  the same 28 forgeries of a 30-harmonic model as on their zeroed twins, a model all of whose
+  magnitudes are such values enhancing to all zero (-0 kept where it was), and positive finite
+  magnitudes up to `FLT_MAX` staying positive. Mutations, each built in Debug with
+  `test_untrusted_magnitudes`, `test_golden_pcm`, `test_frame_paths` and `test_p25_tones` run (the
+  function whose assertion fails in brackets): the pass removed, negative values only, NaNs only,
+  infinities kept, the pass after the enhancement instead of before it, the absolute value taken
+  instead of 0 (`test_codec_paths`), -0 written as +0 and huge positive magnitudes written
+  (`test_enhancement`); the comparison as a float comparison (`!(m >= 0) || m > FLT_MAX`) survives in
+  Debug, where the IEEE comparisons decide alike, and fails in dev-release's configuration
+  (`test_codec_paths`); surviving by construction: the pass after the cosines (the cosines read no
+  magnitude). No golden hash moved.
 - rate 33's gain cap (`test_ambe2450_gain_cap`, `test_ambe2450_encoder`; [DVSI
   parity](dvsi-parity.md#rate-33-the-gain-cap)): through the public decoder, repeated frames at the top
   gain index rise to 13.0 exactly (by bits) from the fifth frame and stay, the frames before it the
