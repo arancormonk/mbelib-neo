@@ -460,8 +460,9 @@ tone_peak(const float* x, int n, double f, double* power) {
 
 /*
  * Each kind of tone through the IMBE encoder and the P25 decoder, at -13, -33, -53 and -73 dBFS (the peak of each
- * component; a pair's components at one peak): a single tone (ID 32, 1000 Hz), DTMF "1" (697 + 1209 Hz), KNOX ID 144
- * (820 + 1162 Hz) and the dial tone (350 + 440 Hz), 1.2 s. At -13 to -53 dBFS: from frame 3 of the tone on every
+ * component; a pair's components at one peak): a single tone (ID 32, 1000 Hz), DTMF "1" (697 + 1209 Hz), DTMF "2"
+ * (697 + 1336 Hz, code 189 of 52 harmonics, where DVSI's pair share leaves the tone level far under its target),
+ * KNOX ID 144 (820 + 1162 Hz) and the dial tone (350 + 440 Hz), 1.2 s. At -13 to -53 dBFS: from frame 3 of the tone on every
  * frame carries the row's code and the decoder's tone word names it (the encoder's returned model, the public
  * decoder's); over frames 20 to 49 the played components lie within 1.5% of the nominal frequencies (a DTMF
  * receiver's acceptance; P25's decoder plays a tone at its code's pitch, 989.8 Hz for 1000 Hz, as DVSI's does), a
@@ -481,6 +482,7 @@ test_tone_kinds(void* enc) {
         int count;
     } tones[] = {{"single 1000 Hz", {1000.0, 0.0}, 0.006, 32, 1},
                  {"DTMF 1", {697.0, 1209.0}, 0.035, 129, 2},
+                 {"DTMF 2", {697.0, 1336.0}, 0.06, 130, 2},
                  {"KNOX 144", {820.0, 1162.0}, 0.06, 144, 2},
                  {"dial tone", {350.0, 440.0}, 0.15, 160, 2}};
 
