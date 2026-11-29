@@ -464,16 +464,19 @@ tone_peak(const float* x, int n, double f, double* power) {
 /*
  * Each kind of tone through the IMBE encoder and the P25 decoder, at -13, -33, -53 and -73 dBFS (the peak of each
  * component; a pair's components at one peak): a single tone (ID 32, 1000 Hz), DTMF "1" (697 + 1209 Hz), DTMF "2"
- * (697 + 1336 Hz, code 189 of 52 harmonics, where DVSI's pair share leaves the tone level far under its target),
- * KNOX ID 144 (820 + 1162 Hz) and the dial tone (350 + 440 Hz), 1.2 s. At -13 to -53 dBFS: from frame 3 of the tone on every
- * frame carries the row's code and the decoder's tone word names it (the encoder's returned model, the public
- * decoder's); over frames 20 to 49 the played components lie within 1.5% of the nominal frequencies (a DTMF
- * receiver's acceptance; P25's decoder plays a tone at its code's pitch, 989.8 Hz for 1000 Hz, as DVSI's does), a
- * pair's two components within 3 dB of each other (receivers accept a twist of 4 to 8 dB), the other harmonics'
- * decoded share (below) near DVSI's, and the played level within 3 dB of the input's (the level constants are calibrated against DVSI's decode of DVSI's bits, not against
- * the input). At -73 dBFS the tracker takes none of the one-amplitude tones (printed): such a tone is coded as speech
- * and plays under the decoder's quiet-frame loss, within 2 dB of the input less that loss (the test's own copy of the
- * law on the frames' decoded models); the dial tone there is taken on part of its frames and printed only.
+ * (697 + 1336 Hz, code 189 of 52 harmonics, where DVSI's pair share leaves the tone level under its target), KNOX ID
+ * 144 (820 + 1162 Hz, code 195 of 53 harmonics) and the dial tone (350 + 440 Hz), 1.2 s. At -13 to -53 dBFS: from
+ * frame 3 of the tone on every frame carries the row's code and the decoder's tone word names it (the encoder's
+ * returned model, the public decoder's); over frames 20 to 49 the played components lie within 1.5% of the nominal
+ * frequencies (a DTMF receiver's acceptance; P25's decoder plays a tone at its code's pitch, 989.8 Hz for 1000 Hz,
+ * as DVSI's does), a pair's two components within 3 dB of each other (receivers accept a twist of 4 to 8 dB), the
+ * other harmonics' decoded share (below) near DVSI's, the played level within 3 dB of the input's (the level
+ * constants are calibrated against DVSI's decode of DVSI's bits, not against the input), the decoded tone level within
+ * 1 dB of the encoder's target, the kind's level times the tone's peak (the test's own copy of the levels), and the
+ * dial tone played at least 0.8 dB over DTMF "1" at each level (the call-progress level is 0.55 dB over the others'; the
+ * dial tone plays 0.94 to 1.13 dB over: a call-progress level equal to the others' fails it). At -73 dBFS, under the
+ * tracker's limit, no frame decodes with a tone word of any row, and the tone, coded as speech, plays within 2 dB of
+ * the input less the decoder's quiet-frame loss (the test's own copy of the law on the frames' decoded models).
  */
 static int
 test_tone_kinds(void* enc) {
@@ -492,6 +495,7 @@ test_tone_kinds(void* enc) {
     static const double levels[] = {-13.0, -33.0, -53.0, -73.0};
     static float pcm[TONE_FRAMES * 160];
     static struct tone_run r;
+    double played[5][4] = {{0.0}};
     int fails = 0;
     for (size_t t = 0; t < sizeof(tones) / sizeof(tones[0]); t++) {
         int b0 = 0;
@@ -503,10 +507,11 @@ test_tone_kinds(void* enc) {
             if (tone_run(enc, pcm, TONE_FRAMES, &r) != 0) {
                 return 1;
             }
-            int coded = 0, worded = 0;
+            int coded = 0, worded = 0, any_word = 0;
             for (int f = 3; f < TONE_FRAMES; f++) {
                 coded += r.b0[f] == b0;
                 worded += (r.word[f] >> 24) == 1 && ((r.word[f] >> 16) & 0xFF) == b0;
+                any_word += r.word[f] != 0;
             }
             double in = 0.0, out = 0.0, p[2] = {0.0, 0.0}, g[2] = {0.0, 0.0}, loss = 0.0;
             for (int f = 20; f < 50; f++) {
@@ -520,6 +525,7 @@ test_tone_kinds(void* enc) {
                 g[c] = tone_peak(r.out + (size_t)160 * 20u, 30 * 160, tones[t].f[c], &p[c]);
             }
             const double level = 10.0 * log10((out + 1e-30) / (in + 1e-30));
+            played[t][k] = level;
             double shares[30];
             int counted = 0;
             for (int f = 20; f < 50; f++) {
@@ -539,7 +545,7 @@ test_tone_kinds(void* enc) {
              * amplitude, which for a clean tone is its peak (the test's own copy of the levels) */
             double tones_db[30];
             int tcount = 0;
-            const double kind_level = (tones[t].count == 1) ? 0.517 : ((tones[t].id >= 160) ? 0.549 : 0.515);
+            const double kind_level = (tones[t].id >= 160) ? 0.549 : 0.516;
             for (int f = 20; f < 50; f++) {
                 if (r.tone[f] > 0.0) {
                     tones_db[tcount++] = 20.0 * log10(r.tone[f] / (kind_level * peak));
@@ -558,7 +564,7 @@ test_tone_kinds(void* enc) {
             if (levels[k] > -60.0) {
                 /* the other harmonics' decoded share (median of the frames played as tone models), beside DVSI's
                  * medians on its steady frames (single 0.0026, pair 0.0212, call progress 0.0133): DTMF "1"'s code
-                 * reaches DVSI's pair share, KNOX 144's (195, 51 harmonics) the ceiling of 0.05; the
+                 * reaches DVSI's pair share, KNOX 144's (195, 53 harmonics) the ceiling of 0.05; the
                  * call-progress frames keep 0.1 */
                 const double share_limit = tones[t].share_limit;
                 bad = coded != TONE_FRAMES - 3 || worded != TONE_FRAMES - 3 || !(fabs(level) <= 3.0)
@@ -570,7 +576,7 @@ test_tone_kinds(void* enc) {
                 /* under the tracker's reach (-56 to -61 dBFS by kind, test_quiet_tone_frames()): no frame is played
                  * as a tone model, and the frames, coded as speech (some at the row's code by the speech analysis'
                  * own pitch: the dial tone's 87.5 Hz fundamental), play under the decoder's quiet-frame loss */
-                bad = worded != 0 || !(fabs(level + loss) <= 2.0);
+                bad = any_word != 0 || !(fabs(level + loss) <= 2.0);
             }
             printf("IMBE tone %s at %.0f dBFS: code %d on %d of %d frames, the tone word on %d, played %+.2f dB "
                    "from the input (the decoder's loss on its models %.2f dB) at %.1f Hz (and %.1f Hz; twist %+.2f "
@@ -579,6 +585,10 @@ test_tone_kinds(void* enc) {
                    reach);
             fails += bad;
         }
+    }
+    for (int k = 0; k < 3; k++) { /* the dial tone (row 4) over DTMF "1" (row 1) at one peak */
+        printf("IMBE tone dial tone over DTMF 1 at %.0f dBFS: %+.2f dB\n", levels[k], played[4][k] - played[1][k]);
+        fails += !(played[4][k] - played[1][k] >= 0.8);
     }
     return fails != 0;
 }
@@ -619,11 +629,12 @@ test_tone_trailing(void* enc) {
             tone += (double)r.out[(160 * last) + i] * r.out[(160 * last) + i];
             trail += (double)r.out[(160 * (last + 2)) + i] * r.out[(160 * (last + 2)) + i];
         }
-        const int trailing = r.b0[last + 1] == b0 && r.b0[last + 2] != b0;
+        /* the trailing frame decodes at the gain table's floor (B2[0] -2.842 flat, quantized) */
+        const int trailing = r.b0[last + 1] == b0 && r.b0[last + 2] != b0 && r.mean[last + 1] < -2.7;
         printf("IMBE tone trailing frame, %s: the last tone frame %d, the frame after %s the row's code (%d, %d); "
-               "frame %d, after it, %.1f dB under the last tone frame's\n",
+               "frame %d, after it, %.1f dB under the last tone frame's; the trailing frame's decoded mean %.3f\n",
                kind ? "single" : "DTMF", last, (r.b0[last + 1] == b0) ? "keeps" : "leaves", r.b0[last + 1],
-               r.b0[last + 2], last + 2, 10.0 * log10((tone + 1e-30) / (trail + 1e-30)));
+               r.b0[last + 2], last + 2, 10.0 * log10((tone + 1e-30) / (trail + 1e-30)), r.mean[last + 1]);
         fails += kind ? (r.b0[last + 1] == b0) : !trailing;
     }
     return fails != 0;
@@ -799,7 +810,9 @@ test_quiet_tone_frames(void* enc) {
 
 /*
  * A call-progress tone model takes the decoder's quiet-frame gain, which would play a frame whose decoded mean lies
- * under the knee (-1.73) lower; the encoder does not raise such frames because the tracker takes none of them: each
+ * under the knee (-1.73) lower; the encoder does not raise such frames because, on the histories its own decoded
+ * frames leave (a stream from the initial state, as here), the tracker takes none of them (a caller's extreme history
+ * can bring one under the knee, and the frame then plays as speech, under the gain): each
  * call-progress tone (IDs 160 to 163, the nominal pairs at one peak per component) from -45 dBFS down in steps of 1 dB
  * to past the level where the tracker stops taking it, and every frame sent at the row's code and word but the
  * trailing frame (the last of the run, at the gain table's floor), from frame 3 on, decodes with its mean over the knee by at least
@@ -807,7 +820,7 @@ test_quiet_tone_frames(void* enc) {
  * a quiet dial tone at its row's code (b0 143) with another word; those frames are speech, and not counted.
  */
 static int
-test_progress_over_the_knee(void* enc) {
+test_progress_over_the_knee_on_own_histories(void* enc) {
     static float pcm[TONE_FRAMES * 160];
     static struct tone_run r;
     double least = 1e9;
@@ -842,6 +855,62 @@ test_progress_over_the_knee(void* enc) {
     }
     printf("IMBE call progress over the knee: the least decoded mean %.2f over it\n", least);
     return fails != 0;
+}
+
+/*
+ * A single tone with no row (ID 120, 3,750 Hz; 120 to 122 lie past their code's harmonic count): the tracker takes
+ * it, the encoder codes it as speech, every frame encodes and none decodes with a tone word.
+ */
+static int
+test_tone_without_row(void* enc) {
+    static float pcm[TONE_FRAMES * 160];
+    static struct tone_run r;
+    static const double f[1] = {3750.0};
+    memset(pcm, 0, sizeof(pcm));
+    add_tone(pcm, 0, TONE_FRAMES * 160, f, 1, 32768.0 * pow(10.0, -13.0 / 20.0));
+    if (mbe_imbe4400_tone_row_of_id(120, NULL, NULL, NULL, NULL, NULL) != 0
+        || tone_run(enc, pcm, TONE_FRAMES, &r) != 0) {
+        printf("IMBE tone without a row: a row, or a frame failed\n");
+        return 1;
+    }
+    int words = 0;
+    for (int f2 = 0; f2 < TONE_FRAMES; f2++) {
+        words += r.word[f2] != 0;
+    }
+    printf("IMBE tone without a row (3750 Hz): %d frames encoded, %d with a tone word\n", TONE_FRAMES, words);
+    return words != 0;
+}
+
+/*
+ * A prediction history the encoder admits (every log2 magnitude within 2^20) whose prediction overflows a tone
+ * frame's harmonics: log2 magnitudes +1000 over the lower half and -1000 over the rest, before a tone frame of a
+ * DTMF "1" stream. No trial of the tone frame gives a usable model, so the call fails, leaves cur_mp as it was, and
+ * the stream after it is the stream without it; no trial's infinite or not-a-number level reaches the quantizer
+ * (run in the sanitizer configuration).
+ */
+static int
+test_tone_overflowing_history(void* enc) {
+    static float pcm[TONE_FRAMES * 160];
+    static const double dtmf[2] = {697.0, 1209.0};
+    static char reference[TONE_FRAMES][88], observed[TONE_FRAMES][88];
+    int inject[TONE_FRAMES] = {0};
+    memset(pcm, 0, sizeof(pcm));
+    add_tone(pcm, 0, TONE_FRAMES * 160, dtmf, 2, 32768.0 * pow(10.0, -20.0 / 20.0));
+    if (tone_speech_pass(enc, pcm, inject, reference) != 0) {
+        return 1;
+    }
+    for (int f = 10; f < 20; f++) {
+        inject[f] = 7;
+    }
+    if (tone_speech_pass(enc, pcm, inject, observed) != 0) {
+        return 1;
+    }
+    int differ = 0;
+    for (int f = 0; f < TONE_FRAMES; f++) {
+        differ += memcmp(reference[f], observed[f], 88) != 0;
+    }
+    printf("IMBE tone frames on an overflowing history: 10 calls refused, the stream changed on %d frames\n", differ);
+    return differ != 0;
 }
 
 static int
@@ -897,9 +966,11 @@ main(void) {
     fails += test_sync_bit(enc);
     fails += test_requantize();
     fails += test_tone_rows();
-    fails += test_progress_over_the_knee(enc);
+    fails += test_progress_over_the_knee_on_own_histories(enc);
     fails += test_tone_kinds(enc);
     fails += test_tone_trailing(enc);
+    fails += test_tone_without_row(enc);
+    fails += test_tone_overflowing_history(enc);
     fails += test_tone_inside_speech(enc);
     fails += test_quiet_tone_frames(enc);
     fails += enc_run_common(&imbe_codec, enc);

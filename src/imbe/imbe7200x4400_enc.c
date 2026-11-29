@@ -40,6 +40,7 @@
  */
 
 #include <math.h>
+#include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
 
@@ -371,19 +372,25 @@ imbe_enc_speech(mbe_imbe4400_encoder* enc, struct mbe_analysis_result* res, char
  * harmonics' magnitude over the detector's amplitude (peak per component on
  * the 16-bit scale; a pair's geometric mean), each the median over the steady
  * tone frames of the library's decoded tone level from its own encoding over
- * the same from DVSI's encoding brought to 1. The other harmonics' share of it
- * starts at DVSI's decoded others' median share on its steady frames (0.0212
- * for a pair, 0.0133 for call progress; a single tone's 0.0012 leaves a
- * decoded share of 0.0024, DVSI's 0.0026) and doubles, up to a ceiling, while
- * the quantizer leaves the decoded tone level more than
- * IMBE_ENC_TONE_SHORTFALL under its target: on codes of many harmonics a lone
- * pair at DVSI's own share cannot be reached (up to 20 dB low).
+ * the same from DVSI's encoding brought to 1: 0.517 for a single tone and
+ * 0.515 for a pair, which their frames' spread cannot tell apart (one level,
+ * 0.516, serves both), and 0.549 for call progress, its played level (times the
+ * decoder's quiet-frame gain). The other harmonics' share of it starts at
+ * DVSI's decoded others' median share on its steady frames for a pair (0.0212;
+ * a single tone's 0.0012 leaves a decoded share of 0.0024, DVSI's 0.0026) and
+ * doubles up to the ceiling until a trial's decoded tone level lies within
+ * IMBE_ENC_TONE_TOLERANCE of its target, either side, the trial nearest its
+ * target of all the shares tried sent: on codes of many harmonics a lone pair
+ * at DVSI's own share is not reached. A call-progress frame's share is 0.1, its
+ * start and ceiling both: at DVSI's 0.0133 this library's decoder plays the
+ * dial tone's two components about 4 dB apart.
  */
-static const float imbe_enc_tone_level[3] = {0.517f, 0.515f, 0.549f}; /* single, DTMF or KNOX, call progress */
+static const float imbe_enc_tone_level[3] = {0.516f, 0.516f, 0.549f}; /* single, DTMF or KNOX, call progress */
 static const float imbe_enc_tone_share[3] = {0.0012f, 0.0212f, 0.1f};
 static const float imbe_enc_tone_share_ceiling[3] = {0.0012f, 0.05f, 0.1f};
-/* 1 dB in log2: a decoded tone level within it of the target is reached. */
-#define IMBE_ENC_TONE_SHORTFALL 0.166096f
+/* 1 dB in log2: a decoded tone level within it of the target, either side, is
+ * reached. */
+#define IMBE_ENC_TONE_TOLERANCE 0.166096f
 /* Quantizations of a tone frame at one share: the first, then five each
  * corrected by the decoded tone level's error (how far the quantizer reaches
  * a lone harmonic depends on its block and on the prediction; on DVSI's tone
@@ -407,36 +414,61 @@ imbe_enc_tone_amplitudes(float amplitude, int L, int l1, int l2, int kind, float
     return mean / (float)L;
 }
 
+/* The best tone-frame trial so far: its bits, its decoded model and its
+ * decoded tone level's error against its target (log2). */
+struct imbe_enc_tone_best {
+    int found;
+    float err;
+    char bits[88];
+    mbe_parms model;
+};
+
+/* A decoded magnitude the tone level may be read from: a positive normal
+ * float, by its bits (a history the encoder admits can still overflow a
+ * harmonic). */
+static int
+imbe_enc_magnitude_usable(const float* m) {
+    uint32_t bits;
+    memcpy(&bits, m, sizeof(bits));
+    return bits >= UINT32_C(0x00800000) && bits <= UINT32_C(0x7F7FFFFF);
+}
+
 /*
- * A tone frame's quantization: IMBE_ENC_TONE_PASSES passes, each from the
- * same history, the tone harmonics' targets moved after each by the error of
- * the decoded tone level (the rms of the decoded magnitudes at l1 and l2)
- * against the first target, and the pass whose decoded level lies nearest it
- * sent (the first on a tie). Returns 0 or a negative MBE_STATUS_* value.
+ * A tone frame's quantization at one share: IMBE_ENC_TONE_PASSES passes, each
+ * from the same history, the tone harmonics' targets moved after each by the
+ * error of the decoded tone level (the rms of the decoded magnitudes at l1 and
+ * l2) against the first target. A trial counts only if its returned model is
+ * one the encoder may return (mbe_encoder_model_valid()) and both tone
+ * magnitudes are usable; a trial that is not ends the passes at this share, its
+ * error unknown. Each trial whose error lies nearer zero than the best so far
+ * (of every share tried) becomes the best. Returns 0 or a negative
+ * MBE_STATUS_* value.
  */
 static int
 imbe_enc_tone_passes(int b0, const unsigned char bands[12], float logm[57], float mean, int l1, int l2, int L,
-                     const mbe_parms* prev_mp, int sync, char imbe_d[88], mbe_parms* cur_mp, float* shortfall) {
+                     const mbe_parms* prev_mp, int sync, const mbe_parms* start, struct imbe_enc_tone_best* best) {
     const float target = logm[l1]; /* both tone harmonics carry one level */
-    const mbe_parms start = *cur_mp;
-    float best = 0.0f;
     for (int pass = 0; pass < IMBE_ENC_TONE_PASSES; pass++) {
         float work[57];
         char bits[88];
-        mbe_parms model = start;
+        mbe_parms model = *start;
         memcpy(work, logm, sizeof(work));
         const int status = imbe_enc_send(b0, bands, work, mean, prev_mp, sync, bits, &model);
         if (status < 0) {
             return status;
         }
+        if (!mbe_encoder_model_valid(&model) || !imbe_enc_magnitude_usable(&model.Ml[l1])
+            || !imbe_enc_magnitude_usable(&model.Ml[l2])) {
+            return 0;
+        }
         const double power =
             0.5 * (((double)model.Ml[l1] * (double)model.Ml[l1]) + ((double)model.Ml[l2] * (double)model.Ml[l2]));
-        const float err = (power > 0.0) ? (target - (float)(0.5 * log2(power))) : 0.0f;
-        if (pass == 0 || fabsf(err) < best) {
-            best = fabsf(err);
-            *shortfall = err;
-            memcpy(imbe_d, bits, sizeof(bits));
-            *cur_mp = model;
+        const float err = target - (float)(0.5 * log2(power));
+        if (!best->found || fabsf(err) < fabsf(best->err)) {
+            best->found = 1;
+            best->err = err;
+            memcpy(best->bits, bits, sizeof(bits));
+            best->model = model;
         }
         logm[l1] += err;
         if (l2 != l1) {
@@ -453,13 +485,17 @@ imbe_enc_tone_passes(int b0, const unsigned char bands[12], float logm[57], floa
  * voicing word of the tone's row in the decoder's table
  * (mbe_imbe4400_tone_row_of_id()); the two tone harmonics at the kind's level
  * of the detector's amplitude and every other harmonic at a share of it, the
- * least of DVSI's own, doubled up to the ceiling, with which the quantizer
- * reaches the tone level within IMBE_ENC_TONE_SHORTFALL (imbe_enc_tone_level[],
+ * least share, from DVSI's own doubled up to the ceiling, with which a trial
+ * reaches the tone level within IMBE_ENC_TONE_TOLERANCE, and the trial nearest
+ * the target of all the shares tried sent (imbe_enc_tone_level[],
  * imbe_enc_tone_share[], imbe_enc_tone_share_ceiling[]), each share quantized in
- * IMBE_ENC_TONE_PASSES passes from one history. A call-progress tone model
- * takes the decoder's quiet-frame gain, but no call-progress frame the tracker
- * takes decodes with its mean under the gain's knee (test_imbe7200_encoder's
- * test_progress_over_the_knee() checks it), so none is raised. The trailing
+ * IMBE_ENC_TONE_PASSES passes from one history; no trial usable, the call
+ * fails. A call-progress tone model takes the decoder's quiet-frame gain, but
+ * on the histories the encoder's own decoded frames leave no call-progress
+ * frame the tracker takes decodes with its mean under the gain's knee
+ * (test_imbe7200_encoder's test_progress_over_the_knee_on_own_histories()), so
+ * none is raised; a caller's extreme history can bring one under it (the
+ * frame then plays as speech, under the gain). The trailing
  * frame, the one after a DTMF, KNOX or call-progress tone that no tone
  * follows, keeps the row's code and word once with every amplitude at the gain
  * table's lowest level, silence, as DVSI's trailing frames decode (the speech
@@ -489,23 +525,30 @@ imbe_enc_tone_frame(const mbe_imbe4400_encoder* enc, int tone_id, float amplitud
         return imbe_enc_send(b0, bands, logm, logm[1], prev_mp, enc->sync, imbe_d, cur_mp);
     }
     const int kind = (tone_id <= 122) ? 0 : (progress ? 2 : 1);
-    const mbe_parms start = *cur_mp;
+    struct imbe_enc_tone_best best;
+    memset(&best, 0, sizeof(best));
     float share = imbe_enc_tone_share[kind];
     for (;;) {
         float work[57] = {0};
-        float shortfall = 0.0f;
         const float mean = imbe_enc_tone_amplitudes(amplitude, q.L, l1, l2, kind, share, work);
-        *cur_mp = start;
-        const int status =
-            imbe_enc_tone_passes(b0, bands, work, mean, l1, l2, q.L, prev_mp, enc->sync, imbe_d, cur_mp, &shortfall);
+        const int status = imbe_enc_tone_passes(b0, bands, work, mean, l1, l2, q.L, prev_mp, enc->sync, cur_mp, &best);
         if (status < 0) {
             return status;
         }
-        if (shortfall <= IMBE_ENC_TONE_SHORTFALL || share >= imbe_enc_tone_share_ceiling[kind]) {
-            return 0;
+        if ((best.found && fabsf(best.err) <= IMBE_ENC_TONE_TOLERANCE) || share >= imbe_enc_tone_share_ceiling[kind]) {
+            break;
         }
         share = fminf(2.0f * share, imbe_enc_tone_share_ceiling[kind]);
     }
+    if (!best.found) {
+        /* No trial gives a model the encoder may return (a caller's history
+         * that overflows it): the call fails and leaves no trace, as any frame
+         * on a history it cannot code. */
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    memcpy(imbe_d, best.bits, sizeof(best.bits));
+    *cur_mp = best.model;
+    return 0;
 }
 
 static int
