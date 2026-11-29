@@ -654,12 +654,14 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     float Cik[5][18];
     float Tl[57] = {0};
     float Ri[9];
+    /* The bits as validated: the decode writes cur_mp between its reads. */
+    char bits[49];
     int ret;
 
     if (!cur_mp || !prev_mp) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    ret = mbe_validate_bits(ambe_d, 49u);
+    ret = mbe_take_bits(ambe_d, bits, sizeof(bits));
     if (ret < 0) {
         return ret;
     }
@@ -668,8 +670,8 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     fprintf(stderr, "\n");
 #endif
 
-    int b0 = ambe2400_decode_b0(ambe_d);
-    int special = ambe2400_special_frame(ambe_d, b0);
+    int b0 = ambe2400_decode_b0(bits);
+    int special = ambe2400_special_frame(bits, b0);
     if (special != 0) {
         return special;
     }
@@ -677,11 +679,11 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     ambe2400_setup_voice_model(cur_mp, b0, &L, &f0);
     float unvc = (float)0.2046 / sqrtf(cur_mp->w0);
 
-    ambe2400_decode_vuv(ambe_d, cur_mp, b0, L, f0);
+    ambe2400_decode_vuv(bits, cur_mp, b0, L, f0);
     mbe_ambe2400_mark_unvoiced_pitch(cur_mp, b0);
-    ambe2400_decode_gain(ambe_d, cur_mp);
-    ambe2400_decode_ri(ambe_d, Ri);
-    ambe2400_decode_cik(ambe_d, L, Ri, Cik, Ji);
+    ambe2400_decode_gain(bits, cur_mp);
+    ambe2400_decode_ri(bits, Ri);
+    ambe2400_decode_cik(bits, L, Ri, Cik, Ji);
     mbe_ambe2400_inverse_dct_tl(Cik, Ji, Tl);
     mbe_parms history;
     mbe_parms* predict_from = prev_mp;
@@ -806,8 +808,8 @@ ambe2400_prior_error_level(const mbe_parms* prev_mp) {
 }
 
 static int
-ambe2400_prepare_process(mbe_process_result* result, const char ambe_d[49], mbe_parms* cur_mp, mbe_parms* prev_mp,
-                         mbe_parms* prev_mp_enhanced, int* total_errors) {
+ambe2400_prepare_process(mbe_process_result* result, const char ambe_d[49], char bits[49], mbe_parms* cur_mp,
+                         mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced, int* total_errors) {
     int ret;
 
     if (!cur_mp || !prev_mp || !prev_mp_enhanced || !total_errors) {
@@ -817,7 +819,8 @@ ambe2400_prepare_process(mbe_process_result* result, const char ambe_d[49], mbe_
     if (ret < 0) {
         return ret;
     }
-    ret = mbe_validate_bits(ambe_d, 49u);
+    /* Before the first write to the states: the path reads `bits` from here on. */
+    ret = mbe_take_bits(ambe_d, bits, 49u);
     if (ret < 0) {
         return ret;
     }
@@ -1465,14 +1468,16 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
     if (!aout_buf) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    ret = ambe2400_prepare_process(result, ambe_d, cur_mp, prev_mp, prev_mp_enhanced, &total_errors);
+    /* The caller's bits, taken once (mbe_take_bits()): ambe_d is not read after this. */
+    char bits[49];
+    ret = ambe2400_prepare_process(result, ambe_d, bits, cur_mp, prev_mp, prev_mp_enhanced, &total_errors);
     if (ret < 0) {
         return ret;
     }
 
     struct ambe2400_amplitudes amp;
     const int held = ambe2400_take_held_amplitudes(cur_mp, prev_mp, prev_mp_enhanced, amp.repeated);
-    bad = mbe_decodeAmbe2400Parms(ambe_d, cur_mp, prev_mp);
+    bad = mbe_decodeAmbe2400Parms(bits, cur_mp, prev_mp);
     if (bad < 0) {
         return bad;
     }
@@ -1483,7 +1488,7 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
     float history[57];
     int history_bits;
     bad = ambe2400_take_lost_frame(result, bad, cur_mp, history, &history_bits);
-    ambe2400_update_decode_state(ambe_d, bad, result, cur_mp, prev_mp);
+    ambe2400_update_decode_state(bits, bad, result, cur_mp, prev_mp);
     /* A voice frame decoded plays its own model; any other frame, the repeated
      * one (a tone's first frame, under the tone). */
     memcpy(amp.played, (bad == 0) ? cur_mp->log2Ml : amp.repeated, sizeof(amp.played));
@@ -1497,7 +1502,7 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
     if (cur_mp == prev_mp_enhanced) {
         memcpy(cur_mp->log2Ml, amp.played, sizeof(cur_mp->log2Ml));
     }
-    ambe2400_synthesize_frame(aout_buf, result, ambe_d, bad, &amp, cur_mp, prev_mp, prev_mp_enhanced);
+    ambe2400_synthesize_frame(aout_buf, result, bits, bad, &amp, cur_mp, prev_mp, prev_mp_enhanced);
     return result->total_errors;
 }
 

@@ -8,6 +8,7 @@
 
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "mbe_validation.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -40,6 +41,23 @@ mbe_validate_bits(const char* bits, size_t count) {
     }
     return 0;
 #endif
+}
+
+/**
+ * A caller's parameter bits, taken once: copied to `copy` (the entry point's
+ * own storage, `count` bytes) and validated there. The entry point reads the
+ * copy from then on. It writes the caller's state while it decodes, and
+ * nothing says that a caller's bit buffer and state are apart: read again
+ * after the first write, a buffer that overlaps the state no longer holds the
+ * bits that were validated, nor bits at all.
+ */
+static inline int
+mbe_take_bits(const char* bits, char* copy, size_t count) {
+    if (!bits) {
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    memcpy(copy, bits, count);
+    return mbe_validate_bits(copy, count);
 }
 
 /** mbe_validate_bits() for byte arrays (one 0/1 byte per bit), as the TETRA decoder takes them. */

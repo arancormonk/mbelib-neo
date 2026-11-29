@@ -790,12 +790,14 @@ mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms
     int Ji[5];
     float deltaGamma;
     float unvc;
+    /* The bits as validated: the decode writes cur_mp between its reads. */
+    char bits[49];
     int ret;
 
     if (!cur_mp || !prev_mp) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    ret = mbe_validate_bits(ambe_d, 49u);
+    ret = mbe_take_bits(ambe_d, bits, sizeof(bits));
     if (ret < 0) {
         return ret;
     }
@@ -804,7 +806,7 @@ mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms
     fprintf(stderr, "\n");
 #endif
 
-    const int kind = ambe2450_setup_frame_model(ambe_d, cur_mp, &b0, &L, &f0, &silence);
+    const int kind = ambe2450_setup_frame_model(bits, cur_mp, &b0, &L, &f0, &silence);
     if ((kind != MBE_AMBE2450_FRAME_VOICE) && (kind != MBE_AMBE2450_FRAME_SILENCE)) {
         return kind;
     }
@@ -815,11 +817,11 @@ mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms
     }
 
     // decode V/UV parameters
-    ambe2450_decode_vuv(ambe_d, cur_mp, L, f0, silence, b0);
+    ambe2450_decode_vuv(bits, cur_mp, L, f0, silence, b0);
 
     // decode gain vector
-    // load b2 from ambe_d
-    b2 = ambe2450_field(ambe_d, 2);
+    // load b2 from the bits
+    b2 = ambe2450_field(bits, 2);
 
     deltaGamma = AmbeDg[b2];
     cur_mp->gamma = mbe_ambe2450_capped_gain(deltaGamma + ((float)0.5 * prev_mp->gamma));
@@ -828,8 +830,8 @@ mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms
 #endif
 
     // decode PRBA/HOC vectors and inverse DCT
-    ambe2450_decode_ri(ambe_d, Ri);
-    ambe2450_decode_cik(ambe_d, L, Ri, Cik, Ji);
+    ambe2450_decode_ri(bits, Ri);
+    ambe2450_decode_cik(bits, L, Ri, Cik, Ji);
     ambe2450_inverse_dct_tl(Cik, Ji, Tl);
 
     // determine log2Ml by applying ci,j to previous log2Ml
@@ -949,8 +951,9 @@ mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[
 }
 
 static int
-ambe2450_prepare_process(mbe_process_result* result, const char ambe_d[49], mbe_parms* cur_mp, mbe_parms* prev_mp,
-                         mbe_parms* prev_mp_enhanced, int* total_errors, int* c0_errors, int* c0_errors_valid) {
+ambe2450_prepare_process(mbe_process_result* result, const char ambe_d[49], char bits[49], mbe_parms* cur_mp,
+                         mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced, int* total_errors, int* c0_errors,
+                         int* c0_errors_valid) {
     int ret;
 
     if (!cur_mp || !prev_mp || !prev_mp_enhanced || !total_errors || !c0_errors || !c0_errors_valid) {
@@ -960,7 +963,8 @@ ambe2450_prepare_process(mbe_process_result* result, const char ambe_d[49], mbe_
     if (ret < 0) {
         return ret;
     }
-    ret = mbe_validate_bits(ambe_d, 49u);
+    /* Before the first write to the states: the path reads `bits` from here on. */
+    ret = mbe_take_bits(ambe_d, bits, 49u);
     if (ret < 0) {
         return ret;
     }
@@ -1509,23 +1513,25 @@ mbe_processAmbe2450Dataf_internal(float* aout_buf, mbe_process_result* result, c
     if (!aout_buf || !mbe_parms_triplet_is_valid(cur_mp, prev_mp, prev_mp_enhanced)) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    ret = ambe2450_prepare_process(result, ambe_d, cur_mp, prev_mp, prev_mp_enhanced, &total_errors, &c0_errors,
+    /* The caller's bits, taken once (mbe_take_bits()): ambe_d is not read after this. */
+    char bits[49];
+    ret = ambe2450_prepare_process(result, ambe_d, bits, cur_mp, prev_mp, prev_mp_enhanced, &total_errors, &c0_errors,
                                    &c0_errors_valid);
     if (ret < 0) {
         return ret;
     }
 
     /* 5.6: the repeat criteria apply to every frame type, before classification. */
-    if (ambe2450_repeat_required(ambe_d, total_errors, c0_errors, c0_errors_valid)) {
-        ambe2450_process_frame(aout_buf, result, ambe_d, AMBE2450_FRAME_REJECTED, cur_mp, prev_mp, prev_mp_enhanced);
+    if (ambe2450_repeat_required(bits, total_errors, c0_errors, c0_errors_valid)) {
+        ambe2450_process_frame(aout_buf, result, bits, AMBE2450_FRAME_REJECTED, cur_mp, prev_mp, prev_mp_enhanced);
         return result ? result->total_errors : total_errors;
     }
 
-    kind = mbe_decodeAmbe2450ParmsInternal(ambe_d, cur_mp, prev_mp);
+    kind = mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
     if (kind < 0) {
         return kind;
     }
-    ambe2450_process_frame(aout_buf, result, ambe_d, kind, cur_mp, prev_mp, prev_mp_enhanced);
+    ambe2450_process_frame(aout_buf, result, bits, kind, cur_mp, prev_mp, prev_mp_enhanced);
     return result ? result->total_errors : total_errors;
 }
 

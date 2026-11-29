@@ -1185,12 +1185,14 @@ imbe4400_decode_parms(const char* imbe_d, enum imbe_pitch pitch, mbe_parms* cur_
     int L9;
     float Cik[7][11] = {{0.0f}}, Tl[57] = {0.0f}, Gm[7], Ri[7];
     char bb[58][12];
+    /* The bits as validated: the decode writes cur_mp between its reads. */
+    char bits[88];
     int ret;
 
     if (!cur_mp || !prev_mp) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    ret = mbe_validate_bits(imbe_d, 88u);
+    ret = mbe_take_bits(imbe_d, bits, sizeof(bits));
     if (ret < 0) {
         return ret;
     }
@@ -1202,12 +1204,12 @@ imbe4400_decode_parms(const char* imbe_d, enum imbe_pitch pitch, mbe_parms* cur_
      * word included. */
     cur_mp->Vl[0] = 0;
 
-    if (imbe_decode_fundamental(imbe_d, pitch, cur_mp, &b0, &L9) != 0) {
+    if (imbe_decode_fundamental(bits, pitch, cur_mp, &b0, &L9) != 0) {
         return 1;
     }
 
-    // read bits from imbe_d into b0..bL+1
-    imbe_read_bit_layout(imbe_d, L9, bb);
+    // read the bits into b0..bL+1
+    imbe_read_bit_layout(bits, L9, bb);
 
     // Vl
     imbe_decode_voicing(cur_mp, b0, bb);
@@ -1405,8 +1407,9 @@ mbe_decodeImbe7200x4400SoftFrame(const mbe_soft_bit imbe_fr[8][23], char imbe_d[
 }
 
 static int
-imbe4400_prepare_process(mbe_process_result* result, const char imbe_d[88], mbe_parms* cur_mp, const mbe_parms* prev_mp,
-                         const mbe_parms* prev_mp_enhanced, int* total_errors, int* c0_errors, int* c0_errors_valid) {
+imbe4400_prepare_process(mbe_process_result* result, const char imbe_d[88], char bits[88], mbe_parms* cur_mp,
+                         const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced, int* total_errors, int* c0_errors,
+                         int* c0_errors_valid) {
     int c4_errors_valid;
     int ret;
 
@@ -1417,7 +1420,8 @@ imbe4400_prepare_process(mbe_process_result* result, const char imbe_d[88], mbe_
     if (ret < 0) {
         return ret;
     }
-    ret = mbe_validate_bits(imbe_d, 88u);
+    /* Before the first write to the states: the path reads `bits` from here on. */
+    ret = mbe_take_bits(imbe_d, bits, 88u);
     if (ret < 0) {
         return ret;
     }
@@ -2126,14 +2130,16 @@ mbe_processImbe4400Dataf_internal(float* aout_buf, mbe_process_result* result, c
     if (!aout_buf || !cur_mp || !prev_mp || !prev_mp_enhanced) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    ret = imbe4400_prepare_process(result, imbe_d, cur_mp, prev_mp, prev_mp_enhanced, &total_errors, &c0_errors,
+    /* The caller's bits, taken once (mbe_take_bits()): imbe_d is not read after this. */
+    char bits[88];
+    ret = imbe4400_prepare_process(result, imbe_d, bits, cur_mp, prev_mp, prev_mp_enhanced, &total_errors, &c0_errors,
                                    &c0_errors_valid);
     if (ret < 0) {
         return ret;
     }
 
     /* P25 plays DVSI's pitch for b0; ProVoice, with no DVSI reference, the nominal one. */
-    bad = imbe4400_decode_parms(imbe_d, imbe4400_is_provoice(result) ? IMBE_PITCH_NOMINAL : IMBE_PITCH_DVSI, cur_mp,
+    bad = imbe4400_decode_parms(bits, imbe4400_is_provoice(result) ? IMBE_PITCH_NOMINAL : IMBE_PITCH_DVSI, cur_mp,
                                 prev_mp);
     if (bad < 0) {
         return bad;
