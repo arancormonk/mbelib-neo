@@ -127,8 +127,10 @@ mbe_applyAdaptiveSmoothing(mbe_parms* cur_mp, const mbe_parms* prev_mp) {
         return;
     }
     /* A caller's model, which this public function smooths without the
-     * enhancement: a magnitude that is negative, a NaN or infinite is none
-     * (set to +0). prev_mp's magnitudes are not read. */
+     * enhancement: a magnitude that is negative (other than -0), a NaN or
+     * infinite is none, set to +0 before the sums read it (mbelib.c). The
+     * public synthesizer's current model is cleared here. prev_mp's
+     * magnitudes are not read. */
     mbe_clear_untrusted_magnitudes(cur_mp);
     float rm0 = 0.0f;
     for (int l = 1; l <= cur_mp->L; ++l) {

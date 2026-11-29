@@ -97,7 +97,8 @@ void mbe_applyAdaptiveSmoothingWithRm0Limit(mbe_parms* cur_mp, const mbe_parms* 
 float mbe_spectralAmpEnhanceWithRm0(mbe_parms* cur_mp, float high_band_gain);
 
 /* A magnitude Ml[1..L] that is negative (other than -0), a NaN or infinite
- * set to +0, by its bit pattern; nothing else written (mbelib.c). */
+ * set to +0, by its bit pattern; nothing else written, a model whose L is
+ * outside 1..56 not at all; idempotent (mbelib.c). */
 void mbe_clear_untrusted_magnitudes(mbe_parms* mp);
 
 /* The enhancement proper, which mbe_spectralAmpEnhanceWithRm0() runs after it
