@@ -6133,7 +6133,7 @@ check_floored_frame(mbe_parms* last, const mbe_parms* model) {
  * P25's floored intervals launch each pulse once: the whole numbers the exact
  * phase crosses, decided in integers before any time is solved for, a pulse
  * exactly at a subframe's end left to the next subframe (it starts at phase 0
- * and launches cycle 0). Codex's stream: a fresh state, codes 172, 65 and 203
+ * and launches cycle 0). The review's stream: a fresh state, codes 172, 65 and 203
  * with every band voiced, through mbe_processImbe4400Dataf(): the third
  * frame's stored times hold no value twice (at f24ed64 -80, -80, -145.573 in
  * the tools and both Debug builds). Its second reproduction: code 7, the
@@ -6163,7 +6163,7 @@ check_floored_frame(mbe_parms* last, const mbe_parms* model) {
 static void
 test_p25_train_ownership(void) {
     const enum mbe_voiced_synthesis p25 = MBE_VOICED_SYNTHESIS_DVSI_IMBE;
-    /* Codex's stream through the public data path. */
+    /* The review's stream through the public data path. */
     {
         static const int codes[] = {172, 65, 203};
         mbe_parms s[3];
