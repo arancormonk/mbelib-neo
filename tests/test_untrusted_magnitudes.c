@@ -4,33 +4,38 @@
  */
 
 /*
- * A magnitude that is negative (other than -0), a NaN or infinite is none
- * (docs/dvsi-parity.md, "Untrusted magnitudes"): no arithmetic of the library
- * reads one. The library rewrites the stored value only in a model it
- * already rewrites (the model the spectral enhancement is given, the two
- * models of mbe_synthesizeSpeechf() and the model of
- * mbe_applyAdaptiveSmoothing()); elsewhere the caller's value stays where the
- * caller put it.
+ * A magnitude Ml[1..L] that is negative (other than -0), a NaN or infinite is
+ * none in three functions, which set it to +0 in the model before they
+ * compute with it (docs/dvsi-parity.md, "Untrusted magnitudes"): the spectral
+ * enhancement, the public synthesizer (both models) and the public adaptive
+ * smoothing; in each build such a state then plays as its zeroed twin plays in
+ * that build. Both sides of every comparison run this library in one build:
+ * no tolerance, and nothing compared across builds.
  *
- * Through each codec's public data path a caller's state holding such values
- * in Ml[1..L] of all three states, replayed by a lost frame and two frames
- * after it, plays exactly as the same states with those magnitudes at +0:
- * status, result, samples by their bits, and the returned states by their
- * bits but for slots of Ml that hold exactly the caller's value where the
- * twin holds +0 (the caller's value left where no model is rewritten), in the
- * states each codec path leaves it in; the forgery changes the samples of the
- * stream it is put into (the fixture reaches the reader). -0 plays as +0 and
- * is kept. A decode that writes such a value (an infinite magnitude from a log
- * magnitude of 65536 in the history) plays finite samples, its frame's
- * magnitude cleared in the model enhanced. Through mbe_spectralAmpEnhance()
- * and mbe_spectralAmpEnhanceWithRm0(): every class, a model of nothing but
- * such values (all zero, -0 kept), sentinels of every class above L left as
- * the caller wrote them, and a clean model enhanced bit for bit as the
- * enhancement proper (mbe_spectral_enhance()) enhances it. Through
- * mbe_synthesizeSpeechf() and mbe_synthesizeSpeech(), which do not enhance:
- * every class in the current model, the previous one, both and one model
- * passed as both, finite samples equal by their bits to the zeroed twin's.
- * Both sides of every comparison run this library: no tolerance.
+ * - The pass itself (mbe_clear_untrusted_magnitudes()): the stored bits right
+ *   after it, every class at +0, every positive magnitude, -0 and every slot
+ *   above L as written, a model of invalid L untouched, a second pass a no-op.
+ * - Each codec's data path, every class in all three states, replayed by a
+ *   lost frame and two frames after it: status, the whole result and the
+ *   samples by their bits as the zeroed twin's, and the returned states by
+ *   their bits but for slots of Ml holding the caller's value (its class, for
+ *   a NaN, whose payload a float copy can quiet) where the twin holds +0, the
+ *   count of such slots per state pinned per codec, kind of class, extent and
+ *   frame (the value stays in a model a path does not pass through the three
+ *   functions and in slots above a later frame's L); the forgery changes the
+ *   stream's samples (the fixture reaches the reader).
+ * - A decode that writes such a value (an infinite magnitude from a log
+ *   magnitude of 65536 in the history): finite samples, the model played +0.
+ * - The enhancement on every class and sentinels above L; a clean model
+ *   through the wrapper as through mbe_spectral_enhance(), bit for bit.
+ * - The public synthesizer, float and 16-bit, every class in the current
+ *   model, the previous one, both and one model passed as both: finite
+ *   samples and both returned models as the twin's, by their bits; a
+ *   rejected call leaves both models' bits as they were.
+ * - The public adaptive smoothing: the model as its twin's, by its bits.
+ *
+ * Every value of a class is written and read with memcpy (a float copy in an
+ * x87 build quiets a signalling NaN).
  */
 #include <assert.h>
 #include <float.h>
@@ -38,6 +43,7 @@
 #include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "mbe_adaptive.h"
@@ -88,13 +94,6 @@ next_bit(void) {
     return rng & 1u;
 }
 
-static float
-from_bits(uint32_t b) {
-    float x;
-    memcpy(&x, &b, sizeof(x));
-    return x;
-}
-
 static uint32_t
 bits_of(float x) {
     uint32_t b;
@@ -133,30 +132,48 @@ samples_finite(const float* a) {
     return 1;
 }
 
+/* Whether a word holds the class's value: exactly, or for a NaN class a NaN of the same sign (a float copy in an
+ * x87 build quiets a signalling NaN). */
+static int
+holds_value(uint32_t word, uint32_t value) {
+    const int nan_class = ((value & 0x7F800000u) == 0x7F800000u) && ((value & 0x007FFFFFu) != 0u);
+    if (!nan_class) {
+        return word == value;
+    }
+    return ((word & 0x7F800000u) == 0x7F800000u) && ((word & 0x007FFFFFu) != 0u)
+           && ((word & 0x80000000u) == (value & 0x80000000u));
+}
+
 /*
- * Two returned states by their bits: alike but for slots of Ml[0..56] where `a` holds exactly `value` and `b` +0
- * (the caller's value left in a model the library does not rewrite, the twin's +0 there). Returns -1 if any other
- * word differs, else a mask of the states that hold such slots (1 cur, 2 prev, 4 enhanced).
+ * Two returned states by their bits: alike but for slots of Ml[0..56] where `a` holds the class's value and `b` +0
+ * (the caller's value left in a model the library does not rewrite, the twin's +0 there). Returns 0 if any other
+ * word differs, else 1, with the count of such slots in each state in `count`.
  */
 static int
-states_alike_but_value(const mbe_parms a[3], const mbe_parms b[3], uint32_t value) {
-    int mask = 0;
+states_alike_but_value(const mbe_parms a[3], const mbe_parms b[3], uint32_t value, int count[3]) {
     for (int i = 0; i < 3; ++i) {
         uint32_t x[WORDS], y[WORDS];
         memcpy(x, &a[i], sizeof(x));
         memcpy(y, &b[i], sizeof(y));
+        count[i] = 0;
         for (size_t k = 0; k < WORDS; ++k) {
             if (x[k] == y[k]) {
                 continue;
             }
             const int in_ml = k >= ML_FIRST && k <= ML_FIRST + 56;
-            if (!in_ml || x[k] != value || y[k] != 0u) {
-                return -1;
+            if (!in_ml || !holds_value(x[k], value) || y[k] != 0u) {
+                return 0;
             }
-            mask |= 1 << i;
+            count[i]++;
         }
     }
-    return mask;
+    return 1;
+}
+
+static int
+results_alike(const mbe_process_result* a, const mbe_process_result* b) {
+    return a->c0_errors == b->c0_errors && a->protected_errors == b->protected_errors && a->c4_errors == b->c4_errors
+           && a->total_errors == b->total_errors && a->flags == b->flags;
 }
 
 /* One frame of a codec's public data path; `lost` asks for a lost frame (C0 uncorrectable for D-STAR and rate 33,
@@ -185,55 +202,104 @@ frame(enum codec c, const char* bits, int lost, float out[160], mbe_process_resu
 
 /* Ml[1..L] (L clamped to 1..56) set as the extent says, to the class's value. */
 static void
+set_bits(float* slot, uint32_t b) {
+    memcpy(slot, &b, sizeof(b));
+}
+
+static void
 forge(mbe_parms* mp, enum klass k, enum extent e) {
-    const float v = from_bits(class_bits[k]);
+    const uint32_t v = class_bits[k];
     const int L = (mp->L >= 1 && mp->L <= 56) ? mp->L : 56;
     for (int l = 1; l <= L; ++l) {
         switch (e) {
             case E_ONE:
                 if (l == 2) {
-                    mp->Ml[l] = v;
+                    set_bits(&mp->Ml[l], v);
                 }
                 break;
             case E_THIRDS:
                 if ((l % 3) == 0) {
-                    mp->Ml[l] = v;
+                    set_bits(&mp->Ml[l], v);
                 }
                 break;
-            case E_ALL: mp->Ml[l] = v; break;
+            case E_ALL: set_bits(&mp->Ml[l], v); break;
             default:
-                mp->Ml[l] = (l == 4) ? 327680.0f : (l == 5) ? 655360.0f : ((l % 3) == 0) ? v : 0.0f;
+                set_bits(&mp->Ml[l], (l == 4)         ? 0x48A00000u /* 327680 */
+                                     : (l == 5)       ? 0x49200000u /* 655360 */
+                                     : ((l % 3) == 0) ? v
+                                                      : 0u);
                 mp->log2Ml[l] = -4.0f;
                 break;
         }
     }
 }
 
-/* The same states with every untrusted magnitude and -0 of Ml[1..L] at +0. */
+static uint32_t
+slot_bits(const float* slot) {
+    uint32_t b;
+    memcpy(&b, slot, sizeof(b));
+    return b;
+}
+
+/* The same states with every untrusted magnitude of Ml[1..L] at +0, and -0 too unless `keep_neg_zero`. */
 static void
-zeroed(const mbe_parms in[3], mbe_parms out[3]) {
-    for (int i = 0; i < 3; ++i) {
-        out[i] = in[i];
+zeroed_as(const mbe_parms* in, mbe_parms* out, int n, int keep_neg_zero) {
+    for (int i = 0; i < n; ++i) {
+        memcpy(&out[i], &in[i], sizeof(mbe_parms));
         const int L = (out[i].L >= 1 && out[i].L <= 56) ? out[i].L : 56;
         for (int l = 1; l <= L; ++l) {
-            if (untrusted(out[i].Ml[l]) || bits_of(out[i].Ml[l]) == 0x80000000u) {
-                out[i].Ml[l] = 0.0f;
+            const uint32_t b = slot_bits(&out[i].Ml[l]);
+            if ((b > 0x80000000u) || ((b & 0x7F800000u) == 0x7F800000u) || (!keep_neg_zero && b == 0x80000000u)) {
+                set_bits(&out[i].Ml[l], 0u);
             }
         }
     }
 }
 
-/* The states holding the caller's value after each of the three frames (the lost frame and the two after it), by
- * the mask of states_alike_but_value(): [codec][-0 or another class][extent][frame], observed and pinned. The value
- * stays in a state the path does not rewrite (P25's and ProVoice's repeat copies the raw model into prev_mp, D-STAR's
- * keeps prev_mp as its history, rate 33's replays the enhanced history without the enhancement and copies it back)
- * and in slots of Ml above a later frame's L, which no decode rewrites in every state; -0 is kept in the enhanced
- * model too. */
-static const int expected_masks[C_COUNT][2][E_COUNT][3] = {
-    {{{2, 0, 0}, {7, 0, 0}, {7, 7, 7}, {7, 0, 0}}, {{7, 0, 0}, {7, 0, 0}, {7, 7, 7}, {7, 0, 0}}}, /* D-STAR */
-    {{{7, 0, 0}, {7, 7, 0}, {7, 7, 0}, {7, 7, 0}}, {{7, 0, 0}, {7, 7, 0}, {7, 7, 0}, {7, 7, 0}}}, /* rate 33 */
-    {{{2, 0, 0}, {2, 0, 0}, {7, 7, 7}, {2, 0, 0}}, {{7, 0, 0}, {7, 7, 7}, {7, 7, 7}, {7, 7, 7}}}, /* P25 */
-    {{{2, 0, 0}, {2, 0, 0}, {7, 7, 7}, {2, 0, 0}}, {{7, 0, 0}, {7, 7, 7}, {7, 7, 7}, {7, 7, 7}}}, /* ProVoice */
+static void
+zeroed(const mbe_parms in[3], mbe_parms out[3]) {
+    zeroed_as(in, out, 3, 0);
+}
+
+/* The slots of Ml holding the caller's value in each returned state after each of the three frames (the lost frame
+ * and the two after it): [codec][-0 or another class][extent][frame][cur, prev, enhanced], observed and pinned. The
+ * value stays in a model a path does not pass through the three functions (P25's and ProVoice's repeat copies the
+ * raw model into prev_mp, D-STAR's keeps prev_mp as its history, rate 33's replays the enhanced history without the
+ * enhancement and copies it back), in the decoders' copies of Ml[1] into Ml[0] and of Ml[L] past L, and in slots
+ * above a later frame's L, which no decode rewrites in every state; -0 is kept in the enhanced model too. */
+static const int expected_counts[C_COUNT][2][E_COUNT][3][3] = {
+    {{{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}},
+      {{12, 16, 12}, {0, 0, 0}, {0, 0, 0}},
+      {{13, 25, 13}, {1, 1, 1}, {1, 1, 1}},
+      {{12, 16, 12}, {0, 0, 0}, {0, 0, 0}}},
+     {{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
+      {{16, 16, 16}, {0, 0, 0}, {0, 0, 0}},
+      {{25, 25, 25}, {1, 1, 1}, {1, 1, 1}},
+      {{16, 16, 16}, {0, 0, 0}, {0, 0, 0}}}}, /* D-STAR */
+    {{{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
+      {{6, 6, 6}, {1, 1, 1}, {0, 0, 0}},
+      {{19, 19, 19}, {3, 3, 3}, {0, 0, 0}},
+      {{6, 6, 6}, {1, 1, 1}, {0, 0, 0}}},
+     {{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
+      {{6, 6, 6}, {1, 1, 1}, {0, 0, 0}},
+      {{19, 19, 19}, {3, 3, 3}, {0, 0, 0}},
+      {{6, 6, 6}, {1, 1, 1}, {0, 0, 0}}}}, /* rate 33 */
+    {{{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}},
+      {{0, 15, 0}, {0, 0, 0}, {0, 0, 0}},
+      {{1, 46, 1}, {1, 1, 1}, {1, 1, 1}},
+      {{0, 15, 0}, {0, 0, 0}, {0, 0, 0}}},
+     {{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
+      {{15, 15, 15}, {5, 5, 5}, {2, 2, 2}},
+      {{46, 46, 46}, {15, 15, 15}, {7, 7, 7}},
+      {{15, 15, 15}, {5, 5, 5}, {2, 2, 2}}}}, /* P25 */
+    {{{{0, 1, 0}, {0, 0, 0}, {0, 0, 0}},
+      {{0, 17, 0}, {0, 0, 0}, {0, 0, 0}},
+      {{1, 52, 1}, {1, 1, 1}, {1, 1, 1}},
+      {{0, 17, 0}, {0, 0, 0}, {0, 0, 0}}},
+     {{{1, 1, 1}, {0, 0, 0}, {0, 0, 0}},
+      {{17, 17, 17}, {14, 14, 14}, {4, 4, 4}},
+      {{52, 52, 52}, {41, 41, 41}, {12, 12, 12}},
+      {{17, 17, 17}, {14, 14, 14}, {4, 4, 4}}}}, /* ProVoice */
 };
 
 /*
@@ -278,14 +344,20 @@ replay(enum codec c, enum klass k, enum extent e) {
         if (f == 0) {
             reaches = !samples_alike(oa, ou);
         }
-        const int mask = states_alike_but_value(a, z, class_bits[k]);
-        const int pinned = expected_masks[c][k == K_NEG_ZERO][e][f];
-        alike &= rca == rcz && samples_alike(oa, oz) && ra.flags == rz.flags && ra.total_errors == rz.total_errors
-                 && mask == pinned;
+        int count[3];
+        const int states_ok = states_alike_but_value(a, z, class_bits[k], count);
+        const int* pinned = expected_counts[c][k == K_NEG_ZERO][e][f];
+        if (getenv("COUNTDBG") != NULL) {
+            printf("COUNT %d %d %d %d %d %d %d\n", (int)c, k == K_NEG_ZERO, (int)e, f, count[0], count[1], count[2]);
+        }
+        alike &= rca == rcz && samples_alike(oa, oz) && results_alike(&ra, &rz) && states_ok
+                 && (getenv("COUNTDBG") != NULL
+                     || (count[0] == pinned[0] && count[1] == pinned[1] && count[2] == pinned[2]));
         if (!alike) {
-            printf("%s %s %d: frame %d after the forging differs (rc %d/%d, samples %s, states mask %d, pinned %d)\n",
+            printf("%s %s %d: frame %d after the forging differs (rc %d/%d, samples %s, states %s, slots %d %d %d, "
+                   "pinned %d %d %d)\n",
                    codec_names[c], class_names[k], (int)e, f, rca, rcz, samples_alike(oa, oz) ? "alike" : "differ",
-                   mask, pinned);
+                   states_ok ? "alike" : "differ", count[0], count[1], count[2], pinned[0], pinned[1], pinned[2]);
             break;
         }
     }
@@ -308,7 +380,9 @@ test_codec_paths(void) {
             }
         }
     }
-    printf("untrusted magnitudes: %d replays (4 codecs, 9 classes, 4 extents) play as the magnitudes at +0\n", cases);
+    printf(
+        "untrusted magnitudes: %d replays (4 codecs, 9 classes, 4 extents) play as their zeroed twins in this build\n",
+        cases);
 }
 
 /* The decode itself writes one: from the initial state with log2Ml[4] of the history at 65536, an all-zero P25
@@ -356,21 +430,12 @@ model(int L, float w0) {
     return cur;
 }
 
-/* Two models by their bits, -0 counted as +0 in Ml (the forged model keeps -0 where the twin has +0). */
+/* Two models by their bits. */
 static int
 models_alike(const mbe_parms* a, const mbe_parms* b) {
-    mbe_parms x = *a, y = *b;
-    for (int l = 0; l <= 56; ++l) {
-        if (bits_of(x.Ml[l]) == 0x80000000u) {
-            x.Ml[l] = 0.0f;
-        }
-        if (bits_of(y.Ml[l]) == 0x80000000u) {
-            y.Ml[l] = 0.0f;
-        }
-    }
     uint32_t p[WORDS], q[WORDS];
-    memcpy(p, &x, sizeof(p));
-    memcpy(q, &y, sizeof(q));
+    memcpy(p, a, sizeof(p));
+    memcpy(q, b, sizeof(q));
     for (size_t k = 0; k < WORDS; ++k) {
         if (p[k] != q[k]) {
             return 0;
@@ -379,27 +444,63 @@ models_alike(const mbe_parms* a, const mbe_parms* b) {
     return 1;
 }
 
+/* The pass itself, its stored bits read right after it: every class in Ml[1..L] at +0, every positive magnitude
+ * (+0, the least and the largest subnormal, FLT_MIN, 100, FLT_MAX) and -0 as written, every slot above L as written
+ * (each class there), a model whose L is out of range untouched, and a second pass changing nothing. */
+static void
+test_the_pass(void) {
+    static const uint32_t positive[] = {0x00000000u, 0x00000001u, 0x007FFFFFu, 0x00800000u, 0x42C80000u, 0x7F7FFFFFu};
+    mbe_parms m = model(40, 0.15f), before;
+    for (int l = 1; l <= 40; ++l) {
+        set_bits(&m.Ml[l], (l <= 18) ? class_bits[(l - 1) % K_COUNT] : positive[(l - 19) % 6]);
+    }
+    for (int l = 41; l <= 56; ++l) {
+        set_bits(&m.Ml[l], class_bits[l % K_COUNT]);
+    }
+    memcpy(&before, &m, sizeof(m));
+    mbe_clear_untrusted_magnitudes(&m);
+    for (int l = 0; l <= 56; ++l) {
+        const uint32_t was = slot_bits(&before.Ml[l]), now = slot_bits(&m.Ml[l]);
+        const int cleared = l >= 1 && l <= 40 && ((was > 0x80000000u) || ((was & 0x7F800000u) == 0x7F800000u));
+        assert(now == (cleared ? 0u : was));
+        (void)now;
+        (void)cleared;
+    }
+    memcpy(&before, &m, sizeof(m));
+    mbe_clear_untrusted_magnitudes(&m);
+    assert(models_alike(&m, &before));
+    static const int bad_counts[] = {0, 57, -1};
+    for (size_t i = 0; i < sizeof(bad_counts) / sizeof(bad_counts[0]); ++i) {
+        mbe_parms x = model(30, 0.2f);
+        forge(&x, K_NAN, E_THIRDS);
+        x.L = bad_counts[i];
+        memcpy(&before, &x, sizeof(x));
+        mbe_clear_untrusted_magnitudes(&x);
+        assert(models_alike(&x, &before));
+    }
+    puts("untrusted magnitudes: the pass clears every class in Ml[1..L] and nothing else, once");
+}
+
 static void
 test_enhancement(void) {
     int cases = 0;
     for (int k = 0; k < K_COUNT; ++k) {
         for (int e = 0; e < E_COUNT; ++e) {
-            mbe_parms a = model(30, 0.2f), z[3];
+            mbe_parms a = model(30, 0.2f), z;
             forge(&a, (enum klass)k, (enum extent)e);
             /* sentinels of the class above L: no slot above L is read or written */
             for (int l = 31; l <= 56; ++l) {
-                a.Ml[l] = from_bits(class_bits[k]);
+                set_bits(&a.Ml[l], class_bits[k]);
             }
-            const mbe_parms in[3] = {a, a, a};
-            zeroed(in, z);
+            zeroed_as(&a, &z, 1, 1);
             mbe_spectralAmpEnhance(&a);
-            mbe_spectralAmpEnhance(&z[0]);
-            assert(models_alike(&a, &z[0]));
+            mbe_spectralAmpEnhance(&z);
+            assert(models_alike(&a, &z));
             for (int l = 1; l <= a.L; ++l) {
                 assert(!untrusted(a.Ml[l]));
             }
             for (int l = 31; l <= 56; ++l) {
-                assert(bits_of(a.Ml[l]) == class_bits[k]);
+                assert(slot_bits(&a.Ml[l]) == class_bits[k]);
             }
             cases++;
         }
@@ -410,13 +511,11 @@ test_enhancement(void) {
         forge(&a, (enum klass)k, E_ALL);
         mbe_spectralAmpEnhance(&a);
         for (int l = 1; l <= a.L; ++l) {
-            const uint32_t b = bits_of(a.Ml[l]);
-            assert(b == ((k == K_NEG_ZERO) ? 0x80000000u : 0u));
-            (void)b;
+            assert(slot_bits(&a.Ml[l]) == ((k == K_NEG_ZERO) ? 0x80000000u : 0u));
         }
     }
-    /* A clean model through the wrapper enhances bit for bit as through the enhancement proper: the pass writes no
-     * positive finite magnitude (FLT_MAX and other huge ones, a subnormal among them), returning the same energy. */
+    /* A clean model through the wrapper enhances bit for bit as through the enhancement proper, returning the same
+     * energy: the pass writes no positive magnitude. */
     static const uint32_t positive[] = {0x7F7FFFFFu /* FLT_MAX */,
                                         0x7F000000u /* 2^127 */,
                                         0x7E967699u /* 1e38 */,
@@ -427,7 +526,7 @@ test_enhancement(void) {
     for (size_t h = 0; h < sizeof(positive) / sizeof(positive[0]); ++h) {
         for (size_t g = 0; g < sizeof(gains) / sizeof(gains[0]); ++g) {
             mbe_parms a = model(30, 0.2f);
-            a.Ml[7] = from_bits(positive[h]);
+            set_bits(&a.Ml[7], positive[h]);
             mbe_parms b = a;
             const float ra = mbe_spectralAmpEnhanceWithRm0(&a, gains[g]);
             const float rb = mbe_spectral_enhance(&b, gains[g]);
@@ -442,23 +541,20 @@ test_enhancement(void) {
 }
 
 /* The public synthesizer (no enhancement): one class forged into the current model, the previous one or both, or
- * into one model passed as both; float and 16-bit samples, finite and equal by their bits to the zeroed twin's. */
+ * into one model passed as both; float and 16-bit samples, finite and equal by their bits to the zeroed twin's,
+ * both returned models equal by their bits to the twin's (-0 kept on both sides). */
 static void
 synth_case(enum klass k, int where, int sixteen) {
     mbe_parms m[2] = {model(28, 0.21f), model(24, 0.24f)}, z[2];
     m[1].Vl[3] = 0;
+    m[0].Vl[2] = 0;
     if ((where & 1) || where == 4) {
         forge(&m[0], k, E_THIRDS);
     }
     if (where & 2) {
         forge(&m[1], k, E_ONE);
     }
-    for (int i = 0; i < 2; ++i) {
-        const mbe_parms in[3] = {m[i], m[i], m[i]};
-        mbe_parms out3[3];
-        zeroed(in, out3);
-        z[i] = out3[0];
-    }
+    zeroed_as(m, z, 2, 1);
     const int alias = where == 4;
     float fa[160], fz[160];
     short sa[160], sz[160];
@@ -478,6 +574,7 @@ synth_case(enum klass k, int where, int sixteen) {
         mbe_synthesizeSpeechf(fz, &z[0], alias ? &z[0] : &z[1]);
         assert(samples_finite(fa) && samples_alike(fa, fz));
     }
+    assert(models_alike(&m[0], &z[0]) && models_alike(&m[1], &z[1]));
 }
 
 static void
@@ -491,17 +588,50 @@ test_public_synthesizer(void) {
             cases += 2;
         }
     }
+    /* A rejected call (a harmonic count out of range in either model) leaves both models' bits as they were. */
+    for (int which = 0; which < 2; ++which) {
+        mbe_parms m[2] = {model(28, 0.21f), model(24, 0.24f)}, before[2];
+        set_bits(&m[1 - which].Ml[1], 0xC1100000u); /* -9 */
+        forge(&m[1 - which], K_NAN, E_THIRDS);
+        m[which].L = 0;
+        memcpy(before, m, sizeof(m));
+        float out[160];
+        mbe_synthesizeSpeechf(out, &m[0], &m[1]);
+        assert(models_alike(&m[0], &before[0]) && models_alike(&m[1], &before[1]));
+    }
     printf("untrusted magnitudes: mbe_synthesizeSpeechf()/mbe_synthesizeSpeech() on %d forged pairs as on their "
-           "zeroed twins\n",
+           "zeroed twins, both models; a rejected call leaves both as they were\n",
            cases);
+}
+
+/* The public adaptive smoothing on every class and extent: the model as its zeroed twin's, by its bits. */
+static void
+test_public_smoothing(void) {
+    int cases = 0;
+    const mbe_parms prev = model(20, 0.3f);
+    for (int k = 0; k < K_COUNT; ++k) {
+        for (int e = 0; e < E_COUNT; ++e) {
+            mbe_parms a = model(30, 0.2f), z;
+            a.errorRate = 0.05f;
+            forge(&a, (enum klass)k, (enum extent)e);
+            zeroed_as(&a, &z, 1, 1);
+            mbe_applyAdaptiveSmoothing(&a, &prev);
+            mbe_applyAdaptiveSmoothing(&z, &prev);
+            assert(models_alike(&a, &z));
+            cases++;
+        }
+    }
+    printf("untrusted magnitudes: mbe_applyAdaptiveSmoothing() on %d forged models as on their zeroed twins\n", cases);
 }
 
 int
 main(void) {
+    test_the_pass();
     test_codec_paths();
     test_decoded_infinity();
     test_enhancement();
     test_public_synthesizer();
+    test_public_smoothing();
     puts("ALL OK");
     return 0;
 }
