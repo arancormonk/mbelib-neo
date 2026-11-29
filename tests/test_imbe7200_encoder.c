@@ -273,82 +273,6 @@ test_requantize(void) {
     return 0;
 }
 
-/* The test's own copy of P25's quiet-frame law (docs/dvsi-parity.md, "P25: quiet frames"): the log2 level a
- * frame of decoded mean x plays at, x + clamp(1.84 (x + 1.73), -2, 0). */
-static double
-played_mean(double x) {
-    double exponent = 1.84 * (x + 1.73);
-    exponent = (exponent > 0.0) ? 0.0 : ((exponent < -2.0) ? -2.0 : exponent);
-    return x + exponent;
-}
-
-static double
-flat_mean_raise(double m, int L, int* raised) {
-    float logm[57] = {0};
-    double raise = -1.0;
-    for (int l = 1; l <= L; l++) {
-        logm[l] = (float)m;
-    }
-    *raised = mbe_imbe4400_quiet_raise(logm, L, &raise);
-    return raise;
-}
-
-/*
- * The law's inverse (mbe_imbe4400_quiet_raise()) over a grid of played means m from -8 to -1 in steps of 2^-10 (on
- * the grid as floats, across the floor's edge at -4.817 and the knee at -1.73), flat log2 amplitudes of 9, 20, 37 and
- * 56 harmonics: no raise at or above the knee and a positive one under it; the decoded mean x = m + raise plays at m
- * by the test's own law within 1e-12 (the law is solved exactly, in binary64); a model of x as floats plays at m by
- * the decoder's own gain (mbe_imbe4400_quiet_gain()) within what the float of x leaves, 2.84 times its rounding (on
- * the slope the played level moves 1 + 1.84 times the decoded mean); and x moves by no more than the step of m from
- * one grid point to the next (no jump at the floor's edge).
- */
-static int
-test_quiet_inverse(void) {
-    static const int counts[] = {9, 20, 37, 56};
-    double worst_law = 0.0, worst_gain = 0.0;
-    int under = 0;
-    for (size_t c = 0; c < sizeof(counts) / sizeof(counts[0]); c++) {
-        const int L = counts[c];
-        double last_x = 0.0;
-        for (int k = -8192; k <= -1024; k++) {
-            const double m = (double)k / 1024.0;
-            int raised = 0;
-            const double raise = flat_mean_raise(m, L, &raised);
-            if ((m >= -1.73) != (raised == 0) || (raised ? !(raise > 0.0) : (raise != 0.0))) {
-                printf("IMBE quiet inverse: m %.6f L %d returned %d, raise %.9g\n", m, L, raised, raise);
-                return 1;
-            }
-            const double x = m + raise;
-            worst_law = fmax(worst_law, fabs(played_mean(x) - m));
-            mbe_parms model;
-            mbe_parms prev, enhanced;
-            mbe_initMbeParms(&model, &prev, &enhanced);
-            model.L = L;
-            for (int l = 1; l <= L; l++) {
-                model.log2Ml[l] = (float)x;
-            }
-            double gain = 0.0;
-            (void)mbe_imbe4400_quiet_gain(&model, &gain);
-            const double stored = (double)model.log2Ml[1];
-            const double error = fabs((stored + log2(gain)) - m);
-            const double allowed = (2.84 * fabs(stored - x)) + 1e-12;
-            worst_gain = fmax(worst_gain, error - allowed);
-            if (!(fabs(played_mean(x) - m) <= 1e-12) || !(error <= allowed)
-                || (k > -8192 && !(fabs(x - last_x) <= (1.0 / 1024.0) + 1e-12))) {
-                printf("IMBE quiet inverse: m %.6f L %d: x %.12f plays at %.12f (law), %.12f (decoder's gain)\n", m, L,
-                       x, played_mean(x), stored + log2(gain));
-                return 1;
-            }
-            last_x = x;
-            under += raised;
-        }
-    }
-    printf("IMBE quiet-frame law inverted: %d of %d means under the knee raised, the law met within %.3g, the "
-           "decoder's gain within the float of x (excess %.3g)\n",
-           under, 4 * 7169, worst_law, worst_gain);
-    return 0;
-}
-
 /* The test's own copy of Annex J's harmonic number of a single tone (TIA-102.BABA-1). */
 static int
 annex_j_single_harmonic(int id) {
@@ -439,7 +363,10 @@ test_tone_rows(void) {
 struct tone_run {
     int b0[TONE_FRAMES];
     int word[TONE_FRAMES];
-    double loss[TONE_FRAMES]; /* the decoder's quiet-frame loss on the frame's model, by the test's copy of the law */
+    double loss[TONE_FRAMES];  /* the decoder's quiet-frame loss on the frame's model, by the test's copy of the law */
+    double mean[TONE_FRAMES];  /* the mean of the frame's decoded log2 magnitudes */
+    int bands[TONE_FRAMES];    /* the decoded band voicing word, band 1 the most significant bit */
+    double share[TONE_FRAMES]; /* a tone model's other decoded magnitudes' rms over its tone harmonics', else -1 */
     float out[TONE_FRAMES][160];
 };
 
@@ -461,6 +388,28 @@ tone_run(void* enc, const float* pcm, int frames, struct tone_run* r) {
         r->b0[f] = frame_b0(bits);
         r->word[f] = ec.Vl[0];
         r->loss[f] = codec_predicted_loss_db(&ec);
+        r->mean[f] = 0.0;
+        for (int l = 1; l <= ec.L; l++) {
+            r->mean[f] += (double)ec.log2Ml[l] / (double)ec.L;
+        }
+        r->bands[f] = 0;
+        for (int k = 1; k <= ec.K; k++) {
+            r->bands[f] = (r->bands[f] << 1) | (ec.Vl[(3 * k) - 2] != 0);
+        }
+        r->share[f] = -1.0;
+        if ((ec.Vl[0] >> 24) == 1) {
+            const int l1 = ec.Vl[0] & 0xFF, l2 = (ec.Vl[0] >> 8) & 0xFF;
+            double others = 0.0;
+            int n = 0;
+            for (int l = 1; l <= ec.L; l++) {
+                if (l != l1 && l != l2) {
+                    others += (double)ec.Ml[l] * ec.Ml[l];
+                    n++;
+                }
+            }
+            const double tone = 0.5 * (((double)ec.Ml[l1] * ec.Ml[l1]) + ((double)ec.Ml[l2] * ec.Ml[l2]));
+            r->share[f] = (n > 0 && tone > 0.0) ? sqrt(others / n / tone) : -1.0;
+        }
         for (int i = 0; i < 160; i++) {
             r->out[f][i] *= 7.0f;
         }
@@ -516,8 +465,8 @@ tone_peak(const float* x, int n, double f, double* power) {
  * frame carries the row's code and the decoder's tone word names it (the encoder's returned model, the public
  * decoder's); over frames 20 to 49 the played components lie within 1.5% of the nominal frequencies (a DTMF
  * receiver's acceptance; P25's decoder plays a tone at its code's pitch, 989.8 Hz for 1000 Hz, as DVSI's does), a
- * pair's two components within 3 dB of each other (receivers accept a twist of 4 to 8 dB), and the played level
- * within 3 dB of the input's (the level constants are calibrated against DVSI's decode of DVSI's bits, not against
+ * pair's two components within 3 dB of each other (receivers accept a twist of 4 to 8 dB), the other harmonics'
+ * decoded share (below) near DVSI's, and the played level within 3 dB of the input's (the level constants are calibrated against DVSI's decode of DVSI's bits, not against
  * the input). At -73 dBFS the tracker takes none of the one-amplitude tones (printed): such a tone is coded as speech
  * and plays under the decoder's quiet-frame loss, within 2 dB of the input less that loss (the test's own copy of the
  * law on the frames' decoded models); the dial tone there is taken on part of its frames and printed only.
@@ -527,12 +476,13 @@ test_tone_kinds(void* enc) {
     static const struct {
         const char* name;
         double f[2];
+        double share_limit;
         int id;
         int count;
-    } tones[] = {{"single 1000 Hz", {1000.0, 0.0}, 32, 1},
-                 {"DTMF 1", {697.0, 1209.0}, 129, 2},
-                 {"KNOX 144", {820.0, 1162.0}, 144, 2},
-                 {"dial tone", {350.0, 440.0}, 160, 2}};
+    } tones[] = {{"single 1000 Hz", {1000.0, 0.0}, 0.006, 32, 1},
+                 {"DTMF 1", {697.0, 1209.0}, 0.035, 129, 2},
+                 {"KNOX 144", {820.0, 1162.0}, 0.06, 144, 2},
+                 {"dial tone", {350.0, 440.0}, 0.15, 160, 2}};
 
     static const double levels[] = {-13.0, -33.0, -53.0, -73.0};
     static float pcm[TONE_FRAMES * 160];
@@ -565,11 +515,31 @@ test_tone_kinds(void* enc) {
                 g[c] = tone_peak(&r.out[20][0], 30 * 160, tones[t].f[c], &p[c]);
             }
             const double level = 10.0 * log10((out + 1e-30) / (in + 1e-30));
+            double shares[30];
+            int counted = 0;
+            for (int f = 20; f < 50; f++) {
+                if (r.share[f] >= 0.0) {
+                    shares[counted++] = r.share[f];
+                }
+            }
+            for (int i = 1; i < counted; i++) { /* sorted, for the median */
+                for (int j = i; j > 0 && shares[j - 1] > shares[j]; j--) {
+                    const double swap = shares[j];
+                    shares[j] = shares[j - 1];
+                    shares[j - 1] = swap;
+                }
+            }
+            const double share = (counted > 0) ? shares[counted / 2] : -1.0;
             const double twist = (tones[t].count == 2) ? 10.0 * log10((p[0] + 1e-30) / (p[1] + 1e-30)) : 0.0;
             int bad = 0;
             if (levels[k] > -60.0) {
+                /* the other harmonics' decoded share (median of the frames played as tone models), beside DVSI's
+                 * medians on its steady frames (single 0.0026, pair 0.0212, call progress 0.0133): DTMF "1"'s code
+                 * reaches DVSI's pair share, KNOX 144's (195, 51 harmonics) the ceiling of 0.05; the
+                 * call-progress frames keep 0.1 */
+                const double share_limit = tones[t].share_limit;
                 bad = coded != TONE_FRAMES - 3 || worded != TONE_FRAMES - 3 || !(fabs(level) <= 3.0)
-                      || !(fabs(twist) <= 3.0);
+                      || !(fabs(twist) <= 3.0) || !(share >= 0.0 && share <= share_limit);
                 for (int c = 0; c < tones[t].count; c++) {
                     bad |= !(fabs(g[c] - tones[t].f[c]) <= 0.015 * tones[t].f[c]);
                 }
@@ -579,8 +549,8 @@ test_tone_kinds(void* enc) {
             }
             printf("IMBE tone %s at %.0f dBFS: code %d on %d of %d frames, the tone word on %d, played %+.2f dB "
                    "from the input (the decoder's loss on its models %.2f dB) at %.1f Hz (and %.1f Hz; twist %+.2f "
-                   "dB)\n",
-                   tones[t].name, levels[k], b0, coded, TONE_FRAMES - 3, worded, level, loss, g[0], g[1], twist);
+                   "dB), the others' decoded share %.4f\n",
+                   tones[t].name, levels[k], b0, coded, TONE_FRAMES - 3, worded, level, loss, g[0], g[1], twist, share);
             fails += bad;
         }
     }
@@ -784,6 +754,53 @@ test_quiet_tone_frames(void* enc) {
     return 0;
 }
 
+/*
+ * A call-progress tone model takes the decoder's quiet-frame gain, which would play a frame whose decoded mean lies
+ * under the knee (-1.73) lower; the encoder does not raise such frames because the tracker takes none of them: each
+ * call-progress tone (IDs 160 to 163, the nominal pairs at one peak per component) from -45 dBFS down in steps of 1 dB
+ * to past the level where the tracker stops taking it, and every frame sent at the row's code and word but the
+ * trailing frame (the last of the run, at the gain table's floor), from frame 3 on, decodes with its mean over the knee by at least
+ * 0.5 in log2 (the least margin printed; a frame there would play 0.9 dB under its level at most). The speech analysis can send
+ * a quiet dial tone at its row's code (b0 143) with another word; those frames are speech, and not counted.
+ */
+static int
+test_progress_over_the_knee(void* enc) {
+    static float pcm[TONE_FRAMES * 160];
+    static struct tone_run r;
+    double least = 1e9;
+    int fails = 0;
+    for (int id = 160; id <= 163; id++) {
+        float f1 = 0.0f, f2 = 0.0f;
+        int b0 = 0, b1 = 0, lowest = 0;
+        (void)mbe_tone_lookup_freqs(id, &f1, &f2);
+        (void)mbe_imbe4400_tone_row_of_id(id, &b0, &b1, NULL, NULL, NULL);
+        const double freqs[2] = {f1, f2};
+        for (int db = -45; db >= -70; db--) {
+            memset(pcm, 0, sizeof(pcm));
+            add_tone(pcm, 0, TONE_FRAMES * 160, freqs, 2, 32768.0 * pow(10.0, db / 20.0));
+            if (tone_run(enc, pcm, TONE_FRAMES, &r) != 0) {
+                return 1;
+            }
+            int taken = 0;
+            for (int f = 3; f + 1 < TONE_FRAMES; f++) {
+                if (r.b0[f] == b0 && r.bands[f] == b1 && r.b0[f + 1] == b0) {
+                    taken++;
+                    least = fmin(least, r.mean[f] + 1.73);
+                    fails += !(r.mean[f] >= -1.73 + 0.5);
+                }
+            }
+            if (taken == 0) {
+                break;
+            }
+            lowest = db;
+        }
+        printf("IMBE call progress %d: taken down to %d dBFS\n", id, lowest);
+        fails += lowest == 0;
+    }
+    printf("IMBE call progress over the knee: the least decoded mean %.2f over it\n", least);
+    return fails != 0;
+}
+
 static int
 test_invalid_arguments(void* enc) {
     float pcm[160] = {0};
@@ -836,8 +853,8 @@ main(void) {
     fails += test_frame_overlap();
     fails += test_sync_bit(enc);
     fails += test_requantize();
-    fails += test_quiet_inverse();
     fails += test_tone_rows();
+    fails += test_progress_over_the_knee(enc);
     fails += test_tone_kinds(enc);
     fails += test_tone_trailing(enc);
     fails += test_tone_inside_speech(enc);

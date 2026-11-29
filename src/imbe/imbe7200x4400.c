@@ -1933,34 +1933,6 @@ imbe_has_voiced_band(const mbe_parms* mp) {
 #define IMBE_QUIET_LOG_BOUND UINT32_C(0x49800000)
 
 /*
- * The mean of log2m[1..L] as P25's quiet-frame law reads it, for the gain
- * (mbe_imbe4400_quiet_gain(), on a decoded model) and its inverse
- * (mbe_imbe4400_quiet_raise(), on the amplitudes the IMBE encoder is to send):
- * one body, so that the two read one mean. Returns 0 for a count outside
- * 1..56 or a value whose magnitude exceeds 2^20 (IMBE_QUIET_LOG_BOUND, by its
- * bit pattern), else 1 with the mean in *mean: the sum accumulated in order,
- * harmonic 1 to L, and divided once, each step a stored binary64 operation.
- */
-static int
-imbe_quiet_mean(const float* log2m, int L, double* mean) {
-    if (!mbe_harmonic_count_is_valid(L)) {
-        return 0;
-    }
-    volatile double sum = 0.0;
-    for (int l = 1; l <= L; l++) {
-        uint32_t bits;
-        memcpy(&bits, &log2m[l], sizeof(bits));
-        if ((bits & UINT32_C(0x7FFFFFFF)) > IMBE_QUIET_LOG_BOUND) {
-            return 0;
-        }
-        sum = sum + (double)log2m[l];
-    }
-    volatile double quotient = sum / (double)L;
-    *mean = quotient;
-    return 1;
-}
-
-/*
  * The quiet-frame gain of a model, read from its decoded log2 magnitudes
  * (log2Ml[1..L], which no rendering step writes): x their mean and g
  * 2^clamp(K (x - X0), FLOOR, 0). Returns 1 and stores g where x < X0 (then
@@ -1998,11 +1970,19 @@ imbe_quiet_mean(const float* log2m, int L, double* mean) {
 int
 mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
     *gain = 1.0;
-    double decoded_mean;
-    if (mp == NULL || !imbe_quiet_mean(mp->log2Ml, mp->L, &decoded_mean)) {
+    if (mp == NULL || !mbe_harmonic_count_is_valid(mp->L)) {
         return 0;
     }
-    volatile double mean = decoded_mean;
+    volatile double sum = 0.0;
+    for (int l = 1; l <= mp->L; l++) {
+        uint32_t bits;
+        memcpy(&bits, &mp->log2Ml[l], sizeof(bits));
+        if ((bits & UINT32_C(0x7FFFFFFF)) > IMBE_QUIET_LOG_BOUND) {
+            return 0;
+        }
+        sum = sum + (double)mp->log2Ml[l];
+    }
+    volatile double mean = sum / (double)mp->L;
     if (!(mean < IMBE_QUIET_KNEE)) {
         return 0;
     }
@@ -2011,59 +1991,6 @@ mbe_imbe4400_quiet_gain(const mbe_parms* mp, double* gain) {
     const double clamped = (exponent < IMBE_QUIET_FLOOR) ? IMBE_QUIET_FLOOR : exponent;
     volatile double g = exp2(clamped);
     *gain = g;
-    return 1;
-}
-
-/*
- * The inverse of the quiet-frame law, for the IMBE encoder's call-progress
- * tone frames (imbe7200x4400_enc.c), whose tone models take the gain: the
- * amplitudes it quantizes for such a frame are those the decoder must decode
- * for the amplitudes it PLAYS to be the frame's (DVSI's encoder sends its
- * dial tone so, docs/dvsi-parity.md "The IMBE encoder's tone frames"; speech
- * and one-amplitude tone frames are sent as they are). Given log2
- * amplitudes log2m[1..L] whose mean m (imbe_quiet_mean(), as the gain reads a
- * decoded model) is the level to be played, the decoded mean x that plays at
- * m solves x + clamp(K (x - X0), FLOOR, 0) = m, the law's own constants:
- *
- *  - m at or above X0: x = m (no gain; returns 0 and stores 0);
- *  - on the slope, x = (m + K X0) / (1 + K), down to the floor's edge, where
- *    the decoder's exponent K (x - X0) reaches FLOOR (x = X0 + FLOOR / K,
- *    -2.817, m = X0 + FLOOR / K + FLOOR, -4.817);
- *  - under the edge, x = m - FLOOR (the gain 2^FLOOR, 1/4).
- *
- * Returns 1 and stores the raise d = x - m (> 0) where m < X0, every log2
- * amplitude to be raised by d; returns 0 and stores 0 where the law takes no
- * gain (m at or above the knee, a count outside 1..56 or a value beyond 2^20,
- * as the gain itself). Each step is a stored binary64 operation and the edge
- * is decided by the decoder's own comparison (its exponent at the slope's x
- * against FLOOR), so the IEEE builds decide alike; under x87 a stored double
- * can be one place off by double rounding, as in the gain. The law is exact
- * here; what the frame plays is not: the decoded mean is quantized (the gain
- * table's steps under the knee are 0.12 to 0.17 in log2, and b3..b7 move the
- * mean of the blocks), and on the slope the decoder multiplies a decoded
- * mean's error by 1 + K = 2.84 in the played level, while under the edge the
- * gain is constant and the error plays as decoded.
- */
-int
-mbe_imbe4400_quiet_raise(const float* log2m, int L, double* raise) {
-    *raise = 0.0;
-    double played_mean;
-    if (log2m == NULL || !imbe_quiet_mean(log2m, L, &played_mean)) {
-        return 0;
-    }
-    volatile double m = played_mean;
-    if (!(m < IMBE_QUIET_KNEE)) {
-        return 0;
-    }
-    volatile double shifted = m + (IMBE_QUIET_SLOPE * IMBE_QUIET_KNEE);
-    volatile double x = shifted / (1.0 + IMBE_QUIET_SLOPE);
-    volatile double below = x - IMBE_QUIET_KNEE;
-    volatile double exponent = IMBE_QUIET_SLOPE * below;
-    if (exponent < IMBE_QUIET_FLOOR) {
-        x = m - IMBE_QUIET_FLOOR;
-    }
-    volatile double d = x - m;
-    *raise = d;
     return 1;
 }
 

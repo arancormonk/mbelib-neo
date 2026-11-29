@@ -305,28 +305,17 @@ imbe_enc_unvoiced_grid(const struct mbe_encoder_frontend* fe, struct imbe_enc_fr
 }
 
 /*
- * One quantization of a frame: logm (L of b0's code) with mean `mean`, raised
- * by the quiet-frame law's inverse where `raise` (a call-progress tone frame,
- * whose tone model takes the decoder's gain) and the mean lies under its knee,
- * flattened toward the gain table's floor where the mean (so raised) lies
- * under B2[0], quantized against prev_mp and decoded by the public decoder,
- * on a private copy of the history, into cur_mp. Returns 0 or a negative
- * MBE_STATUS_* value.
+ * One quantization of a frame: logm (L of b0's code) with mean `mean`,
+ * flattened toward the gain table's floor where the mean lies under B2[0],
+ * quantized against prev_mp and decoded by the public decoder, on a private
+ * copy of the history, into cur_mp. Returns 0 or a negative MBE_STATUS_* value.
  */
 static int
-imbe_enc_send(int b0, const unsigned char bands[12], float logm[57], float mean, int raise, const mbe_parms* prev_mp,
-              int sync, char imbe_d[88], mbe_parms* cur_mp) {
+imbe_enc_send(int b0, const unsigned char bands[12], float logm[57], float mean, const mbe_parms* prev_mp, int sync,
+              char imbe_d[88], mbe_parms* cur_mp) {
     struct imbe_enc_frame q;
     memset(&q, 0, sizeof(q));
     imbe_enc_set_pitch(&q, b0);
-    double d = 0.0;
-    if (raise && mbe_imbe4400_quiet_raise(logm, q.L, &d)) {
-        const float df = (float)d;
-        for (int l = 1; l <= q.L; l++) {
-            logm[l] += df;
-        }
-        mean += df;
-    }
     /* G1 (eq 61) carries the mean log2 amplitude, and the gain table's lowest
      * level is the floor under it. */
     if (mean < B2[0]) {
@@ -368,7 +357,7 @@ imbe_enc_speech(mbe_imbe4400_encoder* enc, struct mbe_analysis_result* res, char
     mbe_analysis_band_voicing(res, q.L, enc->bands_prev, bands);
     imbe_enc_unvoiced_grid(&enc->fe, &q, bands, res);
     const float mean = imbe_enc_log_amplitudes(res, q.L, bands, logm);
-    const int status = imbe_enc_send(q.b[0], bands, logm, mean, 0, prev_mp, enc->sync, imbe_d, cur_mp);
+    const int status = imbe_enc_send(q.b[0], bands, logm, mean, prev_mp, enc->sync, imbe_d, cur_mp);
     if (status < 0) {
         return status;
     }
@@ -382,29 +371,34 @@ imbe_enc_speech(mbe_imbe4400_encoder* enc, struct mbe_analysis_result* res, char
  * harmonics' magnitude over the detector's amplitude (peak per component on
  * the 16-bit scale; a pair's geometric mean), each the median over the steady
  * tone frames of the library's decoded tone level from its own encoding over
- * the same from DVSI's encoding brought to 1; and the other harmonics' share
- * of it, DVSI's decoded others' median share for a single tone (0.0012) and
- * shares that let the quantizer reach the tone level for a pair (DVSI's own
- * decoded shares, 0.002 to 0.027, left a pair's decoded tone up to 20 dB
- * low).
+ * the same from DVSI's encoding brought to 1. The other harmonics' share of it
+ * starts at DVSI's decoded others' median share on its steady frames (0.0212
+ * for a pair, 0.0133 for call progress; a single tone's 0.0012 leaves a
+ * decoded share of 0.0024, DVSI's 0.0026) and doubles, up to a ceiling, while
+ * the quantizer leaves the decoded tone level more than
+ * IMBE_ENC_TONE_SHORTFALL under its target: on codes of many harmonics a lone
+ * pair at DVSI's own share cannot be reached (up to 20 dB low).
  */
 static const float imbe_enc_tone_level[3] = {0.517f, 0.515f, 0.549f}; /* single, DTMF or KNOX, call progress */
-static const float imbe_enc_tone_others[3] = {0.0012f, 0.05f, 0.1f};
-/* Quantizations of a tone frame: the first, then five each corrected by the
- * decoded tone level's error (how far the quantizer reaches a lone harmonic
- * depends on its block and on the prediction; on DVSI's tone vectors three
- * passes left the first frames of a pair's runs 4.0 dB under DVSI's decoded
- * level and six 1.7 dB, the steady frames' spread 3.3 and 2.1 dB). */
-#define IMBE_ENC_TONE_PASSES 6
+static const float imbe_enc_tone_share[3] = {0.0012f, 0.0212f, 0.1f};
+static const float imbe_enc_tone_share_ceiling[3] = {0.0012f, 0.05f, 0.1f};
+/* 1 dB in log2: a decoded tone level within it of the target is reached. */
+#define IMBE_ENC_TONE_SHORTFALL 0.166096f
+/* Quantizations of a tone frame at one share: the first, then five each
+ * corrected by the decoded tone level's error (how far the quantizer reaches
+ * a lone harmonic depends on its block and on the prediction; on DVSI's tone
+ * vectors three passes left the first frames of a pair's runs 4.0 dB under
+ * DVSI's decoded level and six 1.7 dB, the steady frames' spread 3.3 and
+ * 2.1 dB). */
+#define IMBE_ENC_TONE_PASSES    6
 
 /* A tone frame's log2 amplitudes: the tone harmonics l1 and l2 at the
  * detector's amplitude times the kind's level (0 single, 1 DTMF or KNOX, 2
- * call progress), every other harmonic at the kind's share of it. Returns the
- * mean. */
+ * call progress), every other harmonic at `share` of it. Returns the mean. */
 static float
-imbe_enc_tone_amplitudes(float amplitude, int L, int l1, int l2, int kind, float logm[57]) {
+imbe_enc_tone_amplitudes(float amplitude, int L, int l1, int l2, int kind, float share, float logm[57]) {
     const float a = imbe_enc_tone_level[kind] * amplitude;
-    const float other = log2f((imbe_enc_tone_others[kind] * a) + 1e-12f);
+    const float other = log2f((share * a) + 1e-12f);
     float mean = 0.0f;
     for (int l = 1; l <= L; l++) {
         logm[l] = (l == l1 || l == l2) ? log2f(a + 1e-12f) : other;
@@ -422,7 +416,7 @@ imbe_enc_tone_amplitudes(float amplitude, int L, int l1, int l2, int kind, float
  */
 static int
 imbe_enc_tone_passes(int b0, const unsigned char bands[12], float logm[57], float mean, int l1, int l2, int L,
-                     const mbe_parms* prev_mp, int sync, char imbe_d[88], mbe_parms* cur_mp) {
+                     const mbe_parms* prev_mp, int sync, char imbe_d[88], mbe_parms* cur_mp, float* shortfall) {
     const float target = logm[l1]; /* both tone harmonics carry one level */
     const mbe_parms start = *cur_mp;
     float best = 0.0f;
@@ -431,7 +425,7 @@ imbe_enc_tone_passes(int b0, const unsigned char bands[12], float logm[57], floa
         char bits[88];
         mbe_parms model = start;
         memcpy(work, logm, sizeof(work));
-        const int status = imbe_enc_send(b0, bands, work, mean, 0, prev_mp, sync, bits, &model);
+        const int status = imbe_enc_send(b0, bands, work, mean, prev_mp, sync, bits, &model);
         if (status < 0) {
             return status;
         }
@@ -440,6 +434,7 @@ imbe_enc_tone_passes(int b0, const unsigned char bands[12], float logm[57], floa
         const float err = (power > 0.0) ? (target - (float)(0.5 * log2(power))) : 0.0f;
         if (pass == 0 || fabsf(err) < best) {
             best = fabsf(err);
+            *shortfall = err;
             memcpy(imbe_d, bits, sizeof(bits));
             *cur_mp = model;
         }
@@ -457,11 +452,14 @@ imbe_enc_tone_passes(int b0, const unsigned char bands[12], float logm[57], floa
  * (docs/dvsi-parity.md, "The IMBE encoder's tone frames"): the pitch code and
  * voicing word of the tone's row in the decoder's table
  * (mbe_imbe4400_tone_row_of_id()); the two tone harmonics at the kind's level
- * of the detector's amplitude and every other harmonic at the kind's share of
- * it (imbe_enc_tone_level[], imbe_enc_tone_others[]), quantized in
- * IMBE_ENC_TONE_PASSES passes; a call-progress frame raised first by the
- * quiet-frame law's inverse, since its tone model takes the decoder's gain (a
- * tone model of one amplitude takes none, and is sent as it is). The trailing
+ * of the detector's amplitude and every other harmonic at a share of it, the
+ * least of DVSI's own, doubled up to the ceiling, with which the quantizer
+ * reaches the tone level within IMBE_ENC_TONE_SHORTFALL (imbe_enc_tone_level[],
+ * imbe_enc_tone_share[], imbe_enc_tone_share_ceiling[]), each share quantized in
+ * IMBE_ENC_TONE_PASSES passes from one history. A call-progress tone model
+ * takes the decoder's quiet-frame gain, but no call-progress frame the tracker
+ * takes decodes with its mean under the gain's knee (test_imbe7200_encoder's
+ * test_progress_over_the_knee() checks it), so none is raised. The trailing
  * frame, the one after a DTMF, KNOX or call-progress tone that no tone
  * follows, keeps the row's code and word once with every amplitude at the gain
  * table's lowest level, silence, as DVSI's trailing frames decode (the speech
@@ -488,17 +486,26 @@ imbe_enc_tone_frame(const mbe_imbe4400_encoder* enc, int tone_id, float amplitud
         for (int l = 1; l <= q.L; l++) {
             logm[l] = log2f(1e-12f);
         }
-        return imbe_enc_send(b0, bands, logm, logm[1], 0, prev_mp, enc->sync, imbe_d, cur_mp);
+        return imbe_enc_send(b0, bands, logm, logm[1], prev_mp, enc->sync, imbe_d, cur_mp);
     }
-    float mean = imbe_enc_tone_amplitudes(amplitude, q.L, l1, l2, (tone_id <= 122) ? 0 : (progress ? 2 : 1), logm);
-    double d = 0.0;
-    if (progress && mbe_imbe4400_quiet_raise(logm, q.L, &d)) {
-        for (int l = 1; l <= q.L; l++) {
-            logm[l] += (float)d;
+    const int kind = (tone_id <= 122) ? 0 : (progress ? 2 : 1);
+    const mbe_parms start = *cur_mp;
+    float share = imbe_enc_tone_share[kind];
+    for (;;) {
+        float work[57];
+        float shortfall = 0.0f;
+        const float mean = imbe_enc_tone_amplitudes(amplitude, q.L, l1, l2, kind, share, work);
+        *cur_mp = start;
+        const int status =
+            imbe_enc_tone_passes(b0, bands, work, mean, l1, l2, q.L, prev_mp, enc->sync, imbe_d, cur_mp, &shortfall);
+        if (status < 0) {
+            return status;
         }
-        mean += (float)d;
+        if (shortfall <= IMBE_ENC_TONE_SHORTFALL || share >= imbe_enc_tone_share_ceiling[kind]) {
+            return 0;
+        }
+        share = fminf(2.0f * share, imbe_enc_tone_share_ceiling[kind]);
     }
-    return imbe_enc_tone_passes(b0, bands, logm, mean, l1, l2, q.L, prev_mp, enc->sync, imbe_d, cur_mp);
 }
 
 static int
