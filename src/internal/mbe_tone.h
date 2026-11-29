@@ -116,8 +116,14 @@ struct mbe_tone_harmonics {
  * rule is plausible, not proven. (The P25 tone table's single tones use Annex
  * J's harmonic numbers, imbe7200x4400.c.)
  */
+/*
+ * Annex J's fundamental (on the grid above) and harmonic numbers of a dual
+ * tone, IDs 128..163: 1 with *out filled, 0 for any other ID (out left
+ * alone). The one copy of the table, which the played steps below and the
+ * P25 decoder's tone-index lookup (mbe_imbe4400_tone_row_of_id()) read.
+ */
 static inline int
-mbe_tone_played_steps(int tone_id, unsigned* upper, unsigned* lower) {
+mbe_tone_dual_harmonics(int tone_id, struct mbe_tone_harmonics* out) {
     static const struct mbe_tone_harmonics dual_tones[36] = {
         {5145, 12, 17}, {11369, 4, 7},  {4588, 10, 19}, {5702, 8, 17}, {7206, 7, 11},  {12562, 4, 7},
         {4599, 11, 21}, {4657, 12, 17}, {7968, 7, 11},  {13894, 4, 7}, {7629, 6, 14},  {6301, 8, 17},
@@ -126,6 +132,16 @@ mbe_tone_played_steps(int tone_id, unsigned* upper, unsigned* lower) {
         {6940, 7, 11},  {6080, 8, 14},  {6655, 6, 14},  {5506, 8, 17}, {4445, 11, 21}, {6704, 8, 14},
         {7668, 7, 9},   {7700, 7, 11},  {5753, 4, 5},   {4642, 6, 7},  {7995, 4, 5},   {4588, 5, 7},
     };
+    if ((tone_id < 128) || (tone_id > 163)) {
+        return 0;
+    }
+    *out = dual_tones[tone_id - 128];
+    return 1;
+}
+
+static inline int
+mbe_tone_played_steps(int tone_id, unsigned* upper, unsigned* lower) {
+    struct mbe_tone_harmonics tone;
 
     *upper = 0u;
     *lower = 0u;
@@ -135,8 +151,7 @@ mbe_tone_played_steps(int tone_id, unsigned* upper, unsigned* lower) {
         *lower = *upper;
         return 1;
     }
-    if ((tone_id >= 128) && (tone_id <= 163)) {
-        const struct mbe_tone_harmonics tone = dual_tones[tone_id - 128];
+    if (mbe_tone_dual_harmonics(tone_id, &tone)) {
         *upper = (unsigned)tone.l2 * tone.f0;
         *lower = (unsigned)tone.l1 * tone.f0;
         return 1;
