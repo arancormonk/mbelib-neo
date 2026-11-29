@@ -1989,8 +1989,8 @@ and the share of zero samples:
 | Rate 33, `dam` | 14.1% | 22.6% | 13.4% |
 
 The D-STAR and rate-33 `short` entry points round to nearest, halves away from zero, after the same
-7x scale, the same limit at 0.95 of full scale and the same NaN handling as before; P25's do too since
-its quiet frames ([P25: quiet frames](#p25-quiet-frames)). DVSI's vectors tell rounding to nearest
+7x scale and the same NaN handling as before (and, until the clip level below, the same limit at 0.95
+of full scale); P25's do too since its quiet frames ([P25: quiet frames](#p25-quiet-frames)). DVSI's vectors tell rounding to nearest
 from truncation; they cannot tell one rule for halves from another, and halves away from zero is
 this library's choice. Every compiled variant (scalar, SSE2, AVX2, NEON) gives the same samples.
 ProVoice (no DVSI material), `mbe_synthesizeSpeech()`, the comfort noise and the public
@@ -2055,12 +2055,72 @@ on a sixth each. DVSI's muted D-STAR output on its vectors is 0 on 66.9% of the 
 16.5% and 16.6%.
 
 The `short` output of the AMBE paths and of P25 is no longer `mbe_floattoshort()` of their float
-output. A caller of their float entry points who wants the same samples scales by 7, limits at 0.95
-of full scale and rounds to nearest (`roundf()`, for example). The AMBE mute noise lies under one
+output. A caller of their float entry points who wants the same samples scales by 7, rounds to nearest
+(`roundf()`, for example) and saturates at int16's range (-32768, +32767; [the clip
+level](#the-clip-level)). The AMBE mute noise lies under one
 16-bit step in the float output, so a caller who truncates gets silence where a muted frame plays the
 noise alone. `mbe_quality_eval` takes its 16-bit output from the codec's own `short` entry points
 ([Evaluator interface and measurements](testing.md#evaluator-interface-and-measurements)), so the
 scoreboard measures what those entry points return.
+
+#### The clip level
+
+DVSI's decoders saturate their output at int16's own range, +32767 and -32768. In its decodes of the
+loud recordings the extremes are exactly those in rate 33 and P25, and in D-STAR wherever the
+negative side gets there: rate 33 `lvl` holds 4,168 samples at +32767 and 3,075 at -32768 (none at
+-32767), P25 `lvl` 590 and 161, D-STAR `lvl` 131 at +32767 (its minimum -30880) and D-STAR `t04` 26
+and 3. The library limited every path at 0.95 of full scale (31,128.65 on the 16-bit scale) and so
+never played the 8,380 (rate 33), 999 (P25) and 239 (D-STAR) samples of `lvl` that DVSI plays above
+that level. TIA-102.BABA and TIA-102.BABA-1 say nothing of a limit. The D-STAR, P25 and rate-33
+paths now clip where DVSI's decoders do, every entry point of theirs (float and 16-bit, hard and
+soft, frame and data; speech, tones, mutes and mixes):
+
+| Path | Float output (int16 / 7) | 16-bit output |
+|---|---|---|
+| D-STAR, P25, AMBE 3600x2450 | limited to [-32768 / 7, 32767 / 7]: 4681 exactly above, the float nearest -32768 / 7 (-4681.14306640625, 0xc5924925) below | 7x rounded to nearest, halves away from zero, saturated at -32768 and +32767 (`mbe_floattoshort_nearest()`) |
+| ProVoice (its frame entry points, and the IMBE 4400 data path with `MBE_PROCESS_FLAG_PROVOICE`), `mbe_synthesizeSpeechf()`, `mbe_synthesizeTonef()`, `mbe_synthesizeTonefdstar()` | limited to +-(32767 x 0.95) / 7, as before | 7x limited to +-(32767 x 0.95) and truncated toward zero (`mbe_floattoshort()`), as before |
+
+The lower float bound's product with 7, -32768.0015 exactly, rounds to -32768 in float and to the
+nearest integer alike, so a caller who scales a float sample by 7, rounds it to nearest and
+saturates at int16's range gets the 16-bit sample the `short` entry point gives. The limit is
+chosen per call (`MBE_OUTPUT_LIMITED_FULL_SCALE` beside the headroom's `MBE_OUTPUT_LIMITED` and the
+unlimited output of a mix, `mbe_adaptive.h`): the synthesis core's final limit, the tone renderers'
+per-sample limit (kept per sample, the classification that keeps fast-math from vectorizing the
+sine) and rate 33's single limit after each of its mixes (a tone's first frame over the repeat it
+fades out, a mute's fade and noise, a tail) all take it on these paths; P25's data path chooses by
+its rendering, so ProVoice keeps the headroom. D-STAR adds its mute noise to the fade of the last
+frame at the repeat limit, and crossfades two limited parts into and out of a tone, unlimited after
+the sum as before: those float samples can pass the bound by the noise's amplitude (under one 16-bit
+step) or by a rounding, and the `short` entry points saturate them. The 16-bit conversion bounds the
+scaled value to [-32768, 32767] before it rounds, which is the rounded value saturated, since
+rounding is monotone and the bounds are integers; every variant (scalar, SSE2, AVX2, NEON) gives the
+same samples, infinities and floats past 2^31 included (`test_pcm_rounding`). Below 0.95 of full
+scale neither the conversion nor the float limit acts, so a frame none of whose rendered parts
+passes it comes out as before, bit for bit: a frame itself, or in a mix each signal limited before
+it is mixed. D-STAR's crossfades blend parts limited before the blend, so a frame whose own samples
+stay under the old limit still changes where the part faded out (the speech under a tone's first
+frame, a tone's tail under the voice after it) passed it; rate 33 limits its mixes once, after the
+sum. On the differential harness's forged states (below) 5 to 11 D-STAR calls per build
+configuration, of about 64,600 whose output stays under the old limit, change so; each was shown to
+have a rendered part past the old limit by instrumented scratch copies of the library (GCC Debug,
+GCC's fast-math LTO Release and Clang's fast-math LTO Release builds) that flag every sample the
+full-scale limit sees past the old one, and no such call of P25 or rate 33 changes. The tone renderers keep the loop that computes their samples as it was, limiting each sample at
+the headroom as before, and limit at full scale after it: a limit chosen inside that loop moved
+D-STAR's tone samples by an ulp in GCC's fast-math LTO build, where they had not passed any limit.
+
+On scratch copies of the library at `d8667d8` (with and without rate 33's gain cap) with both limits
+at full scale (+-32767 on both sides, not the -32768 the change gives), the library was at a rail on
+97.6% of the samples where DVSI's rate-33 decode of `lvl` is at +32767 and on 96.5% of those where it
+is at -32768 (4,067 of 4,168 and 2,968 of 3,075), and at a rail where DVSI is not on 221; P25 `lvl`
+573 of 590 and 149 of 161, 30 the other way. Every loud decode moved toward DVSI's in every codec
+(whole-file correlation at lag 0: rate 33 `lvl` +0.000526, `dam_10ov` +0.000238, `t04` +0.000048,
+`t03` +0.000006; P25 +0.000112, +0.000087, +0.000080, +0.000001; D-STAR +0.000014, +0.000012,
++0.000007, +0.000001), and with the gain cap in rate 33 `lvl`'s whole-file level against DVSI's went
+from -0.155 to +0.000 dB (`dam_10ov` -0.073 to +0.022). DVSI's tone decodes pass the old limit on a
+few samples (rate 33 and D-STAR `dtmf15n`, `dtmf15p`, `dtmf25`, `dtmf50`, `dtmf100`, 3 or 4 samples
+each; P25 `dtmf25` 81, 33 at +32767 and 28 at -32768) and its P25 decodes of the hard-decision
+channel-error vectors reach the rails (`dam_e1_hd`, `dam_e2_hd`, `dam_e10_hd`). The library's
+results are in [November 2026: the clip level](#november-2026-the-clip-level).
 
 ### DVSI's low band
 
@@ -7103,6 +7163,7 @@ point under either decoder; that is not this change's to correct.
 | Rate-33 frame repeat after a tone | 7.3 with 5.6: the previous frame's decoded model; silent on a tone before it | the tone repeats at its level until the repeat limit's mute fades it out | DVSI ([Rate 33 lost frames and tones](#rate-33-lost-frames-and-tones)) |
 | P25 frames of low decoded magnitudes | eq 117-141 synthesize the enhanced magnitudes at their level | a frame whose decoded mean log2 magnitude is low plays lower, down to a quarter of its level, and the 16-bit output rounds to nearest | DVSI, by a fit to its output read through its rounding ([P25: quiet frames](#p25-quiet-frames)) |
 | Amplitude limit (P25, rate 33) | eqs 115-116 scale a frame whose amplitudes sum past 20480 (error-free) | no scaling | DVSI ([Amplitude limit](#amplitude-limit)) |
+| Output limit (D-STAR, P25, rate 33) | none stated | saturates at int16's range, +32767 and -32768 | DVSI: float output limited at 32767 / 7 and the float nearest -32768 / 7, 16-bit output rounded and saturated there; ProVoice and the public synthesizers keep 0.95 of full scale ([The clip level](#the-clip-level)) |
 | Rate-33 V/UV vectors | Annex B rows and eq 5's columns, one voicing per frame; rows 17-31 all unvoiced | each voiced column reaches 250 Hz into an unvoiced one below; each row's own voicing, at the frame's end, is Annex B's; rows 13, 15 and 17 voice the first half of the frame otherwise (row 13 columns 0 and 1, row 15 none, row 17 column 0) | DVSI ([Rate 33: V/UV vectors](#rate-33-vuv-vectors), [Rate 33: rows 13, 15 and 17](#rate-33-rows-13-15-and-17)) |
 | Rate-33 V/UV rows 18-31 | Annex B: every band unvoiced, as row 16; 4.1 (Annex A): the fundamental of the frame's pitch code | on DVSI's encodings, a band grid whose L bands span 3.58 kHz, `w0 = 2.81 / L`, the pitch code setting only L; the row names pulsed 500 Hz channels of one subframe (rows 24 and 25: both), whose bands play one pulse each at a time the pitch code gives | the band grid and the pulsed rows as measured on DVSI's decodes ([Rate 33: V/UV vectors](#rate-33-vuv-vectors), [Rate 33: the pulsed rows](#rate-33-the-pulsed-rows)) |
 | Encoder pitch code of a frame with no voiced band | TIA-102.BABA-1 4.1 and TIA-102.BABA 6.1 (eq 45): the code of the frame's own estimated fundamental, for every voice frame | D-STAR and P25: never the tracked pitch (a default code or one of 56 codes kept for such frames); rate 33: b0 119 on 20.7% of its row-16 frames | one fixed code per codec: D-STAR b0 123, rate 33 b0 119, P25 b0 127, amplitudes measured on its grid ([Encoder pitch code of unvoiced frames](#encoder-pitch-code-of-unvoiced-frames)) |
@@ -7388,8 +7449,10 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   and `dam80` aside, whose input lies 40 and 80 dB down), and the loudest quarter sat within 2.0 dB
   on every vector but `dam10` (+4.2). The encoder changes of 2.6.12 move the level of the quietest
   quarter by a few tenths of a dB.
-- DVSI hard-clips at full scale; this library clips at 0.95 of full scale. Clipping at full
-  scale moved no metric, so it is not adopted.
+- DVSI hard-clips at full scale. Since the clip level ([The clip level](#the-clip-level)) the
+  D-STAR, P25 and rate-33 paths do too; ProVoice and the public synthesizers keep the library's
+  headroom at 0.95 of full scale. (An earlier measurement found that clipping at full scale moved
+  no metric, and it was not adopted then.)
 - D-STAR's gain levels ([D-STAR gain](#d-star-gain)). With the odd entries fitted to DVSI's decodes the
   odd indices from 23 to 63 lie within -0.016 and +0.024 dB of their even neighbours in DVSI's level over
   ours around each frame's point (before: up to 0.93 dB under them, 63 0.78 dB over; contrasts with the
