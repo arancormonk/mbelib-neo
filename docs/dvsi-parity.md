@@ -12642,8 +12642,8 @@ encoders' noise suppression and quiet levels"). It was withdrawn on that measure
 **The in-sample sets** were scored twice, each time in one combined run over the development,
 validation, tone and channel partitions (a build of `git archive 90abf2d` against a clean build of the
 candidate, both aligning freely first and then at their joint lags, both runs' encodings decoded by the
-candidate's decoder): first on `f8cb0b8`, before the last fix round, and again on the final code,
-`3c85de0`. Both times all four sets passed, 35 of 35 checks (development 13, validation 13, tones 3,
+candidate's decoder), against `2502960`'s code, before the merge below: first on `f8cb0b8`, before the
+last fix round, and again on the final code, `3c85de0`. Both times all four sets passed, 35 of 35 checks (development 13, validation 13, tones 3,
 channel 6), every check line the same in both scorings and every paired change exactly 0. Each report
 holds 255 vector records and 330 hash values (75 speech PCM hashes, 75 encoder-row hashes, 156 tone and
 24 channel-error decode hashes), all present in both reports and every one equal: no decode of any mode
@@ -12651,6 +12651,22 @@ and no encoder row changes on the scored partitions. That is what the sets predi
 can show: the scoreboard runs no encoder on the tone vectors, and the tracker takes no frame of the 25
 speech inputs, so the sets show no harm and cannot show the gain, whose evidence is the frame-by-frame
 comparison with DVSI's P25 bits in the rule's section, outside the scoreboard.
+
+**Merged onto the clip level** ([The clip level](#the-clip-level); merge `336f55c` of
+`fix/dvsi-clip-level` at `5e70cd0`, the two earlier scorings above being against `2502960`'s code
+before the merge): the gate file holds both branches' sets exactly as each declared them (no line
+of either parent's file removed); both preflights pass with `--base 5e70cd0`; the ten configurations'
+suites pass (74, 54, 74, 74, 75, 75, 54, 54, 74 and 74 tests), `test_golden_pcm` passing in the
+scalar, SSE2 and AVX2 Debug builds; the differential harness, a clean build of `5e70cd0` against the
+merged head, has every protected line identical (10,487) in the ten configurations and no IMBE frame
+outside the tone frames and the three after one differing on the same history (0 of 422, 0 of 90, 0
+of 346); every permitted decode equals `5e70cd0`'s by hash (P25 103, D-STAR and rate 33 106 each), the
+D-STAR and AMBE+2 encoders' rows equal `5e70cd0`'s on all 95 inputs, and the IMBE encoder's rows equal
+the pre-merge code's (`3c85de0`, whose code `e70f86a` keeps) on all 95. The four in-sample sets scored
+a third time in one combined run, a clean build of `git archive 5e70cd0` against a clean build of the
+merged head: 35 of 35 checks, every check line the second scoring's, each report 255 vector records and
+330 hash values, all present in both and every one equal. A later documents-only commit of the clip
+level's branch (`3c92b70`) was merged afterwards.
 
 **The held-out partition** has not been scored. Its set, `imbe-encoder-tones-final`, a prediction of
 no harm that asks no gain (every decode and the D-STAR and AMBE+2 encoders' rows the baseline's, the
