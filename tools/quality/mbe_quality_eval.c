@@ -571,9 +571,14 @@ count_frame(DecodeStats* stats, const mbe_process_result* result) {
 }
 
 /* Inspect object bits, not isfinite(): Release may assume finite math.
- * These are post-library-limiter, pre-int16 observations. */
+ * These are post-library-limiter, pre-int16 observations. A clip is a sample
+ * at or beyond the codec's own float limit: int16 full scale on the D-STAR,
+ * P25 and AMBE 3600x2450 paths (32767 / 7 and the float nearest -32768 / 7),
+ * 95% of it on ProVoice's (`full_scale` 0). */
 static void
-inspect_float(DecodeStats* stats, const float* audio, size_t frame) {
+inspect_float(DecodeStats* stats, const float* audio, size_t frame, int full_scale) {
+    const double upper = full_scale ? 4681.0 : (double)((32767.0f * 0.95f) / 7.0f);
+    const double lower = full_scale ? -4681.14306640625 : -upper;
     for (size_t i = 0; i < 160; ++i) {
         uint32_t bits_value;
         memcpy(&bits_value, &audio[i], sizeof(bits_value));
@@ -581,9 +586,9 @@ inspect_float(DecodeStats* stats, const float* audio, size_t frame) {
             ++stats->nonfinite;
             continue;
         }
-        double magnitude = fabs((double)audio[i]);
-        stats->peak = fmax(stats->peak, magnitude);
-        stats->clips += magnitude >= (double)((32767.0f * 0.95f) / 7.0f);
+        const double value = (double)audio[i];
+        stats->peak = fmax(stats->peak, fabs(value));
+        stats->clips += value >= upper || value <= lower;
     }
     if (stats->nonfinite) {
         fprintf(stderr, "frame %zu: nonfinite float PCM (%zu samples)\n", frame, stats->nonfinite);
@@ -630,7 +635,7 @@ decode_float(FILE* f, const char* codec, uint32_t seed, DecodeStats* stats, FILE
                        &stream.enhanced, &result);
         }
         count_frame(stats, &result);
-        inspect_float(stats, audio, frame);
+        inspect_float(stats, audio, frame, strcmp(codec, "imbe7100") != 0);
         ++frame;
     }
     if (ferror(f)) {

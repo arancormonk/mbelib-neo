@@ -53,17 +53,12 @@ write_wav_header(FILE* fp, uint32_t data_size) {
     return fwrite(header, 1, sizeof(header), fp) == sizeof(header) ? 0 : -1;
 }
 
+/* The library's D-STAR samples as they come: they clip at int16 full scale,
+ * where DVSI's decoders do. */
 static void
 store_samples(unsigned char* bytes, const short pcm[FRAME_SAMPLES]) {
     for (int i = 0; i < FRAME_SAMPLES; i++) {
-        int value = pcm[i];
-        if (value > 31128) {
-            value = 31128;
-        }
-        if (value < -31128) {
-            value = -31128;
-        }
-        uint16_t sample = (uint16_t)value;
+        uint16_t sample = (uint16_t)pcm[i];
         bytes[2 * (size_t)i] = (unsigned char)sample;
         bytes[2 * (size_t)i + 1] = (unsigned char)(sample >> 8);
     }

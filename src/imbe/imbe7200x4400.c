@@ -1960,12 +1960,16 @@ static void
 imbe4400_render(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced, float pre_enh_rm0,
                 enum mbe_mute_noise mute_noise, enum mbe_voiced_synthesis rendering, int quiet_allowed) {
     double quiet_gain = 1.0;
+    /* P25 clips at int16 full scale, as DVSI's P25 decoder does (docs/dvsi-parity.md, "16-bit output");
+     * ProVoice, with no DVSI material, keeps the library's headroom. */
+    const enum mbe_output_limit output =
+        (rendering == MBE_VOICED_SYNTHESIS_DVSI_PROVOICE) ? MBE_OUTPUT_LIMITED : MBE_OUTPUT_LIMITED_FULL_SCALE;
     if (quiet_allowed && mbe_imbe4400_quiet_gain(cur_mp, &quiet_gain)) {
         mbe_synthesizeSpeechScaledf(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, quiet_gain, mute_noise, rendering,
-                                    MBE_AMPLITUDE_LIMIT_NONE);
+                                    MBE_AMPLITUDE_LIMIT_NONE, output);
     } else {
-        mbe_synthesizeSpeechWithPreEnhRm0f(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, mute_noise, rendering,
-                                           MBE_AMPLITUDE_LIMIT_NONE);
+        mbe_synthesizeSpeechWithPreEnhRm0Startf(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, mute_noise, rendering,
+                                                MBE_AMPLITUDE_LIMIT_NONE, MBE_SYNTHESIS_CONTINUES, output);
     }
 }
 
