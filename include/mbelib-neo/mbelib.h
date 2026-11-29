@@ -38,8 +38,9 @@
  *       ones, where it is favoured (docs/dvsi-parity.md "16-bit output"). A
  *       caller of their float entry points who wants the same 16-bit samples
  *       forms `7.0f * x` in binary32 (not in a wider type: for the input
- *       whose bits are 0x3f249249 the exact product is 4.4999999404 and the
- *       float product 4.5, which round to 4 and 5), rounds that to nearest
+ *       whose bits are 0x3f249249 the exact product is
+ *       4.499999940395355224609375 and the float product 4.5, which round to
+ *       4 and 5), rounds that to nearest
  *       (halves away from zero, e.g. with `roundf()`) and saturates at
  *       int16's range, in the default rounding mode. ProVoice (IMBE
  *       7100x4400, and the IMBE 4400 data path with
@@ -1326,17 +1327,18 @@ MBE_API void mbe_synthesizeSpeech(short* aout_buf, mbe_parms* cur_mp, mbe_parms*
  * @brief Convert 160 float samples to clipped/scaled 16-bit PCM.
  *
  * Applies the scaling of the ProVoice `short` entry points: a fixed gain of
- * `7.0` and soft clipping at 95% of int16 full-scale, then truncates toward
- * zero. Non-finite input samples are handled before conversion: NaN becomes
+ * `7.0`, a hard limit at +-(32767 * 0.95) (31128.65), then truncation toward
+ * zero, so that every value past the limit gives +-31128 (4447.0f and 4681.0f
+ * alike). Non-finite input samples are handled before conversion: NaN becomes
  * zero and infinities clip to the corresponding bound. The output equals that
  * of the ProVoice `short` entry points and mbe_synthesizeSpeech() with the
  * same input state. The `short` entry points of the D-STAR, AMBE 3600x2450
  * and P25 paths round to nearest instead (halves away from zero) and saturate
- * at int16's range, so their output differs from this conversion of their
- * float twins' output by one step wherever the fraction of `7 * x` is at
- * least a half, and, above 95% of full scale, by the distance from this
- * conversion's limit (31128) to their own rounded sample (one step at
- * 4447.0f, 31129 against 31128; 1639 at 4681.0f, 32767 against 31128); see
+ * at int16's range, so where the limit does not act their output differs
+ * from this conversion of their float twins' output by one step wherever the
+ * fraction of `7 * x` is at least a half; past the limit the two differ by
+ * the distance from 31128 to their own rounded sample (five steps at 4447.5f,
+ * whose float product is 31132.5: 31133 against 31128; 1639 at 4681.0f). See
  * the output limits note at the top of this header.
  * @param float_buf Input 160 float samples.
  * @param aout_buf  Output 160 16-bit samples.

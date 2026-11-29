@@ -2058,7 +2058,7 @@ The `short` output of the AMBE paths and of P25 is no longer `mbe_floattoshort()
 output. A caller of their float entry points who wants the same samples forms `7.0f * x` in binary32,
 rounds that to nearest (`roundf()`, for example) and saturates at int16's range (-32768, +32767; [the
 clip level](#the-clip-level)); the product in a wider type rounds some inputs otherwise (bits
-0x3f249249: 4.5 in float, 4.4999999404 exactly, 5 against 4; 32,767 input patterns differ so). The AMBE mute noise lies under one
+0x3f249249: 4.5 in float, 4.499999940395355224609375 exactly, 5 against 4; 32,767 input patterns differ so). The AMBE mute noise lies under one
 16-bit step in the float output, so a caller who truncates gets silence where a muted frame plays the
 noise alone. `mbe_quality_eval` takes its 16-bit output from the codec's own `short` entry points
 ([Evaluator interface and measurements](testing.md#evaluator-interface-and-measurements)), so the
