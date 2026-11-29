@@ -219,8 +219,9 @@ appear here.
   a change that no valid stream reaches, its gate sets asking that no decode and no encoder row change,
   declared in the branch's first commit, `43ef0c8`, before any build of it was measured on any
   partition; the four non-held-out sets passed, 22 of 22 checks, in one combined run, on the code
-  before the review's fix rounds and again on the final code, and the final partition is to be
-  scored once for it, on a run of its own, against `harden-magnitudes-final`.
+  before the review's fix rounds, on the final code and again after the merge onto the tone frames,
+  and the final partition is to be scored once for it, on a run of its own, against
+  `harden-magnitudes-final`.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -12878,6 +12879,48 @@ in both reports, every one equal, and so are the 156 tone and 24 channel decode 
 that nothing change and show only that; they cannot show the hardening, which no valid stream
 reaches. The final set (`harden-magnitudes-final`, the same counters on the held-out partition) is
 to be scored once, on a run of its own.
+
+**After the merge onto the tone frames** (the clip level and the IMBE encoder's tone frames below
+it; merges `cdd1ffd` of `b0d9edd` and `66b176d` of `d8f08c7`, which adds documents only), everything
+was verified again on the merged code against a clean build of `b0d9edd`: the differential harness in
+the ten configurations (every protected line, 4,477, the public synthesizer, smoothing and enhancement
+included, byte for byte `b0d9edd`'s; the forged calls of the three functions alike to their zeroed
+twins, 1,586, 1,556 and 1,588 a configuration, and the codecs' forged calls alike to theirs but for
+the 195 P25 tone-decision calls), the three placements holding in all ten (GCC's fast-math LTO, both
+Clang LTO and the 32-bit Release builds among them); the suites of the ten configurations (75, 55, 75,
+75, 76, 76, 55, 55, 75 and 75 tests); `test_golden_pcm` in the scalar, SSE2 and AVX2 Debug builds;
+both preflights with `--base b0d9edd`; the 618 decodes of the 315 permitted files and the three
+encoders' rows on the 95 inputs, all equal to `b0d9edd`'s by hash; the mutation list, unchanged in
+its results. The three scorings stand for: `d0c880f` (and `9c6df62`), the enhancement alone; `9e4a9dc`,
+the final code before the merge (its library the final head's but for comments); and the merged code
+`cdd1ffd`, a build of `git archive b0d9edd` against a build of `cdd1ffd` in one combined run of the
+four partitions: passed, 22 of 22 checks, each report 255 vector records, all 75 speech entries
+carrying both hashes, every one equal, and the 156 tone and 24 channel decode hashes equal:
+
+```text
+PASS dstar/development speech.pcm_changed_vectors max: value=0
+PASS p25/development speech.pcm_changed_vectors max: value=0
+PASS r33/development speech.pcm_changed_vectors max: value=0
+PASS dstar/development encoder.rows_changed_vectors max: value=0
+PASS p25/development encoder.rows_changed_vectors max: value=0
+PASS r33/development encoder.rows_changed_vectors max: value=0
+gate set harden-magnitudes-development: PASS
+PASS dstar/validation speech.pcm_changed_vectors max: value=0
+PASS p25/validation speech.pcm_changed_vectors max: value=0
+PASS r33/validation speech.pcm_changed_vectors max: value=0
+PASS dstar/validation encoder.rows_changed_vectors max: value=0
+PASS p25/validation encoder.rows_changed_vectors max: value=0
+PASS r33/validation encoder.rows_changed_vectors max: value=0
+gate set harden-magnitudes-validation: PASS
+PASS dstar/tones tone.pcm_changed_vectors max: value=0
+PASS p25/tones tone.pcm_changed_vectors max: value=0
+PASS r33/tones tone.pcm_changed_vectors max: value=0
+gate set harden-magnitudes-tones: PASS
+PASS dstar/channel channel.pcm_changed_vectors max: value=0
+PASS p25/channel channel.pcm_changed_vectors max: value=0
+PASS r33/channel channel.pcm_changed_vectors max: value=0
+gate set harden-magnitudes-channel: PASS
+```
 
 ### Scoring history
 
