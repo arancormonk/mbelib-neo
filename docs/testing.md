@@ -1471,7 +1471,7 @@ The block lengths at 20 harmonics ([DVSI parity](dvsi-parity.md#november-2026-th
 change one row of a table. Measured with `bench_replay hard <codec> 60 5` on DVSI's `dam`
 stream of each codec and with `bench_encode`, seven alternating invocations pinned to CPU 6, a portable
 Release build with SIMD, fast-math and LTO (GCC 16.2.1), `f725a66` against `59dddb3` (one-minute load 5.4
-to 8.8 during the run, another agent's builds running):
+to 8.8 during the run, other builds running):
 
 | Median per frame | `f725a66` | Block lengths | Change |
 | --- | ---: | ---: | ---: |
