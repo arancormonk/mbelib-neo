@@ -1495,6 +1495,7 @@ if(MBELIB_BUILD_TESTS)
             test_ambe2450_frame_types
             test_ambe2450_gain_cap
             test_pcm_rounding
+            test_output_clip
             test_p25_tones
             test_p25_quiet_frames
             test_p25_rendering_copies
@@ -2164,6 +2165,7 @@ if(MBELIB_BUILD_TESTS)
         test_input_validation
         test_floattoshort_parity
         test_pcm_rounding
+        test_output_clip
         test_ambe2450_frame_types
         test_ambe2450_gain_cap
         test_ambe2400_frame_types

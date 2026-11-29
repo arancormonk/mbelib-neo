@@ -326,24 +326,25 @@ is_nan_bits(float x) {
     return (bits & UINT32_C(0x7FFFFFFF)) > UINT32_C(0x7F800000);
 }
 
-/* The rule of the AMBE paths' short entry points, rendered independently:
- * 7x limited to +-(32767 * 0.95), NaN 0, rounded to nearest with halves away
- * from zero (roundf). */
+/* The rule of the D-STAR, AMBE 3600x2450 and P25 short entry points,
+ * rendered independently: 7x, NaN 0, rounded to nearest with halves away
+ * from zero (roundf), saturated at int16's range (-32768, +32767). */
 static short
 round_pcm_sample(float sample) {
-    const float limit = 32767.0f * 0.95f;
     /* Stored to a volatile float: excess precision (x87) must not keep a
      * product the float product is not. */
     volatile float scaled = sample * 7.0f;
     float value = scaled;
     if (is_nan_bits(value)) {
         value = 0.0f;
-    } else if (value > limit) {
-        value = limit;
-    } else if (value < -limit) {
-        value = -limit;
     }
-    return (short)roundf(value);
+    value = roundf(value);
+    if (value > 32767.0f) {
+        value = 32767.0f;
+    } else if (value < -32768.0f) {
+        value = -32768.0f;
+    }
+    return (short)value;
 }
 
 /* The 16-bit samples a codec's short entry points return for its float output:

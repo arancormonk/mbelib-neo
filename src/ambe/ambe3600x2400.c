@@ -928,7 +928,8 @@ ambe2400_mute_repeat_limit(float* aout_buf, const mbe_process_result* result, co
     mbe_parms silent = *prev_mp_enhanced;
     memset(silent.Ml, 0, sizeof(silent.Ml));
     silent.repeatCount = 0;
-    mbe_synthesizeRepeatedSpeechf(aout_buf, &silent, prev_mp_enhanced, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesizeRepeatedSpeechStartf(aout_buf, &silent, prev_mp_enhanced, MBE_VOICED_SYNTHESIS_DVSI,
+                                       MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
     /* The next frame's synthesis draws its unvoiced noise from cur_mp, as
      * after any synthesized frame; the overlap goes with the mark that says
      * whose it is. */
@@ -1008,12 +1009,14 @@ ambe2400_resume_overlap(float overlap[256], const mbe_parms* model) {
     first.repeatCount = 0;
     second.repeatCount = 0;
     prev.repeatCount = 0;
-    mbe_synthesizeRepeatedSpeechf(scratch, &first, &prev, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesizeRepeatedSpeechStartf(scratch, &first, &prev, MBE_VOICED_SYNTHESIS_DVSI, MBE_SYNTHESIS_CONTINUES,
+                                       MBE_OUTPUT_LIMITED_FULL_SCALE);
     second.noiseSeed = first.noiseSeed;
     memcpy(second.noiseOverlap, first.noiseOverlap, sizeof(second.noiseOverlap));
     prev = *model;
     prev.repeatCount = 0;
-    mbe_synthesizeRepeatedSpeechf(scratch, &second, &prev, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesizeRepeatedSpeechStartf(scratch, &second, &prev, MBE_VOICED_SYNTHESIS_DVSI, MBE_SYNTHESIS_CONTINUES,
+                                       MBE_OUTPUT_LIMITED_FULL_SCALE);
     memcpy(overlap, second.previousUw, sizeof(second.previousUw));
 }
 
@@ -1191,8 +1194,9 @@ ambe2400_speech_under_tone(float* speech, const struct ambe2400_amplitudes* amp,
     memcpy(repeated.log2Ml, amp->repeated, sizeof(repeated.log2Ml));
     repeated.repeatCount = 0;
     float pre_enh_rm0 = mbe_spectralAmpEnhanceWithRm0(&repeated, MBE_HIGH_BAND_GAIN_AMBE2400);
-    mbe_synthesizeSpeechWithPreEnhRm0f(speech, &repeated, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_COMFORT,
-                                       MBE_VOICED_SYNTHESIS_DVSI, MBE_AMPLITUDE_LIMIT_SPEC);
+    mbe_synthesizeSpeechWithPreEnhRm0Startf(speech, &repeated, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_COMFORT,
+                                            MBE_VOICED_SYNTHESIS_DVSI, MBE_AMPLITUDE_LIMIT_SPEC,
+                                            MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
     mbe_moveMbeParms(&repeated, prev_mp_enhanced);
     mbe_copy_error_state(prev_mp_enhanced, cur_mp);
     /* DVSI's noise generator stands still through a tone frame: the voice
@@ -1227,9 +1231,10 @@ ambe2400_play_tone(float* aout_buf, mbe_process_result* result, int index, int v
      * AMBE-3000; a new tone index starts at once (docs/dvsi-parity.md, "D-STAR
      * tone transitions"). */
     if (!entering && held_index == index && held_volume != volume && ambe2400_last_frame_audible(prev_mp)) {
-        mbe_renderToneDstarFromf(aout_buf, cur_mp, index, held_volume, volume, MBE_AMBE2400_TONE_FADE);
+        mbe_renderToneDstarFromf(aout_buf, cur_mp, index, held_volume, volume, MBE_AMBE2400_TONE_FADE,
+                                 MBE_OUTPUT_LIMITED_FULL_SCALE);
     } else {
-        mbe_renderToneDstarf(aout_buf, cur_mp, index, volume);
+        mbe_renderToneDstarf(aout_buf, cur_mp, index, volume, MBE_OUTPUT_LIMITED_FULL_SCALE);
     }
     if (entering) {
         ambe2400_fade_in_over(aout_buf, speech);
@@ -1281,7 +1286,7 @@ ambe2400_fade_in_from_tone(float* aout_buf, const struct ambe2400_tone_tail* hel
         memset(&tone, 0, sizeof(tone));
         tone.swn = held->swn;
         tone.tonePhase = held->tone_phase;
-        mbe_renderToneDstarf(tail, &tone, held->index, held->volume);
+        mbe_renderToneDstarf(tail, &tone, held->index, held->volume, MBE_OUTPUT_LIMITED_FULL_SCALE);
     }
     ambe2400_fade_in_over(aout_buf, tail);
 }
@@ -1341,8 +1346,9 @@ ambe2400_synthesize_voice(float* aout_buf, mbe_process_result* result, const str
         ambe2400_commit(cur_mp, prev_mp, amp);
         memcpy(cur_mp->log2Ml, amp->played, sizeof(cur_mp->log2Ml));
         float pre_enh_rm0 = mbe_spectralAmpEnhanceWithRm0(cur_mp, MBE_HIGH_BAND_GAIN_AMBE2400);
-        mbe_synthesizeSpeechWithPreEnhRm0f(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_COMFORT,
-                                           MBE_VOICED_SYNTHESIS_DVSI, MBE_AMPLITUDE_LIMIT_SPEC);
+        mbe_synthesizeSpeechWithPreEnhRm0Startf(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_COMFORT,
+                                                MBE_VOICED_SYNTHESIS_DVSI, MBE_AMPLITUDE_LIMIT_SPEC,
+                                                MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
         if (!one_state) {
             mbe_moveMbeParms(cur_mp, prev_mp_enhanced);
             memcpy(cur_mp->log2Ml, amp->committed, sizeof(cur_mp->log2Ml));

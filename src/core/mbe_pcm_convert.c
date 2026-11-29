@@ -19,18 +19,34 @@
 #include <arm_neon.h>
 #endif
 
-#define PCM_LIMIT (32767.0f * 0.95f)
+/* mbe_floattoshort()'s limit: 95% of full scale, the library's headroom. */
+#define PCM_LIMIT      (32767.0f * 0.95f)
+/* mbe_floattoshort_nearest()'s bounds: int16's own range, where DVSI's
+ * decoders saturate. */
+#define PCM_FULL_UPPER 32767.0f
+#define PCM_FULL_LOWER (-32768.0f)
 
 /*
- * Two conversions share the scale, the limit and the NaN handling:
- * mbe_floattoshort() truncates toward zero, mbe_floattoshort_nearest() rounds
- * to nearest with halves away from zero. Every variant rounds the same way: it
- * truncates the limited value (at most 31128.65, so the integer is exact), takes
- * the fraction value - trunc(value), which is exact in float, and steps one away
- * from zero where the fraction's magnitude is at least a half. Adding 0.5
- * before truncating would not do: 0.49999997f + 0.5f rounds to 1 in float. The
- * vector convert instructions round halves to even or truncate, and the current
- * rounding mode plays no part.
+ * Two conversions share the scale and the NaN handling (NaN becomes 0):
+ * mbe_floattoshort() limits to +-31128.65 (95% of full scale) and truncates
+ * toward zero; mbe_floattoshort_nearest() rounds to nearest with halves away
+ * from zero and saturates at int16's range, -32768 and +32767. The nearest
+ * conversion bounds the scaled value to [-32768, 32767] before it rounds:
+ * rounding is monotone and leaves the two bounds, which are integers, where
+ * they are, so this is the rounded value saturated, and every value it rounds
+ * lies within 2^15 (a value past it, an infinity or a float past 2^31
+ * included, has become a bound first, so no conversion to an integer
+ * overflows). Every variant rounds the same way: it truncates the bounded
+ * value (at most 32768 in magnitude, so the integer is exact), takes the
+ * fraction value - trunc(value), which is exact in float (the two are within
+ * a factor of two of each other, or the integer is 0), and steps one away
+ * from zero where the fraction's magnitude is at least a half; the bounds
+ * themselves have no fraction, and a value within a half of a bound steps to
+ * it and no further. Adding 0.5 before truncating would not do: 0.49999997f
+ * + 0.5f rounds to 1 in float. The vector convert instructions round halves
+ * to even or truncate, and the current rounding mode plays no part. Below
+ * 31128.65 in magnitude neither bound acts, so there the nearest conversion
+ * gives what it gave when it took the truncating conversion's limit.
  */
 #if defined(MBELIB_ENABLE_SIMD) && defined(MBE_SIMD_TARGET_SSE2) && defined(__AVX2__)
 static __m256
@@ -41,9 +57,17 @@ scaled_pcm8(const float* src) {
     return _mm256_min_ps(value, _mm256_set1_ps(PCM_LIMIT));
 }
 
+static __m256
+full_scale_pcm8(const float* src) {
+    __m256 value = _mm256_mul_ps(_mm256_loadu_ps(src), _mm256_set1_ps(7.0f));
+    value = _mm256_and_ps(value, _mm256_cmp_ps(value, value, _CMP_ORD_Q));
+    value = _mm256_max_ps(value, _mm256_set1_ps(PCM_FULL_LOWER));
+    return _mm256_min_ps(value, _mm256_set1_ps(PCM_FULL_UPPER));
+}
+
 static __m256i
 nearest_pcm8(const float* src) {
-    const __m256 value = scaled_pcm8(src);
+    const __m256 value = full_scale_pcm8(src);
     const __m256i truncated = _mm256_cvttps_epi32(value);
     const __m256 fraction = _mm256_sub_ps(value, _mm256_cvtepi32_ps(truncated));
     /* A true comparison is -1 in every bit: subtracting it steps up, adding it steps down. */
@@ -81,9 +105,17 @@ scaled_pcm4(const float* src) {
     return _mm_min_ps(value, _mm_set1_ps(PCM_LIMIT));
 }
 
+static __m128
+full_scale_pcm4(const float* src) {
+    __m128 value = _mm_mul_ps(_mm_loadu_ps(src), _mm_set1_ps(7.0f));
+    value = _mm_and_ps(value, _mm_cmpord_ps(value, value));
+    value = _mm_max_ps(value, _mm_set1_ps(PCM_FULL_LOWER));
+    return _mm_min_ps(value, _mm_set1_ps(PCM_FULL_UPPER));
+}
+
 static __m128i
 nearest_pcm4(const float* src) {
-    const __m128 value = scaled_pcm4(src);
+    const __m128 value = full_scale_pcm4(src);
     const __m128i truncated = _mm_cvttps_epi32(value);
     const __m128 fraction = _mm_sub_ps(value, _mm_cvtepi32_ps(truncated));
     /* A true comparison is -1 in every bit: subtracting it steps up, adding it steps down. */
@@ -123,9 +155,17 @@ scaled_pcm4(const float* src) {
     return vcvtq_s32_f32(limited_pcm4(src));
 }
 
+static float32x4_t
+full_scale_pcm4(const float* src) {
+    float32x4_t value = vmulq_n_f32(vld1q_f32(src), 7.0f);
+    value = vreinterpretq_f32_u32(vandq_u32(vreinterpretq_u32_f32(value), vceqq_f32(value, value)));
+    value = vmaxq_f32(value, vdupq_n_f32(PCM_FULL_LOWER));
+    return vminq_f32(value, vdupq_n_f32(PCM_FULL_UPPER));
+}
+
 static int32x4_t
 nearest_pcm4(const float* src) {
-    const float32x4_t value = limited_pcm4(src);
+    const float32x4_t value = full_scale_pcm4(src);
     const int32x4_t truncated = vcvtq_s32_f32(value);
     const float32x4_t fraction = vsubq_f32(value, vcvtq_f32_s32(truncated));
     /* A true comparison is -1 in every bit: subtracting it steps up, adding it steps down. */
@@ -172,15 +212,31 @@ convert_pcm(const float* src, short* dest) {
     }
 }
 
-/* The limited value is rounded to float first: where float arithmetic keeps
+static float
+full_scale_sample(float sample) {
+    float value = sample * 7.0f;
+    if (isnan(value)) {
+        value = 0.0f;
+    } else if (value > PCM_FULL_UPPER) {
+        value = PCM_FULL_UPPER;
+    } else if (value < PCM_FULL_LOWER) {
+        value = PCM_FULL_LOWER;
+    }
+    return value;
+}
+
+/* The bounded value is rounded to float first: where float arithmetic keeps
  * excess precision (x87), the product 7 x of an input whose float product is
  * a half can sit just below it (0x3f249249: 4.5f, extended 4.4999999404),
- * and the fraction would then round the wrong way. The truncating
- * conversion above keeps its code as it was. */
+ * and the fraction would then round the wrong way. A product the extended
+ * comparison bounds is one whose float product the bound leaves at the same
+ * bound, and one it does not bound rounds to a float within the bounds, so
+ * the bounds act as on the float product. The truncating conversion above
+ * keeps its code as it was. */
 static void
 convert_pcm_nearest(const float* src, short* dest) {
     for (int i = 0; i < 160; ++i) {
-        const float value = mbe_round_to_float(limited_sample(src[i]));
+        const float value = mbe_round_to_float(full_scale_sample(src[i]));
         const int truncated = (int)value;
         const float fraction = value - (float)truncated;
         int rounded = truncated;

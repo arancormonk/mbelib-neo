@@ -1,0 +1,527 @@
+// SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
+/**
+ * @file
+ * @brief Where each path's output clips: D-STAR, P25 and AMBE 3600x2450 at
+ *        int16 full scale, as DVSI's decoders clip; ProVoice, the public
+ *        synthesizers and mbe_floattoshort() at 0.95 of full scale.
+ *
+ * Loud streams of each of the three codecs (voiced speech driven past full
+ * scale, and a loud tone), through every entry point of theirs (data, hard
+ * frame and soft frame, float and 16-bit), with the same parameter bits:
+ *  - the float entry points give the same samples, every one within the
+ *    float scale's full-scale bounds, 32767 / 7 = 4681 and the float nearest
+ *    -32768 / 7, -4681.14306640625; the stream reaches both bounds, and passes
+ *    the old limit (0.95 of full scale, (32767 * 0.95) / 7);
+ *  - the 16-bit entry points give, on every sample, the float sample scaled by
+ *    7, rounded to nearest (halves away from zero) and saturated at int16's
+ *    range, computed here; the stream reaches +32767 and -32768 (not -32767).
+ * ProVoice on the P25 loud speech's bits (its flag through the IMBE 4400 data
+ * path), the public tone synthesizers on the loud tones' bits, the public
+ * speech synthesizer on a loud model and mbe_floattoshort() on the loud
+ * streams' float samples stay at the old limit and reach it: float within
+ * +-(32767 * 0.95) / 7, 16-bit truncated within +-31128.
+ * That a stream which stays under the old limit comes out byte for byte as
+ * before is pinned by test_golden_pcm (its D-STAR, AMBE 3600x2450 and P25
+ * sequences stay under it), the order of a mix and its limit on rate 33 by
+ * test_ambe2450_frame_types, and the 16-bit conversion's edges by
+ * test_pcm_rounding.
+ */
+
+#include <assert.h>
+#include <math.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <string.h>
+
+#include "ambe3600x2400_internal.h"
+#include "imbe4400_internal.h"
+#include "mbe_tone.h"
+#include "mbelib-neo/mbelib.h"
+
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
+
+#define FRAMES       24
+#define UPPER        4681.0f
+#define LOWER        (-4681.14306640625f)
+#define HEADROOM     ((32767.0f * 0.95f) / 7.0f)
+#define HEADROOM_PCM 31128
+
+static uint32_t rng_state;
+
+static uint32_t
+rnd(void) {
+    rng_state ^= rng_state << 13;
+    rng_state ^= rng_state >> 17;
+    rng_state ^= rng_state << 5;
+    return rng_state;
+}
+
+static void
+require(int condition) {
+    assert(condition);
+    (void)condition;
+}
+
+static int
+same_float(float a, float b) {
+    uint32_t x, y;
+    memcpy(&x, &a, sizeof(x));
+    memcpy(&y, &b, sizeof(y));
+    return x == y;
+}
+
+/* The scaled sample 7 x as a float (stored, so that x87 keeps no excess). */
+static double
+scaled(float x) {
+    volatile float s = x * 7.0f;
+    return (double)s;
+}
+
+/* 7 x rounded to nearest, halves away from zero, saturated at int16's range,
+ * in double (exact for a float under 2^52; anything larger saturates). */
+static short
+nearest16(float x) {
+    const double s = scaled(x);
+    const double r = (s < 0.0) ? -floor(0.5 - s) : floor(s + 0.5);
+    return (short)((r > 32767.0) ? 32767 : ((r < -32768.0) ? -32768 : (int)r));
+}
+
+/* mbe_floattoshort()'s conversion: 7 x limited to +-(32767 * 0.95), then
+ * truncated toward zero. */
+static short
+truncated16(float x) {
+    const double limit = (double)(32767.0f * 0.95f);
+    const double s = scaled(x);
+    const double v = (s > limit) ? limit : ((s < -limit) ? -limit : s);
+    return (short)(int)v;
+}
+
+/* ---- parameter bits ---- */
+
+static void
+dstar_put(char d[49], int b0, int b2) {
+    static const int b2_bits[6] = {6, 7, 8, 9, 42, 43};
+    for (int i = 0; i < 6; ++i) {
+        d[i] = (char)((b0 >> (6 - i)) & 1);
+        d[b2_bits[i]] = (char)((b2 >> (5 - i)) & 1);
+    }
+    d[48] = (char)(b0 & 1);
+}
+
+/* Loud D-STAR speech: the largest gain index, every band voiced. */
+static void
+dstar_speech(char d[49], int f) {
+    for (int i = 0; i < 49; ++i) {
+        d[i] = (char)(rnd() & 1u);
+    }
+    dstar_put(d, 40 + (f % 20), 63);
+    d[38] = d[39] = d[40] = d[41] = 1;
+}
+
+/* A D-STAR DTMF tone (index 130) at the largest volume. */
+static void
+dstar_tone(char d[49], int f) {
+    (void)f;
+    memset(d, 0, 49);
+    dstar_put(d, 126, 0);
+    mbe_ambe2400_set_tone_index(d, 130);
+    mbe_tone_dstar_set_volume(d, 255);
+}
+
+/* Bit positions of b0..b8 in the AMBE 3600x2450 parameter vector. */
+static const int r33_b0[] = {0, 1, 2, 3, 37, 38, 39};
+static const int r33_b1[] = {4, 5, 6, 7, 35};
+static const int r33_b2[] = {8, 9, 10, 11, 36};
+
+static void
+put_field(char d[49], const int* bits, int count, int value) {
+    for (int i = 0; i < count; ++i) {
+        d[bits[i]] = (char)((value >> (count - 1 - i)) & 1);
+    }
+}
+
+/* Loud rate-33 speech: the largest gain index, V/UV row 0 (every band
+ * voiced), the spectral fields drawn at random. */
+static void
+r33_speech(char d[49], int f) {
+    for (int i = 0; i < 49; ++i) {
+        d[i] = (char)(rnd() & 1u);
+    }
+    put_field(d, r33_b0, 7, 30 + ((f * 7) % 60));
+    put_field(d, r33_b1, 5, 0);
+    put_field(d, r33_b2, 5, 31);
+}
+
+static void
+put_bits(char d[49], int pos, int value, int n) {
+    for (int i = 0; i < n; ++i) {
+        d[pos + i] = (char)((value >> (n - 1 - i)) & 1);
+    }
+}
+
+/* A rate-33 tone frame (TIA-102.BABA-1 Table 10 layout): ID 32 (a single
+ * tone) at AD 127. */
+static void
+r33_tone(char d[49], int f) {
+    const int id = 32, ad = 127;
+    (void)f;
+    memset(d, 0, 49);
+    put_bits(d, 0, 63, 6);
+    put_bits(d, 6, ad >> 1, 6);
+    put_bits(d, 12, id, 8);
+    put_bits(d, 20, id >> 4, 4);
+    put_bits(d, 24, id, 4);
+    put_bits(d, 28, id >> 1, 7);
+    put_bits(d, 35, id, 1);
+    put_bits(d, 36, id, 8);
+    put_bits(d, 44, ad, 1);
+    put_bits(d, 45, 0, 4);
+}
+
+/* L and K of P25 pitch code b0 (TIA-102.BABA eqs 46-48). */
+static int
+p25_harmonics(int b0, int* K) {
+    const float w0 = (float)(4 * M_PI) / (float)((float)b0 + 39.5);
+    const int L = (int)(0.9254 * (int)((M_PI / w0) + 0.25));
+    *K = (L < 37) ? (L + 2) / 3 : 12;
+    return L;
+}
+
+/* A P25 frame sequence's history: each frame is quantized against the model
+ * the frame before decodes to. */
+static mbe_parms p25_history;
+
+static void
+p25_frame(char imbe_d[88], int b0, unsigned word, const float logm[57]) {
+    int K;
+    (void)p25_harmonics(b0, &K);
+    unsigned char bands[12] = {0};
+    for (int band = 1; band <= K; ++band) {
+        bands[band - 1] = (unsigned char)((word >> (K - band)) & 1u);
+    }
+    mbe_imbe4400_quantize_amplitudes(b0, bands, logm, &p25_history, 0, imbe_d);
+    mbe_parms cur = p25_history, prev = p25_history;
+    require(mbe_decodeImbe4400Parms(imbe_d, &cur, &prev) == 0);
+    p25_history = cur;
+}
+
+/* Loud P25 speech: b0 80, every band voiced, the first six harmonics at log2
+ * magnitude 14 and the rest at 6. */
+static void
+p25_speech(char imbe_d[88], int f) {
+    float logm[57];
+    (void)f;
+    for (int l = 0; l < 57; ++l) {
+        logm[l] = (l >= 1 && l <= 6) ? 14.0f : 6.0f;
+    }
+    p25_frame(imbe_d, 80, 0xFFFu, logm);
+}
+
+/* A P25 DTMF 1 tone sent as voice frames (b0 53, voicing word 1110000,
+ * harmonics 4 and 7 at log2 magnitude 15, the rest at 2). */
+static void
+p25_tone(char imbe_d[88], int f) {
+    float logm[57];
+    (void)f;
+    for (int l = 0; l < 57; ++l) {
+        logm[l] = (l == 4 || l == 7) ? 15.0f : 2.0f;
+    }
+    p25_frame(imbe_d, 53, 0x70u, logm);
+}
+
+/* ---- entry points ---- */
+
+enum codec { DSTAR, R33, P25, PROVOICE_DATA };
+
+enum entry { DATA, FRAME, SOFT, ENTRIES };
+
+static void
+soft_of(const char* bits, mbe_soft_bit* soft, int n) {
+    for (int i = 0; i < n; ++i) {
+        soft[i].bit = (uint8_t)bits[i];
+        soft[i].reliability = 255;
+    }
+}
+
+/* One frame of parameter bits `d` through codec `c`'s entry point `e`, float
+ * (pcm NULL) or 16-bit. */
+static void
+play(enum codec c, enum entry e, const char* d, float* out, short* pcm, mbe_parms s[3]) {
+    mbe_process_result r;
+    mbe_initProcessResult(&r);
+    int rc = -1;
+    if (c == DSTAR || c == R33) {
+        char fr[4][24], ad[49];
+        mbe_soft_bit soft[4][24];
+        require(((c == DSTAR) ? mbe_encodeAmbe3600x2400Frame(d, fr) : mbe_encodeAmbe3600x2450Frame(d, fr)) == 0);
+        soft_of(&fr[0][0], &soft[0][0], 4 * 24);
+        if (c == DSTAR) {
+            if (e == DATA) {
+                rc = pcm ? mbe_processAmbe2400Data(pcm, &r, d, &s[0], &s[1], &s[2])
+                         : mbe_processAmbe2400Dataf(out, &r, d, &s[0], &s[1], &s[2]);
+            } else if (e == FRAME) {
+                rc = pcm ? mbe_processAmbe3600x2400Frame(pcm, &r, (const char (*)[24])fr, ad, &s[0], &s[1], &s[2])
+                         : mbe_processAmbe3600x2400Framef(out, &r, (const char (*)[24])fr, ad, &s[0], &s[1], &s[2]);
+            } else {
+                rc = pcm ? mbe_processAmbe3600x2400SoftFrame(pcm, &r, (const mbe_soft_bit(*)[24])soft, ad, &s[0], &s[1],
+                                                             &s[2])
+                         : mbe_processAmbe3600x2400SoftFramef(out, &r, (const mbe_soft_bit(*)[24])soft, ad, &s[0],
+                                                              &s[1], &s[2]);
+            }
+        } else {
+            if (e == DATA) {
+                rc = pcm ? mbe_processAmbe2450Data(pcm, &r, d, &s[0], &s[1], &s[2])
+                         : mbe_processAmbe2450Dataf(out, &r, d, &s[0], &s[1], &s[2]);
+            } else if (e == FRAME) {
+                rc = pcm ? mbe_processAmbe3600x2450Frame(pcm, &r, (const char (*)[24])fr, ad, &s[0], &s[1], &s[2])
+                         : mbe_processAmbe3600x2450Framef(out, &r, (const char (*)[24])fr, ad, &s[0], &s[1], &s[2]);
+            } else {
+                rc = pcm ? mbe_processAmbe3600x2450SoftFrame(pcm, &r, (const mbe_soft_bit(*)[24])soft, ad, &s[0], &s[1],
+                                                             &s[2])
+                         : mbe_processAmbe3600x2450SoftFramef(out, &r, (const mbe_soft_bit(*)[24])soft, ad, &s[0],
+                                                              &s[1], &s[2]);
+            }
+        }
+    } else {
+        char fr[8][23], pd[88];
+        mbe_soft_bit soft[8][23];
+        require(mbe_encodeImbe7200x4400Frame(d, fr) == 0);
+        soft_of(&fr[0][0], &soft[0][0], 8 * 23);
+        if (c == PROVOICE_DATA) {
+            r.flags |= MBE_PROCESS_FLAG_PROVOICE;
+            rc = pcm ? mbe_processImbe4400Data(pcm, &r, d, &s[0], &s[1], &s[2])
+                     : mbe_processImbe4400Dataf(out, &r, d, &s[0], &s[1], &s[2]);
+        } else if (e == DATA) {
+            rc = pcm ? mbe_processImbe4400Data(pcm, &r, d, &s[0], &s[1], &s[2])
+                     : mbe_processImbe4400Dataf(out, &r, d, &s[0], &s[1], &s[2]);
+        } else if (e == FRAME) {
+            rc = pcm ? mbe_processImbe7200x4400Frame(pcm, &r, (const char (*)[23])fr, pd, &s[0], &s[1], &s[2])
+                     : mbe_processImbe7200x4400Framef(out, &r, (const char (*)[23])fr, pd, &s[0], &s[1], &s[2]);
+        } else {
+            rc = pcm ? mbe_processImbe7200x4400SoftFrame(pcm, &r, (const mbe_soft_bit(*)[23])soft, pd, &s[0], &s[1],
+                                                         &s[2])
+                     : mbe_processImbe7200x4400SoftFramef(out, &r, (const mbe_soft_bit(*)[23])soft, pd, &s[0], &s[1],
+                                                          &s[2]);
+        }
+    }
+    require(rc >= 0);
+    require((r.flags & MBE_PROCESS_FLAG_MUTE) == 0u);
+}
+
+/* A stream: FRAMES frames of parameter bits, and their output through every
+ * entry point. */
+struct stream {
+    char bits[FRAMES][88];
+    float out[ENTRIES][FRAMES][160];
+    short pcm[ENTRIES][FRAMES][160];
+};
+
+static struct stream stream_buffer;
+
+static void
+play_stream(struct stream* st, enum codec c, int entries) {
+    for (int e = 0; e < entries; ++e) {
+        mbe_parms f[3], p[3];
+        mbe_initMbeParms(&f[0], &f[1], &f[2]);
+        mbe_initMbeParms(&p[0], &p[1], &p[2]);
+        for (int k = 0; k < FRAMES; ++k) {
+            play(c, (enum entry)e, st->bits[k], st->out[e][k], NULL, f);
+            play(c, (enum entry)e, st->bits[k], NULL, st->pcm[e][k], p);
+        }
+    }
+}
+
+struct reach {
+    int upper, lower, past_old, pcm_upper, pcm_lower, pcm_minus_32767;
+};
+
+/* The float samples within the full-scale bounds and alike through every entry
+ * point, the 16-bit ones the float ones rounded and saturated here. */
+static struct reach
+check_full_scale(const struct stream* st, const char* what) {
+    struct reach r = {0, 0, 0, 0, 0, 0};
+    for (int k = 0; k < FRAMES; ++k) {
+        for (int n = 0; n < 160; ++n) {
+            const float x = st->out[DATA][k][n];
+            for (int e = 1; e < ENTRIES; ++e) {
+                if (!same_float(st->out[e][k][n], x) || st->pcm[e][k][n] != st->pcm[DATA][k][n]) {
+                    printf("%s: entry %d frame %d sample %d differs from the data path\n", what, e, k, n);
+                    require(0);
+                }
+            }
+            if (!(x <= UPPER && x >= LOWER)) {
+                printf("%s: frame %d sample %d: %.9g beyond full scale\n", what, k, n, (double)x);
+                require(0);
+            }
+            const short want = nearest16(x);
+            if (st->pcm[DATA][k][n] != want) {
+                printf("%s: frame %d sample %d: 16-bit %d, the float %.9g gives %d\n", what, k, n, st->pcm[DATA][k][n],
+                       (double)x, want);
+                require(0);
+            }
+            r.upper += same_float(x, UPPER);
+            r.lower += same_float(x, LOWER);
+            r.past_old += fabsf(x) > HEADROOM;
+            r.pcm_upper += want == 32767;
+            r.pcm_lower += want == -32768;
+            r.pcm_minus_32767 += want == -32767;
+        }
+    }
+    printf("%s: %d samples past the old limit, %d at +32767 (float 32767 / 7), %d at -32768 (float -32768 / 7)\n", what,
+           r.past_old, r.pcm_upper, r.pcm_lower);
+    require(r.upper > 0 && r.lower > 0 && r.past_old > 0 && r.pcm_upper > 0 && r.pcm_lower > 0);
+    return r;
+}
+
+static void
+fill(struct stream* st, void (*gen)(char*, int), uint32_t seed) {
+    rng_state = seed;
+    for (int k = 0; k < FRAMES; ++k) {
+        memset(st->bits[k], 0, sizeof(st->bits[k]));
+        gen(st->bits[k], k);
+    }
+}
+
+/* The float samples within the old limit and reaching it; mbe_floattoshort()
+ * on them within +-31128, reaching both. */
+static void
+check_headroom(const float* x, int n, const char* what) {
+    int at = 0, pcm_at = 0;
+    for (int i = 0; i < n; i += 160) {
+        short pcm[160];
+        mbe_floattoshort(x + i, pcm);
+        for (int j = 0; j < 160; ++j) {
+            const float v = x[i + j];
+            require(fabsf(v) <= HEADROOM);
+            at += same_float(fabsf(v), HEADROOM);
+            require(pcm[j] == truncated16(v) && pcm[j] >= -HEADROOM_PCM && pcm[j] <= HEADROOM_PCM);
+            pcm_at += (pcm[j] == HEADROOM_PCM) || (pcm[j] == -HEADROOM_PCM);
+        }
+    }
+    printf("%s: %d samples at the old limit\n", what, at);
+    require(at > 0 && pcm_at > 0);
+}
+
+static void
+test_codec(enum codec c, void (*gen)(char*, int), uint32_t seed, const char* what) {
+    struct stream* st = &stream_buffer;
+    fill(st, gen, seed);
+    play_stream(st, c, ENTRIES);
+    (void)check_full_scale(st, what);
+    /* mbe_floattoshort() on the same float samples: the old limit. */
+    int pcm_at = 0;
+    for (int k = 0; k < FRAMES; ++k) {
+        short pcm[160];
+        mbe_floattoshort(st->out[DATA][k], pcm);
+        for (int n = 0; n < 160; ++n) {
+            require(pcm[n] == truncated16(st->out[DATA][k][n]));
+            pcm_at += (pcm[n] == HEADROOM_PCM) || (pcm[n] == -HEADROOM_PCM);
+        }
+    }
+    require(pcm_at > 0);
+}
+
+/* ProVoice on the P25 loud speech's bits, through the IMBE 4400 data path
+ * with its flag: the old limit, and truncation. */
+static void
+test_provoice(void) {
+    struct stream* st = &stream_buffer;
+    mbe_parms a, b;
+    mbe_initMbeParms(&p25_history, &a, &b);
+    fill(st, p25_speech, 1u);
+    mbe_parms f[3], p[3];
+    mbe_initMbeParms(&f[0], &f[1], &f[2]);
+    mbe_initMbeParms(&p[0], &p[1], &p[2]);
+    int at = 0;
+    for (int k = 0; k < FRAMES; ++k) {
+        play(PROVOICE_DATA, DATA, st->bits[k], st->out[0][k], NULL, f);
+        play(PROVOICE_DATA, DATA, st->bits[k], NULL, st->pcm[0][k], p);
+        for (int n = 0; n < 160; ++n) {
+            const float x = st->out[0][k][n];
+            require(fabsf(x) <= HEADROOM);
+            require(st->pcm[0][k][n] == truncated16(x));
+            at += same_float(fabsf(x), HEADROOM);
+        }
+    }
+    printf("provoice: %d samples at the old limit\n", at);
+    require(at > 0);
+}
+
+/* The public synthesizers on loud input: the old limit. */
+static void
+test_public_synthesizers(void) {
+    char d[49];
+    float out[160 * 4];
+    mbe_parms tone;
+
+    r33_tone(d, 0);
+    memset(&tone, 0, sizeof(tone));
+    for (int k = 0; k < 4; ++k) {
+        mbe_synthesizeTonef(out + (160 * k), d, &tone);
+    }
+    check_headroom(out, 160 * 4, "mbe_synthesizeTonef()");
+
+    dstar_tone(d, 0);
+    memset(&tone, 0, sizeof(tone));
+    for (int k = 0; k < 4; ++k) {
+        mbe_synthesizeTonefdstar(out + (160 * k), d, &tone, 130);
+    }
+    check_headroom(out, 160 * 4, "mbe_synthesizeTonefdstar()");
+
+    /* The TIA-102.BABA synthesis (mbe_synthesizeSpeechf(), float, and
+     * mbe_synthesizeSpeech(), 16-bit) of the P25 loud speech's last decoded
+     * model: eq 116 holds its amplitudes' sum under the threshold, so the
+     * frame is driven past the limit by a caller's unvoiced overlap instead,
+     * huge finite samples of either sign in its previousUw (which plays as
+     * stored, test_subframe_synthesis). */
+    mbe_parms prev, unused;
+    mbe_initMbeParms(&p25_history, &prev, &unused);
+    char imbe_d[88];
+    for (int k = 0; k < 8; ++k) {
+        p25_speech(imbe_d, k);
+    }
+    const mbe_parms model = p25_history;
+    mbe_initMbeParms(&prev, &unused, &unused);
+    for (int k = 0; k < 4; ++k) {
+        mbe_parms c = model;
+        if (k >= 2) {
+            for (int n = 128; n < 256; n += 7) {
+                prev.previousUw[n] = ((n / 7) % 2 == 0) ? 1e6f : -1e6f;
+            }
+        }
+        mbe_parms cs = c, ps = prev;
+        short pcm[160];
+        mbe_setThreadRngSeed(7u);
+        mbe_synthesizeSpeechf(out + (160 * k), &c, &prev);
+        mbe_setThreadRngSeed(7u);
+        mbe_synthesizeSpeech(pcm, &cs, &ps);
+        for (int n = 0; n < 160; ++n) {
+            require(pcm[n] == truncated16(out[(160 * k) + n]));
+        }
+    }
+    check_headroom(out, 160 * 4, "mbe_synthesizeSpeechf()");
+}
+
+int
+main(void) {
+    test_codec(DSTAR, dstar_speech, 197975u, "dstar speech");
+    test_codec(DSTAR, dstar_tone, 1u, "dstar tone");
+    test_codec(R33, r33_speech, 777u, "rate 33 speech");
+    test_codec(R33, r33_tone, 1u, "rate 33 tone");
+    mbe_parms a, b;
+    mbe_initMbeParms(&p25_history, &a, &b);
+    test_codec(P25, p25_speech, 1u, "p25 speech");
+    mbe_initMbeParms(&p25_history, &a, &b);
+    test_codec(P25, p25_tone, 1u, "p25 tone");
+    test_provoice();
+    test_public_synthesizers();
+    puts("output clip: D-STAR, P25 and rate 33 at int16 full scale through every entry point; ProVoice, the public "
+         "synthesizers and mbe_floattoshort() at 0.95 of full scale");
+    return 0;
+}

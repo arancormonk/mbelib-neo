@@ -404,12 +404,28 @@ assert_mute_noise(const float* x) {
     (void)r;
 }
 
-/** The library's float output limit (95% of full scale), applied to a sum. */
+/* The rate-33 path's float output limit, int16 full scale on the float scale
+ * (32767 / 7, and the float nearest -32768 / 7, whose product with 7 rounds to
+ * -32768), where DVSI's decoders clip. */
+#define K_OUTPUT_UPPER 4681.0f
+#define K_OUTPUT_LOWER (-4681.14306640625f)
+/* The library's headroom (95% of full scale), which the public tone
+ * synthesizer mbe_synthesizeTonef() keeps. */
+#define K_HEADROOM     ((32767.0f * 0.95f) / 7.0f)
+
+/** The rate-33 path's float output limit, applied to a sum. */
 static void
 limit_sum(float* x, int n) {
-    const float limit = (32767.0f * 0.95f) / 7.0f;
     for (int i = 0; i < n; ++i) {
-        x[i] = (x[i] > limit) ? limit : ((x[i] < -limit) ? -limit : x[i]);
+        x[i] = (x[i] > K_OUTPUT_UPPER) ? K_OUTPUT_UPPER : ((x[i] < K_OUTPUT_LOWER) ? K_OUTPUT_LOWER : x[i]);
+    }
+}
+
+/** The library's headroom, applied to a sum. */
+static void
+limit_headroom(float* x, int n) {
+    for (int i = 0; i < n; ++i) {
+        x[i] = (x[i] > K_HEADROOM) ? K_HEADROOM : ((x[i] < -K_HEADROOM) ? -K_HEADROOM : x[i]);
     }
 }
 
@@ -530,6 +546,16 @@ tone_ad_of(const char tone[49]) {
         ad = (ad << 1) | tone[i];
     }
     return (ad << 1) | tone[44];
+}
+
+/* The tone of a tone frame's bits as the rate-33 path plays it once it sounds
+ * on its own: the library's renderer unlimited, from the phases `phases`
+ * holds (updated), then the path's limit, applied here (limit_sum()). The
+ * public mbe_synthesizeTonef() limits at the library's headroom instead. */
+static void
+r33_tone(float out[160], const char tone[49], mbe_parms* phases) {
+    mbe_renderToneAmbe2450f(out, phases, tone_id_of(tone), tone_ad_of(tone), MBE_OUTPUT_UNLIMITED);
+    limit_sum(out, 160);
 }
 
 /*
@@ -864,7 +890,7 @@ test_valid_tone_keeps_state(void) {
      * mbe_startToneAmbe2450() gives it (test_tone_start_phase()). */
     mbe_startToneAmbe2450(&tone_state, 7);
     mbe_startToneAmbe2450(&unlimited_state, 7);
-    mbe_synthesizeTonef(expected, tone, &tone_state);
+    r33_tone(expected, tone, &tone_state);
     mbe_renderToneAmbe2450f(unlimited, &unlimited_state, 7, 127, MBE_OUTPUT_UNLIMITED);
     /* What a lost frame would repeat: the last frame, which fades out under
      * the tone's first 80 samples while the tone fades in; the crossfade is
@@ -886,12 +912,12 @@ test_valid_tone_keeps_state(void) {
     assert(s.cur.Vl[0] == 0);
 
     /* The tone goes on at once: its second frame is the tone alone. */
-    mbe_synthesizeTonef(expected, tone, &tone_state);
+    r33_tone(expected, tone, &tone_state);
     stream_frame(&s, tone, 0, 0);
     assert(matches_reference(s.out, expected, 160));
 
     /* The zero-amplitude ID 255 is a lost frame: the tone repeats, at once. */
-    mbe_synthesizeTonef(expected, tone, &tone_state);
+    r33_tone(expected, tone, &tone_state);
     pack_tone(tone, 255);
     stream_frame(&s, tone, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_TONE));
@@ -2658,7 +2684,7 @@ test_tone_after_repeated_tone(void) {
     stream_frame(&s, erasure, 0, 0);
     mbe_parms phases = s.cur;
     float want[160];
-    mbe_synthesizeTonef(want, other, &phases);
+    r33_tone(want, other, &phases);
     stream_frame(&s, other, 0, 0);
     assert(matches_reference(s.out, want, 160));
     assert(s.prev_enh.Vl[0] == tone_word(32) && s.cur.repeatCount == 0);
@@ -2666,15 +2692,24 @@ test_tone_after_repeated_tone(void) {
 
 /* ---- Mixed frames are limited once, after the mix ---- */
 
-/* The library's float output limit (95% of full scale). */
-#define K_OUTPUT_LIMIT ((32767.0f * 0.95f) / 7.0f)
+/* The output limit of the sign of `x` (K_OUTPUT_UPPER, K_OUTPUT_LOWER). */
+static double
+limit_of_sign(float x) {
+    return (x < 0.0f) ? (double)K_OUTPUT_LOWER : (double)K_OUTPUT_UPPER;
+}
+
+/* Whether `x` passes the output limit of its sign. */
+static int
+past_limit(float x) {
+    return x > K_OUTPUT_UPPER || x < K_OUTPUT_LOWER;
+}
 
 /* Whether `x` exceeds the output limit at a sample of [from, to) where `other`
  * is audible and of the opposite sign. */
 static int
 overloads_against(const float* x, const float* other, int from, int to) {
     for (int n = from; n < to; ++n) {
-        if (fabsf(x[n]) > K_OUTPUT_LIMIT && fabsf(other[n]) > 1.0f && ((x[n] < 0.0f) != (other[n] < 0.0f))) {
+        if (past_limit(x[n]) && fabsf(other[n]) > 1.0f && ((x[n] < 0.0f) != (other[n] < 0.0f))) {
             return 1;
         }
     }
@@ -2697,15 +2732,14 @@ overloads_against(const float* x, const float* other, int from, int to) {
  */
 static int
 limited_once_at(const float* out, const float* a, const float* b, double least) {
-    const double limit = (double)K_OUTPUT_LIMIT;
     int count = 0;
     for (int n = 0; n < 80; ++n) {
-        const double sign = (a[n] < 0.0f) ? -1.0 : 1.0;
+        const double limit = fabs(limit_of_sign(a[n]));
         if (fabs((double)a[n]) - fabs((double)b[n]) <= limit || fabs((double)b[n]) < least
             || ((a[n] < 0.0f) == (b[n] < 0.0f))) {
             continue;
         }
-        const double once = sign * limit;
+        const double once = limit_of_sign(a[n]);
         const double twice = once + (double)b[n];
         if (!(fabs((double)out[n] - once) <= K_FAST_MATH_ULPS * limit)
             || !(fabs((double)out[n] - twice) >= 0.5 * least)) {
@@ -2784,7 +2818,7 @@ test_limit_tone_over_speech(void) {
     const struct stream before = s;
     mbe_parms phases = before.cur;
     mbe_startToneAmbe2450(&phases, 7);
-    mbe_synthesizeTonef(tone_out, tone, &phases);
+    r33_tone(tone_out, tone, &phases);
     repeat_reference_out(speech, &before, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
     repeat_reference_out(limited, &before, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED);
     stream_frame(&s, tone, 0, 0);
@@ -2798,7 +2832,7 @@ test_limit_tone_over_speech(void) {
     limit_sum(twice, 160);
     int overload = 0;
     for (int n = 0; n < 40; ++n) {
-        overload |= fabsf(speech[n]) > 1.2f * K_OUTPUT_LIMIT;
+        overload |= fabsf(speech[n]) > 1.2f * K_OUTPUT_UPPER;
     }
     assert(overload);
     assert(close_mix(s.out, want, tone_out, speech, 0, 160));
@@ -2832,7 +2866,7 @@ test_limit_mute_over_speech(void) {
     assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
     int overload = 0;
     for (int n = 0; n < 160; ++n) {
-        overload |= fabsf(fade[n]) > K_OUTPUT_LIMIT;
+        overload |= past_limit(fade[n]);
         want[n] = fade[n] + noise[n];
     }
     limit_sum(want, 160);
@@ -2851,9 +2885,11 @@ test_limit_mute_over_speech(void) {
  * amplitude of tone_oscillator() at every sample, for single tones (IDs 32
  * and 7), a DTMF tone (129), a KNOX tone (145) and the four call-progress
  * tones (160-163; TIA-102.BABA-1 Table 9), at several levels, from running
- * phases; limited, it is the limited renderer (mbe_synthesizeTonef()) bit
- * for bit; and the phases it leaves are the same either way. At AD 127 a
- * single tone and a DTMF tone run past the output limit unlimited.
+ * phases; limited at the library's headroom, it is the public renderer
+ * (mbe_synthesizeTonef()) bit for bit, and limited at full scale the
+ * unlimited tone under the rate-33 path's limit; and the phases it leaves
+ * are the same either way. At AD 127 a single tone and a DTMF tone run past
+ * full scale unlimited, where the two limits part.
  */
 static void
 test_unlimited_tone_rendering(void) {
@@ -2872,17 +2908,26 @@ test_unlimited_tone_rendering(void) {
             u = start;
             l = start;
             pack_tone_ad(tone, ids[i], ads[a]);
+            mbe_parms f = start;
+            float full[160], headroom[160];
             mbe_renderToneAmbe2450f(unlimited, &u, ids[i], ads[a], MBE_OUTPUT_UNLIMITED);
             mbe_synthesizeTonef(limited, tone, &l);
+            mbe_renderToneAmbe2450f(full, &f, ids[i], ads[a], MBE_OUTPUT_LIMITED_FULL_SCALE);
             tone_oscillator(osc, &start, ids[i], ads[a], &envelope);
             for (int n = 0; n < 160; ++n) {
                 assert(fabs((double)unlimited[n] - osc[n]) <= 1e-5 * (1.0 + envelope));
             }
             assert(u.swn == l.swn && u.tonePhase == l.tonePhase);
+            assert(u.swn == f.swn && u.tonePhase == f.tonePhase);
+            memcpy(headroom, unlimited, sizeof(headroom));
+            limit_headroom(headroom, 160);
             limit_sum(unlimited, 160);
-            assert(matches_reference(unlimited, limited, 160));
+            /* The public synthesizer at the headroom, the path's limit at full scale. */
+            assert(matches_reference(headroom, limited, 160));
+            assert(matches_reference(unlimited, full, 160));
             if (tones_sound() && ads[a] == 127 && (ids[i] == 32 || ids[i] == 129)) {
-                assert(envelope > (double)K_OUTPUT_LIMIT);
+                assert(envelope > (double)K_OUTPUT_UPPER);
+                assert(!matches_reference(full, limited, 160));
             }
         }
     }
@@ -2894,7 +2939,7 @@ static void
 tone_tails(const char tone[49], const mbe_parms* phases, float unlimited[160], float limited[160]) {
     mbe_parms u = *phases, l = *phases;
     mbe_renderToneAmbe2450f(unlimited, &u, tone_id_of(tone), tone_ad_of(tone), MBE_OUTPUT_UNLIMITED);
-    mbe_synthesizeTonef(limited, tone, &l);
+    r33_tone(limited, tone, &l);
     for (int n = 0; n < 160; ++n) {
         const float fade = (n < 80) ? (1.0f - ((float)n / 80.0f)) : 0.0f;
         unlimited[n] *= fade;
@@ -2924,7 +2969,7 @@ test_loud_tone_tail(void) {
         stream_frame(&s, tone, 0, 0);
         for (int r = 0; r < 3; ++r) {
             mbe_parms phases = s.cur;
-            mbe_synthesizeTonef(expected, tone, &phases);
+            r33_tone(expected, tone, &phases);
             stream_frame(&s, erasure, 0, 0);
             assert(has_flag(&s, MBE_PROCESS_FLAG_REPEAT) && !has_flag(&s, MBE_PROCESS_FLAG_MUTE));
             assert(matches_reference(s.out, expected, 160));
@@ -2990,7 +3035,7 @@ test_loud_tone_first_frame(void) {
         mbe_startToneAmbe2450(&u, ids[k >> 1]);
         mbe_startToneAmbe2450(&l, ids[k >> 1]);
         mbe_renderToneAmbe2450f(unlimited, &u, ids[k >> 1], 127, MBE_OUTPUT_UNLIMITED);
-        mbe_synthesizeTonef(limited, tone, &l);
+        r33_tone(limited, tone, &l);
         if (after_mute) {
             memset(speech, 0, sizeof(speech));
         } else {
@@ -3009,7 +3054,7 @@ test_loud_tone_first_frame(void) {
         assert(matches_reference(s.out + 80, limited + 80, 80));
         assert(!tones_sound() || differs_by(s.out, before_fix, K_LIMIT_TWICE_MARGIN));
         /* The steady tone: the limited renderer, bit for bit. */
-        mbe_synthesizeTonef(limited, tone, &l);
+        r33_tone(limited, tone, &l);
         stream_frame(&s, tone, 0, 0);
         assert(matches_reference(s.out, limited, 160));
     }
@@ -3159,7 +3204,7 @@ test_tone_start_phase(void) {
         mbe_parms phases = s.cur;
         float expected[160];
         pack_tone_ad(other, 32, ad);
-        mbe_synthesizeTonef(expected, other, &phases);
+        r33_tone(expected, other, &phases);
         stream_frame(&s, other, 0, 0);
         assert(matches_reference(s.out, expected, 160));
     }

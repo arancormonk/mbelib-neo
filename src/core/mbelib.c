@@ -948,7 +948,15 @@ mbe_spectralAmpEnhance(mbe_parms* cur_mp) {
 }
 
 /* Library output headroom and phase-accumulator policies; independently implemented. */
-#define MBE_FLOAT_LIMIT ((32767.0f * 0.95f) / 7.0f)
+#define MBE_FLOAT_LIMIT            ((32767.0f * 0.95f) / 7.0f)
+/* int16 full scale on the float scale (int16 / 7), where DVSI's decoders
+ * clip: 32767 / 7 is 4681 exactly, and the lower bound is the float nearest
+ * -32768 / 7 (0xc5924925), whose product with 7, -32768.0015 exactly, rounds
+ * to -32768 in float and to the nearest integer alike. So the 16-bit sample a
+ * float caller forms from a limited sample (7 x, rounded to nearest) is the
+ * one the `short` entry points give (mbe_floattoshort_nearest()). */
+#define MBE_FLOAT_FULL_SCALE_UPPER 4681.0f
+#define MBE_FLOAT_FULL_SCALE_LOWER (-4681.14306640625f)
 
 static float
 mbe_clipFloatSample(float sample) {
@@ -965,9 +973,41 @@ mbe_clipFloatSample(float sample) {
     return sample;
 }
 
+/* mbe_clipFloatSample() at int16 full scale, whose two bounds differ: each
+ * side compared with its own bound's magnitude, an infinity limited, NaN
+ * passed through, by the bit pattern as there. */
+static float
+mbe_clipFullScaleSample(float sample) {
+    uint32_t bits;
+    uint32_t upper_bits;
+    uint32_t lower_bits;
+    const float upper = MBE_FLOAT_FULL_SCALE_UPPER;
+    const float lower = MBE_FLOAT_FULL_SCALE_LOWER;
+    memcpy(&bits, &sample, sizeof(bits));
+    memcpy(&upper_bits, &upper, sizeof(upper_bits));
+    memcpy(&lower_bits, &lower, sizeof(lower_bits));
+    const volatile uint32_t magnitude = bits & UINT32_C(0x7fffffff);
+    if (magnitude <= UINT32_C(0x7f800000)) {
+        if ((bits & UINT32_C(0x80000000)) != 0) {
+            if (magnitude > (lower_bits & UINT32_C(0x7fffffff))) {
+                return lower;
+            }
+        } else if (magnitude > upper_bits) {
+            return upper;
+        }
+    }
+    return sample;
+}
+
 void
-mbe_clipFloatBuffer(float* samples, int count) {
-    if (samples == NULL || count <= 0) {
+mbe_clipFloatBuffer(float* samples, int count, enum mbe_output_limit limit) {
+    if (samples == NULL || count <= 0 || limit == MBE_OUTPUT_UNLIMITED) {
+        return;
+    }
+    if (limit == MBE_OUTPUT_LIMITED_FULL_SCALE) {
+        for (int i = 0; i < count; ++i) {
+            samples[i] = mbe_clipFullScaleSample(samples[i]);
+        }
         return;
     }
     for (int i = 0; i < count; ++i) {
@@ -1002,15 +1042,20 @@ mbe_toneAmplitude(double level_db) {
 }
 
 /* A tone whose gain moves linearly from from_gain to gain over the first
- * `ramp` samples (none for 0), each sample limited after the gain is applied,
+ * `ramp` samples (none for 0), each sample limited after the gain is applied
+ * (at the library's headroom or at int16 full scale, as `output` says),
  * unless the caller fades or mixes the tone and limits the result. The two
  * oscillators advance by step1 and step2 a sample (one component when the two
  * are equal or step2 is 0) from the phases mp carries. The sample loop is the
- * same in both modes: it limits every sample as it computes it (the limiter's
- * classification keeps the loop scalar, so fast-math cannot vectorize it with
- * other sine code) and keeps the unlimited sample beside it, and only after
- * the loop is the unlimited frame chosen. So the limited rendering is computed
- * exactly as before, and limiting the unlimited one gives it bit for bit. */
+ * same in every mode: it limits every sample at the library's headroom as it
+ * computes it (the limiter's classification keeps the loop scalar, so
+ * fast-math cannot vectorize it with other sine code) and keeps the unlimited
+ * sample beside it, and only after the loop is the unlimited frame chosen, or
+ * limited at full scale, sample by sample. So the rendering limited at the
+ * headroom is computed exactly as before, limiting the unlimited one at the
+ * same limit gives it bit for bit, and the loop that computes the samples is
+ * one for every mode: a limit chosen inside it moved the D-STAR path's tone
+ * samples by an ulp in GCC's fast-math LTO build. */
 static void
 mbe_renderToneRampf(float* out, mbe_parms* mp, uint32_t step1, uint32_t step2, float from_gain, float gain, int ramp,
                     enum mbe_output_limit output) {
@@ -1039,6 +1084,10 @@ mbe_renderToneRampf(float* out, mbe_parms* mp, uint32_t step1, uint32_t step2, f
     }
     if (output == MBE_OUTPUT_UNLIMITED) {
         memcpy(out, unlimited, sizeof(unlimited));
+    } else if (output == MBE_OUTPUT_LIMITED_FULL_SCALE) {
+        for (int n = 0; n < 160; ++n) {
+            out[n] = mbe_clipFullScaleSample(unlimited[n]);
+        }
     }
     memcpy(&mp->swn, &phase1, sizeof(phase1));
     mp->tonePhase = phase2;
@@ -1228,16 +1277,17 @@ mbe_synthesizeTonefdstar(float* aout_buf, const char* ambe_d, mbe_parms* cur_mp,
         mbe_synthesizeSilencef(aout_buf);
         return;
     }
-    mbe_renderToneDstarf(aout_buf, cur_mp, ID1, mbe_tone_dstar_volume(ambe_d));
+    mbe_renderToneDstarf(aout_buf, cur_mp, ID1, mbe_tone_dstar_volume(ambe_d), MBE_OUTPUT_LIMITED);
 #endif
 }
 
 void
-mbe_renderToneDstarf(float* aout_buf, mbe_parms* mp, int index, int volume) {
+mbe_renderToneDstarf(float* aout_buf, mbe_parms* mp, int index, int volume, enum mbe_output_limit output) {
 #ifdef DISABLE_AMBE_TONES
     (void)mp;
     (void)index;
     (void)volume;
+    (void)output;
     mbe_synthesizeSilencef(aout_buf);
 #else
     uint32_t step1, step2;
@@ -1246,18 +1296,20 @@ mbe_renderToneDstarf(float* aout_buf, mbe_parms* mp, int index, int volume) {
         mbe_synthesizeSilencef(aout_buf);
         return;
     }
-    mbe_renderTonef(aout_buf, mp, step1, step2, mbe_toneAmplitude(mbe_tone_dstar_level_db(volume)), MBE_OUTPUT_LIMITED);
+    mbe_renderTonef(aout_buf, mp, step1, step2, mbe_toneAmplitude(mbe_tone_dstar_level_db(volume)), output);
 #endif
 }
 
 void
-mbe_renderToneDstarFromf(float* aout_buf, mbe_parms* mp, int index, int from_volume, int volume, int ramp) {
+mbe_renderToneDstarFromf(float* aout_buf, mbe_parms* mp, int index, int from_volume, int volume, int ramp,
+                         enum mbe_output_limit output) {
 #ifdef DISABLE_AMBE_TONES
     (void)mp;
     (void)index;
     (void)from_volume;
     (void)volume;
     (void)ramp;
+    (void)output;
     mbe_synthesizeSilencef(aout_buf);
 #else
     uint32_t step1, step2;
@@ -1268,7 +1320,7 @@ mbe_renderToneDstarFromf(float* aout_buf, mbe_parms* mp, int index, int from_vol
     }
     mbe_renderToneRampf(aout_buf, mp, step1, step2, mbe_toneAmplitude(mbe_tone_dstar_level_db(from_volume)),
                         mbe_toneAmplitude(mbe_tone_dstar_level_db(volume)), (ramp > 0 && ramp <= 160) ? ramp : 0,
-                        MBE_OUTPUT_LIMITED);
+                        output);
 #endif
 }
 
@@ -1798,22 +1850,21 @@ mbe_synthesizeSpeechCore(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp,
         mbe_render_spec_frame(aout_buf, cur_mp, prev_mp, N);
     }
 
-    /* Convert s(n) to output scale, then limit overloads to 95% headroom,
-     * unless the caller mixes another signal in and limits the sum. */
+    /* Convert s(n) to output scale, then limit overloads, at 95% headroom or
+     * at int16 full scale as the caller asks, unless the caller mixes another
+     * signal in and limits the sum. */
     for (int i = 0; i < N; i++) {
         aout_buf[i] *= MBE_SPEECH_OUTPUT_GAIN;
     }
-    if (options->output == MBE_OUTPUT_LIMITED) {
-        mbe_clipFloatBuffer(aout_buf, N);
-    }
+    mbe_clipFloatBuffer(aout_buf, N, options->output);
 }
 
 void
 mbe_synthesizeSpeechScaledf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0, double magnitude_gain,
                             enum mbe_mute_noise mute_noise, enum mbe_voiced_synthesis voiced,
-                            enum mbe_amplitude_limit limit) {
-    const struct mbe_speech_options options = {mute_noise,         voiced,         limit, MBE_SYNTHESIS_CONTINUES,
-                                               MBE_OUTPUT_LIMITED, &magnitude_gain};
+                            enum mbe_amplitude_limit limit, enum mbe_output_limit output) {
+    const struct mbe_speech_options options = {mute_noise, voiced,         limit, MBE_SYNTHESIS_CONTINUES,
+                                               output,     &magnitude_gain};
     mbe_synthesizeSpeechCore(aout_buf, cur_mp, prev_mp, MBE_SMOOTHING_PRE_ENH_RM0, rm0, &options);
 }
 
