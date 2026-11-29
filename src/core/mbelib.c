@@ -1010,7 +1010,11 @@ mbe_spectralAmpEnhance(mbe_parms* cur_mp) {
 }
 
 /* Library output headroom and phase-accumulator policies; independently implemented. */
-#define MBE_FLOAT_LIMIT            ((32767.0f * 0.95f) / 7.0f)
+/* (32767 * 0.95) / 7 as float arithmetic forms it, each step rounded to float
+ * (0x458af79a), written out: MSVC's /fp:fast folds the expression
+ * ((32767.0f * 0.95f) / 7.0f) without rounding the product, to the float one
+ * step below (0x458af799), and the library then limited there. */
+#define MBE_FLOAT_LIMIT            4446.9501953125f
 /* int16 full scale on the float scale (int16 / 7), where DVSI's decoders
  * clip: 32767 / 7 is 4681 exactly, and the lower bound is the float nearest
  * -32768 / 7 (0xc5924925), whose product with 7, -32768.00146484375 exactly,
