@@ -947,6 +947,10 @@ ambe2400_mute_repeat_limit(float* aout_buf, const mbe_process_result* result, co
     for (int i = 0; i < 160; ++i) {
         aout_buf[i] = (audible ? aout_buf[i] : 0.0f) + noise[i];
     }
+    /* The fade was limited at full scale, and the noise can carry a sample
+     * past it: the sum is limited again (a sample under the limit stays as
+     * it is, bit for bit). */
+    mbe_clipFloatBuffer(aout_buf, 160, MBE_OUTPUT_LIMITED_FULL_SCALE);
 }
 
 /*
@@ -1160,13 +1164,17 @@ ambe2400_held_tone(const mbe_parms* prev_mp, int* index, int* volume) {
 /* Crossfade from `outgoing` to the frame in aout_buf over the first
  * MBE_AMBE2400_TONE_FADE samples. The samples after them are not touched: a
  * blend at a gain of 1 is not the frame's own sample in a build whose
- * floating-point mode lets the compiler rearrange it. */
+ * floating-point mode lets the compiler rearrange it. Both parts were limited
+ * at full scale, and the rounded blend of two samples at a bound can pass it
+ * by a float step: the blended samples are limited again (one under the limit
+ * stays as it is, bit for bit). */
 static void
 ambe2400_fade_in_over(float* aout_buf, const float* outgoing) {
     for (int n = 0; n < MBE_AMBE2400_TONE_FADE; ++n) {
         const float gain = (float)n / (float)MBE_AMBE2400_TONE_FADE;
         aout_buf[n] = (gain * aout_buf[n]) + ((1.0f - gain) * outgoing[n]);
     }
+    mbe_clipFloatBuffer(aout_buf, MBE_AMBE2400_TONE_FADE, MBE_OUTPUT_LIMITED_FULL_SCALE);
 }
 
 /* Whether the last frame played speech: not muted by the error level or at the
