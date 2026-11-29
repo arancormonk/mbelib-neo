@@ -63,11 +63,18 @@ rnd(void) {
     return rng_state;
 }
 
+/* An assertion that names its caller's line on stderr (the assert itself
+ * names this function's), so a failure in a log says which check failed. */
 static void
-require(int condition) {
+require_at(int condition, int line) {
+    if (!condition) {
+        fprintf(stderr, "test_output_clip: check failed at line %d\n", line);
+    }
     assert(condition);
     (void)condition;
 }
+
+#define require(condition) require_at((condition), __LINE__)
 
 static int
 same_float(float a, float b) {
@@ -726,6 +733,10 @@ test_public_speech(void) {
 
 int
 main(void) {
+    /* Unbuffered: the diagnostics printed before a failed check reach the log
+     * on a C library that buffers a piped stdout fully (MSVC's), where the
+     * abort would drop them. */
+    setvbuf(stdout, NULL, _IONBF, 0);
     test_codec(DSTAR, dstar_speech, 197975u, "dstar speech");
     const int tones = tones_built();
     /* A build with tones plays them (a renderer silenced there fails). */
