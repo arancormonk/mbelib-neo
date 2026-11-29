@@ -1198,8 +1198,11 @@ pitch_matches(float stored, float want) {
 }
 
 /* Whether the pitch law's float may be rounded otherwise in the library than
- * in this test (fast-math, x87 excess precision). */
-#if LIBRARY_FAST_MATH || !defined(FLT_EVAL_METHOD) || (FLT_EVAL_METHOD != 0)
+ * in this test (fast-math, x87 excess precision, or a natively tuned library
+ * whose target fuses multiply-adds: it contracts the law's argument, which
+ * this test, compiled for the default target, forms as written, and exp2f()
+ * of the two arguments differs by 4 ulps at b0 10 and 3 at 121 and 122). */
+#if LIBRARY_FAST_MATH || !defined(FLT_EVAL_METHOD) || (FLT_EVAL_METHOD != 0) || defined(MBELIB_TEST_LIBRARY_NATIVE_FMA)
 #define LAW_INEXACT 1
 #else
 #define LAW_INEXACT 0
@@ -1354,7 +1357,10 @@ test_dstar_played_pitches(void) {
          * asan-ubsan-debug, notones-debug, simd-debug, v3-debug), within 8
          * ulps where it cannot (LAW_INEXACT: the fast-math builds evaluate
          * the law's exp2f otherwise, GCC's dev-release by 3 ulps at b0 10 and
-         * 5 at b0 121 and 122; the 32-bit builds' excess precision). What the
+         * 5 at b0 121 and 122; the 32-bit builds' excess precision; a natively
+         * tuned Release library on a host that fuses multiply-adds, which
+         * contracts the law's argument where this test does not, 4 ulps at b0
+         * 10 and 3 at 121 and 122, with glibc and musl alike). What the
          * tolerance cannot catch there is a change of the law's own value by
          * under 8 ulps; a class D pitch that departs from the nominal f0 fails
          * in every build. */
