@@ -33,6 +33,13 @@ int mbe_imbe4400_tone_row(int i, int* b0, int* b1, int* l1, int* l2);
  * for a row of one amplitude, -1 past the last row. */
 int mbe_imbe4400_tone_row_progress(int i);
 int mbe_imbe4400_tone_first_row(int b0);
+/*
+ * The row of tone index tone_id (Table 9), for the IMBE encoder's tone frames:
+ * 1 with its pitch code, voicing word, harmonics and kind (1 for call
+ * progress) where the decoder's table has it, 0 otherwise (single tones
+ * 120..122, and every index that is no tone). Any field pointer may be NULL.
+ */
+int mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int* progress);
 
 /*
  * P25's quiet-frame gain (imbe7200x4400.c; docs/dvsi-parity.md, "P25: quiet

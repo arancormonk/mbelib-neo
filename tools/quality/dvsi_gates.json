@@ -12626,5 +12626,277 @@
         "every_vector": true
       }
     ]
+  },
+  "imbe-encoder-tones-development": {
+    "description": "The IMBE encoder's tone frames: this change set is to make the IMBE (P25 full-rate) encoder send a tone as DVSI's P25 encoder does. It runs the tone detector and tracker the D-STAR and AMBE+2 encoders run (the same span offset; the tracker reset and rolled back with the analysis), and on a frame the tracker gives a tone that has a row in the P25 decoder's tone table it sends a voice frame at the row's pitch code and voicing word (found from the tone index through one lookup in the decoder's file), with the tone harmonics at a level calibrated on DVSI's P25 encodings of the tone vectors and the other harmonics low; a call-progress frame, whose tone model takes the decoder's quiet-frame gain, is raised by that law's inverse, and no other frame is; the frame after a DTMF, KNOX or call-progress tone that no tone follows keeps the row's code and word once, with the amplitudes the input has. A tone index with no row (single tones 120 to 122) is coded as speech, as before. Every decoder (D-STAR, P25, rate 33, ProVoice, TETRA) and the D-STAR and AMBE+2 encoders are to stay byte for byte as they are. How it was found: on DVSI's own bit streams of its 52 tone vectors, DVSI's P25 encoder sends a tone on the frames its rate-33 encoder sends tone frames, as voice frames whose pitch code and voicing word are the rows of the decoder's table: over the runs of three or more rate-33 tone frames of one index, the middle frame's P25 code and word name one pair per index for all 154 indices; the library's IMBE encoder has no tone detection and codes a tone by the speech analysis, at another code and level. Nothing of the change was built or measured before this declaration: the figures above come from DVSI's bits and the baseline's own tools. The library's AMBE+2 encoder, whose tracker this encoder is to share, sends no tone frame on any of the 25 development and validation speech inputs (the baseline's rows counted), and DVSI's rate-33 encoder none on them either, so the IMBE encoder's rows on the speech inputs are predicted unchanged. The scoreboard has no measure of a P25 encoder's tone frames (its encoder tone agreement is written for the D-STAR and AMBE+2 encoders) and runs no encoder on the tone vectors, so these sets can show harm, not the gain, whose evidence is a frame-by-frame comparison with DVSI's P25 bits made outside the scoreboard. The baseline is the head of the branch below, fix/ambe2450-gain-cap (2502960, whose code equals 90abf2d's; its builds are of 90abf2d). Development: every decode of every mode and every encoder row of all three encoders the baseline's (the counters count the whole scoring run; the P25 rows by the prediction above), so the IMBE encoder's paired measures (log-spectral distance against the input and against the library's decode of DVSI's encoding, envelope correlation, level) do not move at all.",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "every_vector": true
+      }
+    ]
+  },
+  "imbe-encoder-tones-validation": {
+    "description": "The IMBE encoder's tone frames: this change set is to make the IMBE (P25 full-rate) encoder send a tone as DVSI's P25 encoder does. It runs the tone detector and tracker the D-STAR and AMBE+2 encoders run (the same span offset; the tracker reset and rolled back with the analysis), and on a frame the tracker gives a tone that has a row in the P25 decoder's tone table it sends a voice frame at the row's pitch code and voicing word (found from the tone index through one lookup in the decoder's file), with the tone harmonics at a level calibrated on DVSI's P25 encodings of the tone vectors and the other harmonics low; a call-progress frame, whose tone model takes the decoder's quiet-frame gain, is raised by that law's inverse, and no other frame is; the frame after a DTMF, KNOX or call-progress tone that no tone follows keeps the row's code and word once, with the amplitudes the input has. A tone index with no row (single tones 120 to 122) is coded as speech, as before. Every decoder (D-STAR, P25, rate 33, ProVoice, TETRA) and the D-STAR and AMBE+2 encoders are to stay byte for byte as they are. How it was found: on DVSI's own bit streams of its 52 tone vectors, DVSI's P25 encoder sends a tone on the frames its rate-33 encoder sends tone frames, as voice frames whose pitch code and voicing word are the rows of the decoder's table: over the runs of three or more rate-33 tone frames of one index, the middle frame's P25 code and word name one pair per index for all 154 indices; the library's IMBE encoder has no tone detection and codes a tone by the speech analysis, at another code and level. Nothing of the change was built or measured before this declaration: the figures above come from DVSI's bits and the baseline's own tools. The library's AMBE+2 encoder, whose tracker this encoder is to share, sends no tone frame on any of the 25 development and validation speech inputs (the baseline's rows counted), and DVSI's rate-33 encoder none on them either, so the IMBE encoder's rows on the speech inputs are predicted unchanged. The scoreboard has no measure of a P25 encoder's tone frames (its encoder tone agreement is written for the D-STAR and AMBE+2 encoders) and runs no encoder on the tone vectors, so these sets can show harm, not the gain, whose evidence is a frame-by-frame comparison with DVSI's P25 bits made outside the scoreboard. The baseline is the head of the branch below, fix/ambe2450-gain-cap (2502960, whose code equals 90abf2d's; its builds are of 90abf2d). Validation: as development, every decode and every encoder row the baseline's and the IMBE encoder's paired measures unmoved.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "every_vector": true
+      }
+    ]
+  },
+  "imbe-encoder-tones-tones": {
+    "description": "The IMBE encoder's tone frames: this change set is to make the IMBE (P25 full-rate) encoder send a tone as DVSI's P25 encoder does. It runs the tone detector and tracker the D-STAR and AMBE+2 encoders run (the same span offset; the tracker reset and rolled back with the analysis), and on a frame the tracker gives a tone that has a row in the P25 decoder's tone table it sends a voice frame at the row's pitch code and voicing word (found from the tone index through one lookup in the decoder's file), with the tone harmonics at a level calibrated on DVSI's P25 encodings of the tone vectors and the other harmonics low; a call-progress frame, whose tone model takes the decoder's quiet-frame gain, is raised by that law's inverse, and no other frame is; the frame after a DTMF, KNOX or call-progress tone that no tone follows keeps the row's code and word once, with the amplitudes the input has. A tone index with no row (single tones 120 to 122) is coded as speech, as before. Every decoder (D-STAR, P25, rate 33, ProVoice, TETRA) and the D-STAR and AMBE+2 encoders are to stay byte for byte as they are. How it was found: on DVSI's own bit streams of its 52 tone vectors, DVSI's P25 encoder sends a tone on the frames its rate-33 encoder sends tone frames, as voice frames whose pitch code and voicing word are the rows of the decoder's table: over the runs of three or more rate-33 tone frames of one index, the middle frame's P25 code and word name one pair per index for all 154 indices; the library's IMBE encoder has no tone detection and codes a tone by the speech analysis, at another code and level. Nothing of the change was built or measured before this declaration: the figures above come from DVSI's bits and the baseline's own tools. The library's AMBE+2 encoder, whose tracker this encoder is to share, sends no tone frame on any of the 25 development and validation speech inputs (the baseline's rows counted), and DVSI's rate-33 encoder none on them either, so the IMBE encoder's rows on the speech inputs are predicted unchanged. The scoreboard has no measure of a P25 encoder's tone frames (its encoder tone agreement is written for the D-STAR and AMBE+2 encoders) and runs no encoder on the tone vectors, so these sets can show harm, not the gain, whose evidence is a frame-by-frame comparison with DVSI's P25 bits made outside the scoreboard. The baseline is the head of the branch below, fix/ambe2450-gain-cap (2502960, whose code equals 90abf2d's; its builds are of 90abf2d). Tones: no tone decode of any mode changes (the scoreboard runs no encoder on the tone vectors and the tone groups carry no encoder-row counter; the IMBE encoder's tone frames are measured outside the scoreboard).",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "imbe-encoder-tones-channel": {
+    "description": "The IMBE encoder's tone frames: this change set is to make the IMBE (P25 full-rate) encoder send a tone as DVSI's P25 encoder does. It runs the tone detector and tracker the D-STAR and AMBE+2 encoders run (the same span offset; the tracker reset and rolled back with the analysis), and on a frame the tracker gives a tone that has a row in the P25 decoder's tone table it sends a voice frame at the row's pitch code and voicing word (found from the tone index through one lookup in the decoder's file), with the tone harmonics at a level calibrated on DVSI's P25 encodings of the tone vectors and the other harmonics low; a call-progress frame, whose tone model takes the decoder's quiet-frame gain, is raised by that law's inverse, and no other frame is; the frame after a DTMF, KNOX or call-progress tone that no tone follows keeps the row's code and word once, with the amplitudes the input has. A tone index with no row (single tones 120 to 122) is coded as speech, as before. Every decoder (D-STAR, P25, rate 33, ProVoice, TETRA) and the D-STAR and AMBE+2 encoders are to stay byte for byte as they are. How it was found: on DVSI's own bit streams of its 52 tone vectors, DVSI's P25 encoder sends a tone on the frames its rate-33 encoder sends tone frames, as voice frames whose pitch code and voicing word are the rows of the decoder's table: over the runs of three or more rate-33 tone frames of one index, the middle frame's P25 code and word name one pair per index for all 154 indices; the library's IMBE encoder has no tone detection and codes a tone by the speech analysis, at another code and level. Nothing of the change was built or measured before this declaration: the figures above come from DVSI's bits and the baseline's own tools. The library's AMBE+2 encoder, whose tracker this encoder is to share, sends no tone frame on any of the 25 development and validation speech inputs (the baseline's rows counted), and DVSI's rate-33 encoder none on them either, so the IMBE encoder's rows on the speech inputs are predicted unchanged. The scoreboard has no measure of a P25 encoder's tone frames (its encoder tone agreement is written for the D-STAR and AMBE+2 encoders) and runs no encoder on the tone vectors, so these sets can show harm, not the gain, whose evidence is a frame-by-frame comparison with DVSI's P25 bits made outside the scoreboard. The baseline is the head of the branch below, fix/ambe2450-gain-cap (2502960, whose code equals 90abf2d's; its builds are of 90abf2d). Channel errors: no decode of the hard- or soft-decision channel-error vectors changes in any mode, and the encoder-row counter, which counts the whole run, holds all three encoders' rows.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "imbe-encoder-tones-final": {
+    "description": "The IMBE encoder's tone frames: this change set is to make the IMBE (P25 full-rate) encoder send a tone as DVSI's P25 encoder does. It runs the tone detector and tracker the D-STAR and AMBE+2 encoders run (the same span offset; the tracker reset and rolled back with the analysis), and on a frame the tracker gives a tone that has a row in the P25 decoder's tone table it sends a voice frame at the row's pitch code and voicing word (found from the tone index through one lookup in the decoder's file), with the tone harmonics at a level calibrated on DVSI's P25 encodings of the tone vectors and the other harmonics low; a call-progress frame, whose tone model takes the decoder's quiet-frame gain, is raised by that law's inverse, and no other frame is; the frame after a DTMF, KNOX or call-progress tone that no tone follows keeps the row's code and word once, with the amplitudes the input has. A tone index with no row (single tones 120 to 122) is coded as speech, as before. Every decoder (D-STAR, P25, rate 33, ProVoice, TETRA) and the D-STAR and AMBE+2 encoders are to stay byte for byte as they are. How it was found: on DVSI's own bit streams of its 52 tone vectors, DVSI's P25 encoder sends a tone on the frames its rate-33 encoder sends tone frames, as voice frames whose pitch code and voicing word are the rows of the decoder's table: over the runs of three or more rate-33 tone frames of one index, the middle frame's P25 code and word name one pair per index for all 154 indices; the library's IMBE encoder has no tone detection and codes a tone by the speech analysis, at another code and level. Nothing of the change was built or measured before this declaration: the figures above come from DVSI's bits and the baseline's own tools. The library's AMBE+2 encoder, whose tracker this encoder is to share, sends no tone frame on any of the 25 development and validation speech inputs (the baseline's rows counted), and DVSI's rate-33 encoder none on them either, so the IMBE encoder's rows on the speech inputs are predicted unchanged. The scoreboard has no measure of a P25 encoder's tone frames (its encoder tone agreement is written for the D-STAR and AMBE+2 encoders) and runs no encoder on the tone vectors, so these sets can show harm, not the gain, whose evidence is a frame-by-frame comparison with DVSI's P25 bits made outside the scoreboard. The baseline is the head of the branch below, fix/ambe2450-gain-cap (2502960, whose code equals 90abf2d's; its builds are of 90abf2d). Final (held out): a prediction of no harm that asks no gain. Every decode of every mode and the D-STAR and AMBE+2 encoders' rows the baseline's; whether the tracker fires on either recording is not known, so the IMBE encoder's rows are not held, and its log-spectral distances may not rise by more than 0.005 dB on the mean nor 0.01 dB on either vector, its envelope correlation not fall by more than 0.001 on the mean, its levels not move by more than 0.02 dB on the mean and 0.05 dB on a vector.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.lsd_db",
+        "rule": "no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.01,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "no_increase",
+        "value": 0.005,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.01,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.env_corr",
+        "rule": "no_decrease",
+        "value": 0.001,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.02,
+        "worst": 0.05,
+        "every_vector": true
+      },
+      {
+        "mode": "p25",
+        "metric": "encoder.vs_dvsi_bits.level_offset_db",
+        "rule": "abs_delta_max",
+        "value": 0.02,
+        "worst": 0.05,
+        "every_vector": true
+      }
+    ]
   }
 }

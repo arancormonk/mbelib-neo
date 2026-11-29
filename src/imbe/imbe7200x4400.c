@@ -30,6 +30,7 @@
 #include "mbe_repeat.h"
 #include "mbe_result.h"
 #include "mbe_subframe.h"
+#include "mbe_tone.h"
 #include "mbe_validation.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -899,6 +900,70 @@ mbe_imbe4400_tone_row_progress(int i) {
 int
 mbe_imbe4400_tone_first_row(int b0) {
     return (b0 >= 0 && b0 <= IMBE_TONE_LAST_CODE + 1) ? imbe_tone_first_row[b0] : -1;
+}
+
+/* Annex J's harmonic number of a single tone, IDs 5..122 (5..12 1, 13..25 2,
+ * 26..38 3, 39..51 4, 52..64 5, 65..76 6, 77..89 7, 90..102 8, 103..115 9,
+ * 116..122 10), not the ID / 16 + 1 by which the rate-33 and D-STAR decoders
+ * play one (mbe_tone.h). */
+static int
+imbe_single_tone_harmonic(int tone_id) {
+    static const unsigned char last_id[10] = {12, 25, 38, 51, 64, 76, 89, 102, 115, 122};
+    int l = 1;
+    while (tone_id > last_id[l - 1]) {
+        l++;
+    }
+    return l;
+}
+
+/*
+ * The P25 tone row of a tone index (Table 9: single tones 5..122, DTMF, KNOX
+ * and call progress 128..163), for the IMBE encoder, which sends a tone as
+ * voice frames at its row's pitch code and voicing word, as DVSI's P25 encoder
+ * does. The row is found in the decoder's own table (imbe_tone_rows, the one
+ * source of codes and words) at the code and harmonics of the index: a single
+ * tone at Annex J's harmonic l of the fundamental 31.25 ID / l Hz, the code
+ * floor(4 pi / w0 - 39) of that fundamental, in integers floor((512 l -
+ * 39 ID) / ID); a dual tone at Annex J's harmonics and fundamental on the
+ * 2^-19 grid, s steps (mbe_tone_dual_harmonics(); IDs 145 and 147 DVSI's own),
+ * the code floor((2^20 - 39 s) / s). These integer forms reproduce the codes
+ * of DVSI's P25 bit streams for all 154 indices of its tone vectors; they are
+ * not known to be DVSI's arithmetic. Returns 1 with the row's code, word (band
+ * 1 the most significant bit), harmonics and kind (1 for a call-progress row,
+ * whose tone model takes the quiet-frame gain) where the table has the row; 0
+ * otherwise (single tones 120..122, whose harmonic lies past their code's L,
+ * and every index that is no tone). Any field pointer may be NULL.
+ */
+MBE_NOINLINE int
+mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int* progress) {
+    int code, h1, h2;
+    struct mbe_tone_harmonics dual = {0, 0, 0};
+    if (tone_id >= 5 && tone_id <= 122) {
+        h1 = imbe_single_tone_harmonic(tone_id);
+        h2 = h1;
+        code = ((512 * h1) - (39 * tone_id)) / tone_id;
+    } else if (mbe_tone_dual_harmonics(tone_id, &dual)) {
+        h1 = dual.l1;
+        h2 = dual.l2;
+        code = (int)((1048576L - (39L * (long)dual.f0)) / (long)dual.f0);
+    } else {
+        return 0;
+    }
+    if (code < 0 || code > IMBE_TONE_LAST_CODE) {
+        return 0;
+    }
+    for (unsigned i = imbe_tone_first_row[code]; i < imbe_tone_first_row[code + 1]; i++) {
+        const struct imbe_tone_row* row = &imbe_tone_rows[i];
+        if (row->l1 == h1 && row->l2 == h2) {
+            imbe_tone_set_field(b0, row->b0);
+            imbe_tone_set_field(b1, row->b1);
+            imbe_tone_set_field(l1, row->l1);
+            imbe_tone_set_field(l2, row->l2);
+            imbe_tone_set_field(progress, row->kind == IMBE_TONE_PROGRESS);
+            return 1;
+        }
+    }
+    return 0;
 }
 
 /* Others over tone: a frame passes a row when the rms of its other decoded

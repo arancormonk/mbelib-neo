@@ -869,6 +869,68 @@ The CTest suite includes:
   in Debug, the tone renderers' also in the fast-math LTO build, and the half-integer bounds survive in
   the SIMD build. Two of them, the repeat limit's fade and the outgoing tail left at the old limit,
   survived the suite of `e7f5548` and were found in review; the mix tests were added for them.
+- the IMBE encoder's tone frames (`test_imbe7200_encoder`; [DVSI
+  parity](dvsi-parity.md#the-imbe-encoders-tone-frames)): every tone index's row
+  (`mbe_imbe4400_tone_row_of_id()`) is a row of the decoder's table with its code, word, harmonics and
+  kind, a row for single tones 5 to 119 and dual tones 128 to 163 and none for 120 to 122 or any other
+  index, every row of the table some index's, and the integer code equal to `floor(4 pi / w0 - 39)`
+  computed in the test in double (Annex J's harmonic numbers the test's own copy); a single tone (1000
+  Hz), DTMF "1", DTMF "2" (code 189, 52 harmonics), KNOX 144 (code 195, 53 harmonics) and the dial tone
+  at -13, -33 and -53 dBFS through the encoder and the process path: every frame from the third of the
+  tone on at the row's code with the decoder's tone word, the played level within 3 dB of the input's
+  (0.36 to 1.51 dB over it), the decoded tone level within 1 dB of the encoder's target, the kind's
+  level times the tone's peak (the test's own copy of the levels), a pair's components within 3 dB of
+  each other, every component within 1.5% of the nominal frequency, the other harmonics' decoded share
+  (the median over the frames played as tone models) under 0.006 for the single tone, 0.035 for DTMF
+  "1" (DVSI's pair median 0.0212), 0.06 for DTMF "2" and KNOX 144 (their codes reach the share's
+  ceiling) and 0.15 for the dial tone, the dial tone played at least 0.4 dB over DTMF "1" at each level
+  (0.49 to 0.79 dB; 0.09 to 0.26 with a call-progress level equal to the others'), and the encoder's
+  returned model the public decoder's on its bits, by bytes, on every frame; at -73 dBFS, under the
+  tracker's limit, no frame, the first three included, decoded with any tone word and every tone, coded
+  as speech, played within 2 dB of the input less the loss the test's own copy of the quiet-frame law
+  predicts; the share ladder's nearest trial on three cases, every tone frame from the third on within a
+  bound of the test's target (DTMF "0" at -29 dBFS within 1.3 dB, the review's overshoot case; DTMF "2"
+  at -13 dBFS within 2 dB, whose frame 2 takes its best trial from an earlier share; the dial tone at
+  -33 dBFS within 2.5 dB, where full corrections oscillate 3.3 dB over on frame 33); every
+  call-progress tone (160 to 163) from -45 dBFS down to the tracker's limit (-61 dBFS), from the
+  initial state, sent with its decoded mean at least 0.5 over the quiet-frame law's knee (2.46 the
+  least), the invariant that leaves the call-progress frames unraised on the encoder's own histories;
+  the single tones with no row (IDs 120, 121 and 122, 3,750 to 3,812.5 Hz, each taken by the tracker)
+  coded as speech, every frame encoded and none with a tone word; tone frames on a history whose
+  prediction overflows them (log2 magnitudes +-1000) refused with the stream after them unchanged, in
+  the sanitizer configuration too, and a DTMF "1" frame on a history of log2 magnitudes 0 but harmonic
+  4's, -400, refused with `cur_mp` kept, in an ordinary build; the trailing frame (DTMF "1" then
+  silence: the frame after the last tone frame keeps the row's code and voicing word at a decoded mean
+  under -2.7, the gain table's floor, and the next leaves the code; a single tone has none; the last
+  tone frame's place checked before the frames around it are read); a DTMF and a dial-tone burst inside
+  a voice (the row's code on every frame from 22, from 24 for the dial tone, to 38 and on none before
+  20 or after 44, by the input's construction and the tracker's timing, and twelve rejected calls, the
+  bad-history test's six classes inside the tone and a history whose model overflows before the two
+  frames ahead of the tone's first, its first, second and last and the trailing frame, change no frame
+  of the stream); the quiet tones from -53 to -71 dBFS printed, not checked (the tracker's limits). No
+  golden hash moved (no golden sequence holds an encoder). Mutations, each applied to a clean archive of
+  `606f13c`, built in Debug with `test_imbe7200_encoder`, `test_ambe2450_encoder`,
+  `test_ambe2400_encoder`, `test_p25_quiet_frames`, `test_p25_tones` and `test_golden_pcm` run, all 21
+  failing `test_imbe7200_encoder` alone (the check in brackets): the tone path off (the tone kinds; the
+  call-progress invariant), a single tone's or a dual tone's code one higher (the tone rows; the tones
+  with no row), no trailing frame, a trailing frame after a single tone, the trailing frame raised 5 in
+  log2 over the floor and its voicing word zero (the trailing frame), IDs 121 and 122 routed to the
+  tone path (the tones with no row), the tracker not rolled back (the dial-tone burst: 38 frames
+  changed), the pair's share starting at the ceiling (DTMF "1"'s decoded share), the share never raised
+  and a tolerance of 6 dB (DTMF "2"'s decoded level against the target), the stopping rule that takes
+  any trial over the target as reached (the nearest trial, DTMF "0": 1.50 dB), the best trial forgotten
+  when the share rises (the nearest trial, DTMF "2": 2.85 dB on frame 2), the correction never halved
+  (the nearest trial, the dial tone: 3.33 dB on frame 33), the trials' validation removed (the unusable
+  harmonic: the frame encoded with `Ml[4]` 0 and no tone word), the call-progress share at DVSI's 0.0133
+  (the invariant: a mean 0.13 under the knee), the call-progress level equal to the others' (the dial
+  tone over DTMF "1"), one pass (6.0 dB under), a single tone at a pair's share (no tone word) and the
+  levels 6 dB higher (the levels, the invariant). On `9e65361`, before the trials' validation, the
+  float-cast-overflow sanitizer (which GCC's `-fsanitize=undefined`, and so the sanitizer configuration,
+  leaves out) stops the tone-inside-speech test at the quantizer's not-a-number conversion; on
+  `606f13c` the suite passes under `-fsanitize=float-cast-overflow,undefined`. An earlier form of the
+  tone-inside-speech test, whose rejected calls were all refused before any state moved, let the
+  tracker's rollback go untested (`4438ee2`); the trailing state's rollback, which no input could reach
+  (the index is written only after a frame succeeds), was removed.
 - the AMBE mid-frame model and played fundamentals (`test_subframe_synthesis`, `test_params`,
   `test_ambe2400_encoder`, `test_golden_pcm`; [DVSI parity](dvsi-parity.md#synthesis-in-subframes),
   [Rate 33: pitch](dvsi-parity.md#rate-33-pitch), [D-STAR pitch](dvsi-parity.md#d-star-pitch),
