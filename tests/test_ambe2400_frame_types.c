@@ -3558,7 +3558,8 @@ test_null_frame_held_cases(void) {
 
     /* From the initial state: three gains, one first half. */
     static const int gains[] = {12, 34, 59};
-    float first[160];
+    /* Zero-initialised: MSVC (C4701) cannot see that the first pass fills it. */
+    float first[160] = {0};
     for (size_t g = 0; g < sizeof(gains) / sizeof(gains[0]); ++g) {
         lead_in(LEAD_RESET, &base);
         put_b2(loud, gains[g]);
@@ -3619,8 +3620,10 @@ static void
 test_null_frame_hold_by_decision(void) {
     struct triple base, s;
     char null[49], d[49], fr[4][24];
-    float want[160], out[160];
-    short pcm[160], want_pcm[160];
+    /* Zero-initialised: each path fills the float frame or the 16-bit one,
+     * which MSVC (C4701) cannot follow to the comparison of the same one. */
+    float want[160], out[160] = {0};
+    short pcm[160] = {0}, want_pcm[160];
     mbe_soft_bit soft[4][24];
     mbe_process_result r;
     null_bits(null);
