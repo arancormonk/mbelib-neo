@@ -202,6 +202,14 @@ appear here.
   after the two reviews and their fix rounds, against `r33-gain-cap-final` (the build of `git archive
   d8667d8` against the build of `git archive 9cf3b6f`): passed, 7 of 7 checks, no decode and no
   encoder row of `irstia` or `mark` changing in any mode, so it shows no harm and cannot show the gain.
+  The IMBE encoder's tone frames ([The IMBE encoder's tone frames](#the-imbe-encoders-tone-frames))
+  hold it out too: the study read DVSI's bit streams of the tone vectors and the library's encodings of
+  them, never `irstia` or `mark`; nothing of the change was built before the gate sets were declared,
+  in the branch's first commit, `d66a3c5`; the shares, levels and search were chosen afterwards on the
+  tone vectors and synthetic tones, which the scoreboard does not score for a P25 encoder. The change
+  was gated on the development, validation, tone and channel partitions (35 of 35 checks, twice,
+  [November 2026: the IMBE encoder's tone frames](#november-2026-the-imbe-encoders-tone-frames)); the
+  final partition is to be scored once, after the review, against `imbe-encoder-tones-final`.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -12310,6 +12318,71 @@ validation and channel counters were declared for a partition and count the run;
 say the encoders' code stays as it is, where the fix rounds changed rate 33's encoder, and give the
 scratch copy's 31 and 2 changed encoder rows on `lvl` and `dam_10ov`, where the library changes 73
 and 14 (and 31 on `grbge`); the file stays as declared.
+
+### November 2026: the IMBE encoder's tone frames
+
+Rate 33's gain cap's head (`2502960`, whose code is `90abf2d`'s) against the IMBE encoder's tone frames
+([The IMBE encoder's tone frames](#the-imbe-encoders-tone-frames)): one accessor for Annex J's
+dual-tone table (`2d8c46c`), the tone frames (`4438ee2`), the pair's share chosen per frame and the
+call-progress raise removed (`e7f8bd2`), a scope fix (`d4646ee`, which encodes all 95 inputs as
+`e7f8bd2` does, by hash), two fix rounds after the review (`312d1f6`: each tone trial validated before
+its level is read, the nearest trial of every share sent, one level for single tones and pairs;
+`8d84136`: the correction halved after a pass that steps past the target, and comments that said more
+than the code does), the tests and their fixes (`edc2c3f`, `cda3a3e`, `863b53e`, `0622494`,
+`9e65361`, `f8cb0b8`, `606f13c`) and the documents (`3c85de0`). The study read DVSI's P25 and rate-33
+bit streams of the 52 tone vectors and the library's encodings of them, never `irstia` or `mark`;
+nothing of the change was built before the gate sets were declared in the branch's first commit,
+`d66a3c5` (35 checks in the four in-sample sets; the commit message says 42, an error), each evaluated
+first on the baseline's own scoreboard paired with itself, where all pass. The shares, the levels and
+the search were then chosen on the tone vectors and on a sweep of synthetic tones, which the
+scoreboard does not score for a P25 encoder.
+
+**A change set withdrawn before it.** A general raise of the IMBE encoder's quiet frames by the inverse
+of P25's quiet-frame law (branch `fix/imbe-encoder-quiet-levels`, never pushed, its gate sets
+`imbe-encoder-quiet-levels-*` declared in `5319153` and never scored) brought the two near-silent
+recordings to the input's level and moved the other recordings' pauses away from DVSI's, which its
+encoder's noise suppression plays far under the input ([Known differences](#known-differences), "The
+encoders' noise suppression and quiet levels"). It was withdrawn on that measurement.
+
+**The in-sample sets** were scored twice, each time in one combined run over the development,
+validation, tone and channel partitions (a build of `git archive 90abf2d` against a clean build of the
+candidate, both aligning freely first and then at their joint lags, both runs' encodings decoded by the
+candidate's decoder): first on `f8cb0b8`, before the last fix round, and again on the final code,
+`3c85de0`. Both times all four sets passed, 35 of 35 checks (development 13, validation 13, tones 3,
+channel 6), every check line the same in both scorings and every paired change exactly 0. Each report
+holds 255 vector records and 330 hash values (75 speech PCM hashes, 75 encoder-row hashes, 156 tone and
+24 channel-error decode hashes), all present in both reports and every one equal: no decode of any mode
+and no encoder row changes on the scored partitions. That is what the sets predicted, and all they
+can show: the scoreboard runs no encoder on the tone vectors, and the tracker takes no frame of the 25
+speech inputs, so the sets show no harm and cannot show the gain, whose evidence is the frame-by-frame
+comparison with DVSI's P25 bits in the rule's section, outside the scoreboard.
+
+**The held-out partition** has not been scored. Its set, `imbe-encoder-tones-final`, a prediction of
+no harm that asks no gain (every decode and the D-STAR and AMBE+2 encoders' rows the baseline's, the
+IMBE encoder's distances, envelope and levels within small bounds, since whether the tracker fires on
+either recording is not known), is to be scored once, after the review, on the final code.
+
+**Identities and the checks run.** Every decoder unchanged by hash on DVSI's permitted files (P25 103
+of 103, D-STAR and rate 33 106 of 106 each, the soft-decision channel vectors as soft decisions); the
+D-STAR and AMBE+2 encoders' rows identical on all 95 inputs; the IMBE encoder's rows identical on all 25
+development and validation speech inputs (the tracker fires on none of them, nor the AMBE+2 encoder's,
+nor DVSI's rate-33 encoder's) and changed on the 52 tone vectors, `sine0_1k`, `sine0_4k` and `xfer`
+(`3c85de0` against the baseline, and against `f8cb0b8`). The differential harness, `2502960` against
+`3c85de0`, in the ten configurations: every protected line identical (10,487: every decoder path on
+forged states, the D-STAR and AMBE+2 encoders, TETRA and the rest), and in its three encoder passes no
+IMBE frame outside the shared tracker's tone frames and the three frames after one, on the same
+history, differing (0 of 422, 0 of 90, 0 of 346). Both preflights pass with `--base 2502960` on
+`3c85de0`; the ten configurations' suites pass (73, 53, 73, 73, 74, 74, 53, 53, 73 and 73 tests), and
+`test_imbe7200_encoder` passes under `-fsanitize=float-cast-overflow,undefined`. The emulated 32-bit
+runs were not made; the native 32-bit Release and Debug suites and the harness in both stand in their
+place. The mutation list is in docs/testing.md, "the IMBE encoder's tone frames".
+
+**Notes on the gate declarations**, which stand as made: the branch's first commit says 42 checks
+where the four in-sample sets hold 35; the descriptions say a call-progress frame is raised by the
+quiet-frame law's inverse and the trailing frame keeps "the amplitudes the input has", where the
+shipped code raises no frame and quantizes the trailing frame toward the gain table's floor; the
+identity counters count the whole run whichever partition a set judges (the channel set's encoder-row
+counter holds the speech partitions' rows in the same run); the file stays as declared.
 
 ### Scoring history
 
