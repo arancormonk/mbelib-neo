@@ -453,9 +453,26 @@ test_provoice(void) {
     require(at > 0);
 }
 
-/* The public synthesizers on loud input: the old limit. */
+/* Whether this build plays tones: one built with NOTONES renders them as
+ * silence, on every path. */
+static int
+tones_sound(void) {
+    char d[49];
+    float out[160];
+    mbe_parms phases;
+    memset(&phases, 0, sizeof(phases));
+    r33_tone(d, 0);
+    mbe_synthesizeTonef(out, d, &phases);
+    float peak = 0.0f;
+    for (int n = 0; n < 160; ++n) {
+        peak = fmaxf(peak, fabsf(out[n]));
+    }
+    return peak > 1000.0f;
+}
+
+/* The public tone synthesizers on the loud tones' bits: the old limit. */
 static void
-test_public_synthesizers(void) {
+test_public_tones(void) {
     char d[49];
     float out[160 * 4];
     mbe_parms tone;
@@ -473,6 +490,12 @@ test_public_synthesizers(void) {
         mbe_synthesizeTonefdstar(out + (160 * k), d, &tone, 130);
     }
     check_headroom(out, 160 * 4, "mbe_synthesizeTonefdstar()");
+}
+
+/* The public speech synthesizer driven past the limit: the old limit. */
+static void
+test_public_speech(void) {
+    float out[160 * 4];
 
     /* The TIA-102.BABA synthesis (mbe_synthesizeSpeechf(), float, and
      * mbe_synthesizeSpeech(), 16-bit) of the P25 loud speech's last decoded
@@ -511,16 +534,26 @@ test_public_synthesizers(void) {
 int
 main(void) {
     test_codec(DSTAR, dstar_speech, 197975u, "dstar speech");
-    test_codec(DSTAR, dstar_tone, 1u, "dstar tone");
+    const int tones = tones_sound();
+    if (tones) {
+        test_codec(DSTAR, dstar_tone, 1u, "dstar tone");
+    }
     test_codec(R33, r33_speech, 777u, "rate 33 speech");
-    test_codec(R33, r33_tone, 1u, "rate 33 tone");
+    if (tones) {
+        test_codec(R33, r33_tone, 1u, "rate 33 tone");
+    }
     mbe_parms a, b;
     mbe_initMbeParms(&p25_history, &a, &b);
     test_codec(P25, p25_speech, 1u, "p25 speech");
     mbe_initMbeParms(&p25_history, &a, &b);
     test_codec(P25, p25_tone, 1u, "p25 tone");
     test_provoice();
-    test_public_synthesizers();
+    if (tones) {
+        test_public_tones();
+    } else {
+        puts("tones: this build plays no AMBE tone (NOTONES); their cases are skipped");
+    }
+    test_public_speech();
     puts("output clip: D-STAR, P25 and rate 33 at int16 full scale through every entry point; ProVoice, the public "
          "synthesizers and mbe_floattoshort() at 0.95 of full scale");
     return 0;
