@@ -1390,9 +1390,14 @@ test_dstar_played_pitches(void) {
 
 /* Whether this test can expect the encoders' bits as an x86-64 IEEE build
  * gives them: no fast-math, no excess precision, no fused multiply-adds an
- * optimizer may form (Debug builds compile with -ffp-contract=off). */
+ * optimizer may form (Debug builds compile with -ffp-contract=off), and a C
+ * library whose math functions gave these bits: the input and the encoders
+ * run through pow(), sin(), cos(), log2f() and exp2f(), and the hashes were
+ * measured with glibc (2.39, 2.44) and musl (Alpine 3.24) on Linux; MSVC's and
+ * Apple's libm were not. */
 #if !LIBRARY_FAST_MATH && defined(FLT_EVAL_METHOD) && (FLT_EVAL_METHOD == 0)                                           \
-    && (!defined(__FP_FAST_FMA) || !defined(__OPTIMIZE__)) && (defined(__x86_64__) || defined(_M_X64))
+    && (!defined(__FP_FAST_FMA) || !defined(__OPTIMIZE__)) && (defined(__x86_64__) || defined(_M_X64))                 \
+    && defined(__linux__)
 #define ENCODER_BITS_EXACT 1
 #else
 #define ENCODER_BITS_EXACT 0

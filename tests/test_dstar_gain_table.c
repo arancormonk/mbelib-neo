@@ -360,11 +360,12 @@ stored(float x) {
     return s;
 }
 
-/* D-STAR's target, as the shared quantizer forms it in IEEE float arithmetic, gamma(-1) 0: (mean_a + 0.5 log2 L
- * + 0.09) / 2, each step stored. */
+/* D-STAR's target, as its pinned decision forms it in IEEE float arithmetic, gamma(-1) 0: (mean_a + 0.5 log2 L
+ * + 0.09) / 2, each step stored, 0.5 log2 L from the decision's own table (mbe_ambe2400_enc_half_log2(), glibc's
+ * correctly rounded values), not this platform's log2f(), which the table makes the decision independent of. */
 static float
 dstar_target(float mean_a, int L) {
-    const float gamma_raw = stored(mean_a + stored(0.5f * stored(log2f((float)L))));
+    const float gamma_raw = stored(mean_a + mbe_ambe2400_enc_half_log2(L));
     return stored(stored(gamma_raw - (-0.09f)) / 2.0f);
 }
 

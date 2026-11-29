@@ -36,8 +36,9 @@
 
 /*
  * Error-free voice-only AMBE sequences (tests/golden_sequences.h). Exact hashes
- * are enforced only for x86-64 Debug builds outside MSVC: rounding differences
- * accumulate over 24 frames, so other targets check determinism and energy.
+ * are enforced only for x86-64 Debug builds under glibc (MSVC never): rounding
+ * differences accumulate over 24 frames, and the synthesis reads the
+ * platform's libm, so other targets check determinism and energy.
  * The float hashes depend on the kernel ISA the library runs (mbe_cpu_isa():
  * scalar, SSE2 or AVX2 vector width), whether the library was compiled for it
  * or picked it at run time; so can the int16 hashes (AMBE+2's differ between
@@ -113,7 +114,8 @@
  * indices among them. No other hash moved.
  * Which sequence is exact where: the AMBE sequences and the public
  * synthesizer's as above; ProVoice's int16 hash wherever the int16 hashes are
- * strict on x86 and its float hashes in the strict float builds; the P25 loud,
+ * strict on x86 under glibc and its float hashes in the strict float builds
+ * (glibc's: its synthesis reads the libm as P25's does); the P25 loud,
  * quiet and tone sequences only under glibc and with a measured evaluation
  * method of 0 (the standard hashes) or 2 (x87: the loud sequence's int16 hash
  * its own), never with an indeterminate one (-1: GCC's -mfpmath=sse,387,
@@ -121,7 +123,7 @@
  * tone sequence (quiet voice, eight dial-tone frames at code 141 under a
  * quiet-frame gain, voice) renders a P25 tone model and the frames after it.
  */
-#if defined(MBE_ARCH_X86_64) && defined(GOLDEN_FLOAT_EXACT) && defined(MBELIB_TEST_STRICT_INT16)
+#if defined(MBE_ARCH_X86_64) && defined(GOLDEN_FLOAT_EXACT) && defined(MBELIB_TEST_STRICT_INT16) && defined(__GLIBC__)
 #define GOLDEN_AMBE_STRICT 1
 #else
 #define GOLDEN_AMBE_STRICT 0
@@ -140,8 +142,8 @@
  * (a correctly rounded cosf moves the tone sequence's float hash, another C
  * library's libm its int16 hash on the same frame bits), and their hashes have
  * run under glibc 2.39 and 2.44 only. Elsewhere they check determinism and the
- * sanity bounds. ProVoice's sequence and the AMBE sequences keep their
- * conditions. */
+ * sanity bounds. ProVoice's sequence and the AMBE sequences need glibc too,
+ * but not a measured evaluation method. */
 #if defined(__GLIBC__)
 #define GOLDEN_P25_LIBM_KNOWN 1
 #else
@@ -259,6 +261,7 @@ check_ambe_sequence(const char* name, const struct golden_ambe_codec* codec, uin
 struct golden_imbe_strict {
     int f32;            /**< GOLDEN_AMBE_STRICT */
     int s16;            /**< GOLDEN_IMBE_STRICT_INT16 */
+    int libm_known;     /**< GOLDEN_P25_LIBM_KNOWN */
     int p25_libm_exact; /**< GOLDEN_P25_LIBM_KNOWN and a measured evaluation method of 0 or 2 */
 };
 
@@ -292,8 +295,9 @@ check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, ui
         fprintf(stderr, "%s: sanity: mean square out of range: %g\n", name, mean_sq);
         return 1;
     }
-    /* ProVoice keeps its conditions; the P25 sequences need glibc and a measured method (0 or 2). */
-    const int p25_exact = provoice || strict->p25_libm_exact;
+    /* The P25 sequences need glibc and a measured method (0 or 2); ProVoice, which renders through the same
+     * libm-dependent synthesis, glibc, and keeps its conditions otherwise. */
+    const int p25_exact = provoice ? strict->libm_known : strict->p25_libm_exact;
     if ((strict->f32 && p25_exact && first.f32 != exp_f32) || (strict->s16 && p25_exact && first.s16 != exp_s16)) {
         fprintf(stderr, "%s: hash mismatch: f32 got=0x%08X exp=0x%08X, s16 got=0x%08X exp=0x%08X\n", name,
                 (unsigned)first.f32, (unsigned)exp_f32, (unsigned)first.s16, (unsigned)exp_s16);
@@ -347,7 +351,7 @@ main(int argc, char** argv) {
     const int method = measured_eval_method();
     printf("evaluation method %d (measured)\n", method);
     const struct golden_ambe_expect ambe = golden_ambe_expected(isa, method);
-    const struct golden_imbe_strict imbe_strict = {GOLDEN_AMBE_STRICT, GOLDEN_IMBE_STRICT_INT16,
+    const struct golden_imbe_strict imbe_strict = {GOLDEN_AMBE_STRICT, GOLDEN_IMBE_STRICT_INT16, GOLDEN_P25_LIBM_KNOWN,
                                                    GOLDEN_P25_LIBM_KNOWN && (method == 0 || method == 2)};
     if (check_ambe_sequence("ambe2450", &golden_ambe2450_codec, GOLDEN_AMBE2450_SEED, ambe.ambe2450_f32,
                             ambe.ambe2450_s16)
