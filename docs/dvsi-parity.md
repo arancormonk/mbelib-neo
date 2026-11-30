@@ -1395,9 +1395,11 @@ away: code 13 an ulp up when rounding upward, class D code 10 at -2 ulps in GCC'
 a natively tuned fast-math one; the codes lie 127,665 ulps apart or more), each code's harmonic count,
 and the pitch the offset uses (the table's whole number of steps, or the law's fundamental); the
 octave step is decided in whole numbers. So one stored state continues or starts fresh alike in every
-build and rounding mode and, where it continues, starts at the same offset; the state a build's own
-decode leaves (its train phase, a class D code's pitch) can differ between builds in its last bits,
-and the offset then follows those bits. Of the 124 x 138 pairs of a pitch code and a tone index none lies within a
+build and rounding mode and, where it continues, starts at the same offset. The pitch's bits select
+the code and nothing more (code 10 stored at 0x3E908F64 or 0x3E908F67 gives one offset: the offset
+uses the code's tabulated pitch); the train phase's bits supply phi, the one stored value that moves
+the offset for a fixed code, and a build's own decode can leave its last bits otherwise than another
+build's. Of the 124 x 138 pairs of a pitch code and a tone index none lies within a
 relative 1.2e-4 of an octave bracket (code 80 before index 10, 0.40005), so the class cannot move
 with a few ulps.
 
@@ -1406,10 +1408,16 @@ decoded model and in the model as synthesized alike, is what a heard, unrepeated
 stores there: Vl[0] 0 (no mute bit, no held history or tone word), a repeat count of 0, the mark word
 the pattern of +0 (a NaN, -0, another codec's mark, rate 33's pulsed-row word all differ), one code's
 pitch (as above) and harmonic count, voicing words of 0 or 1 with a voiced band (a model voiced by
-adaptive smoothing alone has none in its decoded model), both models of one pitch pattern, a train
-the speech renderer loads in the synthesized one (the subframe rendering's mark, a pulse count at
-most 32 and a phase of [0, 1), by their bits), and three distinct state objects. Every other tone
-starts fresh, as it did before the rule, so no state plays worse than before. A word another codec
+adaptive smoothing alone has none in its decoded model), the decoded voicing one of the 16 that b1
+gives the code (columns computed in whole numbers from the code's law fundamental), every harmonic it
+voices still voiced in the synthesized model (smoothing adds voiced harmonics and removes none), both
+models of one pitch pattern, a train as the speech renderer stores it in the synthesized one (the
+subframe rendering's mark, a whole pulse count of 0 to 32 and a phase of [0, 1), by their bits), and
+three distinct state objects. The checks cover the fields a heard, unrepeated D-STAR voice decode
+writes; a hand-made state that passes every one of them can only move the tone's start phase. Every
+other tone starts fresh, as it did before the rule: ineligible starts retain their previous
+rendering. (The rule improves the eligible starts pooled, not each one: `alltone` frame 244, for
+one, fits a fresh start within 0.009 cycle and the offset at 0.392.) A word another codec
 writes (P25's onset columns, rate 33's marks of rows 13, 15 and 17, its pulsed-row word) stays inert
 in D-STAR's rendering, which a mark of another codec's decoder never steers; it only withholds the
 continuation, since the state is not one this decoder leaves (P25 code 81 plays D-STAR code 76's pitch
@@ -1437,9 +1445,11 @@ on those this offset lies within 0.03 cycle on 23 (median 0.0038), a fresh start
 0.32), where 80 in its place fits 4 and 120 fits 5. On the 11 entries where the factor matters most
 (the component with the largest `|h (f_v - f_t)|` at least 0.02 cycle per sample) the factor that
 fits exactly reads 38.96 to 40.04, on the branch of its solutions nearest 40 (which is how it is
-read: it cannot tell 40 from 80 or 120 itself; the comparison above does). The halving shows
-at ratios 1.978 (`dtmf`, DTMF index 131, five entries) and 2.300 (`dtmfvbad`, seven), the glide at
-0.658, 0.709, 0.788, 2.782 and 3.028. No eligible entry (a tone after a heard voiced frame) falls in
+read: it cannot tell 40 from 80 or 120 itself; the comparison above does). Five `dtmf` entries at
+ratio 1.978 (DTMF index 131) are classified as halving, and all four of them in line support it
+(frame 203, outside the in-line selection, fits a glide better: 0.126 cycle against 0.490 halved);
+the seven `dtmfvbad` entries at 2.300 are all in line and support it; the glide shows at 0.658,
+0.709, 0.788, 2.782 and 3.028. No eligible entry (a tone after a heard voiced frame) falls in
 the doubling bracket (entries after frames with no voiced band do, and start fresh); the rule takes
 the doubling from the train's measured steps between two tones (the 53 changes at ratios 0.528 to
 0.584 double). Decoded in full, 100 of the 108 files are
