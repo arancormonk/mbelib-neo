@@ -1225,6 +1225,7 @@ def compare(candidate, baseline):
                                    "worst": max(items, key=lambda item: abs(item[1])) if items else None,
                                    "min": min(deltas) if deltas else None, "max": max(deltas) if deltas else None,
                                    "n": len(items), "groups": len(recordings), "vectors": scored.get(group, 0),
+                                   "paired": sorted(name for name, _ in items),
                                    "unpaired": unpaired.get(group, {}).get(key, [])}
             shares = coverage.get(group, {}).get(key)
             if shares is not None:
@@ -1313,6 +1314,12 @@ def evaluate_check(check, metric, means, deltas):
         return False, "no paired data"
     if entry.get("unpaired"):
         return False, f"unpaired vectors {entry['unpaired']}"
+    if "require_vectors" in check:
+        # The named vectors must each be measured in both runs: a metric missing from both for one of them
+        # is not unpaired, and would otherwise only shrink the check's denominator.
+        missing = sorted(set(check["require_vectors"]) - set(entry.get("paired", [])))
+        if missing:
+            return False, f"no paired measurement for {missing}"
     if check.get("every_vector") and entry["n"] < entry.get("vectors", 0):
         # A metric neither run reports for a vector (one only reported under a condition, say) is not
         # unpaired; a check that needs it everywhere says so.

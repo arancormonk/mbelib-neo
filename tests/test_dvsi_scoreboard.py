@@ -215,6 +215,9 @@ def check_configuration(board):
         assert gate_set["partition"] in board.PARTITIONS, name
         for check in gate_set["checks"]:
             assert check["rule"] in rules, (name, check)
+            if "require_vectors" in check:
+                assert isinstance(check["require_vectors"], list) and check["require_vectors"], (name, check)
+                assert check["rule"] not in ("max", "min", "changed_names"), (name, check)
             if check["rule"] == "changed_names":
                 # Only the tone and channel change counters keep the changed vectors' names.
                 assert check["metric"] in ("tone.pcm_changed_vectors", "channel.pcm_changed_vectors"), (name, check)
@@ -394,6 +397,25 @@ def check_decode_changes(board):
     board.add_decode_changes(summary, base, unhashed_base)
     passed, lines = board.check_gates(named, summary, {})
     assert not passed and "unhashed=['dam_e1_hd']" in lines[-1], lines
+    # require_vectors: a paired check needs each named vector measured in both runs. With a metric removed
+    # from both runs for one vector (no longer unpaired), the check without the list passes on the other
+    # vector alone; with the list it fails.
+    two = json.loads(json.dumps(base))
+    two["vectors"].append(channel_result("dstar", "dam_e2_hd", "g" * 64))
+    agreement = {"partition": "channel", "checks": [{"mode": "dstar", "metric": "channel.hd.mute_agreement",
+                                                     "rule": "all_no_decrease"}]}
+    required = {"partition": "channel", "checks": [dict(agreement["checks"][0],
+                                                        require_vectors=["dam_e1_hd", "dam_e2_hd"])]}
+    assert board.check_gates(required, {}, board.compare(two, two))[0]
+    lacking = json.loads(json.dumps(two))
+    for result in lacking["vectors"]:
+        if result["mode"] == "dstar" and result["name"] == "dam_e2_hd":
+            del result["channel"]["mute_agreement"]
+    comparison = board.compare(lacking, lacking)
+    assert comparison["dstar/channel"]["channel.hd.mute_agreement"]["unpaired"] == []
+    assert board.check_gates(agreement, {}, comparison)[0]
+    passed, lines = board.check_gates(required, {}, comparison)
+    assert not passed and "no paired measurement for ['dam_e2_hd']" in lines[-1], lines
     # Nor does a changed hash on the declared vector pass while another vector's hash is missing.
     unhashed_other = json.loads(json.dumps(base))
     for result in unhashed_other["vectors"]:

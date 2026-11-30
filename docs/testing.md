@@ -2677,6 +2677,10 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   list, where a count would let other vectors stand in for the declared ones,
   and fails when any vector of the group lacks a hash in either run (the
   counter counts such a vector as changed; the rule takes it as no measurement).
+  A paired check may list `require_vectors`: each named vector must be measured
+  in both runs, or the check fails (a metric missing from both runs for a
+  vector is not unpaired, and would otherwise only shrink the check's
+  denominator).
   `encoder.rows_unhashed_vectors` counts, per mode, the speech vectors of either
   run whose encoder-row hash is missing on either side: the row-change counter
   skips a vector the baseline has no hash for, so an identity gate on encoder
