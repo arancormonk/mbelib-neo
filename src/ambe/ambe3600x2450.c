@@ -787,6 +787,31 @@ mbe_ambe2450_capped_gain(float sum) {
     return (bits > AMBE2450_GAIN_CAP_BITS && bits <= UINT32_C(0x7F800000)) ? AMBE2450_GAIN_CAP : gamma;
 }
 
+/*
+ * The gain a silence frame plays (docs/dvsi-parity.md, "Rate 33: the gain
+ * cap"): the recursion's sum Dg[b2] + 0.5 gamma(-1), uncapped, where the
+ * history is at most the cap, 13, as every history a decode leaves is (decided
+ * on its bit pattern: a non-negative float up to 13.0f; the sum then at most
+ * Dg[31] + 6.5, 13.374496). A silence frame is never the history (4.3), so the
+ * history the next frame reads stays capped. An AMBE-3003 (issue #219) plays
+ * silence frames at b2 31 after a capped history 2.25 dB over the capped
+ * level; at the sum the library lies 0.23 dB over the unit there, as it lies
+ * 0.17 to 0.35 dB over it in the seven other conditions measured.
+ * Every other history (a caller's above 13, infinite or NaN; a negative one,
+ * whose sum lies under 13, where the cap changes nothing) takes
+ * mbe_ambe2450_capped_gain() as any frame does, so that an untrusted history
+ * cannot reach the synthesis uncapped.
+ */
+static float
+ambe2450_silence_gain(float dg, float history) {
+    uint32_t bits;
+    memcpy(&bits, &history, sizeof(bits));
+    if (bits <= AMBE2450_GAIN_CAP_BITS) {
+        return mbe_round_to_float(dg + (0.5f * history));
+    }
+    return mbe_ambe2450_capped_gain(dg + (0.5f * history));
+}
+
 /**
  * @brief Internal AMBE 2450 frame classification and parameter decode.
  *
@@ -813,6 +838,9 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
     int Ji[5];
     float deltaGamma;
     float unvc;
+    /* The history's gain, read once before cur_mp is written: the public
+     * wrapper accepts cur_mp == prev_mp. */
+    const float history = prev_mp->gamma;
 
 #ifdef AMBE_DEBUG
     fprintf(stderr, "\n");
@@ -836,9 +864,10 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
     b2 = ambe2450_field(bits, 2);
 
     deltaGamma = AmbeDg[b2];
-    cur_mp->gamma = mbe_ambe2450_capped_gain(deltaGamma + ((float)0.5 * prev_mp->gamma));
+    cur_mp->gamma = silence ? ambe2450_silence_gain(deltaGamma, history)
+                            : mbe_ambe2450_capped_gain(deltaGamma + ((float)0.5 * history));
 #ifdef AMBE_DEBUG
-    fprintf(stderr, "b2: %i, deltaGamma: %f gamma: %f gamma-1: %f\n", b2, deltaGamma, cur_mp->gamma, prev_mp->gamma);
+    fprintf(stderr, "b2: %i, deltaGamma: %f gamma: %f gamma-1: %f\n", b2, deltaGamma, cur_mp->gamma, history);
 #endif
 
     // decode PRBA/HOC vectors and inverse DCT

@@ -684,7 +684,10 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * every band unvoiced, on 15 bands (where TIA-102.BABA-1 4.1 gives 14) and
  * with its amplitudes `Ml` a further 13.8 dB below the voice-frame law. b0 124
  * and 125 with V/UV row b1 0..15 are not silence frames but erasures: they
- * return `MBE_AMBE2450_FRAME_ERASURE` and decode nothing. A
+ * return `MBE_AMBE2450_FRAME_ERASURE` and decode nothing. The gain decodes as
+ * `min(13, Dg[b2] + 0.5 gamma(-1))` from `prev_mp->gamma`, as DVSI's decoder
+ * plays it, but for a silence frame from a gain history of at most 13 (any a
+ * decode leaves), which keeps the sum (at most 13.3745). A
  * voice frame of V/UV row (b1) 18 to 31, every band unvoiced, decodes as DVSI's
  * decoder plays it, on a band grid: `w0 = 2.81 / L` radians per sample with
  * the L of its pitch code b0 (the coded pitch itself is not returned), and the
