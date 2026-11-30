@@ -1523,6 +1523,44 @@ recursion predicts -0.703, -0.445, -0.233, -0.120), the memory of the gain recur
   harmonic (about 0.21) worse still. D-STAR and P25 show no such deficit in the same bursts.
 - **Extrapolation.** No permitted file passes 13 on a silence frame; the band-grid rows are covered by
   `grbge`'s eight frames alone. The rule applies to every frame that decodes a gain all the same.
+- **On a unit.** Issue [#219](https://github.com/arancormonk/mbelib-neo/issues/219) asked for the
+  test the files cannot give: consecutive real frames with only the gain field changed, a loud run
+  and then quiet frames, measured where they do not clip, so that they show what the loud run left
+  in the recursion. One reply ran it on an AMBE-3003 (a DVstick-33, product `AMBE3003F`,
+  `V120.E100.XXXX.C106.G514.R008.A0030608.C0020208`) at rate 33, every stream from a fresh reset and
+  twice, the two runs identical; it reports that the unit decodes `r33/clean.bit` to `r33/clean.pcm`
+  sample for sample, and gives figures and no files, so the unit's side was not reproduced here.
+  The streams, cut from `r33/clean.bit`: ten frames as they are, twelve with `b2` 31, the rest with
+  `b2` 12, and the same with `b2` 30 in place of 31; one voiced stretch (frames 2675 on, counted
+  from 0) and one unvoiced (ending at frame 2366). With `b2` 30 the recursion tends to 11.555, under
+  the cap (11.554 and 11.555 after the twelve frames of the two streams rebuilt here); with `b2` 31
+  it reaches the cap on the third or fourth loud frame. With the cap the two streams so leave the
+  loud run with gains of 13 and 11.55, and the first quiet frame's own model differs by half of that
+  difference, 4.35 dB; with no cap by 6.60 dB. Those are the model's figures at the frame's end, not
+  a window's level. Level of the `b2` 31 stream over the `b2` 30 stream in the last 40 samples of
+  the first quiet frame and in the first 40 of the second:
+
+  | | Voiced | Unvoiced |
+  |---|---|---|
+  | The unit (the reply) | +4.4, +4.0 dB | +4.3, +4.3 dB |
+  | The library, the streams rebuilt here | +5.06, +3.95 dB | +5.43, +4.21 dB |
+  | The library with the cap switched off (a scratch build, outside the repository) | +7.72, +6.03 dB | +8.30, +6.39 dB |
+
+  (The library's unvoiced stream is the 30 frames ending at 2366, the reading taken of the reply;
+  one frame earlier or later gives +5.30 and +4.22, +5.47 and +4.25 with the cap. Its voiced stream
+  is the one on which the reply's figures for the library, in the test of frames with `b0` 124
+  after the loud run, come out to every digit printed when rebuilt here: [Known
+  differences](#known-differences). In the library's decodes the first quiet frame still reaches a
+  rail, on 15 and 1 of its 160 samples in the voiced streams with `b2` 31 and 30 and on 27 and 3 in
+  the unvoiced ones; neither 40-sample window does. The reply gives no such counts for the unit.)
+  In both windows the unit lies within 1.1 dB of the capped decoder and 2.0 to 4.0 dB under the
+  uncapped one. In the second window the library and the unit agree within 0.1 dB; in the first the
+  library lies 0.7 to 1.1 dB above the unit, a window that still holds the mid-frame model between
+  the last loud frame and the first quiet one, and the reply has the unit playing the twelve loud
+  frames of both streams at one level, where the library plays them 5.0 to 9.4 dB apart (voiced) and
+  5.1 to 8.1 dB (unvoiced): [Known differences](#known-differences), "Rate 33 under overload on one
+  unit". Two windows on two streams do not tell 13 from a nearby constant, and they exclude a
+  limiter with a fitted attack and release no more than the files do.
 
 The library (`mbe_ambe2450_capped_gain()` in `src/ambe/ambe3600x2450.c`) rounds the recursion's sum to
 float and decides on the stored float's bit pattern, so that fast-math cannot fold the test and x87
@@ -1796,6 +1834,15 @@ rate-33 decodes are byte-identical before and after this change; bit errors make
 `dam_e10_hd` and `dam_e10_sd`. A run of consecutive silence frames is not verified (DVSI's vectors
 hold none), and a silence frame right after a mute or a tone is in [Rate 33 frames after a mute or
 a tone](#rate-33-frames-after-a-mute-or-a-tone).
+
+One more unit's report on the join with speech: the reply to issue
+[#219](https://github.com/arancormonk/mbelib-neo/issues/219) (an AMBE-3003, [Rate 33: the gain
+cap](#rate-33-the-gain-cap), "On a unit") has a standard silence frame (`B9 E8 81 52 61 73 00 2A
+6B`) after ordinary speech playing on the unit as this library plays it, the frame before held and
+then faded, at a correlation of 0.99 to 1.00 around the gap. That is the first silence frame after
+speech again, by figures alone; it says nothing of a run, and the same reply's eight frames with
+`b0` 124 after an overload did not play on that unit as this library plays them ([Known
+differences](#known-differences), "Rate 33: frames with b0 124 after an overload on one unit").
 
 ### Rate 33 mutes
 
@@ -2148,6 +2195,12 @@ few samples (rate 33 and D-STAR `dtmf15n`, `dtmf15p`, `dtmf25`, `dtmf50`, `dtmf1
 each; P25 `dtmf25` 81, 33 at +32767 and 28 at -32768) and its P25 decodes of the hard-decision
 channel-error vectors reach the rails (`dam_e1_hd`, `dam_e2_hd`, `dam_e10_hd`). The library's
 results are in [November 2026: the clip level](#november-2026-the-clip-level).
+
+A unit agrees on the rails themselves: the reply to issue
+[#219](https://github.com/arancormonk/mbelib-neo/issues/219) (an AMBE-3003 at rate 33, [Rate 33: the
+gain cap](#rate-33-the-gain-cap), "On a unit") reports the extreme samples of its decode of
+`r33/lvl.bit` as exactly +32767 and -32768. Its count of samples there, and what that count leaves
+unsaid, is in [Known differences](#known-differences), "Rate 33 under overload on one unit".
 
 ### DVSI's low band
 
@@ -6495,9 +6548,10 @@ input; what the decoder does on a lost frame beyond the six frames above (repeat
 26 and 27 only: the held position of the other rows, of rows 24 and 25 above all, is the rule's
 extension); what it plays on a frame of these rows that starts from silence, which the rule plays
 as any frame of its row but that the last frame's own model plays nothing (clause 6), not studied
-as a case of its own, no alternative tried (below); and whether an
-AMBE-3000 treats other encoders' rows 18..31 alike (DVSI's own encodings only were compared; this
-library's encoder never sends these rows).
+as a case of its own, no alternative tried (below); and what a unit plays on these rows from
+another encoder (DVSI's own encodings only were compared, and this library's encoder never sends
+these rows): the one report so far, on crafted frames, has three of four rows playing alike where
+the rule tells them apart ([Known differences](#known-differences)).
 
 **From silence.** By the library's own rule (the frame before left its start-afresh word: a muted
 frame, a played tone frame or a tone repeat, read from the decoder's state before each frame), 822
@@ -7510,9 +7564,27 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   rests on (rows 19, 26 and 27: the held position of the other rows, of rows 24 and 25 above all,
   is the rule's extension); what it plays on a frame of these rows that starts from silence (822
   such frames in the scoreboard's 85 rate-33 vectors, 817 after tone frames, and 29 in the DTX
-  vectors; not studied as a case of its own, no alternative tried); and whether an AMBE-3000 treats
-  other encoders' rows 18..31 alike (DVSI's own encodings only were compared; this library's encoder
-  never sends these rows). The figures are in [Rate 33: the pulsed rows](#rate-33-the-pulsed-rows).
+  vectors; not studied as a case of its own, no alternative tried); and what a unit plays on these
+  rows from another encoder (DVSI's own encodings only were compared; this library's encoder never
+  sends these rows). One report on crafted frames, the reply to issue
+  [#219](https://github.com/arancormonk/mbelib-neo/issues/219) (an AMBE-3003 at rate 33, [Rate 33:
+  the gain cap](#rate-33-the-gain-cap), "On a unit"; figures and no files, not reproduced here, the
+  test frame not named): an all-unvoiced frame of `r33/clean.bit`'s unvoiced stretch between
+  all-unvoiced frames, with only `b1` set to 18, 24, 26 and 31 and `b0` to 20, 60 and 100. On the
+  unit rows 18, 26 and 31 gave one and the same output at each code, and row 24 another. The rule
+  gives the three rows different pulses (the own subframe's channel 0, the mid-frame subframe's
+  channel 0, the mid-frame subframe's channels 6 and 7): in a trial of the library's own, on another
+  frame than the reply's perhaps (`r33/clean.bit` decoded from frame 2345, frame 2360 changed so,
+  its neighbours all-unvoiced), the three outputs differ from one another in 156 to 234 of the 320
+  samples of the test frame and the next. The reply's comparison of the library (`9d680bf`) with
+  the unit over its test frame and the next, at the three codes: correlation 0.874, 0.966, 0.979
+  with the library's level +0.9, +1.1, +0.5 dB over the unit's (rows 18, 26, 31), and 0.750, 0.859,
+  0.905 with -0.5, -1.1, +0.6 dB (row 24), whose largest sample the reply finds at 132, 92 and 45
+  on the unit and at 313, 261 and 313 in the library's decode. A largest sample is not a pulse's
+  time, and four rows at three codes in one context show that the rule does not carry over to these
+  frames as it stands, not what does: no change was made. What would settle it: each row against row
+  16 as aligned differences, at codes on both sides of a multiple of 11. The figures of the rule are
+  in [Rate 33: the pulsed rows](#rate-33-the-pulsed-rows).
   The study of these rows before the change, on the band grid's decodes, kept as it was measured
   (what follows describes DVSI's output against noise on the grid, and its "not determined" is what
   the pulsed rows now model): putting DVSI's samples in place of ours on the frames of rows 17 to 31
@@ -7565,6 +7637,50 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
     peaky (kurtosis about 8.5 against 3.8 for ours), and on a given pitch code row 25's peak often
     falls at the same place (60% of frames within 3 samples of their code's median); no single law
     was found.
+- Rate 33 under overload on one unit. The reply to issue
+  [#219](https://github.com/arancormonk/mbelib-neo/issues/219) decoded `r33/lvl.bit` on an AMBE-3003
+  ([Rate 33: the gain cap](#rate-33-the-gain-cap), "On a unit"; figures and no files). Of the file's
+  1,275 frames 400 have a level above -9 dBFS in DVSI's `r33/lvl.pcm`; the mean of their frame
+  levels is -5.35 dBFS in `lvl.pcm` and -5.35 dBFS in the library's decode, with 7,243 and 7,256
+  samples at +32767 or -32768 in the whole file and 7,193 and 7,206 inside those frames (whole-file
+  correlation of the two at lag 0, 0.997461). The unit, by the reply, plays those frames at a mean
+  of -9.45 dBFS, 4.1 dB under both, with 430 samples at the rails (over which frames is not said),
+  while its quiet frames equal `lvl.pcm` sample for sample. Separately, in the gain-cap test of the
+  same reply the unit plays the twelve loud frames of the two streams at one level (the reply gives
+  no level), where the library plays them 5.0 to 9.4 dB apart on the voiced stream (658 and 36
+  samples at the rails) and 5.1 to 8.1 dB on the unvoiced one. So on `lvl` this unit plays the
+  overloaded frames lower than DVSI's file and the library do, and its loud frames do not follow the
+  gain field as the library's do, while its quiet frames after the overload lie near the capped
+  decoder's ([Rate 33: the gain cap](#rate-33-the-gain-cap)). Why was not established: the chip
+  type, its firmware, an output setting and the capture are all open, and the unit was not measured
+  here. The library follows DVSI's file. What would settle it: the unit's level in each loud frame,
+  what the 430 counts, and the unit's output settings.
+- Rate 33: frames with b0 124 after an overload on one unit. The same reply sent, after the twelve
+  loud frames of the gain-cap test's voiced stream, eight frames with `b0` 124 and `b2` 31 (in the
+  second stream 30) that keep every other field of the frames they replace (`r33/clean.bit` frames
+  2697 to 2704, counted from 0; of the eight, six keep a V/UV row that voices a band, one has row 16
+  and one a row above 23), and then voice. Frame levels in dBFS, the `b2` 31 stream / the `b2` 30
+  stream, on the unit: -10.2 / -10.1, -10.4 / -10.7, -10.2 / -10.2, -17.7 / -17.9, -63.4 / -65.1,
+  -7.5 / -18.4, -3.7 / -12.0, -5.8 / -16.5; in the library (the reply's figures, which the stream
+  rebuilt here gives to every digit): -3.2 / -8.9, -13.6 / -22.3, -12.5 / -21.2, -14.4 / -23.1,
+  -15.5 / -24.2, -10.9 / -19.6, -5.8 / -14.2, -5.2 / -13.5. The library plays seven of the eight as
+  silence frames at the gains the recursion gives them (13, capped, and 11.55), the two streams 8.3
+  to 8.7 dB apart from the second frame on, and one as an erasure (with `b0` 124 a row above 23 sets
+  the first six bits of u0, a tone frame, here with no usable tone). On the unit the first three
+  frames lie at one level in both streams, the fourth lower and the fifth near silence, which is the
+  pattern of lost frames on DVSI's decoder (three repeats, a fade, a mute: [Rate 33 lost frames and
+  tones](#rate-33-lost-frames-and-tones)), and on the last three the streams lie 8.3 to 10.9 dB
+  apart again. Levels alone do not say how the unit classed each frame. Both streams differ in `b2`
+  in the loud frames and in the eight frames alike, so the difference on the last three cannot be
+  put down to the frames' own gain or to the carried one. One reading, untested: the unit takes `b0`
+  124 for a silence frame only with an all-unvoiced V/UV row (all 321 silence frames of DVSI's three
+  DTX vectors carry row 16, and the frame with row 16 is the sixth, the first on which the streams
+  separate again), the two after it being repeats of that one. A single stream does not separate
+  this from other readings, and no encoder is known to send such frames: the library is unchanged,
+  and the cap on a silence frame still rests on no measurement ([Rate 33: the gain
+  cap](#rate-33-the-gain-cap), "Extrapolation"). What would settle it: a standard silence frame with
+  `b1` alone and with `b2` alone changed, after one ordinary and one overloaded history, each
+  against as many lost frames.
 - The pitch code of a P25 or D-STAR frame with no voiced band. Since the pulsed state ([D-STAR and
   P25: the pulsed state](#d-star-and-p25-the-pulsed-state)) the 56 codes kept for such frames (P25 b0
   128..183, D-STAR b0 64..119) play the patterns of pulsed 500 Hz channels they name, and the
