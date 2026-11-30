@@ -1406,24 +1406,29 @@ ambe2400_tone_outlasts_lost_frame(int index) {
  */
 struct ambe2400_null_rules {
     int holds;        /* mbe_ambe2400_null_frame_holds(): the last frame stands at mid-frame too */
-    int from_silence; /* mbe_ambe2400_null_frame_after_tone(): from a silent copy of the last frame */
+    int from_silence; /* mbe_ambe2400_null_frame_after_tone(): from the last frame silenced */
     int no_resume;    /* mbe_ambe2400_null_frame_after_mute(): no start from the history */
 };
 
 /*
  * A b0 124 frame right after a tone (mbe_ambe2400_null_frame_after_tone()) is
- * synthesized against a scratch copy of the last synthesized frame (the
- * speech under the tone's first frame, or what stood before it) with its
- * amplitudes and its unvoiced overlap cleared. Its pitch, voicing, phases,
- * pulse train and marks stay as they stand, so the frame's own model comes in
- * as after a silent frame of that model; the state itself is not written
- * (with three distinct states the frame's synthesized model replaces it).
+ * synthesized against the last synthesized frame (the speech under the tone's
+ * first frame, or what stood before it) with its amplitudes and its unvoiced
+ * overlap cleared, in place. Its pitch, voicing, phases, pulse train and marks
+ * stay as they stand, so the frame's own model comes in as after a silent
+ * frame of that model. The rule needs three distinct state objects, so the
+ * cleared state is prev_mp_enhanced alone, and nothing reads it before the
+ * frame's synthesized model replaces it, whole, right after the synthesis
+ * (ambe2400_synthesize_voice()): the tone's fading tail was read before
+ * (struct ambe2400_tone_tail), and the error level's mute and the frame after
+ * read cur_mp and the state that replaced it. Done in place rather than on a
+ * copy, which would put a whole parameter set on the stack of every voice
+ * frame.
  */
 static void
-ambe2400_silent_copy(mbe_parms* silent, const mbe_parms* prev_mp_enhanced) {
-    *silent = *prev_mp_enhanced;
-    memset(silent->Ml, 0, sizeof(silent->Ml));
-    memset(silent->previousUw, 0, sizeof(silent->previousUw));
+ambe2400_silence_last_frame(mbe_parms* prev_mp_enhanced) {
+    memset(prev_mp_enhanced->Ml, 0, sizeof(prev_mp_enhanced->Ml));
+    memset(prev_mp_enhanced->previousUw, 0, sizeof(prev_mp_enhanced->previousUw));
 }
 
 /*
@@ -1448,8 +1453,8 @@ ambe2400_silent_copy(mbe_parms* silent, const mbe_parms* prev_mp_enhanced) {
  * MBE_FRAME_MARK_PITCH_ABSENT as they always have (a repeat of the model, the
  * repeat limit's fade and the frame after read what they read before the
  * rule). With `rules->from_silence` (a b0 124 frame right after a tone) the
- * frame is synthesized against a silent copy of the last synthesized frame
- * (ambe2400_silent_copy()); with `rules->no_resume` (a b0 124
+ * frame is synthesized against the last synthesized frame silenced
+ * (ambe2400_silence_last_frame()); with `rules->no_resume` (a b0 124
  * frame right after the repeat limit's mute) it does not start from the
  * prediction history but from the silent last frame the mute left.
  */
@@ -1468,13 +1473,10 @@ ambe2400_synthesize_voice(float* aout_buf, mbe_process_result* result, const str
         if (rules->holds) {
             mbe_set_frame_mark(cur_mp, MBE_FRAME_MARK_PREVIOUS_HELD);
         }
-        mbe_parms silent;
-        mbe_parms* last = prev_mp_enhanced;
         if (rules->from_silence) {
-            ambe2400_silent_copy(&silent, prev_mp_enhanced);
-            last = &silent;
+            ambe2400_silence_last_frame(prev_mp_enhanced);
         }
-        mbe_synthesizeSpeechWithPreEnhRm0Startf(aout_buf, cur_mp, last, pre_enh_rm0, MBE_MUTE_NOISE_COMFORT,
+        mbe_synthesizeSpeechWithPreEnhRm0Startf(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_COMFORT,
                                                 MBE_VOICED_SYNTHESIS_DVSI, MBE_AMPLITUDE_LIMIT_SPEC,
                                                 MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
         if (rules->holds) {

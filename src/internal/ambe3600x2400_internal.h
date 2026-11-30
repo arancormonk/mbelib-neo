@@ -253,8 +253,9 @@ int mbe_ambe2400_null_frame_holds(int frame_class, int leaving_tone, const mbe_p
  * Whether a b0 124 frame right after a tone starts from a silent last frame
  * (#218: an AMBE-3003 fades the tone out over the frame's first 80 samples and
  * is silent after, where the last synthesized frame, the speech from before
- * the tone, played on): the synthesis takes a copy of the last synthesized
- * frame with its amplitudes and unvoiced overlap cleared. All of:
+ * the tone, played on): the synthesis takes the last synthesized frame with
+ * its amplitudes and unvoiced overlap cleared (in place: the frame's own model
+ * replaces that state right after). All of:
  *  - a decoded b0 124 frame, as for mbe_ambe2400_null_frame_holds(): class 0
  *    and the null model in cur_mp, by bit pattern;
  *  - the frame before left a tone: `leaving_tone`, the caller's validated
