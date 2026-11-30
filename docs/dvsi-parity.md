@@ -12979,10 +12979,10 @@ level of 1942 against 3078 in the frame's first half). The rule has no fitted co
 evidence is hardware data, in that section; what follows shows what does not move and what the
 change costs. Every check below was run on the first form (`0b0510a`) and again on each fix round,
 each against a build of `git archive dd84c55`. The tests and this record were then corrected
-(`dee8871`, `2d22f4a`). What the second fix round's finding pointed at lay under the rule, in the
-decoders: they read a caller's bits again after they had written the caller's state. That is fixed here too, in commits of its own (`9074e42`,
-`767f43b` and `c874d9d`; "The parameter bits, read once", below), and every check below was run once
-more on that code (`c874d9d`).
+(`28bc18a`, `6016a22`). What the second fix round's finding pointed at lay under the rule, in the
+decoders: they read a caller's bits again after they had written the caller's state. That is fixed
+here too, in commits of its own (`94cb08f`, `c313e95` and `8601e9b`; "The parameter bits, read
+once", below), and every check below was run once more on that code (`8601e9b`).
 
 Read before the gate sets were declared: a prototype of the rule (a scratch build behind an environment
 switch, outside the repository: the rule without its conditions 4 and 5) was measured on the ThumbDV's
@@ -13004,7 +13004,7 @@ decoded, 321 (104, 101 and 104 by hard decisions, the four `_sd` files of each m
 decisions), and each of the 95 inputs other than `irstia` and `mark` encoded by the three encoders,
 285. Of those 606 outputs the SHA-256 of each decode's 16-bit PCM and of each encoding's rows is equal
 between the baseline and each form, every expected entry present on both sides, and so it is for
-the code with the decoder change (`c874d9d`). That manifest holds
+the code with the decoder change (`8601e9b`). That manifest holds
 the P25 and rate-33 decodes of `irstia` and `mark` too, compared by hash alone, after the declaration:
 the held-out partition is unread in no mode.
 
@@ -13013,7 +13013,7 @@ paired with itself (all four sets pass there). Scored on 2026-11-29 in one combi
 development, validation, tone and channel partitions, the baseline a build of `git archive dd84c55`,
 the candidate a build of `git archive 0b0510a` (15:24 to 15:36), then of `git archive 24a1627`
 (15:56 to 16:08), of `git archive 193067b` (16:49 to 17:02) and, with the decoder change, of
-`git archive c874d9d` (18:57 to 19:12), each time Release, SIMD, IEEE arithmetic, both
+`git archive 8601e9b` (18:57 to 19:12), each time Release, SIMD, IEEE arithmetic, both
 runs aligning freely first and then at their joint lags, both runs' encodings decoded by the
 candidate's decoder. The check lines as printed, the same in the four scorings:
 
@@ -13047,6 +13047,15 @@ each candidate's report (75 speech PCM hashes, 75 encoder-row hashes, 156 tone a
 decode hashes) are the baseline's. These sets bound harm and would pass a change that does nothing:
 they say that DVSI's vectors do not move, which is all they can say of a frame none of them plays.
 
+**Held out.** `dstar-null-frame-final`, the same counters on `irstia` and `mark`, was scored once, on
+2026-11-29 (19:54 to 19:55), after the reviews and their fix rounds, the candidate a build of
+`git archive 521b498`: passed, 6 of 6 check lines. Its report holds 6 vector records, and all 12 of
+its hash values (6 of speech PCM, 6 of encoder rows) are the baseline's. As said above, this
+partition was not out of sample for the decodes: the prototype had decoded both recordings by
+D-STAR before the sets were declared, and the manifest compared their P25 and rate-33 decodes by
+hash. The scoring adds the encoders' rows of the two recordings and the paired procedure, and
+nothing moved.
+
 **Every other call: the differential harness** (a scratch program outside the repository, the
 hardening change's rewritten to fail on a failed build or run, an empty output, a class of call it
 expects and does not find, and any protected difference). `dd84c55` against each form in the ten local
@@ -13078,12 +13087,12 @@ returned states of every call, by hash, with the same counts for the three forms
 - The harness keeps every frame's bits in storage of their own: a bit buffer that overlaps the state
   is not among its inputs, which is why it did not see what the second fix round fixed. The three
   forms' outputs are byte-identical in the ten configurations (439,983 lines of hashes each), and so
-  are those of the code with the decoder change (`c874d9d`), run through the same harness with the same
+  are those of the code with the decoder change (`8601e9b`), run through the same harness with the same
   counts in every report: with every bit buffer apart from what the call writes, that change moves
   nothing, in any of the ten. The input class the harness leaves out is the subject of the next
   block.
 
-**The parameter bits, read once** (`9074e42`, `767f43b`, `c874d9d`; `test_bit_buffer_overlap`, in
+**The parameter bits, read once** (`94cb08f`, `c313e95`, `8601e9b`; `test_bit_buffer_overlap`, in
 docs/testing.md). The rule's first two forms went wrong only with a bit buffer that shares storage
 with the state, and so did the decoders under the rule, on `main` as well: the parameter-bit entry
 points (`mbe_decodeAmbe2400Parms()`, `mbe_decodeAmbe2450Parms()`, `mbe_decodeImbe4400Parms()` and the
@@ -13137,24 +13146,26 @@ state: the third and fourth rows show no sanitizer report, and the samples and s
 whatever the writes leave). Not swept: more than one buffer out of place at a time, and state
 objects that overlap in part.
 
-**The suites and the analyzers**, on `3d2ea88` (the last commit of code and tests: the decoder
-change, `test_bit_buffer_overlap` and the later changes to the null frame's tests): the ten configurations'
-suites pass (76, 56, 76, 76, 77, 77, 56, 56, 76 and 76 tests, in the order above, one test more
-than before in each), the golden hashes unchanged; so do the consumers' plain Release configure
-(77 tests), CI's Alpine commands in its pinned image (64 tests, GCC 15.2.0, musl) and an
+**The suites and the analyzers**, on `521b498` (the last commit of code and tests: the decoder
+change, `test_bit_buffer_overlap` and the later changes to the null frame's tests): the ten
+configurations' suites pass (76, 56, 76, 76, 77, 77, 56, 56, 76 and 76 tests, in the order above,
+one test more than before in each), the golden hashes unchanged; so do the consumers' plain Release
+configure (77 tests), CI's Alpine commands in its pinned image (64 tests, GCC 15.2.0, musl) and an
 `ubuntu:26.04` container (GCC 15.2.0, glibc 2.43): Debug 75 tests, the plain Release configure 76,
-Release with SIMD, fast-math and LTO 55. All of them passed on `df4a67e`, `24a1627`, `193067b` and
-`a21c967` too. `tools/quality_preflight.sh` passes on `3d2ea88` (clang-format, clang-tidy,
-cppcheck, include-what-you-use, GCC's analyzer, Semgrep, Lizard and scan-build, each strict), and
-so do include-what-you-use, clang-tidy and GCC's analyzer over all 84 translation units, as CI runs
-them: the decoder change adds an include to a header most of them read. The harness, the hashes,
-the gate sets, the sweeps, the mutations and the cost were measured on `c874d9d`; the two commits
-from there to `3d2ea88` change a test's comments and one include, and each of the 537 sections of
-the 76 objects of a Release build of the library and the quality tools is byte-identical between
-the two. The emulated
-32-bit runs (qemu-i386) were not made: the native suites of the 32-bit Release and Debug builds and
-the harness in both stand in their place. MSVC and macOS are CI's alone. The mutation lists are in
-docs/testing.md, "The D-STAR null frame's hold" and "Parameter bits in storage the call writes".
+Release with SIMD, fast-math and LTO 55. All of them passed on `df4a67e`, `24a1627`,
+`193067b` and `a21c967` too. `tools/quality_preflight.sh` passes on `521b498` (clang-format,
+clang-tidy, cppcheck, include-what-you-use, GCC's analyzer, Semgrep, Lizard and scan-build, each
+strict), and so do include-what-you-use, clang-tidy and GCC's analyzer over all 84 translation
+units, as CI runs them: the decoder change adds an include to a header most of them read. The
+harness, the hashes, the gate sets, the sweeps, the rule's mutations and the cost were measured on
+`8601e9b`, the overlap test's mutations on `521b498`. The commits from `8601e9b` to `521b498` change
+the overlap test, one include and comments in three sources, and each of the 537 sections of the
+76 objects of a Release build of the library and the quality tools is byte-identical between the
+two.
+The emulated 32-bit runs (qemu-i386) were not made: the native suites of the 32-bit Release and
+Debug builds and the harness in both stand in their place. MSVC and macOS are CI's alone. The
+mutation lists are in docs/testing.md, "The D-STAR null frame's hold" and "Parameter bits in storage
+the call writes".
 
 **Cost**, two measures, given apart.
 
@@ -13181,7 +13192,7 @@ by hard and by soft decisions:
 | The first fix round (`24a1627`), while the harness and the suites were building; 21, 7, 21 and 21 pairs | 1.0061 (0.9945), 1.0088 (1.0056), 0.9910 (0.9861), 0.9939 (0.9918) | 3 of 4: `clean` by soft decisions is over the lower quartile's bound, on 7 pairs from 1.0044 to 1.0118 |
 | The first fix round again, without them; 21 pairs each | 0.9957 (0.9316), 1.0078 (0.9909), 0.9946 (0.9899), 0.9895 (0.9477) | 4 of 4, single pairs from 0.64 to 1.56 |
 | The second fix round (`193067b`), the rule's final form; 21 pairs each | 1.0006 (0.9997), 1.0019 (0.9998), 0.9887 (0.9866), 0.9871 (0.9780) | 4 of 4, single pairs from 0.92 to 1.03 |
-| The whole change, the decoder change included (`c874d9d`), with other builds running; 21 pairs each | 0.9985 (0.9818), 1.0003 (0.9964), 0.9851 (0.9772), 0.9880 (0.9815) | 4 of 4, single pairs from 0.59 to 1.52 |
+| The whole change, the decoder change included (`8601e9b`), with other builds running; 21 pairs each | 0.9985 (0.9818), 1.0003 (0.9964), 0.9851 (0.9772), 0.9880 (0.9815) | 4 of 4, single pairs from 0.59 to 1.52 |
 
 The rule's final form, and the whole change with the decoder change in it, are within the declared
 bounds on all four measurements. One earlier measurement was not: the first fix round's first run,
@@ -13191,7 +13202,7 @@ with the machine's load: one binary run three times in a row covered a range of 
 and 6.50 microseconds a frame for the baseline). They are given as measured, beside the instruction
 counts, and say nothing finer than their own scatter.
 
-The decoder change, measured apart: `193067b` against `c874d9d`, on DVSI's `clean.bit` of each mode
+The decoder change, measured apart: `193067b` against `8601e9b`, on DVSI's `clean.bit` of each mode
 (3,700 frames each, reframed), in the same three builds. Instructions per decoded frame, the same
 counter with address-space randomization off (with it on, P25's count takes one of two values about
 100 instructions a frame apart from run to run, in every revision; with it off every run of one
@@ -13206,13 +13217,13 @@ cell, and the percentages are of the hard-decision count (of the soft-decision c
 | P25 | +22.4 (+0.026%) | -28.4 (-0.028%) | -27.5 (-0.030%) |
 
 A data path whose frame reaches its decode copies the bits once and validates them once, where it
-validated them twice: fewer instructions in eight of the nine cells. The one increase is P25 in dev-release, and it is not work
-added: counted by function on a short run (callgrind), the decoder itself runs 20.6 instructions a
-frame more although its validation went, its listing differing in register allocation and a spill
-inside a loop, and the data path 4.6 fewer. (The change's first version, `9074e42`, copied and
+validated them twice: fewer instructions in eight of the nine cells. The one increase is P25 in
+dev-release, and it is not work added: counted by function on a short run (callgrind), the decoder
+itself runs 20.6 instructions a frame more although its validation went, its listing differing in
+register allocation and a spill inside a loop, and the data path 4.6 fewer. (The change's first version, `94cb08f`, copied and
 validated twice in a data path and read P25's bits through a local array: 12 to 13 instructions a
-frame more in D-STAR and rate 33 and 124 in P25, in dev-release; `767f43b` replaced it for that, and
-`c874d9d` took out three tests of the decode's result that could no longer fire.)
+frame more in D-STAR and rate 33 and 124 in P25, in dev-release; `c313e95` replaced it for that, and
+`8601e9b` took out three tests of the decode's result that could no longer fire.)
 The encoders of rate 33 and P25 run the public parameter decoder on their own output, which now
 copies the bits: once for a speech frame (rate 33's encoder not at all for a tone it detects, P25's
 more than once for a frame it tries as a tone). Per encoded frame of DVSI's `clean.pcm` (3,700
