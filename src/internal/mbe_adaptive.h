@@ -601,8 +601,21 @@ void mbe_renderToneDstarf(float* aout_buf, mbe_parms* mp, int index, int volume,
 void mbe_renderToneDstarFromf(float* aout_buf, mbe_parms* mp, int index, int from_volume, int volume, int ramp,
                               enum mbe_output_limit output);
 
-/** @brief mbe_startToneAmbe2450() for a D-STAR tone index. */
+/** @brief mbe_startToneAmbe2450() for a D-STAR tone index. The D-STAR path
+ * starts a tone right after a heard voiced frame with mbe_startToneDstarAt()
+ * instead, where that frame's train leaves it. */
 void mbe_startToneDstar(mbe_parms* mp, int index);
+
+/**
+ * @brief mbe_startToneDstar(), the start moved on by @p offset (2^-32 cycle) of
+ * the tone's fundamental: each component's phase by its harmonic number of
+ * that fundamental (mbe_tone_dstar_harmonics()) times @p offset, modulo a
+ * cycle. The D-STAR path starts a tone so where it continues a voiced frame's
+ * pulse train (ambe3600x2400.c, ambe2400_tone_train()); an offset of 0 is
+ * mbe_startToneDstar(). An index with no tone leaves the phases as they are,
+ * and so does a build without tones (NOTONES).
+ */
+void mbe_startToneDstarAt(mbe_parms* mp, int index, uint32_t offset);
 
 /**
  * Mute-noise amplitude of TIA-102.BABA 7.8 (IMBE) and TIA-102.BABA-1 5.7

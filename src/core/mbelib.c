@@ -1177,10 +1177,11 @@ mbe_renderTonef(float* out, mbe_parms* mp, uint32_t step1, uint32_t step2, float
  * by up to 0.00158), and the measured phase less this one is +0.0003 cycle on
  * average over the 64 DTMF and KNOX components (766 starts), +0.0016 with the
  * second-order filter (docs/dvsi-parity.md, "DVSI's low band"). After a voiced frame DVSI's decoders continue
- * that frame's pulse train into the tone instead (cp2, cp31); the codec paths
- * start every tone after a frame that was not a tone frame this way, the
- * voiced case included, which is a known difference (docs/dvsi-parity.md,
- * "Tones as harmonics of a fundamental"). The renderer plays phase_sine() of the phase
+ * that frame's pulse train into the tone instead (cp2, cp31): the D-STAR path
+ * starts such a tone where the train leaves it (mbe_startToneDstarAt(), this
+ * start moved on), the rate-33 path starts every tone after a frame that was
+ * not a tone frame this way, the voiced case included, a known difference
+ * (docs/dvsi-parity.md, "Tones as harmonics of a fundamental"). The renderer plays phase_sine() of the phase
  * after adding the step, -cos of it: the phase before sample 0 is
  * step (-1 - MBE_PULSE_PEAK) + 2^32 (1/2 + p / (2 pi)).
  */
@@ -1399,6 +1400,31 @@ mbe_startToneDstar(mbe_parms* mp, int index) {
     unsigned first, second;
     if (mp != NULL && mbe_tone_dstar_played_steps(index, &first, &second)) {
         mbe_startTone(mp, first, second);
+    }
+#endif
+}
+
+void
+mbe_startToneDstarAt(mbe_parms* mp, int index, uint32_t offset) {
+#ifdef DISABLE_AMBE_TONES
+    (void)mp;
+    (void)index;
+    (void)offset;
+#else
+    unsigned f0, first, second;
+    if (mp == NULL || !mbe_tone_dstar_harmonics(index, &f0, &first, &second)) {
+        return;
+    }
+    mbe_startToneDstar(mp, index);
+    /* Each component by its harmonic number times the train's offset, modulo
+     * a cycle; the second oscillator only for a dual tone, as mbe_startTone()
+     * starts it. */
+    uint32_t phase1;
+    memcpy(&phase1, &mp->swn, sizeof(phase1));
+    phase1 += (uint32_t)first * offset;
+    memcpy(&mp->swn, &phase1, sizeof(phase1));
+    if (second != first) {
+        mp->tonePhase += (uint32_t)second * offset;
     }
 #endif
 }

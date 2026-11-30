@@ -160,29 +160,70 @@ mbe_tone_played_steps(int tone_id, unsigned* upper, unsigned* lower) {
 }
 
 /*
+ * The AMBE+2 tone ID a D-STAR tone index plays as: DTMF 128 + 4 * column + row
+ * as the ID of the same pair, call progress 144..147 as 160..163, any index up
+ * to 122 as itself (an ID with a tone from 5); -1 for the others.
+ */
+static inline int
+mbe_tone_dstar_id(int tone_id) {
+    static const unsigned char dtmf[16] = {129, 132, 135, 142, 130, 133, 136, 128,
+                                           131, 134, 137, 143, 138, 139, 140, 141};
+    if ((tone_id >= 128) && (tone_id <= 143)) {
+        return dtmf[tone_id - 128];
+    }
+    if ((tone_id >= 144) && (tone_id <= 147)) {
+        return tone_id + 16;
+    }
+    return (tone_id <= 122) ? tone_id : -1;
+}
+
+/*
  * The played components of a D-STAR tone index, in the order
  * mbe_tone_lookup_dstar_freqs() gives the nominal ones (DTMF: the row tone,
  * then the column tone; call progress and single tones as AMBE+2's), through
- * the same index mapping. 0 for an index with no tone.
+ * the same index mapping (mbe_tone_dstar_id()). 0 for an index with no tone.
  */
 static inline int
 mbe_tone_dstar_played_steps(int tone_id, unsigned* first, unsigned* second) {
-    /* D-STAR DTMF 128 + 4 * column + row as the AMBE+2 ID of the same pair. */
-    static const unsigned char dtmf[16] = {129, 132, 135, 142, 130, 133, 136, 128,
-                                           131, 134, 137, 143, 138, 139, 140, 141};
     unsigned upper, lower;
-    if ((tone_id >= 128) && (tone_id <= 143)) {
-        (void)mbe_tone_played_steps(dtmf[tone_id - 128], &upper, &lower);
-        *first = lower;
-        *second = upper;
-        return 1;
-    }
     *first = 0u;
     *second = 0u;
-    if ((tone_id >= 144) && (tone_id <= 147)) {
-        return mbe_tone_played_steps(tone_id + 16, first, second);
+    if (!mbe_tone_played_steps(mbe_tone_dstar_id(tone_id), &upper, &lower)) {
+        return 0;
     }
-    return (tone_id <= 122) && mbe_tone_played_steps(tone_id, first, second);
+    const int dtmf = (tone_id >= 128) && (tone_id <= 143);
+    *first = dtmf ? lower : upper;
+    *second = dtmf ? upper : lower;
+    return 1;
+}
+
+/*
+ * The fundamental of a D-STAR tone index's components (2^-19 cycle per sample)
+ * and each component's harmonic number of it, in the order
+ * mbe_tone_dstar_played_steps() gives the components (equal for a single
+ * tone): a dual tone's fundamental of Annex J's table, a single tone's
+ * floor(2048 ID / l) with l = ID / 16 + 1 (mbe_tone_played_steps()). 0, with
+ * all three 0, for an index with no tone.
+ */
+static inline int
+mbe_tone_dstar_harmonics(int tone_id, unsigned* f0, unsigned* h_first, unsigned* h_second) {
+    unsigned first, second;
+    struct mbe_tone_harmonics dual;
+    *f0 = 0u;
+    *h_first = 0u;
+    *h_second = 0u;
+    if (!mbe_tone_dstar_played_steps(tone_id, &first, &second)) {
+        return 0;
+    }
+    const int id = mbe_tone_dstar_id(tone_id);
+    if (mbe_tone_dual_harmonics(id, &dual)) {
+        *f0 = dual.f0;
+    } else {
+        *f0 = (2048u * (unsigned)id) / ((unsigned)id / 16u + 1u);
+    }
+    *h_first = first / *f0;
+    *h_second = second / *f0;
+    return 1;
 }
 
 /* D-STAR 8-bit tone volume: bits 12..16, 44, 45, 17 from most to least significant. */

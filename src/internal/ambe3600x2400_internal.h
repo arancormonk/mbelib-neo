@@ -248,6 +248,14 @@ void mbe_ambe2400_mark_unvoiced_pitch(mbe_parms* cur_mp, int b0);
 int mbe_ambe2400_null_frame_holds(int frame_class, int leaving_tone, const mbe_parms* cur_mp, const mbe_parms* prev_mp,
                                   const mbe_parms* prev_mp_enhanced);
 
+/* The octave step a voiced frame's pulse train takes into a tone it runs on
+ * into (ambe3600x2400.c): `rate` the voice's pitch in 2^-35 cycle per sample
+ * (below 2^60), `tone` the tone's fundamental in 2^-19 cycle per sample; 1
+ * halves (the ratio rate / tone strictly inside (1.6, 2.4)), -1 doubles
+ * (strictly inside (0.4, 0.6)), 0 glides. Declared here so that a test can
+ * call it. */
+int mbe_ambe2400_tone_octave(uint64_t rate, unsigned tone);
+
 /* Preserve the decoder's full update loop, including its previous-spectrum
  * fix-ups and Ml scaling. The encoder passes a private copy of prev_mp. */
 void mbe_ambe2400_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const float Tl[57], float unvc);
