@@ -1783,8 +1783,10 @@ recursion predicts -0.703, -0.445, -0.233, -0.120), the memory of the gain recur
   0.17 to 0.35 dB over the unit's in seven of the eight conditions, and 2.02 dB under it after the
   loud run at b2 31 (measured). The capped gain, 13, is 2.25 dB (0.3745 in log2) under the sum,
   6.874496 + 6.5 = 13.374496 (calculated). Playing the sum puts that condition 0.23 dB over the unit,
-  with the others, and moves no other condition by more than 0.05 dB (the streams rebuilt here; every frame
-  level of the eight within 0.05 dB of a scratch build that played the sum, outside the repository).
+  with the others. The streams rebuilt here (50 frames each): the seven other conditions decode sample
+  for sample as before the change, and in the eighth only frames 22 to 30 change, the silence frames
+  and the voice frame after them; all eight equal, sample for sample, a scratch build that played the
+  sum (an environment switch, outside the repository).
   A silence frame is never the prediction history (4.3), so the history the next voice frame reads
   stays capped. The library plays the sum where the history is a non-negative float up to 13.0f,
   decided on its stored bit pattern (the sum is then at most 13.374496), and takes every other
@@ -13550,12 +13552,18 @@ files of DVSI's archive, `irstia` and `mark` among them, with the switches off a
   0.0552 dB on `dam_e10_hd` and 0.0213 dB on `dam_e10_sd`). The channel set first held rate 33's
   changed channel decodes to a count of two; after the review it names them (`changed_names`, the
   rule added for it), and the channel partition, scored again on the fix round's head, passes with
-  `dam_e10_hd` and `dam_e10_sd` the changed vectors and every figure above unchanged. `-final` is
-  scored once, on the head the review passed.
-- **The unit's streams, rebuilt.** Through the change, the reply's streams split as the unit does:
-  b1 0 to 15 and 24 to 31 play sample for sample as the lost-frame stream, b1 16 to 23 as the silence
-  frame's, at b0 124 and 125, after speech and after the loud run; the silence frames' levels lie
-  within 0.05 dB of the scratch build's.
+  `dam_e10_hd` and `dam_e10_sd` the changed vectors and every figure above unchanged. After the second
+  review the rule fails when a vector of the group has no hash in either run (a missing hash had counted
+  as a change), and the development, validation and final sets also require every speech encoding hashed
+  in both reports (`encoder.rows_unhashed_vectors` 0: the row-change counter skips a vector whose
+  baseline has no hash); the four sets, scored again on the candidate at the first round's joint lags
+  against the same baseline, pass. `-final` is scored once, on the head the review passed.
+- **The unit's streams, rebuilt.** The unit's sweep: b0 124 with every b1 after ordinary speech, b1
+  0 to 15 and 24 to 31 playing sample for sample as the lost-frame stream and b1 16 to 23 as the
+  silence frame's. Through the change the library splits its own decodes of those streams the same way,
+  and so it does, as an extension the unit was not measured on, at b0 125 and after the loud run. The
+  eight silence-gain streams decode sample for sample as the scratch build that played the sum, over
+  all 50 frames of each.
 - **Cost.** Instructions of the replay benchmark (`bench_replay hard ambe2450`, Release, address
   randomization off), the change over the baseline: `clean` +0.006% (about 5.5 instructions a frame);
   the reply's streams with eight silence frames, at b2 31 after the loud run and at b2 1 after
@@ -13568,12 +13576,14 @@ files of DVSI's archive, `irstia` and `mark` among them, with the switches off a
   and at 17, every b0 124 and 125 silence or erasure, the history's range removed, inverted or made
   exclusive of 13, the silence branch removed, swapped with the voice branch or applied at b0 124 and
   row 16 alone, and the history's bytes read again after a capped gain is written, which fails
-  `test_silence_gain_aliased`); a signed comparison of the history that also takes negative histories
+  `test_silence_gain_aliased`), and, of the tests' own reach, a parameter decode that copies the history
+  over the current model on an erasure and a staged decode that adds a playback flag; a signed
+  comparison of the history that also takes negative histories
   survives, by construction (their sum is under 13, where the cap returns the same rounded sum). The
   decode's first form, which loaded the history's gain as a float before a frame that decodes no
   model returned, fails `test_snan_history_not_loaded` in the 32-bit Debug build (x87), where that
-  load of a signalling NaN raises the invalid-operation flag; SSE loads raise nothing, so no other
-  build shows it.
+  load of a signalling NaN raises the invalid-operation flag; SSE loads raise nothing, and optimized
+  and fast-math builds do not read the flag, so no other build shows it.
 
 ### Untrusted magnitudes
 
