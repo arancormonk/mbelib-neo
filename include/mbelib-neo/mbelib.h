@@ -667,8 +667,11 @@ MBE_API int mbe_eccAmbe3600x2450Data(char ambe_fr[4][24], char* ambe_d);
  * A tone frame is recognised by the first six bits of u0 equal to 63
  * (TIA-102.BABA-1 7), before b0 is read; otherwise b0 gives the type (4.1),
  * but for b0 124 and 125, a silence frame only with V/UV row b1 16..23 and an
- * erasure under it, as DVSI's decoder plays them (b1 24..31 with those codes
- * set the tone identifier).
+ * erasure under it (b1 24..31 with those codes set the tone identifier).
+ * For b0 124 that boundary is measured: DVSI's decoder (an AMBE-3003) plays
+ * b1 0..15 as lost frames and 16..23 as silence. b0 125 was not measured on
+ * the unit and takes the same rule by analogy (one channel-error frame of
+ * DVSI's vectors, b1 8, lies nearer DVSI's decode played so).
  *
  * @param ambe_d Demodulated parameter bits (49).
  * @return An `MBE_AMBE2450_FRAME_*` value, or a negative `MBE_STATUS_*` code.

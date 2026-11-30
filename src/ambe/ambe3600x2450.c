@@ -761,9 +761,12 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
  * overload ends), at an rms error of the log2 level of 0.0466 at 13.0 against
  * 0.2562 with no cap (0.0462 at 12.99, the least of a 0.01 grid); capping the
  * played gain alone (0.0760) or the history alone (0.0962) fits worse. Every
- * frame that decodes a gain here takes it: the ordinary voice rows, the
- * band-grid rows 18 to 31 and silence frames (which are not committed to the
- * history). Tone frames decode no gain.
+ * voice frame that decodes a gain here takes it, the ordinary voice rows and
+ * the band-grid rows 18 to 31, and so the history the next frame reads is
+ * capped. A silence frame, which is never the history, plays the sum
+ * uncapped from a non-negative history up to the cap (ambe2450_silence_gain(),
+ * as an AMBE-3003 plays it, issue #219) and takes the cap only from a
+ * history above it (a caller's). Tone frames decode no gain.
  */
 #define AMBE2450_GAIN_CAP      13.0f
 #define AMBE2450_GAIN_CAP_BITS UINT32_C(0x41500000) /* 13.0f */
