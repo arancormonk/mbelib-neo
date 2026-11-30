@@ -195,7 +195,7 @@ test_untrusted_history(void) {
 }
 
 /* The other frames that decode a gain take the cap too: a band-grid row (18)
- * and a silence frame (pitch code 124). */
+ * and a silence frame (pitch code 124, V/UV row 16). */
 static void
 test_other_rows(void) {
     const uint32_t grid = bits_of(decode_gain(31, 18, 30.0f));
@@ -203,7 +203,7 @@ test_other_rows(void) {
     (void)grid;
     mbe_parms cur, prev, enhanced;
     char d[49];
-    const int b[9] = {124, 0, 31, 0, 0, 0, 0, 0, 0};
+    const int b[9] = {124, 16, 31, 0, 0, 0, 0, 0, 0};
     mbe_initMbeParms(&cur, &prev, &enhanced);
     prev.gamma = 30.0f;
     mbe_ambe2450_pack(b, d);

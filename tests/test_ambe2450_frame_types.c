@@ -1253,6 +1253,263 @@ test_silence_model_both_codes(void) {
     }
 }
 
+/** Quantizer value b<q> of a 49-bit parameter vector, as pack_b() places it. */
+static int
+read_field(const char d[49], int q) {
+    int value = 0;
+    for (int i = 0; i < k_fields[q].count; ++i) {
+        value = (value << 1) | (d[k_fields[q].bits[i]] & 1);
+    }
+    return value;
+}
+
+/* The six process functions (data, hard frame, soft frame; float and 16-bit). */
+enum r33_path { R33_DATAF, R33_DATA, R33_FRAMEF, R33_FRAME, R33_SOFTF, R33_SOFT, R33_PATHS };
+
+/*
+ * One frame of `bits` through a path (the frame paths encode it first, with no
+ * bit error), the thread's comfort-noise generator seeded before it; the
+ * output as float (16-bit samples converted). Returns the result's flags.
+ */
+static unsigned
+path_frame(enum r33_path p, const char bits[49], mbe_parms s[3], float out[160]) {
+    mbe_process_result r;
+    char fr[4][24], ad[49];
+    mbe_soft_bit soft[4][24];
+    short pcm[160];
+    mbe_initProcessResult(&r);
+    memset(fr, 0, sizeof(fr));
+    const int enc = mbe_encodeAmbe3600x2450Frame(bits, fr);
+    assert(enc == 0);
+    (void)enc;
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 24; ++j) {
+            soft[i][j].bit = (uint8_t)(fr[i][j] & 1);
+            soft[i][j].reliability = 200;
+        }
+    }
+    mbe_setThreadRngSeed(K_NOISE_SEED);
+    int rc = -1;
+    switch (p) {
+        case R33_DATAF: rc = mbe_processAmbe2450Dataf(out, &r, bits, &s[0], &s[1], &s[2]); break;
+        case R33_DATA: rc = mbe_processAmbe2450Data(pcm, &r, bits, &s[0], &s[1], &s[2]); break;
+        case R33_FRAMEF:
+            rc = mbe_processAmbe3600x2450Framef(out, &r, (const char (*)[24])fr, ad, &s[0], &s[1], &s[2]);
+            break;
+        case R33_FRAME:
+            rc = mbe_processAmbe3600x2450Frame(pcm, &r, (const char (*)[24])fr, ad, &s[0], &s[1], &s[2]);
+            break;
+        case R33_SOFTF:
+            rc = mbe_processAmbe3600x2450SoftFramef(out, &r, (const mbe_soft_bit(*)[24])soft, ad, &s[0], &s[1], &s[2]);
+            break;
+        case R33_SOFT:
+            rc = mbe_processAmbe3600x2450SoftFrame(pcm, &r, (const mbe_soft_bit(*)[24])soft, ad, &s[0], &s[1], &s[2]);
+            break;
+        default: break;
+    }
+    assert(rc >= 0);
+    (void)rc;
+    if (p == R33_DATA || p == R33_FRAME || p == R33_SOFT) {
+        for (int i = 0; i < 160; ++i) {
+            out[i] = (float)pcm[i];
+        }
+    }
+    return r.flags;
+}
+
+/* A stream through one path: constructed speech, then `n` frames of `bits`,
+ * then a voice frame. Per frame its flags, output and three states. */
+#define K_ROW_FRAMES 7
+
+struct path_run {
+    unsigned flags[K_ROW_FRAMES];
+    float out[K_ROW_FRAMES][160];
+    mbe_parms s[K_ROW_FRAMES][3];
+};
+
+static void
+run_path(enum r33_path p, const char bits[49], int n, struct path_run* run) {
+    static const int* const lead[4] = {k_voice_next, k_voice_loud, k_voice_reach, k_voice_next};
+    mbe_parms s[3];
+    float out[160];
+    char d[49];
+    mbe_initMbeParms(&s[0], &s[1], &s[2]);
+    for (int i = 0; i < 4; ++i) {
+        pack_b(d, lead[i]);
+        (void)path_frame(p, d, s, out);
+    }
+    assert(n + 1 <= K_ROW_FRAMES);
+    for (int f = 0; f <= n; ++f) {
+        if (f < n) {
+            memcpy(d, bits, sizeof(d));
+        } else {
+            pack_b(d, k_voice_next);
+        }
+        run->flags[f] = path_frame(p, d, s, run->out[f]);
+        memcpy(run->s[f], s, sizeof(s));
+    }
+}
+
+/* Two runs of `frames` frames play alike: flags, samples and states, exactly. */
+static int
+runs_alike(const struct path_run* a, const struct path_run* b, int frames) {
+    for (int f = 0; f < frames; ++f) {
+        if (a->flags[f] != b->flags[f]) {
+            return 0;
+        }
+        for (int n = 0; n < 160; ++n) {
+            if (!float_bits_equal(a->out[f][n], b->out[f][n])) {
+                return 0;
+            }
+        }
+        for (int i = 0; i < 3; ++i) {
+            if (!parms_equal(&a->s[f][i], &b->s[f][i])) {
+                return 0;
+            }
+        }
+    }
+    return 1;
+}
+
+/*
+ * Rate 33's b0 124 and 125 by V/UV row b1, every one of the 64 pairs
+ * (docs/dvsi-parity.md, "Rate 33 silence frames"). TIA-102.BABA-1 Table 4
+ * types the frame by b0 alone and 4.2 sends b1 = 0 with a silence frame;
+ * DVSI's decoder plays b0 124 as silence only with b1 16 to 23 and as a lost
+ * frame otherwise, and the library takes b0 125 to play as 124 does:
+ *  - b1 0..15: an erasure. The classifier and the parameter decode say so and
+ *    the decode writes neither state; the staged hard and soft frame decodes
+ *    still return the parameter bits and no error; on each of the six process
+ *    paths five such frames and a voice frame play exactly as five lost frames
+ *    (b0 121) and the voice frame do: three repeats, the repeat limit's fade,
+ *    a mute, and the history the voice frame reads, flags and states included.
+ *  - b1 16..23: a silence frame, the silence model (15 bands at 2 pi / 32,
+ *    unvoiced, marked), the history untouched; each path plays two of them and
+ *    a voice frame exactly as with b1 16, flagged silence, and not as lost
+ *    frames.
+ *  - b1 24..31: the first six bits of u0 are the tone identifier (7), read
+ *    before b0: a tone frame whose b0 and b1 read as the pair (IDs 64, 65, 80
+ *    and 81, AD's top two bits setting b1) plays the tone (flagged tone alone,
+ *    the history untouched, the held tone's word in the last synthesized
+ *    frame); the same frame with its redundant fields disagreeing is a
+ *    rejected tone, played exactly as lost frames are but for the tone flag.
+ */
+static void
+test_silence_codes_by_row(void) {
+    static struct path_run run, lost, ref;
+    char erasure[49];
+    pack_b(erasure, k_erasure);
+    for (int b0 = 124; b0 <= 125; ++b0) {
+        for (int b1 = 0; b1 < 32; ++b1) {
+            for (int rejected = 0; rejected <= (b1 >= 24); ++rejected) {
+                char d[49], row16[49];
+                const int fields[9] = {b0, b1, 10, 100, 40, 9, 5, 7, 2};
+                const int fields16[9] = {b0, 16, 10, 100, 40, 9, 5, 7, 2};
+                const int tone_id = ((b0 - 120) << 4) | (b1 & 1);
+                const int ad = (((b1 >> 2) & 1) << 6) | (((b1 >> 1) & 1) << 5) | 0x1F;
+                if (b1 < 24) {
+                    pack_b(d, fields);
+                } else {
+                    pack_tone_ad(d, tone_id, ad);
+                    if (rejected) {
+                        d[20] ^= 1; /* u1's copy of ID(7..4) disagrees */
+                        d[48] = 1;  /* and the last four bits of u3 are not 0 */
+                    }
+                }
+                pack_b(row16, fields16);
+                assert(read_field(d, 0) == b0 && read_field(d, 1) == b1);
+                const int erased = b1 < 16 || rejected;
+                const int silent = b1 >= 16 && b1 < 24;
+                const int kind = mbe_classifyAmbe2450Frame(d);
+                assert(kind
+                       == (erased ? MBE_AMBE2450_FRAME_ERASURE
+                                  : (silent ? MBE_AMBE2450_FRAME_SILENCE : MBE_AMBE2450_FRAME_TONE)));
+                (void)kind;
+
+                /* The parameter decode, after a voice frame. */
+                mbe_parms cur, prev, enh;
+                char voice[49];
+                mbe_initMbeParms(&cur, &prev, &enh);
+                pack_b(voice, k_voice_loud);
+                const int voice_kind = mbe_decodeAmbe2450Parms(voice, &cur, &prev);
+                assert(voice_kind == MBE_AMBE2450_FRAME_VOICE);
+                (void)voice_kind;
+                prev = cur;
+                const mbe_parms cur_before = cur, prev_before = prev;
+                const int decoded = mbe_decodeAmbe2450Parms(d, &cur, &prev);
+                assert(decoded
+                       == (erased ? MBE_AMBE2450_FRAME_ERASURE
+                                  : (silent ? MBE_AMBE2450_FRAME_VOICE : MBE_AMBE2450_FRAME_TONE)));
+                (void)decoded;
+                if (silent) {
+                    assert(cur.L == 15 && float_bits_equal(cur.w0, (float)(2.0 * M_PI / 32.0)));
+                    assert(silence_amplitudes_ok(&cur));
+                    assert(float_bits_equal(cur.PHIl[0], k_mark_previous_held));
+                    assert(history_equal(&prev, &prev_before));
+                } else {
+                    assert(parms_equal(&cur, &cur_before) && parms_equal(&prev, &prev_before));
+                }
+
+                /* The staged frame decodes return the bits, with no error. */
+                char fr[4][24] = {{0}}, got[49];
+                mbe_soft_bit soft[4][24];
+                mbe_process_result r;
+                const int enc = mbe_encodeAmbe3600x2450Frame(d, fr);
+                assert(enc == 0);
+                (void)enc;
+                for (int i = 0; i < 4; ++i) {
+                    for (int j = 0; j < 24; ++j) {
+                        soft[i][j].bit = (uint8_t)fr[i][j];
+                        soft[i][j].reliability = 200;
+                    }
+                }
+                mbe_initProcessResult(&r);
+                const int hard_errors = mbe_decodeAmbe3600x2450Frame((const char (*)[24])fr, got, &r);
+                assert(hard_errors == 0 && memcmp(got, d, sizeof(got)) == 0);
+                assert((r.flags & MBE_PROCESS_FLAG_C0_VALID) != 0u);
+                mbe_initProcessResult(&r);
+                const int soft_errors = mbe_decodeAmbe3600x2450SoftFrame((const mbe_soft_bit(*)[24])soft, got, &r);
+                assert(soft_errors == 0 && memcmp(got, d, sizeof(got)) == 0);
+                (void)hard_errors;
+                (void)soft_errors;
+
+                for (int p = 0; p < R33_PATHS; ++p) {
+                    const int frames = erased ? 5 : 2;
+                    run_path((enum r33_path)p, d, frames, &run);
+                    run_path((enum r33_path)p, erasure, frames, &lost);
+                    if (erased) {
+                        const unsigned tone_flag = rejected ? MBE_PROCESS_FLAG_TONE : 0u;
+                        for (int f = 0; f < frames; ++f) {
+                            assert((run.flags[f] & MBE_PROCESS_FLAG_ERASURE) != 0u);
+                            assert((run.flags[f] & MBE_PROCESS_FLAG_SILENCE) == 0u);
+                            assert(run.flags[f] == (lost.flags[f] | tone_flag));
+                            lost.flags[f] = run.flags[f];
+                        }
+                        assert((run.flags[0] & MBE_PROCESS_FLAG_REPEAT) != 0u);
+                        assert((run.flags[3] & MBE_PROCESS_FLAG_MUTE) != 0u);
+                        assert(runs_alike(&run, &lost, frames + 1));
+                    } else if (silent) {
+                        run_path((enum r33_path)p, row16, frames, &ref);
+                        assert((run.flags[0] & MBE_PROCESS_FLAG_SILENCE) != 0u);
+                        assert((run.flags[0] & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_TONE)) == 0u);
+                        assert(runs_alike(&run, &ref, frames + 1));
+                        assert(!runs_alike(&run, &lost, 1));
+                    } else {
+                        assert((run.flags[0] & MBE_PROCESS_FLAG_TONE) != 0u);
+                        assert((run.flags[0]
+                                & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_SILENCE | MBE_PROCESS_FLAG_REPEAT))
+                               == 0u);
+                        assert(run.s[0][2].Vl[0] == (W_TONE_HELD | W_AFRESH | (ad << 8) | tone_id));
+                        assert(history_equal(&run.s[0][1], &lost.s[0][1]));
+                        assert(!runs_alike(&run, &lost, 1));
+                    }
+                }
+            }
+        }
+    }
+    puts("rate 33 b0 124/125: rows 0-15 erasures, 16-23 silence, 24-31 tone frames (valid or rejected), every path");
+}
+
 static double
 span_energy(const float* x, int from, int to) {
     double acc = 0.0;
@@ -3296,7 +3553,7 @@ noise_state_after(int frames) {
  */
 static void
 test_noise_generator_through_frame_kinds(void) {
-    static const int k_silence[9] = {124, 0, 0, 0, 0, 0, 0, 0, 0};
+    static const int k_silence[9] = {124, 16, 0, 0, 0, 0, 0, 0, 0};
     struct stream s;
     char d[49];
     int frames = 0;
@@ -3465,6 +3722,7 @@ main(void) {
     test_dvsi_silence_vector();
     test_silence_freezes_history();
     test_silence_model_both_codes();
+    test_silence_codes_by_row();
     test_silence_holds_previous_model();
     test_pulse_train_through_one_silence_frame();
     test_consecutive_silence_frames();

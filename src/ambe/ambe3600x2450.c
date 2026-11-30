@@ -551,14 +551,28 @@ ambe2450_tone_id_usable(const char* ambe_d) {
     return mbe_tone_id_is_valid(ambe2450_read_tone_id(ambe_d));
 }
 
+/*
+ * The lowest V/UV row (b1) a silence frame plays with. Table 4 types a frame
+ * by b0 alone (124 and 125 silence), and 4.2 has the encoder send b1 = 0 with
+ * a silence frame; DVSI's decoder plays b0 124 as silence only with b1 16 to
+ * 23 and as a lost frame with b1 0 to 15 (an AMBE-3003's report on issue #219,
+ * all 32 values of b1 after speech; DVSI's channel-error vectors), and b0 125
+ * is taken to play as it does. Rows 24 to 31 with b0 124 or 125 set the first
+ * six bits of u0, the tone identifier, and are classified as tone frames
+ * before b0 is read. docs/dvsi-parity.md, "Rate 33 silence frames".
+ */
+#define AMBE2450_SILENCE_FIRST_ROW 16
+
 /**
  * Frame type from the parameter bits alone. A tone frame (7) is recognised
  * before b0: its other bits follow Table 10, not Tables 5-8, so its b0 reads
  * 120-127 (a single tone can read as silence). A tone frame whose index is
  * invalid (Table 9) or the zero-amplitude ID 255 (ambe2450_tone_id_usable()),
  * or whose redundant fields disagree, is an erasure (7.3).
- * Otherwise b0 gives the type (4.1 Table 4); b0 126/127 without the tone
- * identifier cannot be decoded as a tone and is an erasure too.
+ * Otherwise b0 gives the type (4.1 Table 4), but for b0 124 and 125 with a
+ * V/UV row under AMBE2450_SILENCE_FIRST_ROW, which DVSI's decoder plays as a
+ * lost frame: an erasure. b0 126/127 without the tone identifier cannot be
+ * decoded as a tone and is an erasure too.
  */
 static int
 ambe2450_classify_frame(const char* ambe_d) {
@@ -572,14 +586,16 @@ ambe2450_classify_frame(const char* ambe_d) {
         return MBE_AMBE2450_FRAME_VOICE;
     }
     if ((b0 == 124) || (b0 == 125)) {
-        return MBE_AMBE2450_FRAME_SILENCE;
+        return (ambe2450_field(ambe_d, 1) >= AMBE2450_SILENCE_FIRST_ROW) ? MBE_AMBE2450_FRAME_SILENCE
+                                                                         : MBE_AMBE2450_FRAME_ERASURE;
     }
     return MBE_AMBE2450_FRAME_ERASURE;
 }
 
 /*
- * Silence frames (b0 124 and 125; DVSI's encoder sends 124, and 125 is taken
- * to play as it does). TIA-102.BABA-1 4.1 eqs 1-3 give w0 = 2*pi/32, L = 14
+ * Silence frames (b0 124 and 125 with V/UV row b1 16 to 23,
+ * AMBE2450_SILENCE_FIRST_ROW; DVSI's encoder sends 124, and 125 is taken to
+ * play as it does). TIA-102.BABA-1 4.1 eqs 1-3 give w0 = 2*pi/32, L = 14
  * and every band unvoiced, the spectral amplitudes decoded like a voice
  * frame's (4.4); the spec says nothing of how the frame joins the one before.
  * DVSI's decoder plays the frame on 15 bands at that pitch, its amplitudes a

@@ -108,6 +108,16 @@ set_ambe2450_b0(char ambe_d[49], int b0) {
     ambe_d[39] = (char)((b0 >> 0) & 1);
 }
 
+/* AMBE 2450 V/UV row b1 (5 bits): `b1 = d4<<4 | d5<<3 | d6<<2 | d7<<1 | d35`. */
+static void
+set_ambe2450_b1(char ambe_d[49], int b1) {
+    ambe_d[4] = (char)((b1 >> 4) & 1);
+    ambe_d[5] = (char)((b1 >> 3) & 1);
+    ambe_d[6] = (char)((b1 >> 2) & 1);
+    ambe_d[7] = (char)((b1 >> 1) & 1);
+    ambe_d[35] = (char)(b1 & 1);
+}
+
 /**
  * @brief Set AMBE 2450 tone signature bits used by tone classification.
  *
@@ -2183,7 +2193,9 @@ main(void) {
 
     // AMBE 2450 silence frames: both b0 124 and 125 use w0 = 2*pi/32 and all
     // bands unvoiced (TIA-102.BABA-1 4.1 eqs 1-3) on 15 bands, as DVSI's
-    // decoder plays them (4.1 eq 2 gives 14).
+    // decoder plays them (4.1 eq 2 gives 14). With V/UV row 16, as DVSI's
+    // encoder sends them: under row 16 (4.2's b1 = 0 included) the two codes
+    // are erasures, as DVSI's decoder plays them.
     {
         char ambe_d[49];
         mbe_parms cur = {0}, prev = {0};
@@ -2194,6 +2206,8 @@ main(void) {
             mbe_initMbeParms(&cur, &prev, &dummy);
             set_bits_zero(ambe_d, 49);
             set_ambe2450_b0(ambe_d, b0);
+            assert(mbe_classifyAmbe2450Frame(ambe_d) == MBE_AMBE2450_FRAME_ERASURE);
+            set_ambe2450_b1(ambe_d, 16);
             assert(mbe_classifyAmbe2450Frame(ambe_d) == MBE_AMBE2450_FRAME_SILENCE);
             expect_status(mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev), MBE_AMBE2450_FRAME_VOICE);
             assert(cur.L == 15);
@@ -2218,6 +2232,9 @@ main(void) {
             mbe_initMbeParms(&cur, &prev, &enh);
             set_bits_zero(ambe_d, 49);
             set_ambe2450_b0(ambe_d, b0);
+            if (b0 == 124 || b0 == 125) {
+                set_ambe2450_b1(ambe_d, 16); /* the silence frames */
+            }
             int rc = mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev);
             if (rc == MBE_AMBE2450_FRAME_VOICE || rc == MBE_AMBE2450_FRAME_SILENCE) {
                 assert(harmonics_below_nyquist(&cur));
