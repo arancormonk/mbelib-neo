@@ -758,6 +758,55 @@ mbe_low_band_dvsi_phase(float hz) {
     return (float)(atan(1.0 / x) + atan2(x, (x * x) - 1.0));
 }
 
+/* D(x) = (1 + jx)(1 - x^2 + jx) = (1 - 2 x^2) + j (2x - x^3), the analog
+ * high-pass's denominator at s = jx (its numerator is (jx)^3). */
+static void
+dvsi_filter_denominator(double x, double* re, double* im) {
+    *re = 1.0 - (2.0 * x * x);
+    *im = x * (2.0 - (x * x));
+}
+
+void
+mbe_low_band_dvsi_ratio(float hz, float* gain, float* phase) {
+    const enum dvsi_filter_class kind = dvsi_filter_class(hz);
+    if (kind == DVSI_FILTER_NONE) {
+        *gain = 0.0f;
+        *phase = 0.0f;
+        return;
+    }
+    if (kind == DVSI_FILTER_INFINITE || !(hz < 4000.0f)) {
+        *gain = mbe_low_band_dvsi_gain(hz);
+        *phase = mbe_low_band_dvsi_phase(hz);
+        return;
+    }
+    const double x = (double)hz / MBE_LOW_BAND_DVSI_CORNER_HZ;
+    const double warped = MBE_HIGHPASS_C * tan(M_PI * (double)hz / 8000.0);
+    const double q = x / warped;
+    double wr, wi, xr, xi;
+    dvsi_filter_denominator(warped, &wr, &wi);
+    dvsi_filter_denominator(x, &xr, &xi);
+    /* D(x_w) conj D(x), whose argument is arg R and whose magnitude over
+     * |D(x)|^2 is |D(x_w)| / |D(x)|. */
+    const double re = (wr * xr) + (wi * xi);
+    const double im = (wi * xr) - (wr * xi);
+    const double magnitude = sqrt(((wr * wr) + (wi * wi)) / ((xr * xr) + (xi * xi)));
+    *gain = (float)(q * q * q * magnitude);
+    *phase = (float)atan2(im, re);
+}
+
+void
+mbe_highpass_inverse(float hz, float* real, float* imag) {
+    if (dvsi_filter_class(hz) != DVSI_FILTER_FINITE || !(hz < 4000.0f)) {
+        *real = 1.0f;
+        *imag = 0.0f;
+        return;
+    }
+    const double warped = MBE_HIGHPASS_C * tan(M_PI * (double)hz / 8000.0);
+    const double square = warped * warped;
+    *real = (float)(1.0 - (2.0 / square));
+    *imag = (float)((1.0 - (2.0 * square)) / (square * warped));
+}
+
 float
 mbe_low_cut_gain(float hz, float corner) {
     if (!(hz < corner)) {

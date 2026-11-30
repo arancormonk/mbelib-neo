@@ -108,6 +108,26 @@
  * TIA-102.BABA rendering keeps its noise overlap in these elements too. */
 #define MBE_LOW_CUT_TRACK_SLOT         (MBE_PULSE_HISTORY + 6)
 #define MBE_LOW_CUT_CORNER_SLOT        (MBE_PULSE_HISTORY + 7)
+/* The six elements after those hold, in the rate-33 path alone, the state of
+ * DVSI's high-pass over time (ambe3600x2450.c, mbe_ambe2450_highpass_read();
+ * docs/dvsi-parity.md, "Rate 33: the high-pass over time"): its three delays,
+ * each as a pair of floats (the value rounded to float, then the remainder
+ * rounded to float). The rate-33 processor reads them from prev_mp_enhanced
+ * once per call, only in a state with the subframe rendering's mark, and
+ * writes them there once per call after the frame's output is filtered,
+ * marking a state that has no mark first (its overlap buffers cleared, which
+ * an unmarked state's are to every reader). No subframe rendering reads them;
+ * each clears them in the frame it stores (store_pulse_train() clears the
+ * whole array), and the D-STAR and IMBE processors clear a tuple the reader
+ * would take after each successful call's last copy into the last
+ * synthesized frame (mbe_ambe2450_highpass_forget()), as a call can leave
+ * that frame unrendered (a D-STAR tone after the repeat limit, a caller's
+ * model with no harmonics copied over it); a tuple the reader rejects is no
+ * delays and is left as it is.
+ * A stream another codec renders starts the filter afresh. The TIA-102.BABA
+ * rendering keeps its noise overlap here too. */
+#define MBE_HIGHPASS_SLOT              (MBE_PULSE_HISTORY + 8)
+#define MBE_HIGHPASS_SLOTS             6
 
 /* Samples from a model's point (0, 80 or 160 in its frame) to the one pulse a
  * model with pulsed bands emits (docs/dvsi-parity.md, "D-STAR and P25: the
@@ -456,5 +476,15 @@ void mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parm
  */
 void mbe_advance_subframes(mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_synthesis_start start,
                            enum mbe_voiced_synthesis rendering);
+
+/**
+ * @brief Clear rate 33's filter delays (MBE_HIGHPASS_SLOT) where the reader
+ * would take them (the subframe mark, a valid tuple); any other state is left
+ * as it is. The D-STAR and IMBE processors call it on prev_mp_enhanced after
+ * a successful call's last copy into it, so that a stream that changes codec
+ * and comes back to rate 33 starts the filter from rest, whether or not the
+ * other codec's frame stored a synthesis. Defined in ambe3600x2450.c.
+ */
+void mbe_ambe2450_highpass_forget(mbe_parms* mp);
 
 #endif /* MBEINT_MBE_SUBFRAME_H */

@@ -242,14 +242,21 @@ void mbe_synthesizeUnvoicedFFTFrom(float* output, mbe_parms* cur_mp, const mbe_p
  * MBE_UNVOICED_SCALE_COEFF * sqrt(MBE_SUBFRAME_WINDOW / MBE_FFT_SIZE). */
 #define MBE_UNVOICED_SUBFRAME_SCALE (MBE_UNVOICED_SCALE_COEFF * 0.790569415f)
 
+/* struct mbe_unvoiced_subframe's dvsi_low_band (and the subframe renderer's
+ * low band): DVSI's fixed high-pass in each bin, and in the rate-33 rendering
+ * then the inverse of the filter over time that runs on the output. */
+#define MBE_LOW_BAND_DVSI           1
+#define MBE_LOW_BAND_DVSI_RATIO     2
+
 /** What one subframe's noise is shaped by. */
 struct mbe_unvoiced_subframe {
     float w0;            /**< Fundamental, radians per sample. */
     int L;               /**< Harmonic count. */
     float amplitude[57]; /**< [1..L]: scaled amplitude of each band's noise; 0 for a band with none. */
-    int dvsi_low_band;   /**< Nonzero: DVSI's fixed high-pass (mbe_low_band_dvsi_gain(), mbe_low_band.h), as D-STAR,
-                              P25 and rate 33 render it; 0: the second-order one at 100 Hz (mbe_low_band_gain()),
-                              ProVoice's. */
+    int dvsi_low_band;   /**< MBE_LOW_BAND_DVSI: DVSI's fixed high-pass (mbe_low_band_dvsi_gain(), mbe_low_band.h), as
+                              D-STAR and P25 render it; MBE_LOW_BAND_DVSI_RATIO: that, then the inverse of the filter
+                              over time (mbe_highpass_inverse()), rate 33's, whose output that filter runs through; 0:
+                              the second-order one at 100 Hz (mbe_low_band_gain()), ProVoice's. */
     float cut_hz;        /**< The adaptive low cut's corner (mbe_low_band.h): a bin whose centre frequency,
                               k 8000 / MBE_FFT_SIZE Hz, lies under it is zero, after its band is scaled against the
                               band's own noise power; 0 for no cut. */

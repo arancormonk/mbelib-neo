@@ -337,20 +337,26 @@ same_bits(const float* a, const float* b, int n) {
 
 /* The low band every subframe rendering plays, from its statement
  * (mbe_low_band.h, mbe_adaptive.h; docs/dvsi-parity.md, "DVSI's low band"), in
- * double. D-STAR's, P25's and rate 33's renderings: a third-order Butterworth
- * high-pass at 75 Hz, H(s) = s^3 / ((s + 1)(s^2 + s + 1)) at s = j hz / 75, and
- * the adaptive cut, (f / corner)^2 on a band under the corner; ProVoice's
- * (and every other value's): a second-order Butterworth high-pass at 100 Hz,
- * H(s) = s^2 / (s^2 + sqrt2 s + 1) at s = j hz / 100, and no cut. */
+ * double. D-STAR's and P25's renderings: a third-order Butterworth high-pass
+ * at 75 Hz, H(s) = s^3 / ((s + 1)(s^2 + s + 1)) at s = j hz / 75, and the
+ * adaptive cut, (f / corner)^2 on a band under the corner; rate 33's: the same
+ * cut, and in place of H its ratio to the filter over time that runs on the
+ * rate-33 output (H through the bilinear transform at 8 kHz prewarped at 75
+ * Hz: H at the warped frequency 75 tan(pi hz / 8000) / tan(pi 75 / 8000)), so
+ * H(hz) / H(warped), each factor as below (not the library's closed form);
+ * ProVoice's (and every other value's): a second-order Butterworth high-pass
+ * at 100 Hz, H(s) = s^2 / (s^2 + sqrt2 s + 1) at s = j hz / 100, and no cut. */
 struct reference_band {
-    int dvsi;      /* DVSI's filter and the cut */
+    int dvsi;      /* DVSI's filter and the cut: 1, or 2 for rate 33's ratio */
     double corner; /* the cut's corner, Hz; 0 for none */
 };
 
 static int
 reference_dvsi_band(enum mbe_voiced_synthesis rendering) {
-    return rendering == MBE_VOICED_SYNTHESIS_DVSI || rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE
-           || rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450;
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) {
+        return 2;
+    }
+    return rendering == MBE_VOICED_SYNTHESIS_DVSI || rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE;
 }
 
 /* A rendering's low band with no cut (a stream whose corner lies under every
@@ -430,13 +436,25 @@ reference_band_hz(const struct reference_band* band, float w0, int l) {
     return band->dvsi ? (double)reference_knee_hz(w0, l) : (double)w0 * l * 8000.0 / (2.0 * M_PI);
 }
 
+/* The frequency at which the filter over time responds as H does at hz. */
+static double
+reference_warped_hz(double hz) {
+    return 75.0 * tan(M_PI * hz / 8000.0) / tan(M_PI * 75.0 / 8000.0);
+}
+
 static double
 reference_band_gain(const struct reference_band* band, double hz) {
+    if (band->dvsi == 2) {
+        return reference_third_order_gain(hz) / reference_third_order_gain(reference_warped_hz(hz));
+    }
     return band->dvsi ? reference_third_order_gain(hz) : reference_second_order_gain(hz);
 }
 
 static double
 reference_band_phase(const struct reference_band* band, double hz) {
+    if (band->dvsi == 2) {
+        return reference_third_order_phase(hz) - reference_third_order_phase(reference_warped_hz(hz));
+    }
     return band->dvsi ? reference_third_order_phase(hz) : reference_second_order_phase(hz);
 }
 
@@ -788,7 +806,15 @@ test_late_onset(void) {
     float other_out[160];
     next_frame_as(out, &last, &voiced, 0, rate33);
     next_frame(other_out, &other, &voiced);
-    assert(same_bits(out, other_out, 160) && same_bits(last.noiseOverlap, other.noiseOverlap, 96));
+    /* The train and the state as D-STAR's rendering leaves them, and both
+     * silent over the first subframe; the samples differ by the band response
+     * (rate 33 renders its filter's ratio to the filter over time, which runs
+     * on its output, in place of the analog filter's phase and gain). */
+    assert(same_bits(last.noiseOverlap, other.noiseOverlap, 96));
+    for (int n = 0; n < 80; ++n) {
+        assert(other_out[n] == 0.0f);
+    }
+    assert(other_out[100] != 0.0f);
     assert(fabs(cycles_apart(pulse_phase(&last), cycles_of(230.0, 80.0))) < 1e-5);
     assert(last.noiseOverlap[0] == 3.0f);
     assert(last.noiseOverlap[3] == -80.0f);
@@ -11024,9 +11050,14 @@ test_r33_rows_repeat(void) {
  * difference between the repeat with the held word and the repeat without it
  * (each rendered here as the tone frame renders its outgoing speech, with the
  * library's mbe_repeat_load_model() and mbe_synthesizeRepeatedSpeechStartf(),
- * unlimited: what the test takes from the library); with the held word written
- * there by the caller it is the same bit for bit (the load gives the held form
- * either way). After a frame of row 27 (no own pulse) the three are the same.
+ * unlimited: what the test takes from the library), and that through the
+ * rate-33 filter over time from rest (the tone frame's speech part runs
+ * through it from the state the two streams share, the tone after it, so the
+ * difference rings on past sample 80 as that filter's response; the library's
+ * filter, mbe_ambe2450_highpass_run(), whose own tests are in
+ * test_r33_highpass.c); with the held word written there by the caller it is
+ * the same bit for bit (the load gives the held form either way). After a frame
+ * of row 27 (no own pulse) the three are the same.
  */
 static void
 test_r33_rows_under_tone(void) {
@@ -11058,15 +11089,18 @@ test_r33_rows_under_tone(void) {
         (void)r33_frame(tone, none_out, none, 0);
         (void)r33_frame(tone, held_out, held, 0);
         assert(same_bits(out, held_out, 160));
-        assert(same_bits(out + 80, none_out + 80, 80));
-        assert(same_bits(out, none_out, 80) == (rows[r] != 20));
+        assert(same_bits(out, none_out, 160) == (rows[r] != 20));
         double scale = 0.0;
-        for (int n = 0; n < 80; ++n) {
+        float diff[160];
+        for (int n = 0; n < 160; ++n) {
             scale = fmax(scale, fmax(fabs((double)speech[0][n]), fabs((double)out[n])));
+            diff[n] =
+                (n < 80) ? (float)((1.0 - ((double)n / 80.0)) * ((double)speech[0][n] - (double)speech[1][n])) : 0.0f;
         }
-        for (int n = 0; n < 80; ++n) {
-            const double want = (1.0 - ((double)n / 80.0)) * ((double)speech[0][n] - (double)speech[1][n]);
-            assert(fabs(((double)out[n] - (double)none_out[n]) - want) <= 1.0e-5 * scale + 1.0e-6);
+        struct mbe_ambe2450_highpass rest = {0.0, 0.0, 0.0};
+        mbe_ambe2450_highpass_run(diff, 160, &rest);
+        for (int n = 0; n < 160; ++n) {
+            assert(fabs(((double)out[n] - (double)none_out[n]) - (double)diff[n]) <= 1.0e-5 * scale + 1.0e-6);
         }
         assert(rows[r] != 20 || scale > 1.0e-3);
     }
@@ -11867,8 +11901,9 @@ test_r33_pulsed_magnitude_cap(void) {
     (void)any_pulsed;
     double phase[57], want[160] = {0.0};
     reference_own_phases(&cur, MBE_VOICED_SYNTHESIS_DVSI, phase);
-    /* A fresh stream's corner, 110 Hz, and rate 33's filter. */
-    const struct reference_band band = {1, 110.0};
+    /* A fresh stream's corner, 110 Hz, and rate 33's band response (its
+     * filter's ratio to the filter over time). */
+    const struct reference_band band = {2, 110.0};
     reference_row_render(want, &own, &band, pulsed, phase, 2, reference_row_time(24, 30, 0, 2));
     next_frame_with_word(out, &last, &model, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450);
     double peak = 0.0;
@@ -11908,7 +11943,8 @@ struct exact_render {
     short harmonic[56];
 };
 
-/* prepare_render_dvsi() op for op, at the corner `corner`. */
+/* prepare_render_ratio() (the rate-33 rendering's) op for op, at the corner
+ * `corner`. */
 static void
 exact_prepare(const struct mbe_subframe_model* model, const int pulsed[57], float corner, struct exact_render* r) {
     const float hz_per_harmonic = mbe_round_to_float(model->w0 * (8000.0f / (2.0f * (float)M_PI)));
@@ -11925,10 +11961,12 @@ exact_prepare(const struct mbe_subframe_model* model, const int pulsed[57], floa
         const float m = (magnitude < (double)1.0e30f) ? (float)magnitude : 1.0e30f;
         const float hz = mbe_round_to_float(hz_per_harmonic * (float)l);
         const float cut = mbe_low_cut_gain(hz, corner);
-        const float amplitude = 2.0f * m * 1.0f * mbe_low_band_dvsi_gain(hz) * cut;
+        float ratio_gain, ratio_phase;
+        mbe_low_band_dvsi_ratio(hz, &ratio_gain, &ratio_phase);
+        const float amplitude = 2.0f * m * 1.0f * ratio_gain * cut;
         const int k = r->count++;
         float sn, cs;
-        mbe_sincosf(model->phase[l] + mbe_low_band_dvsi_phase(hz), &sn, &cs);
+        mbe_sincosf(model->phase[l] + ratio_phase, &sn, &cs);
         r->real[k] = amplitude * cs;
         r->imag[k] = amplitude * sn;
         mbe_sincosf(w, &r->step_s[k], &r->step_c[k]);

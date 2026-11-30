@@ -1591,6 +1591,7 @@ if(MBELIB_BUILD_TESTS)
             test_ambe2400_frame_types
             test_ambe2400_tone_train
             test_ambe2450_frame_types
+            test_r33_highpass
             test_ambe2450_gain_cap
             test_untrusted_magnitudes
             test_pcm_rounding
@@ -1651,6 +1652,21 @@ if(MBELIB_BUILD_TESTS)
         target_compile_definitions(
             test_ambe2400_tone_train
             PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FENV_FLAGS=1>
+        )
+    endif()
+    # The rate-33 high-pass test checks that the largest state it accepts
+    # raises no overflow, and needs the NOTONES setting for its full-scale
+    # tone; the flags mean something only in an unoptimized IEEE build.
+    if(NOT MBELIB_ENABLE_FAST_MATH AND NOT MSVC)
+        target_compile_definitions(
+            test_r33_highpass
+            PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FENV_FLAGS=1>
+        )
+    endif()
+    if(NOTONES)
+        target_compile_definitions(
+            test_r33_highpass
+            PRIVATE MBELIB_TEST_NOTONES=1
         )
     endif()
     # The rate-33 gain history's signalling-NaN check reads the
@@ -2309,6 +2325,7 @@ if(MBELIB_BUILD_TESTS)
         test_pcm_rounding
         test_output_clip
         test_ambe2450_frame_types
+        test_r33_highpass
         test_ambe2450_gain_cap
         test_untrusted_magnitudes
         test_ambe2400_frame_types

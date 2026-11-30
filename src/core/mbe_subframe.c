@@ -2032,7 +2032,9 @@ train_interval(struct pulse_train* train, float start, const struct mbe_subframe
  * plays at one corner on both sides of it.
  */
 struct low_band {
-    int dvsi;        /* DVSI's fixed filter and the cut */
+    int dvsi;        /* DVSI's fixed filter and the cut: MBE_LOW_BAND_DVSI, or MBE_LOW_BAND_DVSI_RATIO in the rate-33
+                        rendering, whose bands take the filter's ratio to the filter over time that runs on its output
+                        (mbe_unvoiced_fft.h); 0 for neither */
     float corner[3]; /* the cut's corner for each model, Hz; 0 for none */
     float track;     /* the tracker this frame leaves, Hz (0 where there is none) */
     float applied;   /* the corner this frame applies to its own model, Hz (0 where there is none) */
@@ -2160,7 +2162,7 @@ prepare_low_band(const mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_voi
     if (!stored_within(prev_mp, MBE_LOW_CUT_CORNER_SLOT, MBE_LOW_CUT_TRACK_MIN_HZ, MBE_LOW_CUT_CEILING_HZ, &last)) {
         last = corner;
     }
-    low->dvsi = 1;
+    low->dvsi = (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) ? MBE_LOW_BAND_DVSI_RATIO : MBE_LOW_BAND_DVSI;
     low->corner[0] = last;
     low->corner[1] = corner;
     low->corner[2] = corner;
@@ -2324,11 +2326,49 @@ prepare_render_dvsi(const struct mbe_subframe_model* model, float voiced_gain, i
     }
 }
 
+/* prepare_render_dvsi() in the rate-33 rendering, whose output runs through
+ * DVSI's filter over time (ambe3600x2450.c): each band takes the analog
+ * filter's response over that filter's (mbe_low_band_dvsi_ratio(): magnitude
+ * and phase, at the one frequency low_band_hz() gives) in place of the analog
+ * response, so that the two in cascade give the analog response, and the cut
+ * as there. Kept apart from prepare_render_dvsi(), the body as it was, as that
+ * one is from prepare_render(). */
+static void
+prepare_render_ratio(const struct mbe_subframe_model* model, float voiced_gain, int state, float corner,
+                     struct rendered_model* render) {
+    const int any = (state == BAND_PULSED) ? model->any_pulsed : model->any_voiced;
+
+    render->count = 0;
+    render->w0 = model->w0;
+    render->period = any ? (2.0f * (float)M_PI) / model->w0 : 0.0f;
+    for (int l = 1; l <= model->L && any; l++) {
+        const float w = model->w0 * (float)l;
+        /* A harmonic at or above Nyquist would alias back into the band. */
+        if (model->voiced[l] != state || !(w < (float)M_PI)) {
+            continue;
+        }
+        const float hz = low_band_hz(model->w0, l);
+        const float cut = (corner > 0.0f) ? mbe_low_cut_gain(hz, corner) : 1.0f;
+        float ratio_gain, ratio_phase;
+        mbe_low_band_dvsi_ratio(hz, &ratio_gain, &ratio_phase);
+        const float amplitude = 2.0f * model->magnitude[l] * voiced_gain * ratio_gain * cut;
+        const int k = render->count++;
+        float s, c;
+        mbe_sincosf(model->phase[l] + ratio_phase, &s, &c);
+        render->real[k] = amplitude * c;
+        render->imag[k] = amplitude * s;
+        mbe_sincosf(w, &render->step_s[k], &render->step_c[k]);
+        render->harmonic[k] = (short)l;
+    }
+}
+
 /* A model's bands in `state` under the frame's low band (`low`). */
 static void
 prepare_band_render(const struct mbe_subframe_model* model, float voiced_gain, int state, const struct low_band* low,
                     float corner, struct rendered_model* render) {
-    if (low->dvsi) {
+    if (low->dvsi == MBE_LOW_BAND_DVSI_RATIO) {
+        prepare_render_ratio(model, voiced_gain, state, corner, render);
+    } else if (low->dvsi) {
         prepare_render_dvsi(model, voiced_gain, state, corner, render);
     } else {
         prepare_render(model, voiced_gain, state, render);

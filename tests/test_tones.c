@@ -167,7 +167,19 @@ expect_tone(const char* name, process_fn process, const char d[49], double f1, d
     (void)f1;
     (void)f2;
     (void)level_db;
-    assert(energy(pcm, n) == 0.0);
+    if (process == mbe_processAmbe2450Dataf) {
+        /* Rate 33 runs its output through DVSI's fixed high-pass over time,
+         * which rings out what the first frame played under the tone's
+         * fade-in (the initial model, about 0.75 at its peak): silent to the
+         * 16-bit output, every sample from the second frame on under a
+         * hundredth of its step (1 / 7 on the float scale; 5.8e-4 at most
+         * here). */
+        for (int i = 0; i < n; ++i) {
+            assert(fabsf(pcm[i]) < 1.0e-2f / 7.0f);
+        }
+    } else {
+        assert(energy(pcm, n) == 0.0);
+    }
     printf("%s: silent (NOTONES)\n", name);
 #else
     double a = component_db(pcm, n, f1);

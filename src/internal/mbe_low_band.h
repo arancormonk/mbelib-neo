@@ -84,6 +84,67 @@ float mbe_low_band_dvsi_gain(float hz);
  */
 float mbe_low_band_dvsi_phase(float hz);
 
+/*
+ * The rate-33 rendering runs the same high-pass over time, on the frame's
+ * output (ambe3600x2450.c, docs/dvsi-parity.md, "Rate 33: the high-pass over
+ * time"): the analog filter through the bilinear transform at 8 kHz, prewarped
+ * at the corner, s = c (1 - z^-1) / (1 + z^-1) with c = 1 / tan(pi 75 / 8000),
+ * so that its response at f is the analog one at the warped frequency
+ * 75 c tan(pi f / 8000), the same at 75 Hz and 1 (no phase) at Nyquist. As
+ * cascaded sections, each in transposed direct form II: the first-order one
+ * MBE_HIGHPASS_B10 (1 - z^-1) / (1 + MBE_HIGHPASS_A11 z^-1), from s / (s + 1),
+ * then the second-order one MBE_HIGHPASS_B20 (1 - z^-1)^2 / (1 +
+ * MBE_HIGHPASS_A21 z^-1 + MBE_HIGHPASS_A22 z^-2), from s^2 / (s^2 + s + 1):
+ * B10 = c / (c + 1), A11 = (1 - c) / (c + 1); with a0 = c^2 + c + 1, B20 =
+ * c^2 / a0, A21 = (2 - 2 c^2) / a0, A22 = (c^2 - c + 1) / a0. Each constant is
+ * the exact value rounded to double (derived at 40 digits), so the
+ * coefficients do not depend on a C library's tan().
+ */
+#define MBE_HIGHPASS_C   33.943236481439746860
+#define MBE_HIGHPASS_B10 0.97138215858936952274
+#define MBE_HIGHPASS_A11 (-0.94276431717873904549)
+#define MBE_HIGHPASS_B20 0.97056386765065770141
+#define MBE_HIGHPASS_A21 (-1.9394429381666837880)
+#define MBE_HIGHPASS_A22 0.94281253243594701768
+
+/**
+ * @brief The ratio of the analog high-pass's response to the filter over
+ *        time's at a frequency: what the rate-33 rendering gives each voiced or
+ *        pulsed harmonic in place of the analog response (and each unvoiced
+ *        bin, by mbe_highpass_inverse()), so that the two in cascade give the
+ *        analog response in steady state.
+ *
+ * R = H(x) / H(x_w), x = hz / MBE_LOW_BAND_DVSI_CORNER_HZ, x_w =
+ * MBE_HIGHPASS_C tan(pi hz / 8000); with D(x) = (1 + jx)(1 - x^2 + jx), R =
+ * (x / x_w)^3 D(x_w) / D(x): @p gain receives |R| and @p phase arg R (one
+ * atan2 of D(x_w) times the conjugate of D(x)), each formed in double from the
+ * float frequency and rounded to float once, never a quotient of the two
+ * rounded gains (which a small positive frequency rounds both to zero). For
+ * every positive normal frequency under 4000 Hz, however small, the closed
+ * form, which tends to (tan(theta) / theta)^3 (theta = pi 75 / 8000, about
+ * 1.000868) and to 0 toward zero. At 4000 Hz and above, where the filter over
+ * time gives 1 and the tangent has its pole, the analog response itself
+ * (mbe_low_band_dvsi_gain(), mbe_low_band_dvsi_phase()), the ratio's limit
+ * there; for +infinity those give 1 and 0. For zero, a subnormal, a negative
+ * value or a NaN, by the bit pattern as there, 0 and 0, as the analog
+ * response's functions give.
+ */
+void mbe_low_band_dvsi_ratio(float hz, float* gain, float* phase);
+
+/**
+ * @brief The inverse of the filter over time's response at a frequency, as a
+ *        complex number: 1 / H(x_w) = (1 - 2 / x_w^2) + j (1 - 2 x_w^2) / x_w^3,
+ *        x_w = MBE_HIGHPASS_C tan(pi hz / 8000), each part formed in double and
+ *        rounded to float once. The rate-33 rendering multiplies each unvoiced
+ *        bin, shaped by the analog filter (the plan's table of
+ *        mbe_low_band_dvsi_gain() and mbe_low_band_dvsi_phase()), by it, which
+ *        gives the bin the ratio mbe_low_band_dvsi_ratio() gives a harmonic.
+ *        1 and 0 for a frequency that is not a positive normal number under
+ *        4000 Hz (bin 0, which the shaping leaves zero, and Nyquist, where the
+ *        filter gives 1).
+ */
+void mbe_highpass_inverse(float hz, float* real, float* imag);
+
 /**
  * @brief The cut's scale on a voiced harmonic at @p hz under a corner:
  *        (hz / corner)^2 when hz < corner, formed in double and rounded to float

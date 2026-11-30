@@ -32,6 +32,10 @@ struct mbe_fft_plan {
     float subframe_window[MBE_SUBFRAME_WINDOW];
     float output_filter[2 * (MBE_FFT_SIZE / 2 + 1)];
     float dvsi_output_filter[2 * (MBE_FFT_SIZE / 2 + 1)];
+    /* Rate 33's: the inverse of DVSI's filter over time (mbe_low_band.h),
+     * which runs on the frame's output, at each bin: DVSI's shaping times it
+     * is the analog filter's response over that filter's. */
+    float dvsi_inverse_filter[2 * (MBE_FFT_SIZE / 2 + 1)];
 };
 
 struct mbe_acf_plan {
@@ -97,6 +101,12 @@ prepare_subframe_tables(mbe_fft_plan* plan) {
         const double phase = (double)mbe_low_band_dvsi_phase(hz);
         plan->dvsi_output_filter[2u * (size_t)k] = gain * (float)cos(phase);
         plan->dvsi_output_filter[2u * (size_t)k + 1u] = gain * (float)sin(phase);
+    }
+    /* Rate 33's inverse of the filter over time, in a loop of its own too. */
+    for (int k = 0; k <= MBE_FFT_SIZE / 2; ++k) {
+        const float hz = (float)k * (8000.0f / (float)MBE_FFT_SIZE);
+        mbe_highpass_inverse(hz, &plan->dvsi_inverse_filter[2u * (size_t)k],
+                             &plan->dvsi_inverse_filter[2u * (size_t)k + 1u]);
     }
 }
 
@@ -607,6 +617,26 @@ shape_subframe_dvsi(mbe_fft_plan* plan, const struct mbe_unvoiced_subframe* sub)
     }
 }
 
+/* Rate 33's subframes: DVSI's shaping (shape_subframe_dvsi(), the analog
+ * filter in each bin), then each bin up to the last band's upper edge times
+ * the inverse of the filter over time that runs on the rate-33 output
+ * (mbe_highpass_inverse()), so that the two in cascade give the analog
+ * response; a bin the shaping left zero stays zero. A step of its own after
+ * DVSI's, whose body and call stay as D-STAR's and P25's have them. */
+static void
+undo_highpass(mbe_fft_plan* plan, const struct mbe_unvoiced_subframe* sub) {
+    struct transform_storage* fft = &plan->fft;
+    const int top = subframe_band_edge(((float)sub->L + 0.5f) * (MBE_256_OVER_2PI * sub->w0));
+    for (int k = 1; k < top; ++k) {
+        const float real = fft->shaped[2u * (size_t)k];
+        const float imag = fft->shaped[2u * (size_t)k + 1u];
+        const float inverse_real = plan->dvsi_inverse_filter[2u * (size_t)k];
+        const float inverse_imag = plan->dvsi_inverse_filter[2u * (size_t)k + 1u];
+        fft->shaped[2u * (size_t)k] = (real * inverse_real) - (imag * inverse_imag);
+        fft->shaped[2u * (size_t)k + 1u] = (real * inverse_imag) + (imag * inverse_real);
+    }
+}
+
 /* One subframe: MBE_SUBFRAME_WINDOW noise samples in, as many windowed output samples out. */
 static void
 unvoiced_subframe(mbe_fft_plan* plan, const float* noise, const struct mbe_unvoiced_subframe* sub, float* out) {
@@ -622,6 +652,9 @@ unvoiced_subframe(mbe_fft_plan* plan, const float* noise, const struct mbe_unvoi
     pffft_transform_ordered(fft->setup, fft->time, fft->spectrum, fft->work, PFFFT_FORWARD);
     if (sub->dvsi_low_band) {
         shape_subframe_dvsi(plan, sub);
+        if (sub->dvsi_low_band == MBE_LOW_BAND_DVSI_RATIO) {
+            undo_highpass(plan, sub);
+        }
     } else {
         shape_subframe(plan, sub);
     }
