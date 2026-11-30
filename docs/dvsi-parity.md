@@ -423,13 +423,15 @@ to 5, at 3). Three readings the report offers calibrate no entry:
   an odd index are smaller on the unit in the mean. The report says neither whether that mean holds
   the step 0 → 1 (32 steps or 31) nor how the steps scatter about it; the library's own steps, measured
   here the same way, lie up to 0.006 dB from the table's from index 6 on (0.016 dB at 2 → 3, and
-  0.261 dB at 0 → 1, the settling below). DVSI's decodes put the constant at 0.068012, uncertain by
+  0.261 dB at 0 → 1, the first step from reset, below). DVSI's decodes put the constant at 0.068012, uncertain by
   0.00016 to 0.00018 (above). The constant stays.
 - **"Index 1 sits about 0.05 dB low"** (step 0 → 1: unit 1.043 dB, library 1.095, the table 0.819): the
   first step of a staircase that starts at reset, at an output of 2 to 3 units RMS. On the ten frames
   here the library's float output steps by 1.038 dB there and its 16-bit output by 1.079 (medians), so
-  in the library 0.22 dB of that step is the spectrum still settling after the reset and 0.04 dB the
-  rounding to 16 bits. What the unit's 0.05 dB is made of was not measured.
+  in the library 0.22 dB of that step over the table's is there before the rounding to 16 bits, which
+  adds 0.04 dB. That the 0.22 dB is the spectrum still settling after the reset is an inference from
+  the other end of the table, where a control measured it (index 63, next): no such control was run
+  at index 0. What the unit's 0.05 dB is made of was not measured.
 - **"Index 63 on its own"** (25 frames at b2 62, then 25 at 63, from reset: 1.05 dB on the unit, 1.07
   in the library by the report, 1.043 on the ten frames here, where the table's step is 0.819 dB): after
   100 more frames at b2 62 the same pair steps by 0.818 dB in the library, so that test carries about
@@ -829,7 +831,8 @@ the level fell from the frame's first sample. Two units play the frame before on
 - **The ThumbDV** (AMBE-3000R) of #106, whose published frame levels and 16-sample envelopes (rounds
   1 to 5) were read again for this. The streams were rebuilt from DVSI's `dstar/dam.bit` and
   `dstar/clean.bit` as the packages describe (rounds 1 to 3: 8 frames before, N frames inserted, 16
-  after; rounds 4 and 5: from reset, ten frames inserted, 16 after, round 4 also with one frame
+  after, but for round 1's null frame from reset, which has no frame before it: the null frame, then
+  16; rounds 4 and 5: from reset, ten frames inserted, 16 after, round 4 also with one frame
   inserted at b2 59 and with none, the control): both files and all nine 24-frame source
   windows hash to the packages' SHA-256 values, the FEC of every crafted frame is regenerated from its
   parameter bits, and the one control decoded, round 4's 16 voice frames from reset, lies within
@@ -838,9 +841,12 @@ the level fell from the frame's first sample. Two units play the frame before on
 **The rule** (`mbe_ambe2400_null_frame_holds()`, `src/ambe/ambe3600x2400.c`). A b0 124 frame is
 synthesized with the last synthesized model standing at mid-frame too, the synthesizer's
 `MBE_FRAME_MARK_PREVIOUS_HELD` path, which rate 33's silence frame takes ([Rate 33 silence
-frames](#rate-33-silence-frames)): the frame before plays on unchanged through the first 10 ms and
-crossfades to the frame's own model over the second, the pulse train running on. It does so when all
-of these hold, and renders as it did before otherwise:
+frames](#rate-33-silence-frames)): the model of the frame before stands unchanged through the first
+10 ms and crossfades to the frame's own model over the second, the pulse train running on. What is
+held is the speech model, not every detail of how the frame before was rendered: after a frame at a
+reserved pitch code whose bands played pulses (b0 64..119), those bands stand at mid-frame as
+ordinary unvoiced bands, without that frame's pulses. It does so when all of these hold, and renders
+as it did before otherwise:
 
 1. the frame plays its own decoded model, and that model is b0 124's: a decoded voice frame, not a
    lost frame (the frame's class as the path holds it when it asks, which is "lost" for a frame with

@@ -274,11 +274,14 @@ void mbe_subframe_rendered_own_model(const mbe_parms* mp, enum mbe_voiced_synthe
  * itself, each frame's unvoiced bands are read with the unvoiced factor taken
  * out (mbe_subframe_rendered_own_model()). A current
  * frame marked MBE_FRAME_MARK_PREVIOUS_HELD
- * (a rate-33 silence frame, or a D-STAR b0 124 frame that holds the frame
- * before) instead gets the previous frame's own model
- * (mbe_subframe_rendered_own_model()), whatever the two frames' voicing: DVSI's
- * decoder plays it through the silence frame's first 10 ms and crossfades to
- * the silence model over the second. A current frame marked
+ * instead gets the previous frame's own model
+ * (mbe_subframe_rendered_own_model()), whatever the two frames' voicing. For a
+ * rate-33 silence frame that is DVSI's decoder, which plays the frame before
+ * through the silence frame's first 10 ms and crossfades to the silence model
+ * over the second. A D-STAR b0 124 frame that holds the frame before takes
+ * the same path as this library's rendering: what is known of DVSI's units
+ * there does not place the transition (mbe_ambe2400_null_frame_holds()). A
+ * current frame marked
  * MBE_FRAME_MARK_TONE (a P25 tone sent as voice frames, played as its tone
  * model) gets its own model (mbe_subframe_rendered_own_model()): DVSI's decoder brings
  * the tone's amplitude from the last frame's to its own over the first 10 ms
