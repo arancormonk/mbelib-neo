@@ -22,6 +22,7 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -2930,10 +2931,14 @@ decoded_for_rule(const struct triple* s, const char d[49], struct triple* t) {
  * bits again, which the decode may have overwritten in a caller's storage)
  * and stored words; each condition alone decides, and nothing else in the
  * states does. Every condition also fails one of the tests below when it is
- * removed, but for two pairings of states that rest on this table alone: one
- * object as the current model and the last synthesized frame, and all three
- * one object, where the model a hold would keep is the frame's own and the
- * two renderings are one (test_null_frame_unheld_cases()).
+ * removed, but for four that rest on this table alone. Two are pairings of
+ * states: one object as the current model and the last synthesized frame, and
+ * all three one object, where the model a hold would keep is the frame's own
+ * and the two renderings are one (test_null_frame_unheld_cases()). Two are
+ * the halves of the null model's test, its pitch and its harmonic count: the
+ * frames of the other tests are b0 124 or far from it, so a rule that read
+ * the pitch alone, or the count alone, plays them all the same; here a
+ * model with one of the two and not the other does not hold.
  */
 static void
 test_null_frame_hold_conditions(void) {
@@ -2941,7 +2946,8 @@ test_null_frame_hold_conditions(void) {
     char null[49], d[49];
     null_bits(null);
     lead_in(LEAD_VOICED, &s);
-    assert(decoded_for_rule(&s, null, &t) == 0);
+    const int null_class = decoded_for_rule(&s, null, &t);
+    assert(null_class == 0);
     assert(mbe_ambe2400_null_frame_holds(0, 0, &t.cur, &t.prev, &t.enh) == 1);
     /* b0 124 alone of the 128 pitch codes, whatever its other fields: by the
      * model the decoder leaves, and by its class for a code that is no voice
@@ -3281,6 +3287,28 @@ test_null_frame_keeps_the_train_it_played(void) {
     assert(float_is(held.enh.noiseOverlap[0], 3.0f) && float_is(twin.enh.noiseOverlap[0], 6.0f));
     check_null_frame_held(&base, loud, LEAVES_ITS_TRAIN, "a b0 124 model that smoothing voices, after an unvoiced one");
 
+    /* A quiet one (the lowest gain index), which smoothing voices in its top
+     * two harmonics alone: there the two trains are one (3 pulses each), and
+     * so is everything the frame leaves. */
+    char quiet[49];
+    pack_voice(quiet, 124, 0);
+    put_b2(quiet, 0);
+    lead_in(LEAD_UNVOICED, &base);
+    base.prev.errorRate = 0.08f;
+    base.enh.localEnergy = 1.0f;
+    held = base;
+    twin = base;
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    (void)clean_frame(out, quiet, &held);
+    (void)clean_frame(out, quiet, &twin);
+    assert(held.enh.L == 14);
+    for (int l = 1; l <= 14; ++l) {
+        assert(held.enh.Vl[l] == (l >= 13));
+    }
+    assert(float_is(held.enh.noiseOverlap[0], 3.0f) && float_is(twin.enh.noiseOverlap[0], 3.0f));
+    check_null_frame_held(&base, quiet, LEAVES_THE_SAME,
+                          "a quiet b0 124 model that smoothing voices in two harmonics, after an unvoiced one");
+
     char tone[49], lost[49];
     pack_tone(tone, 126, 32, 180);
     lost_bits(lost);
@@ -3391,11 +3419,13 @@ test_null_frame_unheld_cases(void) {
     /* Hard-decision voice frames that each report three corrections in both
      * of their Golay words, the most a frame that still plays can report (the
      * counts come in with the result, as a frame decoder gives them), raise
-     * the error level until it mutes; clean frames then stay muted while it
-     * decays, up to the last one before a clean frame comes out unmuted. */
+     * the error level until it mutes, and thirty more of them take it well
+     * over the limit; clean frames then stay muted while it decays, up to the
+     * last one before a clean frame comes out unmuted. */
     char voiced[49];
     mbe_process_result noisy;
     unsigned flags = 0u;
+    int muted_clean_frames = 0;
     pack_voice(voiced, 40, 15);
     make_result_c0(&noisy, 3, 3);
     lead_in(LEAD_VOICED, &base);
@@ -3403,6 +3433,10 @@ test_null_frame_unheld_cases(void) {
         flags = result_frame(out, voiced, &base, &noisy);
     }
     assert((flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+    for (int f = 0; f < 30; ++f) {
+        flags = result_frame(out, voiced, &base, &noisy);
+        assert((flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+    }
     for (int f = 0;; ++f) {
         struct triple probe = base;
         assert(f < 400);
@@ -3411,7 +3445,9 @@ test_null_frame_unheld_cases(void) {
         }
         flags = clean_frame(out, voiced, &base);
         assert((flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+        ++muted_clean_frames;
     }
+    assert(muted_clean_frames >= 1);
     assert((base.prev.Vl[0] & WORD_FRAME_MUTED) != 0 && base.prev.repeatCount == 0);
     struct triple released = base;
     float want_unheld[160], want_held[160];
@@ -3540,7 +3576,8 @@ test_null_frame_held_cases(void) {
     (void)clean_frame(out, lost, &base);
     assert(base.prev.Vl[0] == 0 && base.prev.repeatCount == 1);
     struct triple ruled;
-    assert(decoded_for_rule(&base, null, &ruled) == 0);
+    const int ruled_class = decoded_for_rule(&base, null, &ruled);
+    assert(ruled_class == 0);
     assert(mbe_ambe2400_null_frame_holds(0, 0, &ruled.cur, &ruled.prev, &ruled.enh) == 1);
     check_null_frame_not_held(&base, null, &clean, 0, "after a lost frame that followed a single tone");
     (void)clean_frame(out, null, &base);
@@ -3712,8 +3749,9 @@ test_null_frame_bits_in_the_state(void) {
     lead_in(LEAD_VOICED, &apart);
     inside = apart;
     (void)clean_frame(want, null, &apart);
-    const char* const bits = (const char*)&inside.cur.Ml[1];
-    memcpy(&inside.cur.Ml[1], null, sizeof(null));
+    /* From the model's second magnitude on, as bytes of the state. */
+    char* const bits = (char*)&inside.cur + offsetof(mbe_parms, Ml) + sizeof(inside.cur.Ml[0]);
+    memcpy(bits, null, sizeof(null));
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, bits, &inside.cur, &inside.prev, &inside.enh), 0);
     assert_same_pcm(out, want, 160, "the frame's bits in the state's storage");
