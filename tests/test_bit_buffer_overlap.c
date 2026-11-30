@@ -63,9 +63,13 @@ static const char* const k_entry_names[ENTRY_COUNT] = {
     "mbe_processImbe4400Data",  "mbe_processImbe4400Dataf (ProVoice)",
 };
 
+/* The parameter bits of a frame: 88 for P25 and ProVoice, 49 for the two AMBE
+ * codecs. Every bit buffer here has room for the longer. */
+#define MAX_BITS 88
+
 static size_t
 bit_count(enum entry e) {
-    return (e >= P25_PARMS) ? (size_t)88 : (size_t)49;
+    return (e >= P25_PARMS) ? (size_t)MAX_BITS : (size_t)49;
 }
 
 static int
@@ -102,7 +106,7 @@ pattern_errors(int pattern) {
 }
 
 static void
-pattern_bits(enum entry e, int pattern, char* bits, size_t n) {
+pattern_bits(enum entry e, int pattern, char bits[MAX_BITS]) {
     const int shape = (pattern == PATTERN_ERRS) ? PATTERN_TONE : pattern;
     uint32_t state = 0x9E3779B9u + ((uint32_t)shape * 7919u);
     const char* tone = NULL;
@@ -111,12 +115,12 @@ pattern_bits(enum entry e, int pattern, char* bits, size_t n) {
     } else if (e <= R33_DATA) {
         tone = k_r33_tone;
     }
-    for (size_t i = 0; i < n; ++i) {
+    for (size_t i = 0; i < (size_t)MAX_BITS; ++i) {
         const uint32_t r = next_random(&state);
         bits[i] = (char)(r & 1u);
         if (shape <= 1) {
             bits[i] = (char)shape;
-        } else if (shape == PATTERN_TONE && tone != NULL) {
+        } else if (shape == PATTERN_TONE && tone != NULL && i < sizeof(k_dstar_tone) - 1u) {
             bits[i] = (char)(tone[i] - '0');
         }
     }
@@ -169,7 +173,7 @@ warm_up(enum entry e, struct block* b) {
     memset(b, 0, sizeof(*b));
     mbe_initMbeParms(&b->st[0], &b->st[1], &b->st[2]);
     for (int f = 0; f < 3; ++f) {
-        char bits[88];
+        char bits[MAX_BITS];
         for (size_t i = 0; i < sizeof(bits); ++i) {
             bits[i] = (char)(next_random(&state) & 1u);
         }
@@ -235,8 +239,8 @@ check_entry(enum entry e, size_t step) {
     assert(n <= sizeof(warm.after));
     warm_up(e, &warm);
     for (int pattern = 0; pattern < PATTERN_COUNT; ++pattern) {
-        char bits[88];
-        pattern_bits(e, pattern, bits, n);
+        char bits[MAX_BITS];
+        pattern_bits(e, pattern, bits);
         for (size_t at = first; at <= last; at += step) {
             char* const within = (char*)&inside + at;
             memcpy(&inside, &warm, sizeof(inside));
@@ -265,10 +269,10 @@ check_tone_fixtures(void) {
 
     for (size_t i = 0; i < sizeof(entries) / sizeof(entries[0]); ++i) {
         static struct block b;
-        char bits[49];
+        char bits[MAX_BITS];
         for (int pattern = PATTERN_TONE; pattern <= PATTERN_ERRS; ++pattern) {
             warm_up(entries[i], &b);
-            pattern_bits(entries[i], pattern, bits, sizeof(bits));
+            pattern_bits(entries[i], pattern, bits);
             const struct outcome o = call(entries[i], bits, pattern_errors(pattern), &b);
             assert(o.status >= 0);
             assert((o.result.flags & MBE_PROCESS_FLAG_TONE) != 0u);
