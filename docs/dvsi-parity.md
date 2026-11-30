@@ -1387,27 +1387,34 @@ code with no entry in the table, the law's), both taken an octave down first whe
 tone's period over the voice's) lies strictly between 1.6 and 2.4, an octave up strictly between 0.4
 and 0.6, the brackets of [The pulse train across an octave](#the-pulse-train-across-an-octave). The
 tone then plays at its own frequency from its first sample: the crossing itself is not rendered.
-`ambe2400_tone_train()` reads everything from the incoming states by bit pattern: a pitch code of the
-played-steps table by the pattern its pitch is stored with (the same in every build), one of the 25
-codes off that table (class D, the law's pitch, which each build forms with its own float arithmetic,
-a few ulps apart: code 10 at -2 ulps in GCC's Debug build, +1 in a natively tuned fast-math one)
-within 32 ulps of the law's pitch as exact arithmetic rounds it, from a table; the pitch the offset
-uses is the table's whole number of steps or that table's law fundamental, and the octave step is
-decided in whole numbers. So one stored state continues or starts fresh alike in every build and,
-where it continues, starts at the same offset; the state a build's own decode leaves (its train
-phase, a class D code's pitch) can differ between builds in its last bits, and the offset then
-follows those bits. Of the 124 x 138 pairs of a pitch code and a tone index none lies within a
+`ambe2400_tone_train()` decides on the incoming states' stored bits against tables that are the same in
+every build and rounding mode, with no arithmetic on a float: each pitch code's w0 as exact arithmetic
+rounds it (2 pi N / 2^19 for a code of the played-steps table, the law's pitch for the 25 codes off
+it), a stored w0 within 32 ulps of a code's being that code's (a build's decode lands an ulp or a few
+away: code 13 an ulp up when rounding upward, class D code 10 at -2 ulps in GCC's Debug build and +1 in
+a natively tuned fast-math one; the codes lie 127,665 ulps apart or more), each code's harmonic count,
+and the pitch the offset uses (the table's whole number of steps, or the law's fundamental); the
+octave step is decided in whole numbers. So one stored state continues or starts fresh alike in every
+build and rounding mode and, where it continues, starts at the same offset; the state a build's own
+decode leaves (its train phase, a class D code's pitch) can differ between builds in its last bits,
+and the offset then follows those bits. Of the 124 x 138 pairs of a pitch code and a tone index none lies within a
 relative 1.2e-4 of an octave bracket (code 80 before index 10, 0.40005), so the class cannot move
 with a few ulps.
 
-The tone continues the train when the frame before it was heard (muted neither by the error level
-nor by the repeat limit) and is no lost frame's repeat, its decoded model and its model as
-synthesized carry one voice code's pitch and harmonic count and no frame mark (a D-STAR voiced
-model carries none; a P25 or ProVoice model rendered with a voiced band carries the onset columns'
-mark, and P25 code 81 plays D-STAR code 76's pitch and count), both have a voiced band (a model
-voiced by adaptive smoothing alone does not count), the synthesized one holds a train the speech
-renderer loads (the subframe rendering's mark, a pulse count at most 32 and a phase of [0, 1), by
-their bits), and the three state objects are distinct. Every other tone starts fresh, as before.
+The rule is fail-closed: the tone continues the train only when every field it reads, in the
+decoded model and in the model as synthesized alike, is what a heard, unrepeated D-STAR voice decode
+stores there: Vl[0] 0 (no mute bit, no held history or tone word), a repeat count of 0, the mark word
+the pattern of +0 (a NaN, -0, another codec's mark, rate 33's pulsed-row word all differ), one code's
+pitch (as above) and harmonic count, voicing words of 0 or 1 with a voiced band (a model voiced by
+adaptive smoothing alone has none in its decoded model), both models of one pitch pattern, a train
+the speech renderer loads in the synthesized one (the subframe rendering's mark, a pulse count at
+most 32 and a phase of [0, 1), by their bits), and three distinct state objects. Every other tone
+starts fresh, as it did before the rule, so no state plays worse than before. A word another codec
+writes (P25's onset columns, rate 33's marks of rows 13, 15 and 17, its pulsed-row word) stays inert
+in D-STAR's rendering, which a mark of another codec's decoder never steers; it only withholds the
+continuation, since the state is not one this decoder leaves (P25 code 81 plays D-STAR code 76's pitch
+and count, and only its mark tells its model apart), and the tone then plays exactly as before the
+rule.
 DVSI's decoder starts fresh after a frame with no voiced band: of the tone entries after a frame
 marked pitch-absent (the b0 34 frames with no voiced band), 744 of the 745 whose phase can be read
 (a fit residual under 0.5, DVSI's first tone frame above rms 100) start within 0.03 cycle of a fresh start, and
@@ -1427,8 +1434,10 @@ the 29 tone entries after a heard voiced frame, 25 have their frame before in li
 correlation of its samples 80 to 159 with DVSI's at least 0.9, DVSI's first tone frame at a mean
 square above 100);
 on those this offset lies within 0.03 cycle on 23 (median 0.0038), a fresh start on none (median
-0.32). The factor 40 is read on the 11 entries where it matters (the component with the largest
-`|h (f_v - f_t)|` at least 0.02 cycle per sample): 38.96 to 40.04, not 80 or 120. The halving shows
+0.32), where 80 in its place fits 4 and 120 fits 5. On the 11 entries where the factor matters most
+(the component with the largest `|h (f_v - f_t)|` at least 0.02 cycle per sample) the factor that
+fits exactly reads 38.96 to 40.04, on the branch of its solutions nearest 40 (which is how it is
+read: it cannot tell 40 from 80 or 120 itself; the comparison above does). The halving shows
 at ratios 1.978 (`dtmf`, DTMF index 131, five entries) and 2.300 (`dtmfvbad`, seven), the glide at
 0.658, 0.709, 0.788, 2.782 and 3.028. No eligible entry (a tone after a heard voiced frame) falls in
 the doubling bracket (entries after frames with no voiced band do, and start fresh); the rule takes
@@ -1444,8 +1453,9 @@ the two sweeps `sine0_1k` and `sine0_4k` 1.951 to 1.949 (797), the frames after 
 repeat of the last frame weighs as much as the tone, the vectors do not tell the two apart. On the
 scoreboard (its tones partition holds 52 D-STAR tone vectors, `alltone`, `cp2`, `cp31`, `dtmf` and `dtmfvbad`
 among them and no sweep; both builds at their joint lags) the steady tones' level error moves by
--0.002 dB on average (`cp31` -0.045 dB, the largest), the frequency error by at most -0.0002 (`cp2`)
-and the balance error by at most +1.2e-5 dB (`cp31`); the detector's agreement, the wrong-tone
+-0.002 dB on average over the 44 vectors with a level error in both runs (`cp31` -0.045 dB, the
+largest), the frequency error by at most -0.0002 over the 44 with one (`cp2`) and the balance error by
+at most +1.2e-5 dB over the 43 dual-tone ones with one (`cp31`); the detector's agreement, the wrong-tone
 fraction and every encoder tone figure stay as they were, and no speech decode, no P25 or rate-33
 decode and no encoding changes (the `dstar-tone-train-*` gate sets; `tone-edges`, whose check that
 the decoders' tone output is unchanged the rule now moves on purpose, fails on that check alone).
