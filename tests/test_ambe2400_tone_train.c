@@ -1056,6 +1056,20 @@ test_decoded_voicing(void) {
         full.enh = partial.enh;
         (void)check_tone_words(&full, 32, 180, 0, 0, "b1 8 model after a fully voiced history");
     }
+    /* A voicing word other than 0 or 1 in the synthesized model at a harmonic
+     * the decoded model leaves unvoiced (which neither the b1 row nor the kept
+     * voicing reads). */
+    for (int k = 0; k < 2; ++k) {
+        struct triple t;
+        voiced_lead_b1(&t, 42, 8);
+        int l = 1;
+        while (l <= t.prev.L && t.prev.Vl[l] != 0) {
+            ++l;
+        }
+        assert(l <= t.prev.L);
+        t.enh.Vl[l] = (k == 0) ? 2 : -1;
+        (void)check_tone_words(&t, 32, 180, 0, 0, "voicing word in the synthesized model");
+    }
     {
         struct triple t;
         char d[49];
