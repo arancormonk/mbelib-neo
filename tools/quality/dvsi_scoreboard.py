@@ -1075,31 +1075,41 @@ def add_pcm_changes(summary, candidate, baseline):
             summary.setdefault(group, {"vectors": [], "mean": {}})["mean"]["speech.pcm_changed_vectors"] = count
 
 
-def decode_changes(candidate, baseline, partition):
-    """Per mode, the baseline's vectors of `partition` ("tones" or "channel") whose decode of DVSI's bits
-    differs in the candidate.
+def decode_changed_names(candidate, baseline, partition):
+    """Per mode, the names of the baseline's vectors of `partition` ("tones" or "channel") whose decode of
+    DVSI's bits differs in the candidate, sorted.
 
     As in pcm_changes(), a vector missing from the candidate, or without a hash on either side, counts as
     changed, so a baseline scored by a tool that recorded none cannot pass an identity gate.
     """
     after = {(r["mode"], r["name"]): r.get("pcm_sha256") for r in candidate["vectors"]
              if r.get("partition") == partition}
-    counts = {}
+    names = {}
     for result in baseline["vectors"]:
         if result.get("partition") != partition:
             continue
         before, now = result.get("pcm_sha256"), after.get((result["mode"], result["name"]))
-        counts[result["mode"]] = counts.get(result["mode"], 0) + (before is None or now is None or before != now)
-    return counts
+        changed = names.setdefault(result["mode"], [])
+        if before is None or now is None or before != now:
+            changed.append(result["name"])
+    return {mode: sorted(changed) for mode, changed in names.items()}
+
+
+def decode_changes(candidate, baseline, partition):
+    """Per mode, how many of the baseline's vectors of `partition` decode_changed_names() lists."""
+    return {mode: len(changed) for mode, changed in decode_changed_names(candidate, baseline, partition).items()}
 
 
 def add_decode_changes(summary, candidate, baseline):
     """Expose decode_changes() as tone.pcm_changed_vectors in each mode's tones group and as
     channel.pcm_changed_vectors in its channel group (after aggregate(), so no mean or worst-vector
-    reduction sees them)."""
+    reduction sees them), and the changed vectors' names under the group's "changed" entry, which the
+    changed_names rule reads."""
     for partition, metric in (("tones", "tone.pcm_changed_vectors"), ("channel", "channel.pcm_changed_vectors")):
-        for mode, count in decode_changes(candidate, baseline, partition).items():
-            summary.setdefault(f"{mode}/{partition}", {"vectors": [], "mean": {}})["mean"][metric] = count
+        for mode, changed in decode_changed_names(candidate, baseline, partition).items():
+            entry = summary.setdefault(f"{mode}/{partition}", {"vectors": [], "mean": {}})
+            entry["mean"][metric] = len(changed)
+            entry.setdefault("changed", {})[metric] = changed
 
 
 def bootstrap_interval(groups, replicates=2000, seed=0x5EED):
@@ -1241,8 +1251,14 @@ def check_gates(gates, candidate_summary, comparison):
         for mode in modes:
             group = f"{mode}/{gates['partition']}"
             metric = check["metric"]
-            ok, detail = evaluate_check(check, metric, candidate_summary.get(group, {}).get("mean", {}),
-                                        comparison.get(group, {}))
+            if check["rule"] == "changed_names":
+                # The vectors a change counter counted, by name: exactly the declared ones.
+                changed = candidate_summary.get(group, {}).get("changed", {}).get(metric)
+                ok = changed is not None and sorted(changed) == sorted(check["value"])
+                detail = f"changed={changed} declared={sorted(check['value'])}"
+            else:
+                ok, detail = evaluate_check(check, metric, candidate_summary.get(group, {}).get("mean", {}),
+                                            comparison.get(group, {}))
             passed &= ok
             lines.append(f"{'PASS' if ok else 'FAIL'} {group} {metric} {check['rule']}: {detail}")
     return passed, lines

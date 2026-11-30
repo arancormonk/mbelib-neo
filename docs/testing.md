@@ -2666,6 +2666,9 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   at fixed lags and both runs scored every vector of its partition in every
   mode it gates, and a paired check fails when a metric was measured for a
   vector in only one of the two runs.
+  `changed_names` (on `tone.pcm_changed_vectors` or `channel.pcm_changed_vectors`)
+  holds the vectors the counter counted, by name, to exactly the declared list,
+  where a count would let other vectors stand in for the declared ones.
   `all_no_increase` and `all_no_decrease` hold every vector to the limit, not
   just the mean, and a check's `min_coverage` fails it when its common frames
   are too few. A metric that neither run reports for a vector (as

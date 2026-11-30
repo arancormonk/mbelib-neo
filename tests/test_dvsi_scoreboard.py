@@ -364,6 +364,21 @@ def check_decode_changes(board):
             assert passed == expected, (name, lines)
         assert any(line.startswith(f"FAIL {key.split('_')[0]}/{partition} {metric}") for line in lines), lines
 
+    # The changed_names rule: the counted vectors by name, exactly the declared ones.
+    assert board.decode_changed_names(changed(dstar_dam_e1_hd="0" * 64), base, "channel") == {
+        "dstar": ["dam_e1_hd"], "p25": []}
+    named = {"partition": "channel", "checks": [{"mode": "dstar", "metric": "channel.pcm_changed_vectors",
+                                                 "rule": "changed_names", "value": ["dam_e1_hd"]}]}
+    for run, expected in ((changed(dstar_dam_e1_hd="0" * 64), True), (base, False),
+                          (changed(dstar_dam_e1_sd="0" * 64), False),
+                          (changed(dstar_dam_e1_hd="0" * 64, dstar_dam_e1_sd="0" * 64), False)):
+        summary = board.aggregate(run["vectors"])
+        board.add_decode_changes(summary, run, base)
+        passed, lines = board.check_gates(named, summary, {})
+        assert passed == expected, lines
+    # Without the names (a summary nothing filled) the rule fails.
+    assert not board.check_gates(named, {}, {})[0]
+
 
 def check_review_regressions(board):
     # Pooled pitch medians come from the frames, not from averaging per-vector medians.
