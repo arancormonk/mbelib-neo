@@ -1644,6 +1644,15 @@ if(MBELIB_BUILD_TESTS)
         add_test(NAME ${_mbelib_private_test} COMMAND ${_mbelib_private_test})
     endforeach()
     unset(_mbelib_private_test)
+    # The D-STAR tone-train test checks that a pitch no normal float raises no
+    # division-by-zero flag; as for the encoder's overflow flag, the flags tell
+    # what the library computed only in an unoptimized IEEE build.
+    if(NOT MBELIB_ENABLE_FAST_MATH AND NOT MSVC)
+        target_compile_definitions(
+            test_ambe2400_tone_train
+            PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FENV_FLAGS=1>
+        )
+    endif()
 
     add_executable(
         test_frame_paths

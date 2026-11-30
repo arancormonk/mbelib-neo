@@ -1213,9 +1213,13 @@ ambe2400_last_frame_audible(const mbe_parms* prev_mp) {
  * moved on by phi + 40 (f_v - f_t) cycles of the tone's fundamental f_t, each
  * component by its harmonic number of it (mbe_startToneDstarAt()), phi the
  * train's phase at the voiced frame's end and f_v the voiced frame's pitch,
- * both after the octave step. Everything is read from the states as they come
- * in, by bit pattern and in whole numbers, so that every build starts a tone
- * at the same phase, and a copy of the states plays as the original.
+ * both after the octave step. Whether the tone continues the train, and the
+ * offset, are functions of the incoming states' stored bits alone (the code by
+ * its stored pitch, the pitch f_v the offset uses from integer tables, the
+ * phase by its bits, the octave step in whole numbers), the same in every
+ * build; a copy of the states plays as the original. (A build's own decode of
+ * a code off the grid can store a pitch a few ulps from another build's: the
+ * decision accepts both, and the offset is the same.)
  */
 
 /* The octave step of the train from a voice pitch of `rate` (2^-35 cycle per
@@ -1251,18 +1255,90 @@ ambe2400_scaled(uint32_t bits, int shift) {
     return (significand + (UINT64_C(1) << (-exponent - 1))) >> -exponent;
 }
 
-/* The voice code (0..123) whose pitch the model stores, with that code's own
- * harmonic count, or -1 (b0 124's silence pitch among the others): the code
- * nearest the law's inverse of the pitch, as mbe_ambe2400_pulsed_code() finds
- * a reserved code (every code's stored pitch lies within 0.0192 of its own
- * code there, b0 100; test_ambe2400_tone_train finds every code), taken only
- * if mbe_ambe2400_code_pitch() gives that code the pitch, compared by bit
- * pattern; *f0 its nominal fundamental. */
+/*
+ * The 25 voice codes with no entry in ambe2400_played_steps (class D) keep the
+ * pitch law's: f0 the float of 2^(MBE_AMBE2400_LOG2_F0_OFFSET -
+ * MBE_AMBE2400_LOG2_F0_SLOPE (b0 + 0.5)) and w0 the float of 2 pi f0, here as
+ * exact arithmetic rounds them to the nearest float (bit patterns). A build's
+ * decode forms them with its own float arithmetic (exp2f, a contracted
+ * argument), which lands a few ulps away (code 10's w0 at -2 ulps in the GCC
+ * Debug build, +1 in a natively tuned fast-math one): a stored w0 within
+ * MBE_AMBE2400_LAW_PITCH_ULPS of the code's pattern is the code's (the codes
+ * lie 1.5%, about 2^17 ulps, apart; test_ambe2400_tone_train checks the
+ * build's own patterns against a computation of its own), and the train's
+ * rate is the table's f0, whatever the build.
+ */
+#define MBE_AMBE2400_LAW_PITCH_ULPS 32u
+
+struct ambe2400_law_pitch {
+    unsigned char b0;
+    uint32_t f0_bits;
+    uint32_t w0_bits;
+};
+
+static const struct ambe2400_law_pitch ambe2400_law_pitches[] = {
+    {0, 0x3D560A2Du, 0x3EA81B3Fu},   {1, 0x3D52D588u, 0x3EA596B6u},  {2, 0x3D4FAD2Du, 0x3EA31BD5u},
+    {3, 0x3D4C90EEu, 0x3EA0AA76u},   {4, 0x3D49809Bu, 0x3E9E4274u},  {5, 0x3D467C08u, 0x3E9BE3ADu},
+    {6, 0x3D438306u, 0x3E998DFBu},   {7, 0x3D40956Bu, 0x3E97413Eu},  {8, 0x3D3DB309u, 0x3E94FD52u},
+    {9, 0x3D3ADBB6u, 0x3E92C214u},   {10, 0x3D380F49u, 0x3E908F66u}, {11, 0x3D354D95u, 0x3E8E6524u},
+    {14, 0x3D2D4745u, 0x3E8817B0u},  {15, 0x3D2AAEE8u, 0x3E860DE6u}, {16, 0x3D28207Eu, 0x3E840BECu},
+    {17, 0x3D259BE1u, 0x3E8211A5u},  {18, 0x3D2320ECu, 0x3E801EF4u}, {20, 0x3D1E4765u, 0x3E789FB7u},
+    {21, 0x3D1BE88Au, 0x3E74E678u},  {22, 0x3D1992C6u, 0x3E713B80u}, {24, 0x3D1501F8u, 0x3E6A0F8Cu},
+    {25, 0x3D12C6A9u, 0x3E668E23u},  {45, 0x3CD913B1u, 0x3E2A7DE8u}, {121, 0x3C09E708u, 0x3D589DDFu},
+    {122, 0x3C07D64Eu, 0x3D555F5Au},
+};
+
+/* The class D code b0's entry, or NULL. */
+static const struct ambe2400_law_pitch*
+ambe2400_law_pitch_of(int b0) {
+    for (size_t i = 0; i < sizeof(ambe2400_law_pitches) / sizeof(ambe2400_law_pitches[0]); ++i) {
+        if (ambe2400_law_pitches[i].b0 == b0) {
+            return &ambe2400_law_pitches[i];
+        }
+    }
+    return NULL;
+}
+
+/* Whether the stored pitch `bits` is voice code b0's (whose table entry is
+ * `steps`, 0 for none), and its train rate in 2^-35 cycle per sample and its
+ * nominal fundamental (which the harmonic count reads) if it is: a code of the
+ * table by the bit pattern mbe_ambe2400_code_pitch() stores (every entry's
+ * pattern is the same in every build), a class D code within
+ * MBE_AMBE2400_LAW_PITCH_ULPS of its pattern. */
 static int
-ambe2400_stored_code(const mbe_parms* mp, float* f0) {
+ambe2400_code_rate(int b0, unsigned steps, uint32_t bits, uint64_t* rate, float* f0) {
+    if (steps != 0u) {
+        float pitch;
+        mbe_ambe2400_code_pitch(b0, f0, &pitch);
+        *rate = (uint64_t)steps << 16;
+        return ambe2400_float_bits(&pitch) == bits;
+    }
+    const struct ambe2400_law_pitch* law = ambe2400_law_pitch_of(b0);
+    if (law == NULL) {
+        return 0;
+    }
+    const uint32_t distance = (bits > law->w0_bits) ? bits - law->w0_bits : law->w0_bits - bits;
+    memcpy(f0, &law->f0_bits, sizeof(*f0));
+    /* f0 in [2^-8, 1): times 2^35 a whole number, and an even one. */
+    *rate = ambe2400_scaled(law->f0_bits, 35);
+    return distance <= MBE_AMBE2400_LAW_PITCH_ULPS;
+}
+
+/* The voice code (0..123) whose pitch the model stores, with that code's own
+ * harmonic count, or -1 (b0 124's silence pitch among the others); *rate its
+ * train rate (ambe2400_code_rate()). The code is the one nearest the law's
+ * inverse of the pitch, as mbe_ambe2400_pulsed_code() finds a reserved code
+ * (every code's stored pitch lies within 0.0192 of its own code there, b0
+ * 100; test_ambe2400_tone_train finds every code). A w0 that is no normal
+ * float of (0, pi] by its bits is none, before it is converted: a subnormal
+ * one would read as 0 under denormals-are-zero, whose logarithm raises the
+ * division-by-zero exception. The harmonic count read from the code's nominal
+ * fundamental lies at least a relative 6.4e-5 from a whole number for every
+ * code, so the few ulps a build's law moves it cannot change it. */
+static int
+ambe2400_stored_code(const mbe_parms* mp, uint64_t* rate) {
     const uint32_t bits = ambe2400_float_bits(&mp->w0);
-    /* w0 in (0, pi]: the logarithm below is finite. */
-    if (bits - 1u >= MBE_AMBE2400_PI_BITS) {
+    if (bits - 0x00800000u > MBE_AMBE2400_PI_BITS - 0x00800000u) {
         return -1;
     }
     const double position = (((double)MBE_AMBE2400_LOG2_F0_OFFSET - log2((double)mp->w0 / (2.0 * M_PI)))
@@ -1272,9 +1348,9 @@ ambe2400_stored_code(const mbe_parms* mp, float* f0) {
         return -1;
     }
     const int b0 = (int)floor(position + 0.5);
-    float pitch;
-    mbe_ambe2400_code_pitch(b0, f0, &pitch);
-    if (ambe2400_float_bits(&pitch) != bits || mp->L != mbe_ambe2400_harmonic_count(*f0)) {
+    float f0;
+    if (!ambe2400_code_rate(b0, ambe2400_played_steps[b0], bits, rate, &f0)
+        || mp->L != mbe_ambe2400_harmonic_count(f0)) {
         return -1;
     }
     return b0;
@@ -1291,62 +1367,78 @@ ambe2400_voices_a_band(const mbe_parms* mp) {
     return 0;
 }
 
+/* Whether the last synthesized frame holds a pulse train the speech renderer
+ * loads (load_pulse_train(), mbe_subframe.c): the subframe rendering's mark, a
+ * pulse count whose bit pattern lies at or under 32.0f's (0x42000000), and a
+ * train phase of [0, 1) by its bits (1.0f is 0x3F800000). */
+static int
+ambe2400_train_stored(const mbe_parms* prev_mp_enhanced) {
+    const uint32_t count = ambe2400_float_bits(&prev_mp_enhanced->noiseOverlap[0]);
+    const uint32_t phase = ambe2400_float_bits(&prev_mp_enhanced->noiseOverlap[MBE_PULSE_PHASE_SLOT]);
+    return mbe_subframe_state_is_marked(prev_mp_enhanced) && count <= 0x42000000u && phase < 0x3F800000u;
+}
+
 /*
- * The voice code of the frame a tone entered now continues, or -1 (it starts
- * fresh, as after a frame with no voiced band): the last frame heard (not
- * muted by the error level) and not a repeat (repeat count 0), its decoded
- * model (prev_mp) and its model as synthesized (prev_mp_enhanced) of one voice
- * code by bit pattern, with that code's harmonic count, each with a voiced
- * band (the synthesized one as adaptive smoothing left it; one voiced by
- * smoothing alone does not count), and a train phase in [0, 1) by its bits in
- * a state of the subframe rendering. Not with aliased states (the old
- * rendering stands there). A lost frame's repeat, a b0 124 frame, a frame the
- * error level or the repeat limit muted, and a tone's tail start fresh, as
- * none of them comes before a tone in DVSI's vectors.
+ * Whether a tone entered now continues the last frame's train, with the
+ * train's rate (2^-35 cycle per sample) if it does; else it starts fresh, as
+ * after a frame with no voiced band. It continues when: the three state
+ * objects are distinct (with aliased states the old rendering stands); the last
+ * frame was heard (not muted by the error level) and is no repeat (repeat
+ * count 0); its decoded model (prev_mp) and its model as synthesized
+ * (prev_mp_enhanced) carry one voice code's pitch, by bit pattern, and that
+ * code's harmonic count (ambe2400_stored_code()); both carry the mark a
+ * D-STAR voiced model carries, none (a P25 or ProVoice model rendered with a
+ * voiced band carries MBE_FRAME_MARK_ONSET_COLUMNS, and P25 code 81 plays
+ * D-STAR code 76's pitch and count); both have a voiced band (the synthesized
+ * one as adaptive smoothing left it; one voiced by smoothing alone does not
+ * count); and the synthesized one holds a train the renderer loads
+ * (ambe2400_train_stored()). In DVSI's D-STAR vectors no tone follows a lost
+ * frame's repeat, a b0 124 frame, a model voiced by smoothing alone or a
+ * single tone's tail through a lost frame; two follow a frame muted by the
+ * error level (dam_e10_hd, where DVSI's decode is silent, rms 1, and no phase
+ * can be read): all start fresh, as before.
  */
 static int
-ambe2400_train_code(const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced, float* f0) {
+ambe2400_train_rate(const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced,
+                    uint64_t* rate) {
     if (cur_mp == prev_mp || cur_mp == prev_mp_enhanced || prev_mp == prev_mp_enhanced) {
-        return -1;
+        return 0;
     }
     if (ambe2400_last_frame_muted(prev_mp) || prev_mp->repeatCount != 0) {
-        return -1;
+        return 0;
     }
-    const int b0 = ambe2400_stored_code(prev_mp_enhanced, f0);
-    if (b0 < 0 || ambe2400_float_bits(&prev_mp->w0) != ambe2400_float_bits(&prev_mp_enhanced->w0)
+    if (ambe2400_stored_code(prev_mp_enhanced, rate) < 0
+        || ambe2400_float_bits(&prev_mp->w0) != ambe2400_float_bits(&prev_mp_enhanced->w0)
         || prev_mp->L != prev_mp_enhanced->L) {
-        return -1;
+        return 0;
+    }
+    if (mbe_frame_mark(prev_mp) != MBE_FRAME_MARK_NONE || mbe_frame_mark(prev_mp_enhanced) != MBE_FRAME_MARK_NONE) {
+        return 0;
     }
     if (!ambe2400_voices_a_band(prev_mp) || !ambe2400_voices_a_band(prev_mp_enhanced)) {
-        return -1;
+        return 0;
     }
-    const uint32_t phase = ambe2400_float_bits(&prev_mp_enhanced->noiseOverlap[MBE_PULSE_PHASE_SLOT]);
-    /* 1.0f is 0x3F800000: a phase of 0 up to, not including, one cycle. */
-    return (mbe_subframe_state_is_marked(prev_mp_enhanced) && phase < 0x3F800000u) ? b0 : -1;
+    return ambe2400_train_stored(prev_mp_enhanced);
 }
 
 /*
  * Whether a tone of `index` entered now continues the last frame's train
- * (ambe2400_train_code()), and if it does the offset it starts at in 2^-32
+ * (ambe2400_train_rate()), and if it does the offset it starts at in 2^-32
  * cycle of its fundamental: phi + 40 (f_v - f_t), modulo a cycle, after the
- * octave step (mbe_ambe2400_tone_octave()). f_v is the code's played
- * fundamental, a whole number of 2^-19 cycle per sample in the table, or, for
- * a code with none, the law's float fundamental (times 2^35 a whole number:
- * every code's lies in [2^-8, 1)); phi the stored train phase. With r = f_v
- * 2^35 and t = f_t 2^19, 40 (f_v - f_t) cycles are 5 (r - t 2^16) of 2^-32
- * cycle, a whole number, and phi 2^32 rounds to one: the sum is exact.
+ * octave step (mbe_ambe2400_tone_octave()); phi the stored train phase. With
+ * r = f_v 2^35 and t = f_t 2^19, 40 (f_v - f_t) cycles are 5 (r - t 2^16) of
+ * 2^-32 cycle, a whole number, and phi 2^32 is rounded to one first: the sum
+ * is exact.
  */
 static int
 ambe2400_tone_train(int index, const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced,
                     uint32_t* offset) {
     unsigned tone, first, second;
-    float f0;
-    const int b0 = ambe2400_train_code(cur_mp, prev_mp, prev_mp_enhanced, &f0);
-    if (b0 < 0 || !mbe_tone_dstar_harmonics(index, &tone, &first, &second)) {
+    uint64_t rate;
+    if (!ambe2400_train_rate(cur_mp, prev_mp, prev_mp_enhanced, &rate)
+        || !mbe_tone_dstar_harmonics(index, &tone, &first, &second)) {
         return 0;
     }
-    const unsigned steps = ambe2400_played_steps[b0];
-    uint64_t rate = (steps != 0u) ? ((uint64_t)steps << 16) : ambe2400_scaled(ambe2400_float_bits(&f0), 35);
     const uint32_t phi = ambe2400_float_bits(&prev_mp_enhanced->noiseOverlap[MBE_PULSE_PHASE_SLOT]);
     const int octave = mbe_ambe2400_tone_octave(rate, tone);
     /* Halved: phi / 2 and rate / 2 (rate is even); doubled: 2 phi modulo a

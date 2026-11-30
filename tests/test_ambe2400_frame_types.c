@@ -157,6 +157,14 @@ assert_same_pcm(const float* a, const float* b, size_t n, const char* what) {
  * leaves a few 1e-5; 1e-4 is under a thousandth of an int16 step). */
 static void
 assert_close_sample(float got, float want, const char* what, int n) {
+    uint32_t gb, wb;
+    memcpy(&gb, &got, sizeof(gb));
+    memcpy(&wb, &want, sizeof(wb));
+    /* Non-finite samples by their bits, before a tolerance that a NaN passes. */
+    if ((gb & 0x7FFFFFFFu) >= 0x7F800000u || (wb & 0x7FFFFFFFu) >= 0x7F800000u) {
+        printf("%s: sample %d is not finite (%g vs %g)\n", what, n, (double)got, (double)want);
+        assert(0);
+    }
     const float tolerance = 1e-5f * fmaxf(10.0f, fabsf(want));
     if (fabsf(got - want) > tolerance) {
         printf("%s: sample %d differs (%g vs %g)\n", what, n, (double)got, (double)want);
@@ -518,7 +526,12 @@ foreign_mark_stream(int onset, mbe_parms* cur, mbe_parms* prev, mbe_parms* enh) 
  * the same stream with no mark there, through the frame after. With the last frame
  * played unvoiced and the history voiced, the repeat is an onset, and still
  * only the late onset acts, as it always has there (test_late_onset() in
- * test_subframe_synthesis.c).
+ * test_subframe_synthesis.c). One thing a mark does decide: a tone after a
+ * voiced frame continues that frame's pulse train only from models with no
+ * mark (a P25 model of a D-STAR code's pitch carries the onset columns'), so a
+ * marked history starts the tone fresh. The stream with no mark there is then
+ * compared with its repeat count forged to 1, which starts the tone fresh too
+ * and changes nothing else a tone frame plays.
  */
 static void
 test_foreign_marks_in_history(void) {
@@ -546,6 +559,9 @@ test_foreign_marks_in_history(void) {
                         if (target != 0) {
                             mbe_set_frame_mark(&enh[s], mark);
                         }
+                    }
+                    if (n == 1) {
+                        prev[0].repeatCount = 1; /* the tone starts fresh in both */
                     }
                     for (int s = 0; s < 2; ++s) {
                         mbe_process_result r;
