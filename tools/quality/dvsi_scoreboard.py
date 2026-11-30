@@ -853,6 +853,46 @@ def frame_lsd(decoded, reference, lag, gain):
     return [total / n if n else None for total, n in zip(sums, counts)]
 
 
+def finite_pair(value, previous):
+    """Whether two measurements and their difference are finite numbers."""
+    try:
+        return all(math.isfinite(float(x)) for x in (value, previous, value - previous))
+    except (TypeError, ValueError, OverflowError):
+        return False
+
+
+def valid_digest(value):
+    """Whether `value` is a SHA-256 digest as the scoreboard records one: 64 hexadecimal characters."""
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdefABCDEF" for c in value)
+
+
+def channel_decisions(result):
+    """A channel vector's per-frame mute decisions, or None where they are not measured: `frames` a dict, `muted` a
+    list of booleans (a null is no decision), and as many as the run decoded (`frames.decoded`, a whole number), so
+    that a list short by the same amount in two runs is no comparison of the whole vector."""
+    frames = result.get("frames")
+    if not isinstance(frames, dict):
+        return None
+    muted, decoded = frames.get("muted"), frames.get("decoded")
+    if not isinstance(muted, list) or not all(isinstance(value, bool) for value in muted):
+        return None
+    if isinstance(decoded, bool) or not isinstance(decoded, int) or len(muted) != decoded:
+        return None
+    return muted
+
+
+def channel_frames_measured(result):
+    """Whether a channel vector's frame records can be read: its mute decisions (channel_decisions()), the reference
+    frames' lists (loud and dvsi_muted, of one length) and the per-frame distances (a list, which may end early: the
+    frames it does not reach count as unmeasured, channel_lsd())."""
+    if channel_decisions(result) is None:
+        return False
+    frames = result["frames"]
+    loud, dvsi_muted, lsd = (frames.get(key) for key in ("loud", "dvsi_muted", "lsd"))
+    return isinstance(loud, list) and isinstance(dvsi_muted, list) and isinstance(lsd, list) and len(loud) == len(
+        dvsi_muted)
+
+
 def covered_unmuted(muted, lag, count):
     """Per reference frame g, whether all our samples under it (from 160 g + lag) come from frames we did
     not mute."""
@@ -869,11 +909,12 @@ def channel_lsd(*runs):
     next to them (a frame's spectra reach into its neighbours): neither a loud frame DVSI mutes nor one
     under a frame a run muted. Coverage is their share of all the loud frames DVSI leaves unmuted, so
     frames a run did not measure count as lost; LSD is None without any such frame."""
+    if not all(channel_frames_measured(run) for run in runs):
+        # Missing or incomplete records (a null decision, fewer decisions than frames decoded, no frames at all)
+        # are no unmuted frames: the vector is unmeasured.
+        return [None] * len(runs), None
     frames = runs[0]["frames"]
     count = len(frames["loud"])
-    if not all(isinstance(value, bool) for run in runs for value in run["frames"]["muted"]):
-        # A missing mute decision (null) is no unmuted frame: the vector is unmeasured.
-        return [None] * len(runs), None
     eligible = [frames["loud"][g] and not frames["dvsi_muted"][g] for g in range(count)]
     clear = [not (frames["loud"][g] and frames["dvsi_muted"][g]) for g in range(count)]
     for run in runs:
@@ -929,7 +970,7 @@ def score_channel_vector(tools, vectors, mode, name, work, lags=None):
     return {"mode": mode, "name": name, "partition": "channel", "kind": kind, "channel": metrics,
             "lags": {"clean_vs_dvsi": lag}, "alignment": {"clean_vs_dvsi": corr},
             "pcm_sha256": pcm_sha256(f"{base}_ours.wav"),
-            "frames": {"loud": loud, "dvsi_muted": dvsi_muted, "muted": muted,
+            "frames": {"loud": loud, "dvsi_muted": dvsi_muted, "muted": muted, "decoded": len(records),
                        "lsd": frame_lsd(read_pcm(f"{base}_ours.wav"), dvsi_errored, lag, gain)}}
 
 
@@ -1077,7 +1118,7 @@ def encoder_rows_unhashed(candidate, baseline):
     before, after = hashes(baseline), hashes(candidate)
     counts = {}
     for mode, name in set(before) | set(after):
-        missing = before.get((mode, name)) is None or after.get((mode, name)) is None
+        missing = not valid_digest(before.get((mode, name))) or not valid_digest(after.get((mode, name)))
         counts[mode] = counts.get(mode, 0) + missing
     return counts
 
@@ -1112,7 +1153,7 @@ def decode_hash_comparison(candidate, baseline, partition):
             continue
         before, now = result.get("pcm_sha256"), after.get((result["mode"], result["name"]))
         differing, unhashed = split.setdefault(result["mode"], ([], []))
-        if before is None or now is None:
+        if not valid_digest(before) or not valid_digest(now):
             unhashed.append(result["name"])
         elif before != now:
             differing.append(result["name"])
@@ -1153,13 +1194,7 @@ def mute_comparison(candidate, baseline):
     included) against the candidate's: (names whose decisions differ, names with no decisions on one side or missing
     from the candidate), each sorted. mute_agreement is a share of the loud frames that agree with DVSI's; this
     compares every frame's decision with the baseline's."""
-    def decisions(result):
-        # Every entry a boolean, or the vector's decisions are unmeasured (a null is no decision).
-        frames = result.get("frames")
-        muted = frames.get("muted") if isinstance(frames, dict) else None
-        if not isinstance(muted, list) or not all(isinstance(value, bool) for value in muted):
-            return None
-        return list(muted)
+    decisions = channel_decisions
     after = {(r["mode"], r["name"]): decisions(r) for r in candidate["vectors"] if r.get("partition") == "channel"}
     split = {}
     for result in baseline["vectors"]:
@@ -1239,6 +1274,10 @@ def compare(candidate, baseline):
         for key in sorted(set(after) | set(before)):
             value, previous = after.get(key), before.get(key)
             if value is not None and previous is not None:
+                if not finite_pair(value, previous):
+                    # A non-finite measurement or delta is no paired measurement.
+                    unpaired.setdefault(name, {}).setdefault(key, []).append(result["name"])
+                    continue
                 group.setdefault(key, []).append((result["name"], value - previous))
             elif value is not None or previous is not None:
                 # Measured in one run only (an alignment failure, a vector missing from the baseline).
