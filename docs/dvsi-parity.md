@@ -1781,24 +1781,32 @@ recursion predicts -0.703, -0.445, -0.233, -0.120), the memory of the gain recur
   Over frames 24 to 29 (the first two hold the frame before and fade it: [Rate 33 silence
   frames](#rate-33-silence-frames)) the mean frame level of the library's decode (`71dfaeb`) lies
   0.17 to 0.35 dB over the unit's in seven of the eight conditions, and 2.02 dB under it after the
-  loud run at b2 31: the capped gain, 13, is 2.25 dB (0.3745 in log2) under the sum,
-  6.874496 + 6.5 = 13.374496. Playing the sum puts that condition 0.23 dB over the unit, with the
-  others, and moves no other condition by more than 0.05 dB (the streams rebuilt here; every frame
+  loud run at b2 31 (measured). The capped gain, 13, is 2.25 dB (0.3745 in log2) under the sum,
+  6.874496 + 6.5 = 13.374496 (calculated). Playing the sum puts that condition 0.23 dB over the unit,
+  with the others, and moves no other condition by more than 0.05 dB (the streams rebuilt here; every frame
   level of the eight within 0.05 dB of a scratch build that played the sum, outside the repository).
   A silence frame is never the prediction history (4.3), so the history the next voice frame reads
-  stays capped. The library plays the sum where the history is at most 13, decided on its bit
-  pattern (a non-negative float up to 13.0f: every history a decode leaves is one, and the sum is
-  then at most 13.374496), and caps every other history's sum as any frame's (a caller's history
-  above 13, infinite or NaN; a negative one sums under 13, where the cap changes nothing), so that a
-  caller's state cannot reach the synthesis uncapped. The history's gain is read once, before the
-  decode writes the current model, so `mbe_decodeAmbe2450Parms()` given one object for both stores
-  what two objects would. What this trades: the first voice frame after those silence frames (frame
+  stays capped. The library plays the sum where the history is a non-negative float up to 13.0f,
+  decided on its stored bit pattern (the sum is then at most 13.374496), and takes every other
+  history's sum through the cap as any frame's: a caller's history above 13, infinite or NaN, and a
+  negative one, which is legal (a voice frame at b2 0 from the initial history of 0 leaves -2) and
+  sums under 13, where the cap leaves the sum as it is. Every history a decode leaves is at most 13,
+  so a caller's state cannot reach the synthesis uncapped. The decode copies the history's gain as
+  stored bytes once, before it writes the current model, and forms the float only for a frame that
+  decodes a gain (an erasure or a tone frame loads none, so a signalling NaN in a caller's history
+  raises no floating-point exception there); `mbe_decodeAmbe2450Parms()` given one object for both
+  models so stores the gain two objects store, and the gain alone: with one object its spectral
+  prediction reads a harmonic count the decode has already overwritten, as it did before this change.
+  What this trades: the first voice frame after those silence frames (frame
   30, whole-frame rms) already played 2.9 to 3.4 dB over the unit after the loud silence frames, and
   plays 3.9 dB over it in the loud-history b2-31 stream now, a difference of its own: its mid-frame
   model takes the log mean with the silence frame's magnitudes, and a fixed gain for the silence
-  frame in that mean was measured on this unit's streams and DVSI's DTX vectors and not adopted (the
-  vectors' files each prefer another value, the unit's eight conditions are one return passage, and
-  over the frames right after a silence frame the pool gets worse).
+  frame in that mean was measured on this unit's streams and DVSI's DTX vectors and not adopted. On the
+  55 voice frames right after a decoded silence frame in the three DTX vectors a gain of 4 improves the
+  pool (residual over DVSI's energy, summed per frame, 0.1435 to 0.0409), but each file prefers another
+  value (3, 5 and 5.5); on another selection, the 60 frames that the prototype's mark changes right
+  after a silence frame, 56 move nearer DVSI's decode one by one and the pool moves away, 0.9325 to
+  0.9661; and the unit's eight conditions are one return passage.
 - **Overload on that unit.** The second reply also gives the unit's level in each of the twelve loud
   frames (stream frames 10 to 21 at b2 30 or 31; the stick set to input and output gain 0 dB and
   companding off, nothing else set). From frame 14 on the unit plays them at about -10.5 dBFS on the
@@ -1808,11 +1816,14 @@ recursion predicts -0.703, -0.445, -0.233, -0.120), the memory of the gain recur
   of the unit, a decode of these bits with TIA-102.BABA's amplitude limit (eq 116: the sum of the
   amplitudes held to a ceiling) applied, comes within 0.45 dB of the unit on frames 14 to 21 of the
   voiced streams and 0.4 to 4.1 dB per frame over it on the unvoiced ones. On `r33/lvl.bit`, over the
-  400 frames whose level in DVSI's `r33/lvl.pcm` is above -9 dBFS (mean level; samples at +32767 or
-  -32768 in the whole file and in those frames; correlation with `lvl.pcm`; the reply's figures, the
-  library's the same rebuilt here):
+  400 frames whose level in DVSI's `r33/lvl.pcm` is above -9 dBFS, as the reply gives them: the mean
+  frame level; samples at +32767 or -32768 in the whole file and in those frames; correlation with
+  `lvl.pcm`, which the reply puts on those frames. Rebuilt here, the library's decode gives the same
+  level and counts, and a correlation at lag 0 of 0.997461 over the whole file and 0.998399 over the
+  400 frames: the reply's 0.9975 for the library matches the whole-file figure, so which samples its
+  correlations cover is not established.
 
-  | | Mean level | At the rails | Correlation |
+  | | Mean level | At the rails | Correlation (the reply's) |
   |---|---|---|---|
   | DVSI's `lvl.pcm` | -5.35 dBFS | 7,243 / 7,193 | |
   | The library (2.6.13) | -5.35 dBFS | 7,256 / 7,206 | 0.9975 |
@@ -2113,7 +2124,8 @@ speech again, by figures alone; it says nothing of a run.
 silence, and clause 4.2 has the encoder send b1 = 0 with a silence frame, so a silence frame by the
 text carries V/UV row 0. DVSI's decoder does not play such a frame as one. The first reply to issue
 [#219](https://github.com/arancormonk/mbelib-neo/issues/219) sent, after a loud run, eight frames
-with `b0` 124 that kept every other field of the frames they replaced (`r33/clean.bit` frames 2697
+with `b0` 124 and `b2` 31 (in the second stream 30) that kept every other field of the frames they
+replaced (`r33/clean.bit` frames 2697
 to 2704, counted from 0), and the unit played the first three at one level whatever their gain
 index, the fourth lower and the fifth near silence, the pattern of lost frames on DVSI's decoder,
 where the library played seven of them as silence frames. Asked to change one field at a time, the
@@ -13497,9 +13509,13 @@ build of the two rules (environment switches, outside the repository) decoded al
 files of DVSI's archive, `irstia` and `mark` among them, with the switches off and on, and only
 `dam_e10_hd` and `dam_e10_sd` differed. So no partition is out of sample for rate 33's decodes here.
 
-- **Calls from equal states.** A differential harness (scratch, outside the repository) runs every
-  public entry point of the two builds over forged and decoded states and compares them call by
-  call; for this change every rate-33 call of its streams is made in the candidate from the
+- **Calls from equal states.** A differential harness (scratch, outside the repository) runs the two
+  builds' process paths (data, hard and soft frame; float and 16-bit) of every codec, the staged
+  frame decoders, the parameter decoders, the rate-33 classifier, the tone, silence, comfort-noise and
+  TIA-102.BABA synthesizers, the public enhancement, smoothing and model copy, the three encoders and
+  TETRA's decoder over forged and decoded states and compares them call by call (not covered: MSVC
+  and macOS builds, caller states outside its forged classes, concurrent threads, and the dump, ECC
+  and layout functions called on their own, which it reaches only through the frame decoders); for this change every rate-33 call of its streams is made in the candidate from the
   baseline's own incoming states, so that a call the change moves does not hide the calls after it.
   In each of the ten local configurations (Debug, Release with fast-math and LTO, the sanitizers,
   `NOTONES`, the SIMD and `x86-64-v3` Debug builds, both Clang fast-math LTO builds, 32-bit Release
@@ -13515,7 +13531,9 @@ files of DVSI's archive, `irstia` and `mark` among them, with the switches off a
   with two state objects and with one: 192 frames of b0 124 or 125 under row 16 and 13 silence frames
   whose sum passes 13 change in each arrangement, every other call is equal. The pitch sweep changes
   only on its 32 lines of b0 124 and 125 under row 16 (now erasures, which decode no model), and the
-  classifier's 26 such random frames go from silence to erasure.
+  classifier's 26 such random frames go from silence to erasure. After the review's fix round (the
+  history's gain read as stored bytes) the harness was run again on its head in Debug, in Release with
+  fast-math and LTO and in the 32-bit Release build, with the same counts.
 - **DVSI's vectors, in full length.** Every bit file of `r33/` and `dstar/` (216, DTX, tone, sine and
   channel-error files included) decoded by Debug builds of both, compared by 16-bit output and by
   every `--params` record: `dam_e10_hd` (40 frames: the b0 124 frame and 39 after it) and
@@ -13524,11 +13542,16 @@ files of DVSI's archive, `irstia` and `mark` among them, with the switches off a
   [Rate 33 silence frames](#rate-33-silence-frames).
 - **Scoreboard.** Development, validation, tones and channel in one run, every mode, the encoder
   on, both runs aligning freely and then at their joint lags: `r33-silence-frames-development`,
-  `-validation`, `-tones` and `-channel` pass (every D-STAR and P25 decode and every encoder row the
-  baseline's; rate 33's speech and tone decodes the baseline's, its channel decodes changed on the
-  two files above, mute agreement unchanged, the log-spectral distance down 0.0552 dB on
-  `dam_e10_hd` and 0.0213 dB on `dam_e10_sd`). `-final` is scored once, on the head the review
-  passed.
+  `-validation`, `-tones` and `-channel` pass (every D-STAR and P25 decode the baseline's; the encoder
+  rows of the 75 speech encodings, 25 per mode on the development and validation vectors, each
+  hashed in both reports, the baseline's, while the tone vectors' encodings carry no row hash and
+  are not covered by that count; rate 33's speech and tone decodes the baseline's, its channel
+  decodes changed on the two files above, mute agreement unchanged, the log-spectral distance down
+  0.0552 dB on `dam_e10_hd` and 0.0213 dB on `dam_e10_sd`). The channel set first held rate 33's
+  changed channel decodes to a count of two; after the review it names them (`changed_names`, the
+  rule added for it), and the channel partition, scored again on the fix round's head, passes with
+  `dam_e10_hd` and `dam_e10_sd` the changed vectors and every figure above unchanged. `-final` is
+  scored once, on the head the review passed.
 - **The unit's streams, rebuilt.** Through the change, the reply's streams split as the unit does:
   b1 0 to 15 and 24 to 31 play sample for sample as the lost-frame stream, b1 16 to 23 as the silence
   frame's, at b0 124 and 125, after speech and after the loud run; the silence frames' levels lie
@@ -13543,8 +13566,14 @@ files of DVSI's archive, `irstia` and `mark` among them, with the switches off a
   (`x86-64-v3`) and in the consumers' plain Release configure. Each condition of the two rules
   removed or inverted fails a test in Debug and in Release with fast-math and LTO (the bound at 15
   and at 17, every b0 124 and 125 silence or erasure, the history's range removed, inverted or made
-  exclusive of 13, the silence branch removed or swapped with the voice branch, and the history read
-  again after the decode writes the gain, which fails `test_silence_gain_aliased`).
+  exclusive of 13, the silence branch removed, swapped with the voice branch or applied at b0 124 and
+  row 16 alone, and the history's bytes read again after a capped gain is written, which fails
+  `test_silence_gain_aliased`); a signed comparison of the history that also takes negative histories
+  survives, by construction (their sum is under 13, where the cap returns the same rounded sum). The
+  decode's first form, which loaded the history's gain as a float before a frame that decodes no
+  model returned, fails `test_snan_history_not_loaded` in the 32-bit Debug build (x87), where that
+  load of a signalling NaN raises the invalid-operation flag; SSE loads raise nothing, so no other
+  build shows it.
 
 ### Untrusted magnitudes
 
