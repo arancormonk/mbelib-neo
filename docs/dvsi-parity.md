@@ -13539,8 +13539,11 @@ one lost frame; the single tone at 180 and then one lost frame; one, three, four
 frames; the null frame; the b0 124 frame at b2 46; and the single tone at 180 with the error level
 forged over its threshold. No call-progress tone and no dual tone at volume 0 lead into it there
 (the unit tests cover a call-progress tone, through the parameter-bit path alone). Each lead-in runs
-in every arrangement of the three states (three objects, and one
-object in two roles in each pairing and in all three), followed by a voice frame and a lost frame.
+in six arrangements, followed by a voice frame and a lost frame: three objects; one object in two
+roles in each pairing and in all three, each made after the lead-in, which runs on three objects, so
+that the aliasing starts at the b0 124 frame; and, the one arrangement aliased through the lead-in
+too, the current model and the last synthesized frame one object from the start. So a tone or a lost
+run decoded from reset with every pairing aliased throughout is not covered.
 Every call is entered from the baseline's states: after a call of the two rules the second run goes on
 from the states the baseline's call returned. Every other codec, the public synthesis, the encoders
 and TETRA are compared whole. In each of the ten local configurations (Debug, dev-release, the
@@ -13559,15 +13562,20 @@ and -0.019%; the same with three tone frames and the null frame in every 20 fram
 with five lost frames and the null frame in every 20 frames -9.1% and -8.9% (the start from the history
 synthesizes two scratch frames, which the null frame there no longer does).
 
-**Tests and mutations** (docs/testing.md). Twenty mutations of `src/ambe/ambe3600x2400.c`, each run with
+**Tests and mutations** (docs/testing.md). Twenty-four mutations of `src/ambe/ambe3600x2400.c` in each
+configuration, each run with
 the truth table first and last, every one failing the file in Debug and in dev-release: either
 predicate always 0; the tone condition removed or inverted, and the caller passing no tone; the
 repeat-limit condition removed, inverted or made strict; the frame-class test removed; the null model
 removed, or told by its count or its pitch alone; aliasing allowed, in all pairings and in each one;
 the copy keeping its amplitudes, or its unvoiced overlap; the bypass of the start from the history
-ignored; the copy not used in the synthesis; and the review's three, the null frame's own amplitudes
+ignored; the copy not used in the synthesis; and the review's four, the null frame's own amplitudes
 halved before the commit under either rule, an error-muted frame under the second rule playing digital
-zero, and a NaN written into the first sample after the first rule's crossfade. The class mutation,
+zero, a NaN written into the first sample after the first rule's crossfade, and the noise overlap a
+frame under the second rule leaves cleared after its synthesis (caught by the frames after it, call
+after call, against a twin that takes neither the rule nor the start from the history; the twins of
+the second rule's tests are all of that kind since the review's second round, where one with the
+history's pitch forged took the rule too and shared the mutation). The class mutation,
 the null model told by its harmonic count alone or by its pitch alone, the aliasing mutations and the
 repeat-limit condition removed are caught by the truth table alone: the rendered tests cannot tell
 them (the last is equivalent in rendering, since the start from the history needs the limit in any
