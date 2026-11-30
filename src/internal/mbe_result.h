@@ -6,7 +6,6 @@
 #ifndef MBELIB_NEO_INTERNAL_MBE_RESULT_H
 #define MBELIB_NEO_INTERNAL_MBE_RESULT_H
 
-#include <stddef.h>
 #include <stdint.h>
 #include <string.h>
 #include "mbe_validation.h"
