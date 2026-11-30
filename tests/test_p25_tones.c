@@ -323,14 +323,15 @@ test_tone_model(void) {
 
     /* The mid-frame model of a marked frame is its own. */
     struct mbe_subframe_model mid, own;
-    mbe_subframe_mid_model(&last, model, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+    mbe_subframe_mid_model(&last, model, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
     mbe_subframe_own_model(model, &own);
     assert(same_subframe_model(&mid, &own));
     /* Advancing the marked frame unrendered leaves the train rendering it leaves. */
     mbe_parms rendered = *model, advanced = *model;
     float scratch[160] = {0.0f};
-    mbe_synthesize_subframes(scratch, &rendered, &last, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
-    mbe_advance_subframes(&advanced, &last, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+    mbe_synthesize_subframes(scratch, &rendered, &last, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                             MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+    mbe_advance_subframes(&advanced, &last, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
     for (int i = 0; i < 96; ++i) {
         assert(same_float(rendered.noiseOverlap[i], advanced.noiseOverlap[i]));
     }
@@ -1063,7 +1064,7 @@ test_tone_levels_decided_once(void) {
 static int
 mid_is_own(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced_synthesis rendering) {
     struct mbe_subframe_model mid, own;
-    mbe_subframe_mid_model(prev, cur, 0, rendering, &mid);
+    mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &mid);
     mbe_subframe_rendered_own_model(cur, rendering, &own);
     return same_subframe_model(&mid, &own);
 }
@@ -1072,8 +1073,8 @@ mid_is_own(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced_synthesi
 static int
 same_mid_model(const mbe_parms* a, const mbe_parms* b, const mbe_parms* cur, enum mbe_voiced_synthesis rendering) {
     struct mbe_subframe_model x, y;
-    mbe_subframe_mid_model(a, cur, 0, rendering, &x);
-    mbe_subframe_mid_model(b, cur, 0, rendering, &y);
+    mbe_subframe_mid_model(a, cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &x);
+    mbe_subframe_mid_model(b, cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &y);
     return same_subframe_model(&x, &y);
 }
 
@@ -1096,8 +1097,9 @@ assert_advance_as_render(const mbe_parms* prev, const mbe_parms* played) {
     before.noiseSeed = prev->noiseSeed;
     mbe_parms rendered = before, advanced = before;
     float scratch[160] = {0.0f};
-    mbe_synthesize_subframes(scratch, &rendered, prev, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
-    mbe_advance_subframes(&advanced, prev, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+    mbe_synthesize_subframes(scratch, &rendered, prev, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                             MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+    mbe_advance_subframes(&advanced, prev, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
     for (int i = 0; i < 96; ++i) {
         assert(same_float(rendered.noiseOverlap[i], advanced.noiseOverlap[i]));
         assert(same_float(rendered.noiseOverlap[i], played->noiseOverlap[i]));
@@ -1834,8 +1836,9 @@ test_current_marks_after_tone_model(void) {
         mbe_set_frame_mark(&plain, MBE_FRAME_MARK_NONE);
         require(mid_is_own(&tone, &marked, MBE_VOICED_SYNTHESIS_DVSI_IMBE));
         float a[160] = {0.0f}, b[160] = {0.0f};
-        mbe_synthesize_subframes(a, &marked, &tone, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
-        mbe_synthesize_subframes(b, &plain, &tone, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+        mbe_synthesize_subframes(a, &marked, &tone, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                                 MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+        mbe_synthesize_subframes(b, &plain, &tone, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
         assert(same_samples(a, b, 160));
         for (int k = 0; k < 96; ++k) {
             assert(same_float(marked.noiseOverlap[k], plain.noiseOverlap[k]));
@@ -1855,8 +1858,10 @@ test_current_marks_after_tone_model(void) {
             assert(same_float(marked.noiseOverlap[0], 0.0f) && same_float(marked.noiseOverlap[33], 0.0f));
             mbe_parms next_a = following, next_b = following;
             float c[160] = {0.0f}, d[160] = {0.0f};
-            mbe_synthesize_subframes(c, &next_a, &marked, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
-            mbe_synthesize_subframes(d, &next_b, &plain, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+            mbe_synthesize_subframes(c, &next_a, &marked, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                                     MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+            mbe_synthesize_subframes(d, &next_b, &plain, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                                     MBE_VOICED_SYNTHESIS_DVSI_IMBE);
             const int alike = same_samples(c, d, 160);
             assert(alike == (marks[m] != MBE_FRAME_MARK_PITCH_CARRIES));
         }
@@ -1864,7 +1869,7 @@ test_current_marks_after_tone_model(void) {
             mbe_parms m2 = frame;
             mbe_set_frame_mark(&m2, marks[m]);
             struct mbe_subframe_model mid, want;
-            mbe_subframe_mid_model(&tone, &m2, 0, others[r], &mid);
+            mbe_subframe_mid_model(&tone, &m2, 0, MBE_SYNTHESIS_CONTINUES, others[r], &mid);
             if (marks[m] == MBE_FRAME_MARK_PREVIOUS_HELD) {
                 mbe_subframe_rendered_own_model(&tone, others[r], &want);
             } else if (marks[m] == MBE_FRAME_MARK_TONE) {
@@ -1873,7 +1878,7 @@ test_current_marks_after_tone_model(void) {
                 mbe_parms untone = tone;
                 mbe_set_frame_mark(&untone, MBE_FRAME_MARK_NONE);
                 untone.Vl[0] = 0;
-                mbe_subframe_mid_model(&untone, &m2, 0, others[r], &want);
+                mbe_subframe_mid_model(&untone, &m2, 0, MBE_SYNTHESIS_CONTINUES, others[r], &want);
             }
             assert(same_subframe_model(&mid, &want));
             /* and the samples: the marked frame after the tone model as after
@@ -1883,8 +1888,8 @@ test_current_marks_after_tone_model(void) {
             mbe_set_frame_mark(&untone, MBE_FRAME_MARK_NONE);
             untone.Vl[0] = 0;
             float e[160] = {0.0f}, f[160] = {0.0f};
-            mbe_synthesize_subframes(e, &after_tone, &tone, NULL, 1.0f, 0, others[r]);
-            mbe_synthesize_subframes(f, &after_untone, &untone, NULL, 1.0f, 0, others[r]);
+            mbe_synthesize_subframes(e, &after_tone, &tone, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, others[r]);
+            mbe_synthesize_subframes(f, &after_untone, &untone, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, others[r]);
             assert(same_samples(e, f, 160) && same_float(after_tone.noiseSeed, after_untone.noiseSeed));
         }
     }

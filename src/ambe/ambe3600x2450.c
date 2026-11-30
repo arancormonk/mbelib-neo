@@ -29,6 +29,7 @@
 #include "mbe_pulsed.h"
 #include "mbe_repeat.h"
 #include "mbe_result.h"
+#include "mbe_subframe.h"
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbe_validation.h"
@@ -818,6 +819,62 @@ ambe2450_silence_gain(float dg, uint32_t history_bits) {
     return mbe_ambe2450_capped_gain(dg + (0.5f * history));
 }
 
+/*
+ * The voice frame after a heard silence frame (docs/dvsi-parity.md, "Rate 33:
+ * the frame after a silence frame"; issue #219). Its mid-frame model meets the
+ * silence model and its own in the log domain (read_mid_bands_by_position() in
+ * mbe_subframe.c), and the silence model's level there follows its decoded
+ * gain, which after loud speech or at a high b2 lies far over what DVSI's
+ * decoder plays at that point. DVSI's decoder plays the frame as if the silence
+ * model entered the mean at a fixed gain: its magnitudes and its phase source
+ * both read at AMBE2450_SILENCE_MEAN_GAIN in place of the model's own gain. Not
+ * in TIA-102.BABA-1, which knows no mid-frame model. A fit, not a known
+ * constant: on DVSI's three DTX vectors (clean_dtx, dam_dtx, noisy_dtx) and its
+ * two 10% channel-error vectors, over the 57 voice frames this library plays
+ * right after a heard silence frame, the pooled residual against DVSI's decode
+ * is least at 3.5 on a 0.5 grid (0.0517, against 0.1531 without the rule; 4 is
+ * within 0.00002 of it), the files' own optima lying from 3.5 to 5.5, and every
+ * DTX file nearer DVSI's decode from 2.5 to 6; against the input speech those
+ * frames' log-spectral distance rises in each DTX file (on noisy_dtx and
+ * dam_dtx DVSI's own decode lies further from the input than this library's;
+ * docs/dvsi-parity.md gives the figures). An AMBE-3003's frame levels after b2
+ * 0, 1, 12 and 31 silence frames agree within a few tenths of a dB but cannot
+ * tell this form from a cap on the gain or a fixed level. A silence model
+ * repeated for a lost frame or kept through a mute or a tone, and a voice frame
+ * that is not heard, keep the ordinary mean: DVSI's vectors hold no such case
+ * to compare with.
+ */
+#define AMBE2450_SILENCE_MEAN_GAIN        3.5
+/* The bounds of a silence frame's decoded gain, Dg[b2] + 0.5 gamma(-1) over a
+ * history from -4 (the floor 2 Dg[0] that b2-0 frames approach) to 13 (the
+ * cap): 13.374496f (Dg[31] + 6.5) and -4.0f, as bit patterns. */
+#define AMBE2450_SILENCE_GAIN_TOP_BITS    UINT32_C(0x4155FDF0)
+#define AMBE2450_SILENCE_GAIN_BOTTOM_BITS UINT32_C(0x40800000) /* the magnitude of -4.0f */
+
+int
+mbe_ambe2450_silence_mean_shift(const mbe_parms* mp, double* shift) {
+    const float silence_w0 = MBE_AMBE_SILENCE_W0;
+    uint32_t w0_bits, silence_bits, gamma_bits;
+    float gamma;
+    memcpy(&w0_bits, &mp->w0, sizeof(w0_bits));
+    memcpy(&silence_bits, &silence_w0, sizeof(silence_bits));
+    memcpy(&gamma_bits, &mp->gamma, sizeof(gamma_bits));
+    if (mp->L != MBE_AMBE2450_SILENCE_L || w0_bits != silence_bits) {
+        return 0;
+    }
+    /* Non-negative floats order as their bit patterns do, negative ones by the
+     * bits under the sign: NaNs and infinities lie past both bounds. */
+    const int within = (gamma_bits <= AMBE2450_SILENCE_GAIN_TOP_BITS)
+                       || ((gamma_bits >= UINT32_C(0x80000000))
+                           && ((gamma_bits & UINT32_C(0x7FFFFFFF)) <= AMBE2450_SILENCE_GAIN_BOTTOM_BITS));
+    if (!within) {
+        return 0;
+    }
+    memcpy(&gamma, &gamma_bits, sizeof(gamma));
+    *shift = AMBE2450_SILENCE_MEAN_GAIN - (double)gamma;
+    return 1;
+}
+
 /**
  * @brief Internal AMBE 2450 frame classification and parameter decode.
  *
@@ -1111,6 +1168,7 @@ ambe2450_repeat_required(const char ambe_d[49], int total_errors, int c0_errors,
 struct ambe2450_snapshot {
     int held;            /* a tone is sounding: id and ad are its fields */
     int afresh;          /* the next frame synthesized starts from silence */
+    int after_silence;   /* the last frame was a heard silence frame */
     int id;              /* tone ID (Table 9) */
     int ad;              /* tone amplitude field */
     int swn;             /* tone oscillator phases at the frame's start */
@@ -1122,7 +1180,15 @@ struct ambe2450_snapshot {
  * decoder leaves no other, and any other a caller's state holds is no held
  * tone (its start-afresh bit still counts), so the next tone frame starts as
  * a tone after a frame that was not one, and no tail, tone repeat or mute
- * fade reads it. */
+ * fade reads it. Whether the last frame was a heard silence frame is read here
+ * too, from what each kind of frame leaves: a heard silence frame (also one
+ * rising from silence after a mute or a tone) leaves its model, marked
+ * MBE_FRAME_MARK_PREVIOUS_HELD, with a repeat count of 0 and no word; a repeat
+ * of that model leaves a count of 1 to 3, a silence frame the error rate muted
+ * or the repeat limit's mute the start-afresh bit, a tone over it the held
+ * tone. No new word: a triplet saved by an earlier release after a heard
+ * silence frame reads as one. The model itself is checked where its gain is
+ * read (mbe_ambe2450_silence_mean_shift()). */
 static void
 ambe2450_take_snapshot(const mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced, struct ambe2450_snapshot* in) {
     const int stored = prev_mp_enhanced->Vl[0];
@@ -1130,6 +1196,8 @@ ambe2450_take_snapshot(const mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced, str
     in->ad = (stored >> 8) & 0x7F;
     in->held = (stored & AMBE2450_TONE_HELD) != 0 && mbe_tone_id_is_valid(in->id);
     in->afresh = in->held || ((stored & AMBE2450_STARTS_AFRESH) != 0);
+    in->after_silence = !in->afresh && (mbe_frame_mark(prev_mp_enhanced) == MBE_FRAME_MARK_PREVIOUS_HELD)
+                        && (prev_mp_enhanced->repeatCount == 0);
     in->swn = cur_mp->swn;
     in->tone_phase = cur_mp->tonePhase;
     prev_mp_enhanced->Vl[0] = 0;
@@ -1197,16 +1265,24 @@ ambe2450_start(int afresh) {
     return afresh ? MBE_SYNTHESIS_FROM_SILENCE : MBE_SYNTHESIS_CONTINUES;
 }
 
+/* How a valid frame that is heard starts: a voice frame right after a heard
+ * silence frame reads that silence model at a fixed gain in its mid-frame
+ * mean (AMBE2450_SILENCE_MEAN_GAIN); every other frame as ambe2450_start(). */
+static enum mbe_synthesis_start
+ambe2450_heard_start(const struct ambe2450_snapshot* in, int silence) {
+    return (!silence && in->after_silence) ? MBE_SYNTHESIS_AFTER_SILENCE_FRAME : ambe2450_start(in->afresh);
+}
+
 /* Enhance and synthesize a decoded frame, then make it the last synthesized
  * frame. Its output is left unlimited for a caller that mixes another signal
  * into it; the state it leaves is the same either way. */
 static void
-ambe2450_synthesize_decoded(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced, int afresh,
-                            enum mbe_output_limit output) {
+ambe2450_synthesize_decoded(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced,
+                            enum mbe_synthesis_start start, enum mbe_output_limit output) {
     float pre_enh_rm0 = mbe_spectralAmpEnhanceWithRm0(cur_mp, MBE_HIGH_BAND_GAIN_AMBE2450);
     mbe_synthesizeSpeechWithPreEnhRm0Startf(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_SPEC,
-                                            MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE,
-                                            ambe2450_start(afresh), output);
+                                            MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE, start,
+                                            output);
     mbe_moveMbeParms(cur_mp, prev_mp_enhanced);
 }
 
@@ -1298,7 +1374,8 @@ ambe2450_mute(float* aout_buf, mbe_process_result* result, const struct ambe2450
     }
     if (own_model) {
         float unheard[160];
-        ambe2450_synthesize_decoded(unheard, cur_mp, prev_mp_enhanced, in->afresh, MBE_OUTPUT_LIMITED_FULL_SCALE);
+        ambe2450_synthesize_decoded(unheard, cur_mp, prev_mp_enhanced, ambe2450_start(in->afresh),
+                                    MBE_OUTPUT_LIMITED_FULL_SCALE);
     } else {
         ambe2450_keep_last(cur_mp, prev_mp_enhanced, fading ? &faded : NULL);
     }
@@ -1439,10 +1516,11 @@ ambe2450_process_valid(float* aout_buf, mbe_process_result* result, int silence,
         return ambe2450_mute(aout_buf, result, in, 1, cur_mp, prev_mp_enhanced);
     }
     if (!in->held) {
-        ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, in->afresh, MBE_OUTPUT_LIMITED_FULL_SCALE);
+        ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, ambe2450_heard_start(in, silence),
+                                    MBE_OUTPUT_LIMITED_FULL_SCALE);
         return 0;
     }
-    ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, in->afresh, MBE_OUTPUT_UNLIMITED);
+    ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, ambe2450_start(in->afresh), MBE_OUTPUT_UNLIMITED);
     ambe2450_add_tone_tail(aout_buf, in);
     mbe_clipFloatBuffer(aout_buf, 160, MBE_OUTPUT_LIMITED_FULL_SCALE);
     return 0;
