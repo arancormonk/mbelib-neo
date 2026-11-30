@@ -18,6 +18,7 @@
  * decoder forms it, through volatile storage.
  */
 #include <assert.h>
+#include <fenv.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -574,6 +575,63 @@ test_silence_gain_paths(void) {
     puts("r33 gain cap: on every path a silence frame after a capped run plays the sum; the history stays 13");
 }
 
+/*
+ * A frame that decodes no model (an erasure: b0 121, and b0 124 under row 16;
+ * a tone frame) reads the history's gain as its stored bytes only: from a
+ * history holding a signalling NaN it raises no invalid-operation flag (an x87
+ * load of that float would, as the decode's first form did) and leaves the
+ * history's bytes as they were. Where <fenv.h> has no FE_INVALID the check is
+ * left out, and says so.
+ */
+static void
+test_snan_history_not_loaded(void) {
+#if defined(FE_INVALID)
+    static const uint32_t snan = UINT32_C(0x7F800001);
+    char frames[3][49];
+    const int erasure[9] = {121, 0, 31, 0, 0, 0, 0, 0, 0};
+    const int low_row[9] = {124, 3, 31, 0, 0, 0, 0, 0, 0};
+    mbe_ambe2450_pack(erasure, frames[0]);
+    mbe_ambe2450_pack(low_row, frames[1]);
+    /* A tone frame (TIA-102.BABA-1 7.2 Table 10): u0 = 63 then AD(6..1), ID 64
+     * in u1, u2 and u3, the last four bits 0. */
+    memset(frames[2], 0, 49);
+    for (int i = 0; i < 6; ++i) {
+        frames[2][i] = 1;
+        frames[2][6 + i] = 1;
+    }
+    for (int i = 0; i < 8; ++i) {
+        frames[2][12 + i] = (char)((64 >> (7 - i)) & 1);
+        frames[2][36 + i] = (char)((64 >> (7 - i)) & 1);
+    }
+    for (int i = 0; i < 4; ++i) {
+        frames[2][20 + i] = (char)((64 >> (7 - i)) & 1);
+        frames[2][24 + i] = (char)((64 >> (3 - i)) & 1);
+    }
+    for (int i = 0; i < 7; ++i) {
+        frames[2][28 + i] = (char)((64 >> (7 - i)) & 1);
+    }
+    frames[2][44] = 1;
+    const int want[3] = {MBE_AMBE2450_FRAME_ERASURE, MBE_AMBE2450_FRAME_ERASURE, MBE_AMBE2450_FRAME_TONE};
+    for (int k = 0; k < 3; ++k) {
+        mbe_parms cur, prev, enhanced;
+        mbe_initMbeParms(&cur, &prev, &enhanced);
+        memcpy(&prev.gamma, &snan, sizeof(snan));
+        feclearexcept(FE_INVALID);
+        const int kind = mbe_decodeAmbe2450Parms(frames[k], &cur, &prev);
+        const int raised = fetestexcept(FE_INVALID) != 0;
+        uint32_t after;
+        memcpy(&after, &prev.gamma, sizeof(after));
+        assert(kind == want[k] && !raised && after == snan);
+        (void)kind;
+        (void)raised;
+        (void)want;
+    }
+    puts("r33 gain cap: a frame that decodes no model loads no float from the history's gain");
+#else
+    puts("r33 gain cap: FE_INVALID not available here; the signalling-NaN history check is left out");
+#endif
+}
+
 int
 main(void) {
     test_recursion();
@@ -585,5 +643,6 @@ main(void) {
     test_silence_gain();
     test_silence_gain_aliased();
     test_silence_gain_paths();
+    test_snan_history_not_loaded();
     return 0;
 }
