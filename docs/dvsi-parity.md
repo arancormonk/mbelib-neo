@@ -1745,7 +1745,8 @@ recursion predicts -0.703, -0.445, -0.233, -0.120), the memory of the gain recur
   sample for sample, and gives figures and no files, so the unit's side was not reproduced here.
   The streams, cut from `r33/clean.bit`: ten frames as they are, twelve with `b2` 31, the rest with
   `b2` 12, and the same with `b2` 30 in place of 31; one voiced stretch (frames 2675 on, counted
-  from 0) and one unvoiced (ending at frame 2366). With `b2` 30 the recursion tends to 11.555, under
+  from 0) and one unvoiced, whose twelve loud frames end at frame 2366 (frames 2355 to 2366, so the
+  stream starts at 2345: the second reply's statement of the passage). With `b2` 30 the recursion tends to 11.555, under
   the cap (11.554 and 11.555 after the twelve frames of the two streams rebuilt here); with `b2` 31
   it reaches the cap on the third or fourth loud frame. With the cap the two streams so leave the
   loud run with gains of 13 and 11.55, and the first quiet frame's own model differs by half of that
@@ -1756,23 +1757,27 @@ recursion predicts -0.703, -0.445, -0.233, -0.120), the memory of the gain recur
   | | Voiced | Unvoiced |
   |---|---|---|
   | The unit (the reply) | +4.4, +4.0 dB | +4.3, +4.3 dB |
-  | The library, the streams rebuilt here | +5.06, +3.95 dB | +5.43, +4.21 dB |
-  | The library with the cap switched off (a scratch build, outside the repository) | +7.72, +6.03 dB | +8.30, +6.39 dB |
+  | The library, the streams rebuilt here | +5.06, +3.95 dB | +4.35, +4.29 dB |
+  | The library with the cap switched off (a scratch build, outside the repository) | +7.72, +6.03 dB | +6.60, +6.50 dB |
 
-  (The library's unvoiced stream is the 30 frames ending at 2366, the reading taken of the reply;
-  one frame earlier or later gives +5.30 and +4.22, +5.47 and +4.25 with the cap. Its voiced stream
+  (The library's unvoiced stream is the one the second reply names. This record first read the
+  first reply otherwise, as the 30-frame stream ending at 2366 (from 2337), another selection,
+  whose twelve loud frames are other frames: there the library gives +5.43 and +4.21 dB, +8.30 and
+  +6.39 with the cap switched off. Rebuilt from 2345, the library's per-frame levels of the twelve
+  loud frames in both unvoiced streams equal the second reply's figures for 2.6.13 to every digit
+  printed. Its voiced stream
   is the one on which the reply's figures for the library, in the test of frames with `b0` 124
   after the loud run, come out to every digit printed when rebuilt here: [Rate 33 silence
   frames](#rate-33-silence-frames), "Which frames are silence frames". In the library's decodes the
   first quiet frame still reaches a rail, on 15 and 1 of its 160 samples in the voiced streams with
-  `b2` 31 and 30 and on 27 and 3 in
-  the unvoiced ones; neither 40-sample window does. The reply gives no such counts for the unit.)
-  In both windows the unit lies within 1.1 dB of the capped decoder and 2.0 to 4.0 dB under the
-  uncapped one. In the second window the library and the unit agree within 0.1 dB; in the first the
-  library lies 0.7 to 1.1 dB above the unit, a window that still holds the mid-frame model between
-  the last loud frame and the first quiet one, and the reply has the unit playing the twelve loud
-  frames of both streams at one level, where the library plays them 5.0 to 9.4 dB apart (voiced) and
-  5.1 to 8.1 dB (unvoiced): "Overload on that unit", below. Two windows on two streams do not tell
+  `b2` 31 and 30 and on 20 and 3 in the unvoiced ones; neither 40-sample window does. The reply gives
+  no such counts for the unit.) In both windows the unit lies within 0.7 dB of the capped decoder and
+  2.0 to 3.3 dB under the uncapped one. On the unvoiced passage the library and the unit agree within
+  0.05 dB in both windows, and on the voiced passage in the second window; in the voiced passage's
+  first window the library lies 0.66 dB above the unit, a window that still holds the mid-frame model
+  between the last loud frame and the first quiet one. The unit plays the twelve loud frames of both
+  streams at one level from the fifth on, where the library plays them 5.0 to 9.4 dB apart (voiced)
+  and 3.4 to 10.5 dB (unvoiced): "Overload on that unit", below. Two windows on two streams do not tell
   13 from a nearby constant, and they exclude a limiter with a fitted attack and release no more
   than the files do.
 - **A silence frame.** The second reply to the issue (2026-11-30, the same unit) sent eight standard
@@ -2136,9 +2141,11 @@ second reply (2026-11-30, the same unit: an AMBE-3003 on a DVstick-33, product `
 standard silence frame with each of the 32 values of b1, as eight frames after ordinary speech, then
 voice: b1 16 to 23 play sample for sample as the unchanged frame (b1 16), b1 0 to 15 sample for
 sample as eight frames sent as lost frames (`LOST_FRAME` in the channel packet). With b0 124, b1 24
-to 31 set the first six bits of u0, the tone identifier (7), and that frame's other fields make no
-consistent tone, so the unit and the library alike play them as lost frames; a frame whose tone
-fields agree is a tone. b0 125 was not tried. DVSI's channel-error vectors hold such frames, all
+to 31 set the first six bits of u0, the tone identifier (7), and that frame's other fields fail the
+tone fields' consistency check, so the unit and the library alike play them as lost frames; a frame
+whose tone fields pass the check and whose tone ID is usable (Table 9's, ID 255 excluded: [Rate 33
+lost frames and tones](#rate-33-lost-frames-and-tones)) plays a tone, and one whose fields agree on
+an unusable ID is an erasure. b0 125 was not tried. DVSI's channel-error vectors hold such frames, all
 made by bit errors: frame 1058 of `dam_e10_hd` and of `dam_e10_sd` (after error correction) is b0 124
 with b1 10, and `dam_e10_sd` frame 432 b0 125 with b1 8. In DVSI's three DTX vectors all 321 silence
 frames carry b1 16 to 23.
@@ -13557,7 +13564,9 @@ files of DVSI's archive, `irstia` and `mark` among them, with the switches off a
   as a change), and the development, validation and final sets also require every speech encoding hashed
   in both reports (`encoder.rows_unhashed_vectors` 0: the row-change counter skips a vector whose
   baseline has no hash); the four sets, scored again on the candidate at the first round's joint lags
-  against the same baseline, pass. `-final` is scored once, on the head the review passed.
+  against the same baseline, pass. After the third review the channel set's paired checks (mute
+  agreement and the log-spectral distance, by decision kind) name the four vectors of their kind
+  that each must measure in both runs (`require_vectors`), and the channel set, scored again, passes. `-final` is scored once, on the head the review passed.
 - **The unit's streams, rebuilt.** The unit's sweep: b0 124 with every b1 after ordinary speech, b1
   0 to 15 and 24 to 31 playing sample for sample as the lost-frame stream and b1 16 to 23 as the
   silence frame's. Through the change the library splits its own decodes of those streams the same way,
