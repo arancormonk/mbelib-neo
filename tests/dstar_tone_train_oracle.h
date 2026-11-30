@@ -199,10 +199,47 @@ oracle_voice_model(const mbe_parms* mp) {
     return oracle_voiced(mp);
 }
 
+/* Whether a stored pulse count is a whole number 0..32: by its bits at most
+ * 32.0f's and not negative, and equal by its bits to the float of its whole
+ * part. */
+static int
+oracle_whole_count(const float* count) {
+    if (oracle_bits(count) > 0x42000000u) {
+        return 0;
+    }
+    const float whole = (float)(int)*count;
+    return oracle_bits(&whole) == oracle_bits(count);
+}
+
+/* Whether the decoded model's voicing is the one some b1 (0..15) gives the
+ * code at its law fundamental, by the library's per-harmonic decision
+ * (mbe_ambe2400_harmonic_voiced()), and every harmonic it voices stays voiced
+ * in the synthesized model. */
+static int
+oracle_voicing(const mbe_parms* prev, const mbe_parms* enh, int code) {
+    float f0, w0;
+    oracle_law(code, &f0, &w0);
+    int reachable = 0;
+    for (int b1 = 0; b1 < 16 && !reachable; ++b1) {
+        int same = 1;
+        for (int l = 1; l <= prev->L; ++l) {
+            same &= prev->Vl[l] == mbe_ambe2400_harmonic_voiced(b1, l, f0);
+        }
+        reachable = same;
+    }
+    for (int l = 1; l <= prev->L; ++l) {
+        if (prev->Vl[l] == 1 && enh->Vl[l] != 1) {
+            return 0;
+        }
+    }
+    return reachable;
+}
+
 /* Whether the last frame's states hold what the rule reads: both models a
- * voice decode's (oracle_voice_model()) of one pitch pattern and one code, and
- * in enh the subframe mark, a pulse count at most 32.0f and a train phase of
- * [0, 1) by their bits. */
+ * voice decode's (oracle_voice_model()) of one pitch pattern and one code, the
+ * decoded voicing one b1 gives and kept in the synthesized model, and in enh
+ * the subframe mark, a whole pulse count 0..32 and a train phase of [0, 1) by
+ * their bits. */
 static int
 oracle_eligible(const mbe_parms* prev, const mbe_parms* enh, int code) {
     const float mark = MBE_SUBFRAME_STATE_MARK;
@@ -210,9 +247,9 @@ oracle_eligible(const mbe_parms* prev, const mbe_parms* enh, int code) {
     int on_grid;
     const int same = oracle_bits(&prev->w0) == oracle_bits(&enh->w0) && oracle_code(prev, &rate, &on_grid) == code;
     const int stored = oracle_bits(&enh->noiseOverlap[MBE_SUBFRAME_STATE_SLOT]) == oracle_bits(&mark)
-                       && oracle_bits(&enh->noiseOverlap[0]) <= 0x42000000u
+                       && oracle_whole_count(&enh->noiseOverlap[0])
                        && oracle_bits(&enh->noiseOverlap[MBE_PULSE_HISTORY + 1]) < 0x3F800000u;
-    return same && stored && oracle_voice_model(prev) && oracle_voice_model(enh);
+    return same && stored && oracle_voice_model(prev) && oracle_voice_model(enh) && oracle_voicing(prev, enh, code);
 }
 
 /* Whether a tone of `index` entered after the last frame (`prev` the decoded

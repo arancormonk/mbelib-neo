@@ -127,16 +127,22 @@ triple_frame(float out[160], const char d[49], struct triple* t) {
     frame(out, d, 0, 0u, &t->cur, &t->prev, &t->enh, NULL);
 }
 
-/* A stream of voiced frames ending at code b0 (b1 15), from reset. */
+/* A stream of voiced frames ending at code b0 with voicing b1, from reset. */
 static void
-voiced_lead(struct triple* t, int b0) {
+voiced_lead_b1(struct triple* t, int b0, int b1) {
     char d[49];
     float out[160];
     mbe_initMbeParms(&t->cur, &t->prev, &t->enh);
     for (int f = 0; f < 3; ++f) {
-        pack_voice(d, (f < 2) ? 50 + (5 * f) : b0, 15, f);
+        pack_voice(d, (f < 2) ? 50 + (5 * f) : b0, (f < 2) ? 15 : b1, f);
         triple_frame(out, d, t);
     }
+}
+
+/* A stream of voiced frames ending at code b0 (b1 15), from reset. */
+static void
+voiced_lead(struct triple* t, int b0) {
+    voiced_lead_b1(t, b0, 15);
 }
 
 /* Whether this build plays tones, as configured: a build without them
@@ -226,7 +232,8 @@ check_tone_words(struct triple* t, int index, int volume, int errors, int expect
         want1 = before1;
         want2 = before2;
     }
-    if (o.continues != expect || swn_word(&t->cur) != want1 || t->cur.tonePhase != want2) {
+    /* expect < 0: whatever the oracle finds. */
+    if ((expect >= 0 && o.continues != expect) || swn_word(&t->cur) != want1 || t->cur.tonePhase != want2) {
         printf("%s: index %d code %d: continues %d (want %d), words %08x %08x, want %08x %08x\n", what, index, o.code,
                o.continues, expect, swn_word(&t->cur), t->cur.tonePhase, want1, want2);
         assert(0);
@@ -680,18 +687,27 @@ test_forged_and_copied_states(void) {
 }
 
 /*
- * The stored pulse count: the train is taken only where the speech renderer
- * loads it (a count whose bits lie at or under 32.0f's): 33, NaN, -1 and an
- * infinity start the tone fresh; 32 and 0 continue it.
+ * The stored pulse count: the train is taken only from a whole count of 0..32
+ * as the speech renderer stores it: 33, NaN, -1, an infinity, 1.5 (which the
+ * renderer would read as 1), a float above 31, a subnormal and -0 start the
+ * tone fresh; 32, 0, 1 and 31 continue it.
  */
 static void
 test_stored_pulse_count(void) {
-    static const uint32_t counts[] = {0x42040000u, 0x7FC00000u, 0xBF800000u, 0x7F800000u, 0x42000000u, 0x00000000u};
+    static const struct {
+        uint32_t bits;
+        int continues;
+    } counts[] = {
+        {0x42040000u, 0}, {0x7FC00000u, 0}, {0xBF800000u, 0}, {0x7F800000u, 0}, {0x3FC00000u, 0}, /* 1.5 */
+        {0x41F80001u, 0}, {0x00000001u, 0}, {0x80000000u, 0}, {0x42000000u, 1}, {0x00000000u, 1},
+        {0x3F800000u, 1}, {0x41F80000u, 1}, /* 31 */
+    };
+
     for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i) {
         struct triple t;
         voiced_lead(&t, 42);
-        memcpy(&t.enh.noiseOverlap[0], &counts[i], sizeof(counts[i]));
-        (void)check_tone_words(&t, 32, 180, 0, counts[i] <= 0x42000000u, "stored pulse count");
+        memcpy(&t.enh.noiseOverlap[0], &counts[i].bits, sizeof(counts[i].bits));
+        (void)check_tone_words(&t, 32, 180, 0, counts[i].continues, "stored pulse count");
     }
     puts("tone train: a pulse count the renderer would not load starts the tone fresh");
 }
@@ -999,6 +1015,66 @@ test_rounding_mode_replay(void) {
 }
 
 /*
+ * The decoded voicing is one b1 gives the code, and the synthesized model
+ * keeps every harmonic it voices. Every code with every b1 of 1..15: the tone
+ * continues or not as the oracle says (each decoded voicing is reachable; the
+ * tone continues where it has a voiced band). Code 42, fully voiced, with
+ * harmonic 3 cleared in both models (no b1 gives that voicing), and a fully
+ * voiced history with the synthesized model of a b1 8 frame (four voiced
+ * harmonics), start fresh. A b1 8 frame that adaptive smoothing voices further
+ * (a high error rate, soft decisions) continues: smoothing adds voiced
+ * harmonics and removes none.
+ */
+static void
+test_decoded_voicing(void) {
+    int continued = 0;
+    for (int b0 = 0; b0 <= 123; ++b0) {
+        for (int b1 = 1; b1 < 16; ++b1) {
+            struct triple t;
+            voiced_lead_b1(&t, b0, b1);
+            continued += check_tone_words(&t, 32, 180, 0, -1, "every code and b1").continues;
+        }
+    }
+    assert(continued > 1000);
+    {
+        struct triple t;
+        voiced_lead(&t, 42);
+        assert(t.prev.Vl[3] == 1 && t.enh.Vl[3] == 1);
+        t.prev.Vl[3] = 0;
+        t.enh.Vl[3] = 0;
+        (void)check_tone_words(&t, 32, 180, 0, 0, "harmonic 3 cleared");
+    }
+    {
+        struct triple full, partial;
+        voiced_lead(&full, 42);
+        voiced_lead_b1(&partial, 42, 8);
+        int voiced = 0;
+        for (int l = 1; l <= partial.enh.L; ++l) {
+            voiced += partial.enh.Vl[l] == 1;
+        }
+        assert(voiced > 0 && voiced < full.enh.L);
+        full.enh = partial.enh;
+        (void)check_tone_words(&full, 32, 180, 0, 0, "b1 8 model after a fully voiced history");
+    }
+    {
+        struct triple t;
+        char d[49];
+        float out[160];
+        voiced_lead(&t, 42);
+        t.prev.errorRate = 0.08f;
+        pack_voice(d, 42, 8, 3);
+        frame(out, d, 3, MBE_PROCESS_FLAG_SOFT_INPUT, &t.cur, &t.prev, &t.enh, NULL);
+        int more = 0;
+        for (int l = 1; l <= t.enh.L; ++l) {
+            more += t.enh.Vl[l] == 1 && t.prev.Vl[l] != 1;
+        }
+        assert(more > 0);
+        (void)check_tone_words(&t, 32, 180, 0, 1, "smoothed b1 8 frame");
+    }
+    printf("tone train: decoded voicing reachable and kept (%d of %d code/b1 leads continue)\n", continued, 124 * 15);
+}
+
+/*
  * With aliased states (cur_mp as prev_mp, as prev_mp_enhanced, prev_mp as
  * prev_mp_enhanced, one object for all three) a tone after voiced speech
  * starts fresh, the rendering before the rule: the rule reads the last frame
@@ -1056,6 +1132,7 @@ main(void) {
     test_stored_words();
     test_pitch_window_every_code();
     test_rounding_mode_replay();
+    test_decoded_voicing();
     test_aliased_states();
     test_first_frame_samples();
     test_every_code_before_every_tone();

@@ -1238,6 +1238,10 @@ mbe_ambe2400_tone_octave(uint64_t rate, unsigned tone) {
     return (2u * t < r5 && r5 < 3u * t) ? -1 : 0;
 }
 
+#ifndef DISABLE_AMBE_TONES
+/* Everything from here to the #endif serves the tone's train start, which a
+ * build without tones (NOTONES) does not compute: its tones play silence. */
+
 /* x times 2^shift (shift 0..35), rounded to the nearest whole number (a half
  * up), for a float x of [0, 1) given by its bits (below 0x3F800000): exact
  * integer arithmetic on the significand and the exponent. */
@@ -1272,9 +1276,10 @@ ambe2400_scaled(uint32_t bits, int shift) {
  *  - ambe2400_stored_L[b0]: the harmonic count the decode gives the code
  *    (mbe_ambe2400_harmonic_count() of the law's f0, a relative 6.4e-5 or more
  *    from a step, so no ulp moves it).
- *  - ambe2400_law_f0[b0]: for a class D code, the law's f0 pattern, whose
- *    multiple of 2^35 is the train's rate; 0 for a table code (its rate is its
- *    N times 2^16).
+ *  - ambe2400_law_f0[b0]: the law's f0 pattern (the nominal fundamental the
+ *    decode reads the harmonic count and the voicing columns from): for a
+ *    class D code its multiple of 2^35 is the train's rate (a table code's is
+ *    its N times 2^16).
  * test_ambe2400_tone_train checks every code at +-32 and +-33 ulps of a centre
  * it computes itself, and every build's own decode of every code against them.
  */
@@ -1307,19 +1312,19 @@ static const unsigned char ambe2400_stored_L[124] = {
 
 static const uint32_t ambe2400_law_f0[124] = {
     0x3D560A2Du, 0x3D52D588u, 0x3D4FAD2Du, 0x3D4C90EEu, 0x3D49809Bu, 0x3D467C08u, 0x3D438306u, 0x3D40956Bu, 0x3D3DB309u,
-    0x3D3ADBB6u, 0x3D380F49u, 0x3D354D95u, 0x00000000u, 0x00000000u, 0x3D2D4745u, 0x3D2AAEE8u, 0x3D28207Eu, 0x3D259BE1u,
-    0x3D2320ECu, 0x00000000u, 0x3D1E4765u, 0x3D1BE88Au, 0x3D1992C6u, 0x00000000u, 0x3D1501F8u, 0x3D12C6A9u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x3CD913B1u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u,
-    0x00000000u, 0x00000000u, 0x00000000u, 0x00000000u, 0x3C09E708u, 0x3C07D64Eu, 0x00000000u,
+    0x3D3ADBB6u, 0x3D380F49u, 0x3D354D95u, 0x3D329674u, 0x3D2FE9BCu, 0x3D2D4745u, 0x3D2AAEE8u, 0x3D28207Eu, 0x3D259BE1u,
+    0x3D2320ECu, 0x3D20AF7Au, 0x3D1E4765u, 0x3D1BE88Au, 0x3D1992C6u, 0x3D1745F6u, 0x3D1501F8u, 0x3D12C6A9u, 0x3D1093E9u,
+    0x3D0E6996u, 0x3D0C4791u, 0x3D0A2DB9u, 0x3D081BF0u, 0x3D061215u, 0x3D04100Cu, 0x3D0215B5u, 0x3D0022F3u, 0x3CFC6F55u,
+    0x3CF8A77Au, 0x3CF4EE1Du, 0x3CF14308u, 0x3CEDA604u, 0x3CEA16DAu, 0x3CE69556u, 0x3CE32143u, 0x3CDFBA6Du, 0x3CDC60A2u,
+    0x3CD913B1u, 0x3CD5D366u, 0x3CD29F93u, 0x3CCF7807u, 0x3CCC5C93u, 0x3CC94D09u, 0x3CC6493Cu, 0x3CC350FDu, 0x3CC06421u,
+    0x3CBD827Du, 0x3CBAABE4u, 0x3CB7E02Eu, 0x3CB51F2Fu, 0x3CB268C0u, 0x3CAFBCB7u, 0x3CAD1AECu, 0x3CAA8339u, 0x3CA7F577u,
+    0x3CA5717Fu, 0x3CA2F72Du, 0x3CA0865Au, 0x3C9E1EE3u, 0x3C9BC0A4u, 0x3C996B79u, 0x3C971F40u, 0x3C94DBD6u, 0x3C92A119u,
+    0x3C906EE9u, 0x3C8E4524u, 0x3C8C23ABu, 0x3C8A0A5Cu, 0x3C87F91Au, 0x3C85EFC5u, 0x3C83EE3Fu, 0x3C81F46Au, 0x3C800228u,
+    0x3C7C2EBAu, 0x3C7867D7u, 0x3C74AF6Eu, 0x3C71054Au, 0x3C6D6932u, 0x3C69DAF2u, 0x3C665A53u, 0x3C62E722u, 0x3C5F812Bu,
+    0x3C5C283Cu, 0x3C58DC22u, 0x3C559CADu, 0x3C5269ACu, 0x3C4F42EEu, 0x3C4C2846u, 0x3C491985u, 0x3C46167Du, 0x3C431F01u,
+    0x3C4032E4u, 0x3C3D51FDu, 0x3C3A7C1Eu, 0x3C37B11Fu, 0x3C34F0D5u, 0x3C323B17u, 0x3C2F8FBDu, 0x3C2CEE9Fu, 0x3C2A5796u,
+    0x3C27CA7Bu, 0x3C254728u, 0x3C22CD78u, 0x3C205D45u, 0x3C1DF66Cu, 0x3C1B98C7u, 0x3C194435u, 0x3C16F893u, 0x3C14B5BDu,
+    0x3C127B92u, 0x3C1049F2u, 0x3C0E20BBu, 0x3C0BFFCDu, 0x3C09E708u, 0x3C07D64Eu, 0x3C05CD7Eu,
 };
 
 /* The voice code whose stored pitch pattern `bits` lies within
@@ -1379,15 +1384,79 @@ ambe2400_voice_model_code(const mbe_parms* mp) {
     return voiced ? b0 : -1;
 }
 
-/* Whether the last synthesized frame holds a pulse train the speech renderer
- * loads (load_pulse_train(), mbe_subframe.c): the subframe rendering's mark, a
- * pulse count whose bit pattern lies at or under 32.0f's (0x42000000), and a
- * train phase of [0, 1) by its bits (1.0f is 0x3F800000). */
+/* Whether a float's bits are those of a whole number 0..32, as
+ * store_pulse_train() writes a pulse count: +0, or a positive normal value of
+ * at most 32.0f (0x42000000) with no fraction bits below its units. */
+static int
+ambe2400_whole_count(uint32_t bits) {
+    if (bits == 0u) {
+        return 1;
+    }
+    if (bits < 0x3F800000u || bits > 0x42000000u) {
+        return 0;
+    }
+    const unsigned exponent = (bits >> 23) - 127u; /* 0..5 */
+    return (bits & (0x007FFFFFu >> exponent)) == 0u;
+}
+
+/* Whether the last synthesized frame holds a pulse train as the speech
+ * renderer stores it (store_pulse_train(), mbe_subframe.c): the subframe
+ * rendering's mark, a whole pulse count of 0..32 (a fractional one, which the
+ * renderer would truncate, is none a frame stores), and a train phase of
+ * [0, 1) by its bits (1.0f is 0x3F800000). */
 static int
 ambe2400_train_stored(const mbe_parms* prev_mp_enhanced) {
     const uint32_t count = ambe2400_float_bits(&prev_mp_enhanced->noiseOverlap[0]);
     const uint32_t phase = ambe2400_float_bits(&prev_mp_enhanced->noiseOverlap[MBE_PULSE_PHASE_SLOT]);
-    return mbe_subframe_state_is_marked(prev_mp_enhanced) && count <= 0x42000000u && phase < 0x3F800000u;
+    return mbe_subframe_state_is_marked(prev_mp_enhanced) && ambe2400_whole_count(count) && phase < 0x3F800000u;
+}
+
+/* The b1 bits that voice harmonic l of code b0's decode
+ * (mbe_ambe2400_harmonic_voiced()): the 1 kHz column of 16 l f0 and that of
+ * 16 l f0 + 0.5 (columns capped at 7, two to a b1 bit), in whole numbers from
+ * the law's f0 pattern (every code's 16 l f0 and 16 l f0 + 0.5 lie a relative
+ * 2.7e-6 or more from a whole number, far beyond a float's rounding or a
+ * build's few ulps of f0, so the decode's float columns are these). */
+static unsigned
+ambe2400_voicing_bits(int b0, int l) {
+    const uint32_t f0 = ambe2400_law_f0[b0]; /* normal, under 1 */
+    const uint64_t significand = (uint64_t)((f0 & 0x007FFFFFu) | 0x00800000u);
+    const unsigned shift = 150u - (f0 >> 23); /* f0 = significand 2^-shift */
+    const uint64_t scaled = 16u * (uint64_t)l * significand;
+    unsigned own = (unsigned)(scaled >> shift);
+    unsigned above = (unsigned)((scaled + (UINT64_C(1) << (shift - 1u))) >> shift);
+    own = (own > 7u) ? 7u : own;
+    above = (above > 7u) ? 7u : above;
+    return (1u << (3u - own / 2u)) | (1u << (3u - above / 2u));
+}
+
+/* Whether a decoded model's voicing (Vl[1..L], each 0 or 1) is one of the 16
+ * that b1 gives code b0: the decoded model of a frame, not the synthesized one,
+ * to which adaptive smoothing can add voiced harmonics. */
+static int
+ambe2400_decoded_voicing(const mbe_parms* mp, int b0) {
+    for (unsigned b1 = 0u; b1 < 16u; ++b1) {
+        int l = 1;
+        while (l <= mp->L && mp->Vl[l] == (int)((b1 & ambe2400_voicing_bits(b0, l)) != 0u)) {
+            ++l;
+        }
+        if (l > mp->L) {
+            return 1;
+        }
+    }
+    return 0;
+}
+
+/* Whether every harmonic the decoded model voices stays voiced in the
+ * synthesized one (smoothing adds voiced harmonics, never removes one). */
+static int
+ambe2400_voicing_kept(const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced) {
+    for (int l = 1; l <= prev_mp->L; ++l) {
+        if (prev_mp->Vl[l] == 1 && prev_mp_enhanced->Vl[l] != 1) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 /*
@@ -1398,10 +1467,14 @@ ambe2400_train_stored(const mbe_parms* prev_mp_enhanced) {
  * stands), both the decoded model (prev_mp) and the model as synthesized
  * (prev_mp_enhanced) are what a heard, unrepeated D-STAR voice decode stores
  * (ambe2400_voice_model_code(); a model voiced by adaptive smoothing alone has
- * no voicing word 1 in prev_mp), of one pitch by bit pattern, and the
- * synthesized one holds a train the speech renderer loads
- * (ambe2400_train_stored()). Anything else starts the tone fresh, as before
- * the rule, so no state plays worse than before. A word another codec writes
+ * no voicing word 1 in prev_mp), of one pitch by bit pattern, the decoded
+ * voicing one that b1 gives the code (ambe2400_decoded_voicing()) and kept in
+ * the synthesized model (ambe2400_voicing_kept()), and the synthesized one
+ * holds a train as the speech renderer stores it (ambe2400_train_stored()).
+ * The checks cover the fields a heard, unrepeated D-STAR voice decode writes;
+ * a hand-made state that passes every one of them can only move the tone's
+ * start phase. Anything else starts the tone fresh, as before the rule:
+ * ineligible starts retain their previous rendering. A word another codec writes
  * (a rate-33 or P25 mark, rate 33's pulsed-row word) stays inert in D-STAR's
  * rendering, which a mark of another codec's decoder never steers (a mark is
  * honoured only by the rendering of the codec whose decoder writes it); here it
@@ -1426,6 +1499,9 @@ ambe2400_train_rate(const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe
     if (b0 < 0 || ambe2400_voice_model_code(prev_mp) != b0
         || ambe2400_float_bits(&prev_mp->w0) != ambe2400_float_bits(&prev_mp_enhanced->w0)
         || !ambe2400_train_stored(prev_mp_enhanced)) {
+        return 0;
+    }
+    if (!ambe2400_decoded_voicing(prev_mp, b0) || !ambe2400_voicing_kept(prev_mp, prev_mp_enhanced)) {
         return 0;
     }
     const unsigned steps = ambe2400_played_steps[b0];
@@ -1467,6 +1543,7 @@ ambe2400_tone_train(int index, const mbe_parms* cur_mp, const mbe_parms* prev_mp
     *offset = (uint32_t)(phase + glide);
     return 1;
 }
+#endif /* DISABLE_AMBE_TONES */
 
 /* Whether a decoded voice model is the one b0 124 decodes to
  * (ambe2400_setup_voice_model()): the silence pitch, by its bit pattern, with
@@ -1534,8 +1611,13 @@ ambe2400_play_tone(float* aout_buf, mbe_process_result* result, int index, int v
     const int entering = !ambe2400_held_tone(prev_mp, &held_index, &held_volume);
     float speech[160] = {0};
     uint32_t train = 0u;
+#ifndef DISABLE_AMBE_TONES
     /* Read before the speech under the tone writes the last frame. */
     const int continues = entering && ambe2400_tone_train(index, cur_mp, prev_mp, prev_mp_enhanced, &train);
+#else
+    /* No tone plays: no oscillator phase to compute (mbe_startToneDstar*() do nothing). */
+    const int continues = 0;
+#endif
 
     if (entering && ambe2400_last_frame_audible(prev_mp)) {
         ambe2400_speech_under_tone(speech, amp, cur_mp, prev_mp, prev_mp_enhanced);
