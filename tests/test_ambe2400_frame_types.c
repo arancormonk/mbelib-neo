@@ -3907,9 +3907,8 @@ test_null_frame_after_tone_and_mute_conditions(void) {
  * lost frame after it repeats it (count 1, no tone). The rendering against the
  * last frame as it stood (the rendering before the rule) is far from it in the
  * second half, and an over-silenced frame fails the exact comparison.
- * Mutations: the rule off (the old speech plays on); the overlap or the
- * amplitudes left in the copy; the copy written back to the state (the
- * enhanced model left, compared field by field in the IEEE builds).
+ * Mutations: the rule off (the old speech plays on); the amplitudes left in
+ * the copy; the unvoiced overlap left in it (after unvoiced speech).
  */
 static void
 check_null_frame_after_tone(const struct triple* base, const char null[49], const char tone[49], int index,
@@ -3957,16 +3956,24 @@ check_null_frame_after_tone(const struct triple* base, const char null[49], cons
 }
 
 /*
- * After audible voiced speech and a tone run (single tones at two volumes,
- * 0 included, and a dual tone), the b0 124 frame, at the null frame's gain
- * (b2 4) and at a louder one (b2 46), starts from a silent last frame.
+ * After audible speech and a tone run (single tones at two volumes, 0
+ * included, a DTMF and a call-progress tone after voiced speech, and a single
+ * tone after unvoiced speech, whose unvoiced overlap the last synthesized
+ * frame carries into the tone and the copy clears), the b0 124 frame, at the
+ * null frame's gain (b2 4) and at a louder one (b2 46), starts from a silent
+ * last frame.
  */
 static void
 test_null_frame_after_tone(void) {
     static const struct {
         int index;
         int volume;
-    } tones[] = {{32, 180}, {32, 0}, {128, 180}, {145, 200}};
+        enum lead lead;
+    } tones[] = {{32, 180, LEAD_VOICED},
+                 {32, 0, LEAD_VOICED},
+                 {128, 180, LEAD_VOICED},
+                 {145, 200, LEAD_VOICED},
+                 {32, 180, LEAD_UNVOICED}};
 
     char null[49], loud[49], tone[49];
     float out[160];
@@ -3975,10 +3982,14 @@ test_null_frame_after_tone(void) {
     for (size_t k = 0; k < sizeof(tones) / sizeof(tones[0]); ++k) {
         struct triple base;
         pack_tone(tone, 126, tones[k].index, tones[k].volume);
-        lead_in(LEAD_VOICED, &base);
+        lead_in(tones[k].lead, &base);
         for (int f = 0; f < 3; ++f) {
             const unsigned flags = clean_frame(out, tone, &base);
             assert((flags & MBE_PROCESS_FLAG_TONE) != 0u);
+        }
+        if (tones[k].lead == LEAD_UNVOICED) {
+            /* The unvoiced overlap the speech left stands in the last synthesized frame. */
+            assert(span_rms(base.enh.previousUw, 256) > 0.0);
         }
         check_null_frame_after_tone(&base, null, tone, tones[k].index, "b0 124 after a tone");
         check_null_frame_after_tone(&base, loud, tone, tones[k].index, "b0 124 (b2 46) after a tone");
