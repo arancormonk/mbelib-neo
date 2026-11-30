@@ -357,28 +357,40 @@ test_frame_paths(void) {
     puts("r33 gain cap: a stream at the top index plays at the capped level on every path");
 }
 
-/* A silence frame's 49 parameter bits: pitch code 124, V/UV row 16, gain
- * index b2, the vector indices of voice_bits(). */
+/* A silence frame's 49 parameter bits: pitch code b0 (124 or 125), V/UV row
+ * `row` (16 to 23), gain index b2, the vector indices of voice_bits(). */
 static void
-silence_bits(char d[49], int b2) {
-    const int b[9] = {124, 16, b2, 0, 0, 0, 0, 0, 0};
+silence_bits_at(char d[49], int b0, int row, int b2) {
+    const int b[9] = {b0, row, b2, 0, 0, 0, 0, 0, 0};
     mbe_ambe2450_pack(b, d);
 }
 
-/* One silence frame through the public decoder from history `prev`: its stored
- * gain, the history left as it was (the decoder does not write its gain). */
+/* The standard silence code and row: b0 124, row 16. */
+static void
+silence_bits(char d[49], int b2) {
+    silence_bits_at(d, 124, 16, b2);
+}
+
+/* One silence frame (b0, row) through the public decoder from history `prev`:
+ * its stored gain, the history left as it was (the decoder does not write its
+ * gain). */
 static float
-decode_silence_gain(int b2, float history) {
+decode_silence_gain_at(int b0, int row, int b2, float history) {
     mbe_parms cur, prev, enhanced;
     char d[49];
     mbe_initMbeParms(&cur, &prev, &enhanced);
     prev.gamma = history;
-    silence_bits(d, b2);
+    silence_bits_at(d, b0, row, b2);
     const int kind = mbe_decodeAmbe2450Parms(d, &cur, &prev);
     assert(kind == MBE_AMBE2450_FRAME_VOICE);
     (void)kind;
     assert(same_float(prev.gamma, history));
     return cur.gamma;
+}
+
+static float
+decode_silence_gain(int b2, float history) {
+    return decode_silence_gain_at(124, 16, b2, history);
 }
 
 /*
@@ -390,7 +402,9 @@ decode_silence_gain(int b2, float history) {
  * itself as before. Outside that range the frame takes the cap as any frame
  * does: one float above 13 and 2 Dg[31] give 13.0, as do +infinity, 1e30 and
  * FLT_MAX; a NaN stays a NaN; negative histories (-3, -1e30, -infinity) give
- * the sum, which is under 13. Its played magnitudes follow the gain stored:
+ * the sum, which is under 13. The same at both silence codes (124, 125) and
+ * every silence row (16 to 23): from 13.0 and 12.4 the sum, from one float
+ * above 13 the cap. Its played magnitudes follow the gain stored:
  * from 13.0 they lie above those from 11.0 (an uncapped sum either way) by the
  * difference of the two sums, 1.0, where a capped silence frame would give
  * 0.6255.
@@ -425,6 +439,19 @@ test_silence_gain(void) {
     assert((nan & UINT32_C(0x7F800000)) == UINT32_C(0x7F800000) && (nan & UINT32_C(0x007FFFFF)) != 0u);
     assert(same_float(from_negative, sum_negative) && same_float(from_negative_huge, sum_negative_huge));
     assert(from_minus_inf == UINT32_C(0xFF800000));
+    /* Both silence codes and every silence row: the sum over 13 from 13.0 and
+     * from 12.4, 13.0 from one float above 13. */
+    int every_row = 1;
+    for (int b0 = 124; b0 <= 125; ++b0) {
+        for (int row = 16; row < 24; ++row) {
+            const float at13 = decode_silence_gain_at(b0, row, 31, 13.0f);
+            const float at124 = decode_silence_gain_at(b0, row, 31, 12.4f);
+            const float over = decode_silence_gain_at(b0, row, 31, above);
+            every_row &= same_float(at13, sum13) && same_float(at124, sum124) && bits_of(over) == CAP_BITS;
+        }
+    }
+    assert(every_row);
+    (void)every_row;
     (void)sum124;
     (void)sum16;
     (void)sum0;
