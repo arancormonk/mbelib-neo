@@ -514,11 +514,14 @@ test_tone_after_tone_and_muted(void) {
 /*
  * Forged states start fresh: a train phase that is no phase of [0, 1) by its
  * bits (1, -0, an infinity, NaN; 0x3F7FFFFF still is one), no subframe mark,
- * a pitch an ulp off the code's, another harmonic count, a decoded model of
- * another pitch, a repeat count, a decoded or synthesized model with no
- * voiced band, a voicing word other than 1. A state of the rate-33 path (its
- * pitch no D-STAR code's) starts fresh too. A copy of an eligible state, every
- * byte, plays as the original.
+ * a pitch an ulp off the code's (in the synthesized model alone, and in both
+ * models), another harmonic count (in the synthesized model, in both, in the
+ * decoded one), a decoded model of another pitch, a repeat count, a decoded or
+ * synthesized model with no voiced band, a voicing word other than 1. A state
+ * of the rate-33 path (its pitch no D-STAR code's) starts fresh too. A copy of
+ * an eligible state, every byte, plays as the original. Phases under 2^-9,
+ * whose multiple of 2^-32 is not whole, are rounded to the nearest (a half up)
+ * after the octave step, in each class.
  */
 static void
 test_forged_and_copied_states(void) {
@@ -529,7 +532,17 @@ test_forged_and_copied_states(void) {
         memcpy(&t.enh.noiseOverlap[MBE_PULSE_PHASE_SLOT], &phases[i], sizeof(phases[i]));
         (void)check_tone_words(&t, 32, 180, 0, phases[i] == 0x3F7FFFFFu, "forged train phase");
     }
-    for (int forge = 0; forge < 9; ++forge) {
+    static const uint32_t tiny[] = {0x2F400000u, 0x2F200000u, 0x2F600000u, 0x2FC00000u, 0x00000001u, 0x30000000u};
+    static const int classes[][2] = {{42, 32}, {30, 131}, {62, 32}};
+    for (size_t k = 0; k < sizeof(classes) / sizeof(classes[0]); ++k) {
+        for (size_t i = 0; i < sizeof(tiny) / sizeof(tiny[0]); ++i) {
+            struct triple t;
+            voiced_lead(&t, classes[k][0]);
+            memcpy(&t.enh.noiseOverlap[MBE_PULSE_PHASE_SLOT], &tiny[i], sizeof(tiny[i]));
+            (void)check_tone_words(&t, classes[k][1], 180, 0, 1, "tiny train phase");
+        }
+    }
+    for (int forge = 0; forge < 12; ++forge) {
         struct triple t;
         voiced_lead(&t, 42);
         uint32_t bits;
@@ -558,7 +571,18 @@ test_forged_and_copied_states(void) {
                     t.enh.Vl[l] = (t.enh.Vl[l] == 1) ? 2 : t.enh.Vl[l];
                 }
                 break;
-            default: t.prev.Vl[0] |= 1 << 17; break; /* the last frame muted */
+            case 8: t.prev.Vl[0] |= 1 << 17; break; /* the last frame muted */
+            case 9:
+                memcpy(&bits, &t.enh.w0, sizeof(bits));
+                bits += 1u;
+                memcpy(&t.enh.w0, &bits, sizeof(bits));
+                t.prev.w0 = t.enh.w0;
+                break;
+            case 10:
+                t.enh.L += 1;
+                t.prev.L += 1;
+                break;
+            default: t.prev.L -= 1; break;
         }
         (void)check_tone_words(&t, 32, 180, 0, 0, "forged state");
     }
