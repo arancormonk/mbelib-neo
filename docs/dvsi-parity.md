@@ -1387,31 +1387,53 @@ code with no entry in the table, the law's), both taken an octave down first whe
 tone's period over the voice's) lies strictly between 1.6 and 2.4, an octave up strictly between 0.4
 and 0.6, the brackets of [The pulse train across an octave](#the-pulse-train-across-an-octave). The
 tone then plays at its own frequency from its first sample: the crossing itself is not rendered.
-`ambe2400_tone_train()` reads everything from the incoming states by bit pattern and decides the
-octave step in whole numbers (the code's played steps, or a code's law pitch times 2^35, against the
-tone's), so every build starts a tone at the same phase; of the 124 x 138 pairs of a pitch code and a
-tone index none lies within a relative 1.2e-4 of a bracket (code 80 before index 10, 0.40005).
+`ambe2400_tone_train()` reads everything from the incoming states by bit pattern: a pitch code of the
+played-steps table by the pattern its pitch is stored with (the same in every build), one of the 25
+codes off that table (class D, the law's pitch, which each build forms with its own float arithmetic,
+a few ulps apart: code 10 at -2 ulps in GCC's Debug build, +1 in a natively tuned fast-math one)
+within 32 ulps of the law's pitch as exact arithmetic rounds it, from a table; the pitch the offset
+uses is the table's whole number of steps or that table's law fundamental, and the octave step is
+decided in whole numbers. So one stored state continues or starts fresh alike in every build and,
+where it continues, starts at the same offset; the state a build's own decode leaves (its train
+phase, a class D code's pitch) can differ between builds in its last bits, and the offset then
+follows those bits. Of the 124 x 138 pairs of a pitch code and a tone index none lies within a
+relative 1.2e-4 of an octave bracket (code 80 before index 10, 0.40005), so the class cannot move
+with a few ulps.
 
 The tone continues the train when the frame before it was heard (muted neither by the error level
 nor by the repeat limit) and is no lost frame's repeat, its decoded model and its model as
-synthesized carry one voice code's pitch and harmonic count, both have a voiced band (a model voiced by
-adaptive smoothing alone does not count), the synthesized one holds a train phase of [0, 1) in a
-subframe rendering's state, and the three state objects are distinct. Every other tone starts fresh,
-as before: after a frame with no voiced band (DVSI's decoder starts fresh after the b0 34 frames with
-no voiced band on 744 of the 745 tone entries the measurement reads), and after a lost frame's
-repeat, a b0 124 frame, a model voiced by smoothing alone, a single tone's tail through a lost frame,
-or a mute, none of which comes before a tone in DVSI's vectors, so the rule leaves them as they were.
-A tone after a tone goes on from its phases and ramps its volume as before.
+synthesized carry one voice code's pitch and harmonic count and no frame mark (a D-STAR voiced
+model carries none; a P25 or ProVoice model rendered with a voiced band carries the onset columns'
+mark, and P25 code 81 plays D-STAR code 76's pitch and count), both have a voiced band (a model
+voiced by adaptive smoothing alone does not count), the synthesized one holds a train the speech
+renderer loads (the subframe rendering's mark, a pulse count at most 32 and a phase of [0, 1), by
+their bits), and the three state objects are distinct. Every other tone starts fresh, as before.
+DVSI's decoder starts fresh after a frame with no voiced band: of the tone entries after a frame
+marked pitch-absent (the b0 34 frames with no voiced band), 744 of the 745 whose phase can be read
+(a fit residual under 0.5, DVSI's first tone frame above rms 100) start within 0.03 cycle of a fresh start, and
+so does the one such entry within two frames of an earlier tone; of the 427 other entries after a
+heard frame with no voiced band (none of those kinds, its C0 word valid), all 427, every one readable. No tone in DVSI's D-STAR vectors follows a lost frame's
+repeat, a b0 124 frame, a model voiced by smoothing alone or a single tone's tail through a lost
+frame; two follow a frame the error level muted (`dam_e10_hd`), where DVSI's decode is silent (rms
+1) and no phase can be read. All of those start fresh, as they did. A tone after a tone goes on from
+its phases and ramps its volume as before.
 
-Measured on DVSI's 108 D-STAR bit files (lag 0; the phase DVSI's decode carries out of a first tone
-frame fitted per component past the crossfade, on the tone frames after it where the run goes on): of
-the 29 tone entries after a heard voiced frame, the 25 whose frame before is in line with DVSI's
-(correlation of its second half at least 0.9) read this offset within 0.03 cycle on 23 (median 0.0038
-cycle), a fresh start on none (median 0.32); the 11 where the factor matters read it as 38.96 to
-40.04, not 80 or 120. The halving shows at ratios 1.978 (`dtmf`, DTMF index 131, five entries) and
-2.300 (`dtmfvbad`, seven), the glide at 0.658, 0.709, 0.788, 2.782 and 3.028. No tone entry in the
-vectors falls in the doubling bracket; the rule takes it from the train's measured steps between two
-tones (the 53 changes at ratios 0.528 to 0.584 double). Decoded in full, 100 of the 108 files are
+Measured on DVSI's 108 D-STAR bit files, at lag 0. The phase of each tone component in DVSI's
+decode is fitted by least squares against the fresh start's (both components jointly), on the tone
+frames after the first while the run goes on with the same oscillators (up to six), else on samples
+96 to 159 of the first tone frame (past the crossfade and the pulse's 16-sample delay); a rule's
+error is the wrapped difference from the fit in cycles of each component, the larger of the two. Of
+the 29 tone entries after a heard voiced frame, 25 have their frame before in line with DVSI's (the
+correlation of its samples 80 to 159 with DVSI's at least 0.9, DVSI's first tone frame at a mean
+square above 100);
+on those this offset lies within 0.03 cycle on 23 (median 0.0038), a fresh start on none (median
+0.32). The factor 40 is read on the 11 entries where it matters (the component with the largest
+`|h (f_v - f_t)|` at least 0.02 cycle per sample): 38.96 to 40.04, not 80 or 120. The halving shows
+at ratios 1.978 (`dtmf`, DTMF index 131, five entries) and 2.300 (`dtmfvbad`, seven), the glide at
+0.658, 0.709, 0.788, 2.782 and 3.028. No eligible entry (a tone after a heard voiced frame) falls in
+the doubling bracket (entries after frames with no voiced band do, and start fresh); the rule takes
+the doubling from the train's measured steps between two tones (the 53 changes at ratios 0.528 to
+0.584 double). Decoded in full, 100 of the 108 files are
 unchanged, and in the other 8 only the first tone frame after a voiced frame, the rest of its tone
 run and the frame after the run change (residual energy against DVSI's decode over DVSI's energy in
 those frames, before and after; `dam_e10_sd`'s one entry, where DVSI's decode is at rms 1, left out):
