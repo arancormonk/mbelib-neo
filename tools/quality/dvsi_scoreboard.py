@@ -1060,11 +1060,33 @@ def encoder_row_changes(candidate, baseline):
     return counts
 
 
+def encoder_rows_unhashed(candidate, baseline):
+    """Per mode, the speech vectors (development, validation, final) of either run whose encoder-row hash
+    is missing on either side: a vector one run did not encode, or encoded without a hash.
+
+    encoder_row_changes() skips a vector whose baseline has no hash, so its count of 0 alone does not
+    say that every expected encoding was compared; a gate that also holds this count to 0 does. Tone
+    encodings record no row hash and are not expected here.
+    """
+    def hashes(report):
+        return {(r["mode"], r["name"]): (r.get("encoder") or {}).get("rows_sha256") for r in report["vectors"]
+                if "ours" in r and r.get("partition") in SPEECH_PARTITIONS}
+    before, after = hashes(baseline), hashes(candidate)
+    counts = {}
+    for mode, name in set(before) | set(after):
+        missing = before.get((mode, name)) is None or after.get((mode, name)) is None
+        counts[mode] = counts.get(mode, 0) + missing
+    return counts
+
+
 def add_encoder_row_changes(summary, candidate, baseline):
-    """Expose encoder_row_changes() as encoder.rows_changed_vectors in every speech group of each mode."""
-    for mode, count in encoder_row_changes(candidate, baseline).items():
-        for group in [key for key in summary if key.startswith(f"{mode}/") and not key.endswith("/tones")]:
-            summary[group]["mean"]["encoder.rows_changed_vectors"] = count
+    """Expose encoder_row_changes() as encoder.rows_changed_vectors, and encoder_rows_unhashed() as
+    encoder.rows_unhashed_vectors, in every speech group of each mode."""
+    for metric, counts in (("encoder.rows_changed_vectors", encoder_row_changes(candidate, baseline)),
+                           ("encoder.rows_unhashed_vectors", encoder_rows_unhashed(candidate, baseline))):
+        for mode, count in counts.items():
+            for group in [key for key in summary if key.startswith(f"{mode}/") and not key.endswith("/tones")]:
+                summary[group]["mean"][metric] = count
 
 
 def add_pcm_changes(summary, candidate, baseline):
@@ -1075,29 +1097,39 @@ def add_pcm_changes(summary, candidate, baseline):
             summary.setdefault(group, {"vectors": [], "mean": {}})["mean"]["speech.pcm_changed_vectors"] = count
 
 
-def decode_changed_names(candidate, baseline, partition):
-    """Per mode, the names of the baseline's vectors of `partition` ("tones" or "channel") whose decode of
-    DVSI's bits differs in the candidate, sorted.
-
-    As in pcm_changes(), a vector missing from the candidate, or without a hash on either side, counts as
-    changed, so a baseline scored by a tool that recorded none cannot pass an identity gate.
-    """
+def decode_hash_comparison(candidate, baseline, partition):
+    """Per mode, the baseline's vectors of `partition` ("tones" or "channel") split by their decode's hash:
+    (names whose hash differs in the candidate, names with no hash on one side or missing from the
+    candidate), each sorted."""
     after = {(r["mode"], r["name"]): r.get("pcm_sha256") for r in candidate["vectors"]
              if r.get("partition") == partition}
-    names = {}
+    split = {}
     for result in baseline["vectors"]:
         if result.get("partition") != partition:
             continue
         before, now = result.get("pcm_sha256"), after.get((result["mode"], result["name"]))
-        changed = names.setdefault(result["mode"], [])
-        if before is None or now is None or before != now:
-            changed.append(result["name"])
-    return {mode: sorted(changed) for mode, changed in names.items()}
+        differing, unhashed = split.setdefault(result["mode"], ([], []))
+        if before is None or now is None:
+            unhashed.append(result["name"])
+        elif before != now:
+            differing.append(result["name"])
+    return {mode: (sorted(differing), sorted(unhashed)) for mode, (differing, unhashed) in split.items()}
+
+
+def decode_changed_names(candidate, baseline, partition):
+    """Per mode, the names of the baseline's vectors of `partition` whose two hashes differ, sorted: a
+    measured change only (a missing hash is no evidence that a decode changed)."""
+    return {mode: pair[0] for mode, pair in decode_hash_comparison(candidate, baseline, partition).items()}
 
 
 def decode_changes(candidate, baseline, partition):
-    """Per mode, how many of the baseline's vectors of `partition` decode_changed_names() lists."""
-    return {mode: len(changed) for mode, changed in decode_changed_names(candidate, baseline, partition).items()}
+    """Per mode, the baseline's vectors of `partition` whose decode of DVSI's bits differs in the candidate.
+
+    As in pcm_changes(), a vector missing from the candidate, or without a hash on either side, counts as
+    changed, so a baseline scored by a tool that recorded none cannot pass an identity gate.
+    """
+    return {mode: len(differing) + len(unhashed)
+            for mode, (differing, unhashed) in decode_hash_comparison(candidate, baseline, partition).items()}
 
 
 def add_decode_changes(summary, candidate, baseline):
@@ -1106,10 +1138,11 @@ def add_decode_changes(summary, candidate, baseline):
     reduction sees them), and the changed vectors' names under the group's "changed" entry, which the
     changed_names rule reads."""
     for partition, metric in (("tones", "tone.pcm_changed_vectors"), ("channel", "channel.pcm_changed_vectors")):
-        for mode, changed in decode_changed_names(candidate, baseline, partition).items():
+        for mode, (differing, unhashed) in decode_hash_comparison(candidate, baseline, partition).items():
             entry = summary.setdefault(f"{mode}/{partition}", {"vectors": [], "mean": {}})
-            entry["mean"][metric] = len(changed)
-            entry.setdefault("changed", {})[metric] = changed
+            entry["mean"][metric] = len(differing) + len(unhashed)
+            entry.setdefault("changed", {})[metric] = differing
+            entry.setdefault("unhashed", {})[metric] = unhashed
 
 
 def bootstrap_interval(groups, replicates=2000, seed=0x5EED):
@@ -1252,10 +1285,13 @@ def check_gates(gates, candidate_summary, comparison):
             group = f"{mode}/{gates['partition']}"
             metric = check["metric"]
             if check["rule"] == "changed_names":
-                # The vectors a change counter counted, by name: exactly the declared ones.
-                changed = candidate_summary.get(group, {}).get("changed", {}).get(metric)
-                ok = changed is not None and sorted(changed) == sorted(check["value"])
-                detail = f"changed={changed} declared={sorted(check['value'])}"
+                # The vectors whose two hashes differ, by name: exactly the declared ones, and every vector
+                # of the group hashed in both runs (a missing hash is no measured change).
+                entry = candidate_summary.get(group, {})
+                changed = entry.get("changed", {}).get(metric)
+                unhashed = entry.get("unhashed", {}).get(metric)
+                ok = changed is not None and unhashed == [] and sorted(changed) == sorted(check["value"])
+                detail = f"changed={changed} unhashed={unhashed} declared={sorted(check['value'])}"
             else:
                 ok, detail = evaluate_check(check, metric, candidate_summary.get(group, {}).get("mean", {}),
                                             comparison.get(group, {}))

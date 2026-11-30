@@ -2673,8 +2673,14 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   mode it gates, and a paired check fails when a metric was measured for a
   vector in only one of the two runs.
   `changed_names` (on `tone.pcm_changed_vectors` or `channel.pcm_changed_vectors`)
-  holds the vectors the counter counted, by name, to exactly the declared list,
-  where a count would let other vectors stand in for the declared ones.
+  holds the vectors whose two hashes differ, by name, to exactly the declared
+  list, where a count would let other vectors stand in for the declared ones,
+  and fails when any vector of the group lacks a hash in either run (the
+  counter counts such a vector as changed; the rule takes it as no measurement).
+  `encoder.rows_unhashed_vectors` counts, per mode, the speech vectors of either
+  run whose encoder-row hash is missing on either side: the row-change counter
+  skips a vector the baseline has no hash for, so an identity gate on encoder
+  rows holds this count to 0 too (tone encodings record no row hash).
   `all_no_increase` and `all_no_decrease` hold every vector to the limit, not
   just the mean, and a check's `min_coverage` fails it when its common frames
   are too few. A metric that neither run reports for a vector (as
