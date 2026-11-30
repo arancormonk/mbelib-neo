@@ -231,8 +231,13 @@ oracle_train(const mbe_parms* prev, const mbe_parms* enh, int index, struct trai
      * a whole number, or a float's multiple of 2^-12 times at most 2), exact
      * in binary64 (under 2^36). */
     const double glide = 40.0 * 8192.0 * (rate - (double)o->tone);
-    assert(glide == floor(glide));
-    o->offset = (uint32_t)((uint64_t)(int64_t)phase + (uint64_t)(int64_t)glide);
+    const int64_t whole = (int64_t)glide;
+    const double back = (double)whole;
+    uint64_t glide_bits, back_bits;
+    memcpy(&glide_bits, &glide, sizeof(glide_bits));
+    memcpy(&back_bits, &back, sizeof(back_bits));
+    assert(glide_bits == back_bits); /* a whole number, by its bits */
+    o->offset = (uint32_t)((uint64_t)(int64_t)phase + (uint64_t)whole);
 }
 
 /* The tone state a tone of `index` starts from after the last frame (the

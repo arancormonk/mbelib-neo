@@ -575,8 +575,10 @@ test_forged_and_copied_states(void) {
         (void)check_tone_words(&t, 32, 180, 0, phases[i] == 0x3F7FFFFFu, "forged train phase");
     }
     /* 0x2F000000 is 2^-33, half of 2^-32: a tie, and its two neighbours. */
-    static const uint32_t tiny[] = {0x2F400000u, 0x2F200000u, 0x2F600000u, 0x2FC00000u, 0x00000001u,
-                                    0x30000000u, 0x2EFFFFFFu, 0x2F000000u, 0x2F000001u};
+    static const uint32_t tiny[] = {
+        0x2F400000u, 0x2F200000u, 0x2F600000u, 0x2FC00000u, 0x00000001u,
+        0x30000000u, 0x2EFFFFFFu, 0x2F000000u, 0x2F000001u,
+    };
     static const int classes[][2] = {{42, 32}, {30, 131}, {62, 32}};
     for (size_t k = 0; k < sizeof(classes) / sizeof(classes[0]); ++k) {
         for (size_t i = 0; i < sizeof(tiny) / sizeof(tiny[0]); ++i) {
@@ -770,8 +772,10 @@ test_fixed_state_across_builds(void) {
     static const struct {
         uint32_t w0;
         int continues;
-    } cases[] = {{0x3E908F64u, 1}, {0x3E908F67u, 1}, {0x3E908F66u, 1}, {0x3E908F86u, 1},
-                 {0x3E908F46u, 1}, {0x3E908F87u, 0}, {0x3E908F45u, 0}};
+    } cases[] = {
+        {0x3E908F64u, 1}, {0x3E908F67u, 1}, {0x3E908F66u, 1}, {0x3E908F86u, 1},
+        {0x3E908F46u, 1}, {0x3E908F87u, 0}, {0x3E908F45u, 0},
+    };
 
     /* The offset in 2^-32 cycle of index 32's fundamental: 0.375 cycle and
      * 40 (f_v - f_t) of code 10's law pitch against 21845 steps. */
