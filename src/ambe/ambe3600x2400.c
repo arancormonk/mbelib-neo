@@ -1352,7 +1352,11 @@ ambe2400_tone_train(int index, const mbe_parms* cur_mp, const mbe_parms* prev_mp
     /* Halved: phi / 2 and rate / 2 (rate is even); doubled: 2 phi modulo a
      * cycle and 2 rate. */
     const uint64_t phase = ambe2400_scaled(phi, 32 - octave);
-    rate = (octave > 0) ? (rate >> 1) : ((octave < 0) ? (rate << 1) : rate);
+    if (octave > 0) {
+        rate >>= 1;
+    } else if (octave < 0) {
+        rate <<= 1;
+    }
     const uint64_t glide = 5u * (rate - ((uint64_t)tone << 16));
     *offset = (uint32_t)(phase + glide);
     return 1;

@@ -166,8 +166,9 @@ mbe_tone_played_steps(int tone_id, unsigned* upper, unsigned* lower) {
  */
 static inline int
 mbe_tone_dstar_id(int tone_id) {
-    static const unsigned char dtmf[16] = {129, 132, 135, 142, 130, 133, 136, 128,
-                                           131, 134, 137, 143, 138, 139, 140, 141};
+    static const unsigned char dtmf[16] = {
+        129, 132, 135, 142, 130, 133, 136, 128, 131, 134, 137, 143, 138, 139, 140, 141,
+    };
     if ((tone_id >= 128) && (tone_id <= 143)) {
         return dtmf[tone_id - 128];
     }

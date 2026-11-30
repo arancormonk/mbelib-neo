@@ -14,6 +14,7 @@
 #define MBELIB_NEO_INTERNAL_AMBE3600X2400_H
 
 #include <math.h>
+#include <stdint.h>
 
 #include "mbe_math.h"
 #include "mbe_validation.h"

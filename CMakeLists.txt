@@ -1750,7 +1750,10 @@ if(MBELIB_BUILD_TESTS)
         foreach(
             _mbelib_notones_test
             IN
-            ITEMS test_output_clip test_ambe2400_frame_types test_ambe2400_tone_train
+            ITEMS
+                test_output_clip
+                test_ambe2400_frame_types
+                test_ambe2400_tone_train
         )
             target_compile_definitions(
                 ${_mbelib_notones_test}

@@ -28,14 +28,12 @@
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
-#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "ambe3600x2400_internal.h"
-#include "ambe3600x2450_internal.h"
 #include "dstar_tone_train_oracle.h"
 #include "mbe_adaptive.h"
 #include "mbe_subframe.h"
@@ -163,6 +161,19 @@ advanced(const mbe_parms* start, int index, uint32_t* first, uint32_t* second) {
     }
 }
 
+/* Whether two objects hold the same bytes (floats compared by their bits). */
+static int
+same_bytes(const void* a, const void* b, size_t n) {
+    const unsigned char* x = (const unsigned char*)a;
+    const unsigned char* y = (const unsigned char*)b;
+    for (size_t i = 0; i < n; ++i) {
+        if (x[i] != y[i]) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static uint32_t
 swn_word(const mbe_parms* mp) {
     uint32_t w;
@@ -273,7 +284,10 @@ test_octave_brackets(void) {
 
 static float
 full_scale(float v) {
-    return (v > DSTAR_UPPER) ? DSTAR_UPPER : ((v < DSTAR_LOWER) ? DSTAR_LOWER : v);
+    if (v > DSTAR_UPPER) {
+        return DSTAR_UPPER;
+    }
+    return (v < DSTAR_LOWER) ? DSTAR_LOWER : v;
 }
 
 static int
@@ -356,17 +370,19 @@ enum lead_end {
     END_ERROR_MUTED,  /* a voiced frame the error level mutes */
     END_REPEAT_LIMIT, /* five lost frames: the repeat limit's mute */
     END_TONE_LOST,    /* a single tone, then a lost frame (its tail) */
-    END_COUNT
+    END_COUNT,
 };
 
-static const char* const end_names[END_COUNT] = {"voiced",
-                                                 "lost",
-                                                 "b0 124",
-                                                 "unvoiced b0 34",
-                                                 "voiced by smoothing alone",
-                                                 "muted by the error level",
-                                                 "repeat limit",
-                                                 "tone then a lost frame"};
+static const char* const end_names[END_COUNT] = {
+    "voiced",
+    "lost",
+    "b0 124",
+    "unvoiced b0 34",
+    "voiced by smoothing alone",
+    "muted by the error level",
+    "repeat limit",
+    "tone then a lost frame",
+};
 
 static void
 lead_ending(struct triple* t, enum lead_end end) {
@@ -617,7 +633,7 @@ test_forged_and_copied_states(void) {
         pack_tone(tone, 145, 180);
         triple_frame(a, tone, &t);
         triple_frame(b, tone, copy);
-        assert(memcmp(a, b, sizeof(a)) == 0 && memcmp(&t, copy, sizeof(t)) == 0);
+        assert(same_bytes(a, b, sizeof(a)) && same_bytes(&t, copy, sizeof(t)));
         free(copy);
     }
     puts("tone train: forged and foreign states start fresh; a copied state plays as the original");
