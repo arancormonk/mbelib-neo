@@ -13119,6 +13119,202 @@
       }
     ]
   },
+  "r33-silence-frames-development": {
+    "description": "Rate 33's frames of pitch code b0 124 and 125, and its silence frames' gain (issue #219). With V/UV row b1 0 to 15 those codes decode as erasures: TIA-102.BABA-1 Table 4 types them as silence frames and 4.2 has the encoder send b1 = 0 with one, but DVSI's decoder plays b0 124 as a silence frame only with b1 16 to 23 (an AMBE-3003's report on the issue: b1 0 to 15 play sample for sample as lost frames), and of the three such frames of DVSI's channel-error vectors (frame 1058 of dam_e10_hd and of dam_e10_sd, b0 124 with b1 10; dam_e10_sd frame 432, b0 125 with b1 8) the hard file's and the soft file's frame 432 lie nearer DVSI's decode played as lost frames, while around the soft file's frame 1058, where its decode already departs from DVSI's, the decode moves further from it. b0 125 is taken to play as 124 does. A silence frame plays the gain sum Dg[b2] + 0.5 gamma(-1) uncapped where the history is at most 13 (the history it reads stays capped; the same report has silence frames after a run that left the history at 13 playing 2.02 dB over the capped decode). D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering, rate 33's voice frames and the encoders are to stay as they are; no encoder sends such frames. Measured before these sets were declared, on a scratch build of the two rules (environment switches, outside the repository; switches off, every decode equal to the baseline's): of rate 33's 108 bit files only dam_e10_hd (b0 124 with b1 10, frame 1058) and dam_e10_sd (frame 432, b0 125 with b1 8, and frame 1058) changed, and no decode of a speech, tone or DTX file; the channel set's limits were set knowing those runs, in which the channel scoreboard's log-spectral distance from DVSI's decode fell on both kinds of decision and mute agreement did not move (paired rows not kept; this scoring reproduces them). The baseline is origin/main (71dfaeb). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Development: every decode and every encoder row of the three modes the baseline's. Added after the review: every expected speech encoding (each speech vector of either run) hashed in both reports (encoder.rows_unhashed_vectors 0), since the row-change counter skips a vector whose baseline has no hash; tone encodings record no row hash and are not expected.",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-silence-frames-validation": {
+    "description": "Rate 33's frames of pitch code b0 124 and 125, and its silence frames' gain (issue #219). With V/UV row b1 0 to 15 those codes decode as erasures: TIA-102.BABA-1 Table 4 types them as silence frames and 4.2 has the encoder send b1 = 0 with one, but DVSI's decoder plays b0 124 as a silence frame only with b1 16 to 23 (an AMBE-3003's report on the issue: b1 0 to 15 play sample for sample as lost frames), and of the three such frames of DVSI's channel-error vectors (frame 1058 of dam_e10_hd and of dam_e10_sd, b0 124 with b1 10; dam_e10_sd frame 432, b0 125 with b1 8) the hard file's and the soft file's frame 432 lie nearer DVSI's decode played as lost frames, while around the soft file's frame 1058, where its decode already departs from DVSI's, the decode moves further from it. b0 125 is taken to play as 124 does. A silence frame plays the gain sum Dg[b2] + 0.5 gamma(-1) uncapped where the history is at most 13 (the history it reads stays capped; the same report has silence frames after a run that left the history at 13 playing 2.02 dB over the capped decode). D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering, rate 33's voice frames and the encoders are to stay as they are; no encoder sends such frames. Measured before these sets were declared, on a scratch build of the two rules (environment switches, outside the repository; switches off, every decode equal to the baseline's): of rate 33's 108 bit files only dam_e10_hd (b0 124 with b1 10, frame 1058) and dam_e10_sd (frame 432, b0 125 with b1 8, and frame 1058) changed, and no decode of a speech, tone or DTX file; the channel set's limits were set knowing those runs, in which the channel scoreboard's log-spectral distance from DVSI's decode fell on both kinds of decision and mute agreement did not move (paired rows not kept; this scoring reproduces them). The baseline is origin/main (71dfaeb). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Validation: every decode and every encoder row of the three modes the baseline's. Added after the review: every expected speech encoding (each speech vector of either run) hashed in both reports (encoder.rows_unhashed_vectors 0), since the row-change counter skips a vector whose baseline has no hash; tone encodings record no row hash and are not expected.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-silence-frames-tones": {
+    "description": "Rate 33's frames of pitch code b0 124 and 125, and its silence frames' gain (issue #219). With V/UV row b1 0 to 15 those codes decode as erasures: TIA-102.BABA-1 Table 4 types them as silence frames and 4.2 has the encoder send b1 = 0 with one, but DVSI's decoder plays b0 124 as a silence frame only with b1 16 to 23 (an AMBE-3003's report on the issue: b1 0 to 15 play sample for sample as lost frames), and of the three such frames of DVSI's channel-error vectors (frame 1058 of dam_e10_hd and of dam_e10_sd, b0 124 with b1 10; dam_e10_sd frame 432, b0 125 with b1 8) the hard file's and the soft file's frame 432 lie nearer DVSI's decode played as lost frames, while around the soft file's frame 1058, where its decode already departs from DVSI's, the decode moves further from it. b0 125 is taken to play as 124 does. A silence frame plays the gain sum Dg[b2] + 0.5 gamma(-1) uncapped where the history is at most 13 (the history it reads stays capped; the same report has silence frames after a run that left the history at 13 playing 2.02 dB over the capped decode). D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering, rate 33's voice frames and the encoders are to stay as they are; no encoder sends such frames. Measured before these sets were declared, on a scratch build of the two rules (environment switches, outside the repository; switches off, every decode equal to the baseline's): of rate 33's 108 bit files only dam_e10_hd (b0 124 with b1 10, frame 1058) and dam_e10_sd (frame 432, b0 125 with b1 8, and frame 1058) changed, and no decode of a speech, tone or DTX file; the channel set's limits were set knowing those runs, in which the channel scoreboard's log-spectral distance from DVSI's decode fell on both kinds of decision and mute agreement did not move (paired rows not kept; this scoring reproduces them). The baseline is origin/main (71dfaeb). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Tones: every tone decode of the three modes the baseline's (no tone vector holds b0 124 or 125 outside a tone frame).",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-silence-frames-channel": {
+    "description": "Rate 33's frames of pitch code b0 124 and 125, and its silence frames' gain (issue #219). With V/UV row b1 0 to 15 those codes decode as erasures: TIA-102.BABA-1 Table 4 types them as silence frames and 4.2 has the encoder send b1 = 0 with one, but DVSI's decoder plays b0 124 as a silence frame only with b1 16 to 23 (an AMBE-3003's report on the issue: b1 0 to 15 play sample for sample as lost frames), and of the three such frames of DVSI's channel-error vectors (frame 1058 of dam_e10_hd and of dam_e10_sd, b0 124 with b1 10; dam_e10_sd frame 432, b0 125 with b1 8) the hard file's and the soft file's frame 432 lie nearer DVSI's decode played as lost frames, while around the soft file's frame 1058, where its decode already departs from DVSI's, the decode moves further from it. b0 125 is taken to play as 124 does. A silence frame plays the gain sum Dg[b2] + 0.5 gamma(-1) uncapped where the history is at most 13 (the history it reads stays capped; the same report has silence frames after a run that left the history at 13 playing 2.02 dB over the capped decode). D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering, rate 33's voice frames and the encoders are to stay as they are; no encoder sends such frames. Measured before these sets were declared, on a scratch build of the two rules (environment switches, outside the repository; switches off, every decode equal to the baseline's): of rate 33's 108 bit files only dam_e10_hd (b0 124 with b1 10, frame 1058) and dam_e10_sd (frame 432, b0 125 with b1 8, and frame 1058) changed, and no decode of a speech, tone or DTX file; the channel set's limits were set knowing those runs, in which the channel scoreboard's log-spectral distance from DVSI's decode fell on both kinds of decision and mute agreement did not move (paired rows not kept; this scoring reproduces them). The baseline is origin/main (71dfaeb). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Channel errors (hard and soft decisions): D-STAR's and P25's decodes the baseline's; rate 33's changed on dam_e10_hd and dam_e10_sd and on no other vector, by name (the changed_names rule; this set first counted at most two changed vectors, which two others could have met), its mute agreement with DVSI's on no vector lower, and its log-spectral distance from DVSI's decode on the loud frames both runs measure no higher on average, with both kinds of decision. After the second review the changed_names rule also fails when a vector of the group has no hash in either run, so a missing hash cannot stand in for a measured change. After the third review each paired check (mute agreement and the log-spectral distance, by decision kind) names the four vectors of its kind it must measure in both runs (require_vectors), so that a measurement missing from both runs for one of them fails the check instead of shrinking its denominator.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": [
+          "dam_e10_hd",
+          "dam_e10_sd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.mute_agreement",
+        "rule": "all_no_decrease",
+        "require_vectors": [
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd",
+          "dam_e10_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.sd.mute_agreement",
+        "rule": "all_no_decrease",
+        "require_vectors": [
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd",
+          "dam_e10_sd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd",
+          "dam_e10_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd",
+          "dam_e10_sd"
+        ]
+      }
+    ]
+  },
+  "r33-silence-frames-final": {
+    "description": "Rate 33's frames of pitch code b0 124 and 125, and its silence frames' gain (issue #219). With V/UV row b1 0 to 15 those codes decode as erasures: TIA-102.BABA-1 Table 4 types them as silence frames and 4.2 has the encoder send b1 = 0 with one, but DVSI's decoder plays b0 124 as a silence frame only with b1 16 to 23 (an AMBE-3003's report on the issue: b1 0 to 15 play sample for sample as lost frames), and of the three such frames of DVSI's channel-error vectors (frame 1058 of dam_e10_hd and of dam_e10_sd, b0 124 with b1 10; dam_e10_sd frame 432, b0 125 with b1 8) the hard file's and the soft file's frame 432 lie nearer DVSI's decode played as lost frames, while around the soft file's frame 1058, where its decode already departs from DVSI's, the decode moves further from it. b0 125 is taken to play as 124 does. A silence frame plays the gain sum Dg[b2] + 0.5 gamma(-1) uncapped where the history is at most 13 (the history it reads stays capped; the same report has silence frames after a run that left the history at 13 playing 2.02 dB over the capped decode). D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering, rate 33's voice frames and the encoders are to stay as they are; no encoder sends such frames. Measured before these sets were declared, on a scratch build of the two rules (environment switches, outside the repository; switches off, every decode equal to the baseline's): of rate 33's 108 bit files only dam_e10_hd (b0 124 with b1 10, frame 1058) and dam_e10_sd (frame 432, b0 125 with b1 8, and frame 1058) changed, and no decode of a speech, tone or DTX file; the channel set's limits were set knowing those runs, in which the channel scoreboard's log-spectral distance from DVSI's decode fell on both kinds of decision and mute agreement did not move (paired rows not kept; this scoring reproduces them). The baseline is origin/main (71dfaeb). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Final (irstia and mark), scored once on a run of its own: a prediction of no change, which asks no gain and can show none: every decode and every encoder row of the three modes the baseline's. Added after the review: every expected speech encoding (each speech vector of either run) hashed in both reports (encoder.rows_unhashed_vectors 0), since the row-change counter skips a vector whose baseline has no hash; tone encodings record no row hash and are not expected.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
   "dstar-null-after-tone-mute-development": {
     "description": "A D-STAR frame of pitch code b0 124 (the null frame among them) right after a tone starts from a silent last frame (the last synthesized frame with its amplitudes and unvoiced overlap cleared, the tone's tail fading out over its first 80 samples as before), and one right after the repeat limit's mute does not start from the prediction history, as an AMBE-3003 plays both (docs/dvsi-parity.md, \"D-STAR b0 124\", \"After a tone and after the repeat limit's mute\"; issue #218). Every other frame renders as before from identical incoming states: every frame of another pitch code after a tone or a mute, a b0 124 frame after anything else, and any frame with one state object in two roles (in a continuous stream a frame after one of the two can still render otherwise, through the state the rule left: docs/dvsi-parity.md gives a stream with channel errors where the voiced frame after the null frame moves; that is a claim about calls, not about DVSI's vectors, for which these sets give the result). DVSI's vectors hold one b0 124 frame, dam_e5_hd frame 1102, whose C0 word is uncorrectable, so it plays as a lost frame; and the change is in D-STAR's path alone. So no decode of DVSI's bits and no encoder row may change. What these sets compare, by hash: every decode their runs make (the speech, tone and channel vectors' 16-bit PCM) and the encoder rows the scoreboard records, which are the speech vectors' encodings alone (25 per mode in the development and validation partitions; it records no row hash for the encoding of a tone vector's input); the encodings of every other input are compared by hash apart from these sets. The evidence for the two rules is hardware data outside these sets; these sets only show that DVSI's vectors do not move. Measured before they were declared: scratch builds of the two rules (environment switches, outside the repository) decoded all 108 D-STAR bit files of DVSI's archive with each switch off and on, the held-out recordings irstia and mark among them, and no decode differed; the held-out partition is therefore not unread for D-STAR's decodes in this change set, and its set can show no more than the others do. The baseline is origin/main (71dfaeb). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Development: every decode and every recorded encoder row of the three modes the baseline's (the counters over the run).",
     "partition": "development",

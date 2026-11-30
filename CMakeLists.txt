@@ -1643,6 +1643,17 @@ if(MBELIB_BUILD_TESTS)
         add_test(NAME ${_mbelib_private_test} COMMAND ${_mbelib_private_test})
     endforeach()
     unset(_mbelib_private_test)
+    # The rate-33 gain history's signalling-NaN check reads the
+    # invalid-operation flag, which, as the encoder's overflow check above,
+    # means something only in an unoptimized IEEE build of the library and the
+    # test; elsewhere the test checks the frame kind and the history's bytes
+    # alone.
+    if(NOT MBELIB_ENABLE_FAST_MATH AND NOT MSVC)
+        target_compile_definitions(
+            test_ambe2450_gain_cap
+            PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FENV_INVALID=1>
+        )
+    endif()
 
     add_executable(
         test_frame_paths
