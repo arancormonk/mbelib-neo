@@ -469,8 +469,13 @@ lead_ending(struct triple* t, enum lead_end end) {
  * lost frame's repeat, a b0 124 frame, speech with no voiced band (b0 34, the
  * pitch-absent mark) or voiced by adaptive smoothing alone, a frame the error
  * level muted, the repeat limit's mute and a single tone's tail through a lost
- * frame each start the tone fresh, as before: none of them comes before a tone
- * in DVSI's vectors. With hard and soft decisions alike.
+ * frame each start the tone fresh, as before. In DVSI's D-STAR vectors a tone
+ * follows a frame with no voiced band (745 entries after pitch-absent b0 34
+ * frames whose phase can be read, 744 fresh, and one more within two frames of
+ * a tone, fresh) and a frame muted by the error level (two, in dam_e10_hd,
+ * where DVSI's decode is silent and no phase can be read); the others are not
+ * observed there, and are synthetic cases here. With hard and soft decisions
+ * alike.
  */
 static void
 test_which_frames_continue(void) {
@@ -619,9 +624,9 @@ test_forged_and_copied_states(void) {
                 }
                 break;
             case 8: t.prev.Vl[0] |= 1 << 17; break; /* the last frame muted */
-            case 9:
+            case 9:                                 /* both models 33 ulps off the code's pitch */
                 memcpy(&bits, &t.enh.w0, sizeof(bits));
-                bits += 1u;
+                bits += 33u;
                 memcpy(&t.enh.w0, &bits, sizeof(bits));
                 t.prev.w0 = t.enh.w0;
                 break;
@@ -796,9 +801,10 @@ test_fixed_state_across_builds(void) {
 }
 
 /*
- * A pitch that is no normal float starts the tone fresh before any arithmetic
- * reads it: with denormals read as zero (an audio host's setting) a subnormal
- * pitch converted for the logarithm would raise the division-by-zero flag.
+ * A pitch that is no normal float starts the tone fresh, and the decision does
+ * no arithmetic on it (it compares the stored bits with constants): with
+ * denormals read as zero (an audio host's setting) a subnormal pitch converted
+ * for a logarithm would raise the division-by-zero flag, which stays clear.
  * The flag is checked where it tells what the library computed
  * (MBELIB_TEST_FENV_FLAGS: an unoptimized IEEE build).
  */
@@ -850,6 +856,146 @@ test_subnormal_pitch(void) {
         assert(!raised);
     }
     puts("tone train: a pitch that is no normal float starts the tone fresh, no flag raised");
+}
+
+/*
+ * Every field the decision reads, forged in one model at a time to a value no
+ * heard, unrepeated D-STAR voice decode stores there: the tone starts fresh.
+ * The mark word PHIl[0] (a quiet NaN, -0, 1024.0f (rate 33's pulsed-row word
+ * base), rate 33's marks 6, 7 and the late onset's 80, P25's 5, the
+ * pitch-absent 2); Vl[0] (the mute bit, a held history's bit, a stray 1); the
+ * repeat count (1, -1); a voicing word (2, -1) at one harmonic; the harmonic
+ * count (one more, one less). And the synthesized model taken from the
+ * stream's own lost-frame repeat or error-muted frame, with the heard history
+ * of the frame before them.
+ */
+enum stored_field { SF_MARK, SF_VL0, SF_REPEAT, SF_VOICING, SF_L, SF_COUNT };
+
+static void
+forge_field(mbe_parms* mp, enum stored_field field, uint32_t value) {
+    switch (field) {
+        case SF_MARK: memcpy(&mp->PHIl[0], &value, sizeof(value)); break;
+        case SF_VL0: mp->Vl[0] = (int)value; break;
+        case SF_REPEAT: mp->repeatCount = (int)value; break;
+        case SF_VOICING: mp->Vl[3] = (int)value; break;
+        default: mp->L += (int)value; break;
+    }
+}
+
+static void
+test_stored_words(void) {
+    static const struct {
+        enum stored_field field;
+        uint32_t value;
+    } forged[] = {
+        {SF_MARK, 0x7FC00000u},
+        {SF_MARK, 0x80000000u},
+        {SF_MARK, 0x44800000u},
+        {SF_MARK, 0x40C00000u},
+        {SF_MARK, 0x40E00000u},
+        {SF_MARK, 0x42A00000u},
+        {SF_MARK, 0x40A00000u},
+        {SF_MARK, 0x40000000u},
+        {SF_VL0, 1u << 17},
+        {SF_VL0, 1u << 18},
+        {SF_VL0, 1u},
+        {SF_REPEAT, 1u},
+        {SF_REPEAT, 0xFFFFFFFFu},
+        {SF_VOICING, 2u},
+        {SF_VOICING, 0xFFFFFFFFu},
+        {SF_L, 1u},
+        {SF_L, 0xFFFFFFFFu},
+    };
+
+    for (size_t i = 0; i < sizeof(forged) / sizeof(forged[0]); ++i) {
+        for (int model = 0; model < 2; ++model) {
+            struct triple t;
+            voiced_lead(&t, 42);
+            forge_field((model == 0) ? &t.prev : &t.enh, forged[i].field, forged[i].value);
+            (void)check_tone_words(&t, 32, 180, 0, 0, "forged stored word");
+        }
+    }
+    /* The synthesized model of a lost frame's repeat, and of a frame the error
+     * level muted, after a heard history. */
+    for (int kind = 0; kind < 2; ++kind) {
+        struct triple t, mixed;
+        char d[49];
+        float out[160];
+        voiced_lead(&t, 42);
+        mixed = t;
+        pack_voice(d, 42, 15, 3);
+        if (kind == 0) {
+            put_b0(d, 125);
+            triple_frame(out, d, &t);
+            assert(t.enh.repeatCount == 1);
+        } else {
+            t.prev.PSIl[0] = 400.0f;
+            mbe_process_result r;
+            frame(out, d, 3, 0u, &t.cur, &t.prev, &t.enh, &r);
+            assert((r.flags & MBE_PROCESS_FLAG_MUTE) != 0u && (t.enh.Vl[0] & (1 << 17)) != 0);
+        }
+        mixed.enh = t.enh;
+        (void)check_tone_words(&mixed, 32, 180, 0, 0,
+                               kind ? "error-muted model, heard history" : "repeat's model, heard history");
+    }
+    puts("tone train: every word the decision reads, forged, starts the tone fresh");
+}
+
+/*
+ * The pitch window around each code's centre, for all 124 codes: a saved
+ * voiced state of the code with both models' w0 32 ulps either side of the
+ * centre the oracle computes itself (the table code's grid float, a class D
+ * code's law) continues the train; 33 ulps either side starts fresh.
+ */
+static void
+test_pitch_window_every_code(void) {
+    for (int b0 = 0; b0 <= 123; ++b0) {
+        uint32_t centre;
+        double rate;
+        int on_grid, L;
+        oracle_centre(b0, &centre, &rate, &on_grid, &L);
+        static const int offsets[4] = {-33, -32, 32, 33};
+        for (int k = 0; k < 4; ++k) {
+            struct triple t;
+            voiced_lead(&t, b0);
+            assert(t.enh.L == L);
+            const uint32_t bits = centre + (uint32_t)offsets[k];
+            memcpy(&t.enh.w0, &bits, sizeof(bits));
+            memcpy(&t.prev.w0, &bits, sizeof(bits));
+            (void)check_tone_words(&t, 32, 180, 0, offsets[k] == 32 || offsets[k] == -32, "pitch window");
+        }
+    }
+    puts("tone train: every code's pitch window holds at +-32 ulps and ends at +-33");
+}
+
+/*
+ * A saved state replayed under another rounding mode: code 13's voiced state,
+ * decoded under round-to-nearest (and again under rounding upward, where its
+ * pitch is stored an ulp up), continues the train when its tone frame is
+ * decoded under rounding upward (and to nearest): the decision reads the
+ * stored bits against constants. Where the rounding mode can be set
+ * (MBELIB_TEST_FENV_FLAGS, FE_UPWARD).
+ */
+static void
+test_rounding_mode_replay(void) {
+#if defined(MBELIB_TEST_FENV_FLAGS) && defined(FE_UPWARD)
+    static const int modes[2][2] = {{FE_TONEAREST, FE_UPWARD}, {FE_UPWARD, FE_TONEAREST}};
+    for (int k = 0; k < 2; ++k) {
+        struct triple t;
+        const int saved = fegetround();
+        int ok = fesetround(modes[k][0]) == 0;
+        voiced_lead(&t, 13);
+        ok &= fesetround(modes[k][1]) == 0;
+        if (ok) {
+            (void)check_tone_words(&t, 32, 180, 0, 1, "rounding-mode replay");
+        }
+        const int restored = fesetround(saved);
+        assert(ok && restored == 0);
+    }
+    puts("tone train: a saved state continues alike under another rounding mode");
+#else
+    puts("tone train: rounding-mode replay (no rounding control checked in this build)");
+#endif
 }
 
 /*
@@ -907,6 +1053,9 @@ main(void) {
     test_foreign_pitch_collision();
     test_fixed_state_across_builds();
     test_subnormal_pitch();
+    test_stored_words();
+    test_pitch_window_every_code();
+    test_rounding_mode_replay();
     test_aliased_states();
     test_first_frame_samples();
     test_every_code_before_every_tone();

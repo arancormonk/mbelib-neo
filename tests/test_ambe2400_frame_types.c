@@ -526,12 +526,14 @@ foreign_mark_stream(int onset, mbe_parms* cur, mbe_parms* prev, mbe_parms* enh) 
  * the same stream with no mark there, through the frame after. With the last frame
  * played unvoiced and the history voiced, the repeat is an onset, and still
  * only the late onset acts, as it always has there (test_late_onset() in
- * test_subframe_synthesis.c). One thing a mark does decide: a tone after a
- * voiced frame continues that frame's pulse train only from models with no
- * mark (a P25 model of a D-STAR code's pitch carries the onset columns'), so a
- * marked history starts the tone fresh. The stream with no mark there is then
- * compared with its repeat count forged to 1, which starts the tone fresh too
- * and changes nothing else a tone frame plays.
+ * test_subframe_synthesis.c). One thing a mark's word does decide: a tone
+ * after a voiced frame continues that frame's pulse train only from models
+ * whose words are all a D-STAR voice decode's (no mark word but +0; P25's
+ * model of a D-STAR code's pitch carries its onset columns'), so a marked
+ * history would start the tone fresh where the unmarked one continues
+ * (test_ambe2400_tone_train). For the tone, both streams' histories carry a
+ * repeat count of 1, which withholds the continuation in both and changes
+ * nothing else a tone frame plays: the two still compare like with like.
  */
 static void
 test_foreign_marks_in_history(void) {
@@ -562,6 +564,7 @@ test_foreign_marks_in_history(void) {
                     }
                     if (n == 1) {
                         prev[0].repeatCount = 1; /* the tone starts fresh in both */
+                        prev[1].repeatCount = 1;
                     }
                     for (int s = 0; s < 2; ++s) {
                         mbe_process_result r;
@@ -2765,7 +2768,10 @@ test_tone_played_frequencies(void) {
  * that was not one (the last frame's speech fading out under it, the fresh
  * start), the next voice frame without a tone's tail and a lost frame a plain
  * repeat: each plays as the stream without the word, bit for bit, and so does
- * the voice frame after it.
+ * the voice frame after it. (The tone frame after this voiced lead would
+ * continue its train in the stream without the word and not with it, since
+ * any word in Vl[0] withholds the continuation: both histories carry a repeat
+ * count of 1 there, which withholds it in both.)
  */
 static void
 test_invalid_held_tone(void) {
@@ -2787,6 +2793,12 @@ test_invalid_held_tone(void) {
                 assert_status(mbe_processAmbe2400Dataf(out, &r, voice[f], &cur, &prev, &enh), 0);
             }
             assert(prev.Vl[0] == 0);
+            if (k == 0) {
+                /* A word in Vl[0] withholds a tone's continuation of the voiced
+                 * train (test_ambe2400_tone_train); a repeat count of 1 in both
+                 * streams withholds it in both, so they compare like with like. */
+                prev.repeatCount = 1;
+            }
             mbe_parms pcur = cur, pprev = prev, penh = enh;
             prev.Vl[0] = (1 << 16) | indexes[i]; /* held, with the index */
             for (int f = 0; f < 2; ++f) {

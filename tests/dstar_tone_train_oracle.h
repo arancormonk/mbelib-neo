@@ -82,42 +82,46 @@ oracle_law(int b0, float* f0, float* w0) {
     *w0 = (float)(2.0 * M_PI * (double)*f0);
 }
 
-/* Whether the code's stored pitch (the library's decode) lies on the 2^-19
- * grid: the float 2 pi n / 2^19 for the whole number n nearest it. */
-static int
-oracle_grid(float w0, double* n) {
-    *n = floor(((double)w0 * 524288.0 / (2.0 * M_PI)) + 0.5);
-    const float grid = (float)(2.0 * M_PI * *n / 524288.0);
-    return oracle_bits(&grid) == oracle_bits(&w0);
+/* A code's stored pitch as this file computes it (the centre the decoder's
+ * window is around), its pitch in 2^-19 cycle per sample and its harmonic count:
+ * a code the library's decode stores on the 2^-19 grid (the float 2 pi n /
+ * 2^19, n the whole number nearest, within 2 ulps of the library's pattern, so
+ * that a rounding mode does not move the decision) takes 2 pi n / 2^19 and n;
+ * any other the law's w0 and f0 2^19 (oracle_law()), which the library's own
+ * decode must lie within ORACLE_LAW_BUILD_ULPS of (checked). The count is the
+ * law's f0's (mbe_ambe2400_harmonic_count()). */
+static void
+oracle_centre(int b0, uint32_t* centre, double* rate, int* on_grid, int* L) {
+    float f0, w0, law_f0, law_w0;
+    mbe_ambe2400_code_pitch(b0, &f0, &w0);
+    oracle_law(b0, &law_f0, &law_w0);
+    *L = mbe_ambe2400_harmonic_count(law_f0);
+    const double n = floor(((double)w0 * 524288.0 / (2.0 * M_PI)) + 0.5);
+    const float grid = (float)(2.0 * M_PI * n / 524288.0);
+    const uint32_t g = oracle_bits(&grid), built = oracle_bits(&w0);
+    *on_grid = ((g > built) ? g - built : built - g) <= 2u;
+    if (*on_grid) {
+        *centre = g;
+        *rate = n;
+        return;
+    }
+    *centre = oracle_bits(&law_w0);
+    assert(((built > *centre) ? built - *centre : *centre - built) <= ORACLE_LAW_BUILD_ULPS);
+    *rate = (double)law_f0 * 524288.0;
 }
 
-/* The voice code 0..123 whose stored pitch and harmonic count a model has,
- * found by trying every code, or -1; *rate its pitch in 2^-19 cycle per
- * sample. A code the decoder stores on the grid matches by its bits; any other
- * within ORACLE_LAW_ULPS of the law's pitch (oracle_law()), which the build's
- * own decode of that code lies within ORACLE_LAW_BUILD_ULPS of (checked). */
+/* The voice code 0..123 whose stored pitch lies within ORACLE_LAW_ULPS of
+ * the code's centre (oracle_centre()), found by trying every code, with that
+ * code's harmonic count, or -1; *rate its pitch in 2^-19 cycle per sample. */
 static int
 oracle_code(const mbe_parms* mp, double* rate, int* on_grid) {
     const uint32_t have = oracle_bits(&mp->w0);
     for (int b0 = 0; b0 <= 123; ++b0) {
-        float f0, w0, law_f0, law_w0;
-        double n;
-        mbe_ambe2400_code_pitch(b0, &f0, &w0);
-        if (oracle_grid(w0, &n)) {
-            if (oracle_bits(&w0) == have && mp->L == mbe_ambe2400_harmonic_count(f0)) {
-                *rate = n;
-                *on_grid = 1;
-                return b0;
-            }
-            continue;
-        }
-        oracle_law(b0, &law_f0, &law_w0);
-        const uint32_t ref = oracle_bits(&law_w0), built = oracle_bits(&w0);
-        assert(((built > ref) ? built - ref : ref - built) <= ORACLE_LAW_BUILD_ULPS);
-        const uint32_t distance = (have > ref) ? have - ref : ref - have;
-        if (distance <= ORACLE_LAW_ULPS && mp->L == mbe_ambe2400_harmonic_count(law_f0)) {
-            *rate = (double)law_f0 * 524288.0;
-            *on_grid = 0;
+        uint32_t centre;
+        int L;
+        oracle_centre(b0, &centre, rate, on_grid, &L);
+        const uint32_t distance = (have > centre) ? have - centre : centre - have;
+        if (distance <= ORACLE_LAW_ULPS && mp->L == L) {
             return b0;
         }
     }
@@ -178,21 +182,37 @@ oracle_margin(double ratio) {
     return least;
 }
 
-/* Whether the last frame's states hold what the rule reads: heard (no mute bit
- * in prev's Vl[0], repeat count 0), both models of one pitch and count and
- * with no frame mark, both with a band whose Vl is 1, and in enh the subframe
- * mark, a pulse count at most 32.0f and a train phase of [0, 1) by their
- * bits. */
+/* Whether a model holds what a heard, unrepeated D-STAR voice decode stores in
+ * every field the rule reads: Vl[0] 0, repeat count 0, the mark word PHIl[0]
+ * the pattern of +0, every voicing word of 1..L 0 or 1 and one of them 1 (its
+ * pitch and count: oracle_code()). */
 static int
-oracle_eligible(const mbe_parms* prev, const mbe_parms* enh) {
+oracle_voice_model(const mbe_parms* mp) {
+    if (mp->Vl[0] != 0 || mp->repeatCount != 0 || oracle_bits(&mp->PHIl[0]) != 0u || mp->L < 1 || mp->L > 56) {
+        return 0;
+    }
+    for (int l = 1; l <= mp->L; ++l) {
+        if (mp->Vl[l] != 0 && mp->Vl[l] != 1) {
+            return 0;
+        }
+    }
+    return oracle_voiced(mp);
+}
+
+/* Whether the last frame's states hold what the rule reads: both models a
+ * voice decode's (oracle_voice_model()) of one pitch pattern and one code, and
+ * in enh the subframe mark, a pulse count at most 32.0f and a train phase of
+ * [0, 1) by their bits. */
+static int
+oracle_eligible(const mbe_parms* prev, const mbe_parms* enh, int code) {
     const float mark = MBE_SUBFRAME_STATE_MARK;
-    const int heard = (prev->Vl[0] & (1 << 17)) == 0 && prev->repeatCount == 0;
-    const int same = oracle_bits(&prev->w0) == oracle_bits(&enh->w0) && prev->L == enh->L;
-    const int unmarked = mbe_frame_mark(prev) == MBE_FRAME_MARK_NONE && mbe_frame_mark(enh) == MBE_FRAME_MARK_NONE;
+    double rate;
+    int on_grid;
+    const int same = oracle_bits(&prev->w0) == oracle_bits(&enh->w0) && oracle_code(prev, &rate, &on_grid) == code;
     const int stored = oracle_bits(&enh->noiseOverlap[MBE_SUBFRAME_STATE_SLOT]) == oracle_bits(&mark)
                        && oracle_bits(&enh->noiseOverlap[0]) <= 0x42000000u
                        && oracle_bits(&enh->noiseOverlap[MBE_PULSE_HISTORY + 1]) < 0x3F800000u;
-    return heard && same && unmarked && stored && oracle_voiced(prev) && oracle_voiced(enh);
+    return same && stored && oracle_voice_model(prev) && oracle_voice_model(enh);
 }
 
 /* Whether a tone of `index` entered after the last frame (`prev` the decoded
@@ -205,7 +225,7 @@ oracle_train(const mbe_parms* prev, const mbe_parms* enh, int index, struct trai
     if (!oracle_tone(index, &o->tone, &o->h1, &o->h2)) {
         return;
     }
-    if (o->code < 0 || !oracle_eligible(prev, enh)) {
+    if (o->code < 0 || !oracle_eligible(prev, enh, o->code)) {
         return;
     }
     o->continues = 1;
