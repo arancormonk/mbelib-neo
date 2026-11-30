@@ -559,7 +559,8 @@ test_tone_after_tone_and_muted(void) {
  * a pitch an ulp off the code's (in the synthesized model alone, and in both
  * models), another harmonic count (in the synthesized model, in both, in the
  * decoded one), a decoded model of another pitch, a repeat count, a decoded or
- * synthesized model with no voiced band, a voicing word other than 1. A state
+ * synthesized model with no voiced band, a voicing word other than 1, a frame
+ * mark on the decoded or the synthesized model (P25's onset columns'). A state
  * of the rate-33 path (its pitch no D-STAR code's) starts fresh too. A copy of
  * an eligible state, every byte, plays as the original. Phases under 2^-9,
  * whose multiple of 2^-32 is not whole, are rounded to the nearest (a half up)
@@ -588,7 +589,7 @@ test_forged_and_copied_states(void) {
             (void)check_tone_words(&t, classes[k][1], 180, 0, 1, "tiny train phase");
         }
     }
-    for (int forge = 0; forge < 12; ++forge) {
+    for (int forge = 0; forge < 14; ++forge) {
         struct triple t;
         voiced_lead(&t, 42);
         uint32_t bits;
@@ -628,7 +629,9 @@ test_forged_and_copied_states(void) {
                 t.enh.L += 1;
                 t.prev.L += 1;
                 break;
-            default: t.prev.L -= 1; break;
+            case 11: t.prev.L -= 1; break;
+            case 12: mbe_set_frame_mark(&t.prev, MBE_FRAME_MARK_ONSET_COLUMNS); break;
+            default: mbe_set_frame_mark(&t.enh, MBE_FRAME_MARK_ONSET_COLUMNS); break;
         }
         (void)check_tone_words(&t, 32, 180, 0, 0, "forged state");
     }
