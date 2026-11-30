@@ -7224,8 +7224,9 @@ show its effect only together with everything else in which the two encoders dif
 [#220](https://github.com/arancormonk/mbelib-neo/issues/220) asked for the same inputs encoded with
 it on and off, and one reply measured that on an AMBE-3003 (a DVstick-33, product `AMBE3003F`,
 `V120.E100.XXXX.C106.G514.R008.A0030608.C0020208`) at rate 33: each input encoded twice from a fresh
-reset, with `ECMODE_IN` 0x1040 (suppressor and tone detection on, the chip's state at reset) and
-0x1000 (suppressor off), and both encodings decoded on the same unit. The reply holds figures and no
+reset, with the suppressor on and off (the reply gives the two settings as `ECMODE_IN` 0x1040 and
+0x1000; what switched the suppressor was the `CMODE` field of each speech packet, see below), and
+both encodings decoded on the same unit. The reply holds figures and no
 files, so nothing of it was reproduced here, and it gives no frame counts per level band. Level of
 the suppressor-on decode over the suppressor-off decode, the median per recording, by the input
 frame's level over the recording's noise floor (the 10th percentile of the input's frame rms), dB:
@@ -7252,19 +7253,30 @@ excluded either). What it does not show: a median per level band says nothing of
 (0.0 dB on `clean` does not mean that no frame moved) or of the gain's spread over frequency, and
 nothing here is P25's or D-STAR's.
 
-Two more things the reply found on that unit. A `PKT_ECMODE` field in the channel configuration
-packet changed nothing (every value gave identical bits); only the `CMODE` field of each speech
-packet switched the suppressor. And neither setting reproduces DVSI's `.bit` files: `clean` equals
-`r33/clean.bit` in 131 of 3,699 frames with the suppressor on and 104 with it off, `damcar` in 90
-and 2 of 1,274, while the same unit decodes DVSI's bits to DVSI's output; the reply concludes that
+Two more things the reply found on that unit. In the runs it reports, a `PKT_ECMODE` field in the
+channel configuration packet changed no bits; the `CMODE` field of each speech packet switched the
+suppressor. A later check on the same unit, on one 300-frame noisy input at rate 33 with each run
+from a fresh reset: `PKT_ECMODE` 0x0000, 0x0040 and 0x1040 with no `CMODE` field in the speech
+packets gave bit-identical frames, equal to a run with `CMODE` 0x0000 in every packet, while `CMODE`
+0x0040 in every packet changed 298 of the 300 frames. The reporter reads this as the suppressor being
+off after a reset unless the speech packets switch it on, with the configuration packet not
+reaching it. And neither setting reproduces DVSI's `.bit` files: `clean` equals `r33/clean.bit` in
+131 of 3,699 frames with the suppressor on and 104 with it off, `damcar` in 90 and 2 of 1,274, while
+the same unit decodes `r33/clean.bit` to DVSI's `r33/clean.pcm` sample for sample (not so on the
+overloaded frames of `r33/lvl.bit`, issue
+[#219](https://github.com/arancormonk/mbelib-neo/issues/219)); the reply concludes that
 DVSI's encodings did not come from this unit's encoder at either of the two settings. Which encoder
 or settings made them is not known.
 
-Not provided, and still asked for on the issue: the bits of either encoding; P25's near-silent
-recordings (`dam40`, `dam80`) encoded with the suppressor off, which would show whether DVSI's P25
-encoder raises quiet frames without it ([Known differences](#known-differences), "The encoders'
-noise suppression and quiet levels"); and the same two encodings, suppressor on and off, of a
-recording of the contributor's own with steady background noise and pauses of a second or more.
+Not provided, and still asked for on the issue: per-frame figures for the noisy recordings (the
+frame index, the input frame's level, the floor estimate, both decodes' levels, the number of frames
+behind each median and how input and output were aligned); P25's near-silent recordings (`dam40`,
+`dam80`) encoded with the suppressor off and decoded, reported as the decoded quiet frames' levels
+against the input, which would show whether DVSI's P25 encoder raises quiet frames without it
+([Known differences](#known-differences), "The encoders' noise suppression and quiet levels"; the reporting unit takes P25's rate words but does not produce
+IMBE frames with them, so it cannot run this); and the same two encodings, suppressor on and off,
+bits included, of a recording of the contributor's own with steady background noise and pauses of a
+second or more.
 
 **This change.** The analysis estimates the background noise and uses it in the voicing decisions
 only; magnitudes are unchanged (`src/core/mbe_speech_analysis.c`, "Background noise").
