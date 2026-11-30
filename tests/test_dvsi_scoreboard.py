@@ -220,7 +220,8 @@ def check_configuration(board):
                 assert check["rule"] not in ("max", "min", "changed_names"), (name, check)
             if check["rule"] == "changed_names":
                 # Only the tone and channel change counters keep the changed vectors' names.
-                assert check["metric"] in ("tone.pcm_changed_vectors", "channel.pcm_changed_vectors"), (name, check)
+                assert check["metric"] in ("tone.pcm_changed_vectors", "channel.pcm_changed_vectors",
+                                           "channel.mute_changed_vectors"), (name, check)
                 assert isinstance(check["value"], list) and all(isinstance(v, str) for v in check["value"]), name
             assert check["metric"].startswith(prefixes), (name, check)
             modes = check["mode"] if isinstance(check["mode"], list) else [check["mode"]]
@@ -318,6 +319,34 @@ def check_decode_changes(board):
         board.add_decode_changes(summary, run, baseline)
         return {group: {key: value for key, value in entry["mean"].items() if key.endswith("pcm_changed_vectors")}
                 for group, entry in summary.items()}
+
+    # Mute decisions frame by frame: a flipped decision, a changed length and missing decisions, by name.
+    flipped = json.loads(json.dumps(base))
+    for result in flipped["vectors"]:
+        if result["mode"] == "dstar" and result["name"] == "dam_e1_hd":
+            result["frames"]["muted"][2] = True
+        if result["mode"] == "dstar" and result["name"] == "dam_e1_sd":
+            result["frames"]["muted"].append(False)
+        if result["mode"] == "p25":
+            result.pop("frames", None)
+    assert board.mute_comparison(base, base) == {"dstar": ([], []), "p25": ([], [])}
+    assert board.mute_comparison(flipped, base) == {"dstar": (["dam_e1_hd", "dam_e1_sd"], []), "p25": ([], ["dam_e1_hd"])}
+    unchanged = {"partition": "channel", "checks": [{"mode": ["dstar", "p25"], "metric": "channel.mute_changed_vectors",
+                                                     "rule": "changed_names", "value": []}]}
+    for run, expected in ((base, True), (flipped, False)):
+        summary = board.aggregate(base["vectors"])
+        board.add_mute_changes(summary, run, base)
+        assert board.check_gates(unchanged, summary, {})[0] == expected
+    # A decision exchanged between two loud frames leaves the agreement share as it was; the names see it.
+    first, second = json.loads(json.dumps(base)), json.loads(json.dumps(base))
+    for run, frame in ((first, 0), (second, 1)):
+        for result in run["vectors"]:
+            if result["mode"] == "dstar" and result["name"] == "dam_e1_hd":
+                result["frames"]["muted"][frame] = True
+    shares = [board.mute_metrics([True] * 4, [False] * 4, [frame == k for k in range(4)])["mute_agreement"]
+              for frame in (0, 1)]
+    assert shares[0] == shares[1], shares
+    assert board.mute_comparison(second, first)["dstar"] == (["dam_e1_hd"], [])
 
     same = counted(base)
     assert same["dstar/tones"] == {"tone.pcm_changed_vectors": 0, "speech.pcm_changed_vectors": 0}, same

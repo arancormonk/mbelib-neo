@@ -1145,6 +1145,41 @@ def add_decode_changes(summary, candidate, baseline):
             entry.setdefault("unhashed", {})[metric] = unhashed
 
 
+def mute_comparison(candidate, baseline):
+    """Per mode, the baseline's channel vectors split by their per-frame mute decisions (`frames.muted`, length
+    included) against the candidate's: (names whose decisions differ, names with no decisions on one side or missing
+    from the candidate), each sorted. mute_agreement is a share of the loud frames that agree with DVSI's; this
+    compares every frame's decision with the baseline's."""
+    def decisions(result):
+        frames = result.get("frames")
+        muted = frames.get("muted") if isinstance(frames, dict) else None
+        return [bool(value) for value in muted] if isinstance(muted, list) else None
+    after = {(r["mode"], r["name"]): decisions(r) for r in candidate["vectors"] if r.get("partition") == "channel"}
+    split = {}
+    for result in baseline["vectors"]:
+        if result.get("partition") != "channel":
+            continue
+        before, now = decisions(result), after.get((result["mode"], result["name"]))
+        differing, missing = split.setdefault(result["mode"], ([], []))
+        if before is None or now is None:
+            missing.append(result["name"])
+        elif before != now:
+            differing.append(result["name"])
+    return {mode: (sorted(differing), sorted(missing)) for mode, (differing, missing) in split.items()}
+
+
+def add_mute_changes(summary, candidate, baseline):
+    """Expose mute_comparison() as channel.mute_changed_vectors in each mode's channel group, with the names under
+    the group's "changed" and "unhashed" entries, which the changed_names rule reads (a vector without decisions on
+    one side is no measured change, and fails that rule)."""
+    metric = "channel.mute_changed_vectors"
+    for mode, (differing, missing) in mute_comparison(candidate, baseline).items():
+        entry = summary.setdefault(f"{mode}/channel", {"vectors": [], "mean": {}})
+        entry["mean"][metric] = len(differing) + len(missing)
+        entry.setdefault("changed", {})[metric] = differing
+        entry.setdefault("unhashed", {})[metric] = missing
+
+
 def bootstrap_interval(groups, replicates=2000, seed=0x5EED):
     """95% interval of the mean per-vector delta, resampling whole groups of deltas (the vectors of one
     recording, utterance_group()), since those do not vary independently."""
@@ -1478,6 +1513,7 @@ def main():
             sys.exit(str(error))
         add_pcm_changes(summary, report, baseline)
         add_decode_changes(summary, report, baseline)
+        add_mute_changes(summary, report, baseline)
         add_encoder_row_changes(summary, report, baseline)
     (args.out / "scoreboard.json").write_text(json.dumps(report, indent=1) + "\n")
     (args.out / "scoreboard.md").write_text(markdown(summary) + "\n")
