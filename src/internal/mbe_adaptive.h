@@ -89,6 +89,18 @@ void mbe_applyAdaptiveSmoothingWithRm0Limit(mbe_parms* cur_mp, const mbe_parms* 
                                             enum mbe_amplitude_limit limit);
 
 /**
+ * @brief mbe_applyAdaptiveSmoothingWithRm0Limit() without the voicing of eqs
+ *        111-113: the smoothed energy, the amplitude threshold and the scaling
+ *        as there, the model's Vl[0..56] left as they were.
+ *
+ * Rate 33's rendering (docs/dvsi-parity.md, "Rate 33: adaptive smoothing
+ * voices no band"): under channel errors TIA-102.BABA voices every band whose
+ * magnitude passes the threshold; DVSI's rate-33 decoder does not.
+ */
+void mbe_applyAdaptiveSmoothingKeepingVoicing(mbe_parms* cur_mp, const mbe_parms* prev_mp, float rm0,
+                                              enum mbe_amplitude_limit limit);
+
+/**
  * @brief Apply spectral amplitude enhancement and return pre-enhancement RM0.
  * @param cur_mp In/out parameter set to enhance.
  * @param high_band_gain Height of the high-band shelf applied afterwards (1 for none).

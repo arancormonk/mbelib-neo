@@ -11110,13 +11110,18 @@ test_r33_rows_advance(void) {
 }
 
 /*
- * Adaptive smoothing can voice a band of a frame decoded with none; such a
- * frame is no pulsed-row frame. A grid model of row 20 (code 40) carrying its
- * word, with one loud band and the error count that makes the smoothing voice
- * it, through the synthesis core: the frame it renders has a voiced band and
- * plays, and stores, exactly what the same frame without the word does, the
- * slot 0; muted (an error rate over the threshold) the core advances it voiced
- * all the same and stores 0 there.
+ * A voiced model is no pulsed-row frame, and rate 33's adaptive smoothing
+ * voices no band (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no
+ * band"). A grid model of row 20 (code 40) carrying its word, with one loud
+ * band and the error count under which TIA-102.BABA's smoothing voices it
+ * (D-STAR's rendering, which keeps that smoothing, voices it), through the
+ * rate-33 synthesis core: it stays unvoiced, keeps its pulse, plays and stores
+ * exactly what the same frame without the error count does (its word in the
+ * slot), and differs from the same model without the word; muted (an error
+ * rate over the threshold) the core advances it unvoiced and stores its word
+ * too. The same grid model with that band voiced by the caller has a voiced
+ * band: it plays and stores exactly what the same model without the word does,
+ * the slot 0.
  */
 static void
 test_r33_rows_smoothing(void) {
@@ -11135,6 +11140,11 @@ test_r33_rows_smoothing(void) {
     frame.mutingThreshold = MBE_MUTING_THRESHOLD_AMBE;
     plain = frame;
     frame.PHIl[0] = (float)test_row_word(20, 40, 0);
+    /* D-STAR's rendering keeps TIA-102.BABA's smoothing, which voices the band. */
+    mbe_parms dstar = frame, prev_s = prev;
+    mbe_synthesizeSpeechWithPreEnhRm0f(out, &dstar, &prev_s, 1.0f, MBE_MUTE_NOISE_SPEC, MBE_VOICED_SYNTHESIS_DVSI,
+                                       MBE_AMPLITUDE_LIMIT_NONE);
+    assert(reference_voiced(&dstar));
     first = frame;
     second = plain;
     mbe_parms prev_a = prev, prev_b = prev;
@@ -11142,25 +11152,36 @@ test_r33_rows_smoothing(void) {
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
     mbe_synthesizeSpeechWithPreEnhRm0f(plain_out, &second, &prev_b, 1.0f, MBE_MUTE_NOISE_SPEC,
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
-    assert(reference_voiced(&first) && frame_sounds(out));
-    assert(same_bits(out, plain_out, 160) && same_state_but_mark(&first, &second));
-    assert(stored_row_bits(&first) == 0u);
-    /* Without the error count the same frame is pulsed and sounds otherwise. */
-    mbe_parms clean = frame, clean_plain = plain, prev_c = prev, prev_d = prev;
+    assert(!reference_voiced(&first) && frame_sounds(out));
+    assert(!same_bits(out, plain_out, 160));
+    assert(stored_row_bits(&first) == test_row_word_bits(test_row_word(20, 40, 0)));
+    /* Without the error count: the same samples and state, the error count aside. */
+    mbe_parms clean = frame, prev_c = prev;
+    float clean_out[160];
     clean.errorCountTotal = 0;
-    clean_plain.errorCountTotal = 0;
-    mbe_synthesizeSpeechWithPreEnhRm0f(out, &clean, &prev_c, 1.0f, MBE_MUTE_NOISE_SPEC,
+    mbe_synthesizeSpeechWithPreEnhRm0f(clean_out, &clean, &prev_c, 1.0f, MBE_MUTE_NOISE_SPEC,
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
-    mbe_synthesizeSpeechWithPreEnhRm0f(plain_out, &clean_plain, &prev_d, 1.0f, MBE_MUTE_NOISE_SPEC,
-                                       MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
-    assert(!reference_voiced(&clean) && !same_bits(out, plain_out, 160));
-    assert(stored_row_bits(&clean) == test_row_word_bits(test_row_word(20, 40, 0)));
+    clean.errorCountTotal = first.errorCountTotal;
+    clean.amplitudeThreshold = first.amplitudeThreshold;
+    assert(same_bits(out, clean_out, 160) && same_state_but_mark(&first, &clean));
+    assert(mbe_frame_mark(&first) == mbe_frame_mark(&clean));
     mbe_parms muted = frame, prev_e = prev;
     muted.errorRate = 0.2f;
     mbe_synthesizeSpeechWithPreEnhRm0f(out, &muted, &prev_e, 1.0f, MBE_MUTE_NOISE_SPEC,
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
-    assert(reference_voiced(&muted) && mbe_subframe_state_is_marked(&muted));
-    assert(stored_row_bits(&muted) == 0u);
+    assert(!reference_voiced(&muted) && mbe_subframe_state_is_marked(&muted));
+    assert(stored_row_bits(&muted) == test_row_word_bits(test_row_word(20, 40, 0)));
+    /* Voiced by the caller: no pulsed-row frame. */
+    mbe_parms voiced = frame, voiced_plain = plain, prev_f = prev, prev_g = prev;
+    voiced.Vl[5] = 1;
+    voiced_plain.Vl[5] = 1;
+    mbe_synthesizeSpeechWithPreEnhRm0f(out, &voiced, &prev_f, 1.0f, MBE_MUTE_NOISE_SPEC,
+                                       MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
+    mbe_synthesizeSpeechWithPreEnhRm0f(plain_out, &voiced_plain, &prev_g, 1.0f, MBE_MUTE_NOISE_SPEC,
+                                       MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
+    assert(reference_voiced(&voiced) && frame_sounds(out));
+    assert(same_bits(out, plain_out, 160) && same_state_but_mark(&voiced, &voiced_plain));
+    assert(stored_row_bits(&voiced) == 0u);
 }
 
 /*
@@ -12971,17 +12992,21 @@ test_low_cut_r33_mutes(void) {
 }
 
 /*
- * Rate 33's silence frames and pulsed rows that adaptive smoothing voices
- * throughout (the review's reproductions): after three voiced frames at b0
- * 40, a prediction history of gain and log2 amplitudes 21, an error rate of
- * 0.08 and the smoothing's energy at its floor, a silence frame (b0 124) comes
- * out with all 15 bands voiced and leaves the tracker (its mark,
- * MBE_FRAME_MARK_PREVIOUS_HELD, and the silence model); at 0.2, muted, it is
- * synthesized unheard and leaves it too; a lost frame repeating it (the mark
- * kept) leaves it, and so does an invalid frame muted right after it, whose
- * fade renders its silent copy (the silence model with no mark). A voice frame
- * of V/UV row 18 at b0 37 under a history of 17 so voiced is a fully voiced
- * model and moves it, by the rule on the model rendered. A caller's
+ * Rate 33's silence frames and pulsed rows under the conditions in which
+ * TIA-102.BABA's adaptive smoothing voices them throughout (the review's
+ * reproductions): after three voiced frames at b0 40, a prediction history of
+ * gain and log2 amplitudes 21, an error rate of 0.08 and the smoothing's energy
+ * at its floor, that smoothing (mbe_applyAdaptiveSmoothingWithRm0Limit()) of a
+ * silence frame's (b0 124) decoded, enhanced model at the error rate the path
+ * computes voices all 15 bands, and of a voice frame of V/UV row 18 at b0 37
+ * under a history of 17 every band. Rate 33's smoothing voices no band
+ * (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no band"), so the
+ * path renders each as decoded, with no voiced band: the silence frame leaves
+ * the tracker (its mark, MBE_FRAME_MARK_PREVIOUS_HELD, and the silence model),
+ * at 0.2, muted, synthesized unheard, it leaves it too; a lost frame repeating
+ * it (the mark kept) leaves it, and so does an invalid frame muted right after
+ * it, whose fade renders its silent copy (the silence model with no mark); the
+ * row-18 frame, no voiced band, leaves it and keeps its word. A caller's
  * PREVIOUS_HELD on a fully voiced last model holds it through the lost frame
  * that repeats that model, where the same model without the mark moves it.
  */
@@ -12990,10 +13015,10 @@ test_low_cut_r33_smoothed(void) {
     char voiced[49], silence[49], row18[49], invalid[49];
     set_ambe2450(voiced, 40, 0);
     {
-        /* A silence frame whose spectrum smoothing voices throughout: since
-         * rate 33's gain cap holds its gain at 13 (the history of 21 gave
-         * 14.42 before), the frame's vector indices are chosen so that its
-         * weakest band still passes the voicing threshold. */
+        /* A silence frame whose spectrum the smoothing would voice throughout:
+         * since rate 33's gain cap holds its gain at 13 (the history of 21
+         * gave 14.42 before), the frame's vector indices are chosen so that
+         * its weakest band still passes the voicing threshold. */
         const int fields[9] = {124, 16, 20, 76, 0, 10, 5, 5, 3};
         mbe_ambe2450_pack(fields, silence);
     }
@@ -13011,15 +13036,27 @@ test_low_cut_r33_smoothed(void) {
             s[1].log2Ml[l] = level;
         }
         low_errors(s, (kind == 1) ? 0.2f : 0.08f);
-        const unsigned flags =
-            low_path_frame(LOW_R33, (kind == 4) ? row18 : silence, s, (kind == 4) ? LOW_MOVES : LOW_HOLDS, NULL, 0);
-        assert(fully_voiced(&s[2]));
+        const char* bits = (kind == 4) ? row18 : silence;
+        {
+            mbe_parms dcur = s[0], dprev = s[1];
+            const int decoded = mbe_decodeAmbe2450Parms(bits, &dcur, &dprev);
+            assert(decoded >= 0 && !low_any_voiced(&dcur));
+            (void)decoded;
+            dcur.errorRate = 0.95f * s[1].errorRate;
+            dcur.errorCountTotal = 0;
+            dcur.errorCount4 = 0;
+            const float rm0 = mbe_spectralAmpEnhanceWithRm0(&dcur, MBE_HIGH_BAND_GAIN_AMBE2450);
+            mbe_applyAdaptiveSmoothingWithRm0Limit(&dcur, &s[2], rm0, MBE_AMPLITUDE_LIMIT_NONE);
+            assert(fully_voiced(&dcur));
+        }
+        const unsigned flags = low_path_frame(LOW_R33, bits, s, LOW_HOLDS, NULL, 0);
+        assert(!low_any_voiced(&s[2]));
         assert(((flags & MBE_PROCESS_FLAG_SILENCE) != 0u) == (kind != 4));
         assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (kind == 1));
         if (kind == 2) {
-            /* A lost frame repeats the voiced silence frame, its mark kept. */
+            /* A lost frame repeats the silence frame, its mark kept. */
             (void)low_path_frame(LOW_R33, invalid, s, LOW_HOLDS, NULL, 4);
-            assert(fully_voiced(&s[2]) && mbe_frame_mark(&s[2]) == MBE_FRAME_MARK_PREVIOUS_HELD);
+            assert(!low_any_voiced(&s[2]) && mbe_frame_mark(&s[2]) == MBE_FRAME_MARK_PREVIOUS_HELD);
         } else if (kind == 3) {
             /* A mute right after it fades it out: the silent copy holds it. */
             s[1].errorRate = 0.2f;

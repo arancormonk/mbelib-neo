@@ -1452,10 +1452,10 @@ ambe2450_mute(float* aout_buf, mbe_process_result* result, const struct ambe2450
  * any other model a caller's value in PHIl[0] is no word, and the repeat leaves
  * it as it stands, as it did before the word existed, so that no caller state
  * on a model that fails this grid test (pitch by bit pattern, harmonic count)
- * comes back changed. Voicing is not tested here: a decoded pulsed-row frame
- * whose adaptive smoothing voiced a band keeps its word in the enhanced model,
- * its repeat takes the held form, and the rendering refuses a word on a voiced
- * model either way. So on the grid model of its code a caller's word is read
+ * comes back changed. Voicing is not tested here: a caller's pulsed-row model
+ * with a voiced band (rate 33's adaptive smoothing voices none) keeps its word
+ * in the enhanced model, its repeat takes the held form, and the rendering
+ * refuses a word on a voiced model either way. So on the grid model of its code a caller's word is read
  * whatever the voicing: given the held form or cleared, while the samples and
  * slot 37 are those of the stream without it. Not in
  * TIA-102.BABA-1, which knows no mid-frame model.

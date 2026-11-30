@@ -1674,8 +1674,10 @@ struct pulse_train {
  * train ran through its first half and out of the mid-frame model over its
  * second (advance_interval()). That is the train store_pulse_train() left.
  * The new case is a row-17 frame rendered with no voiced band: one whose end
- * the adaptive smoothing of channel errors voices carried the train before
- * the row-17 train change as after. Whether the carried pulses sound depends
+ * has a voiced band (a caller's model: rate 33's adaptive smoothing, which
+ * voiced such frames under channel errors, voices no band since "Rate 33:
+ * adaptive smoothing voices no band") carried the train before the row-17
+ * train change as after. Whether the carried pulses sound depends
  * on the frame after: they do when its mid-frame model is voiced (a frame with
  * a voiced band of its own there, or another row-17 frame), and a frame whose
  * first subframe has no voiced band at either end starts afresh. From the
@@ -2092,8 +2094,9 @@ ambe_silence_model(const mbe_parms* mp, enum mbe_voiced_synthesis rendering) {
 
 /* Whether a rendered model moves the tracker: speech with every band 1..L
  * voiced (a state of exactly 1: as the synthesis renders it, after adaptive
- * smoothing, so that a frame decoded as a pulsed row or at a reserved code
- * that smoothing voices throughout moves it), a positive normal pitch, no
+ * smoothing, so that a frame decoded at a reserved code that D-STAR's or P25's
+ * smoothing voices throughout moves it; rate 33's voices no band), a positive
+ * normal pitch, no
  * tone model (a P25 tone sent as voice frames, MBE_FRAME_MARK_TONE), no
  * silence frame (rate 33's carry MBE_FRAME_MARK_PREVIOUS_HELD, as does a
  * D-STAR b0 124 frame through a synthesis that holds the frame before; the
@@ -2605,8 +2608,8 @@ row_mask(const struct mbe_pulsed_row* word, int pattern) {
 }
 
 /* Whether a model is a frame of `word`'s row and code: no voiced band (as the
- * synthesis renders it, after adaptive smoothing, which can voice a harmonic:
- * then it is not), a pitch that is positive and normal, and the band-grid
+ * synthesis renders it: a caller's model can have one, and then it is not;
+ * rate 33's adaptive smoothing voices no band), a pitch that is positive and normal, and the band-grid
  * model of the word's code by the decoder's own grid function
  * (mbe_ambe2450_pulsed_row_model(), mbe_pulsed.h): the harmonic count equal
  * and the pitch equal by bit pattern. A word on any other model (another code's
