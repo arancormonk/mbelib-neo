@@ -347,6 +347,14 @@ def check_decode_changes(board):
               for frame in (0, 1)]
     assert shares[0] == shares[1], shares
     assert board.mute_comparison(second, first)["dstar"] == (["dam_e1_hd"], [])
+    # A null decision is no decision: unmeasured, not unmuted, in the comparison and the common-frame distance.
+    nulled = json.loads(json.dumps(base))
+    for result in nulled["vectors"]:
+        if result["mode"] == "dstar" and result["name"] == "dam_e1_hd":
+            result["frames"]["muted"][1] = None
+            nulled_result = result
+    assert board.mute_comparison(nulled, base)["dstar"] == ([], ["dam_e1_hd"])
+    assert board.channel_lsd(nulled_result) == ([None], None)
 
     same = counted(base)
     assert same["dstar/tones"] == {"tone.pcm_changed_vectors": 0, "speech.pcm_changed_vectors": 0}, same

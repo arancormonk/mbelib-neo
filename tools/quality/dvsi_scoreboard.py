@@ -871,6 +871,9 @@ def channel_lsd(*runs):
     frames a run did not measure count as lost; LSD is None without any such frame."""
     frames = runs[0]["frames"]
     count = len(frames["loud"])
+    if not all(isinstance(value, bool) for run in runs for value in run["frames"]["muted"]):
+        # A missing mute decision (null) is no unmuted frame: the vector is unmeasured.
+        return [None] * len(runs), None
     eligible = [frames["loud"][g] and not frames["dvsi_muted"][g] for g in range(count)]
     clear = [not (frames["loud"][g] and frames["dvsi_muted"][g]) for g in range(count)]
     for run in runs:
@@ -1151,9 +1154,12 @@ def mute_comparison(candidate, baseline):
     from the candidate), each sorted. mute_agreement is a share of the loud frames that agree with DVSI's; this
     compares every frame's decision with the baseline's."""
     def decisions(result):
+        # Every entry a boolean, or the vector's decisions are unmeasured (a null is no decision).
         frames = result.get("frames")
         muted = frames.get("muted") if isinstance(frames, dict) else None
-        return [bool(value) for value in muted] if isinstance(muted, list) else None
+        if not isinstance(muted, list) or not all(isinstance(value, bool) for value in muted):
+            return None
+        return list(muted)
     after = {(r["mode"], r["name"]): decisions(r) for r in candidate["vectors"] if r.get("partition") == "channel"}
     split = {}
     for result in baseline["vectors"]:
