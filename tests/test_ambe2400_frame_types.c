@@ -3960,9 +3960,8 @@ check_null_frame_after_tone(const struct triple* base, const char null[49], cons
     lost_bits(lost);
     const struct triple after = s;
     const unsigned lost_flags = clean_frame(lost_out, lost, &s);
-    assert((lost_flags
-            & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_MUTE))
-           == (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT));
+    /* The whole result: the context flag the clean result came with, and the two the path sets for a loss. */
+    assert(lost_flags == (MBE_PROCESS_FLAG_C0_VALID | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT));
     assert(s.cur.repeatCount == 1 && s.prev.repeatCount == 1 && s.prev.L == after.prev.L);
     assert(float_is(s.prev.w0, after.prev.w0));
     render_voice_frame(lost_want, &s.prev, &after.enh, 0, NULL);
@@ -4012,15 +4011,28 @@ test_null_frame_after_tone(void) {
 }
 
 /*
+ * The twin of a stream at the repeat limit that takes neither this change's
+ * rule nor the start from the history before it: the frame before one under
+ * the limit (no rule, no start from the history) and marked muted by the error
+ * level (which a voice frame that leaves no tone reads for the hold alone, so
+ * no hold either). The b0 124 frame then renders against the last synthesized
+ * frame as it stands, the mute's silent copy, as the rule renders it.
+ */
+static void
+off_rules_twin(struct triple* t) {
+    t->prev.repeatCount = MBE_MAX_FRAME_REPEATS - 1;
+    t->prev.Vl[0] |= WORD_FRAME_MUTED;
+}
+
+/*
  * A b0 124 frame right after the repeat limit's mute does not start from the
  * prediction history, as on an AMBE-3003 (#218: after five lost frames the chip
  * plays the null frame almost silent; the library played it out of the history
  * at gain 0.3). From the states `base` (at or past the repeat limit), the
  * frame is the synthesis of the model it decoded against the silent last frame
  * the mute left, as rendered here, and plays and leaves exactly what its twin
- * leaves, the same stream with the history's w0 forged out of range (which
- * switches off the start from the history alone: the decode reads the
- * history's harmonic count and amplitudes, not its pitch). The start from the
+ * (off_rules_twin(): neither the rule nor the start from the history) plays
+ * and leaves. The start from the
  * history, rendered here, is far from it. It resets the repeat count and
  * commits its decode, and a lost frame after it repeats it at count 1, as
  * after its twin. Mutations: the bypass removed (the frame resumes); the
@@ -4028,11 +4040,10 @@ test_null_frame_after_tone(void) {
  */
 static void
 check_null_frame_after_mute(const struct triple* base, const char null[49], const char* what) {
-    static const uint32_t nan_bits = 0x7FC00000u;
     struct triple s = *base, twin = *base, resumed = *base;
     float out[160], twin_out[160], want[160], from_history[160], lost_out[160], twin_lost[160];
     char lost[49];
-    memcpy(&twin.prev.w0, &nan_bits, sizeof(twin.prev.w0));
+    off_rules_twin(&twin);
     assert(base->prev.repeatCount >= MBE_MAX_FRAME_REPEATS);
     const unsigned flags = clean_frame(out, null, &s);
     const unsigned twin_flags = clean_frame(twin_out, null, &twin);
@@ -4056,9 +4067,8 @@ check_null_frame_after_mute(const struct triple* base, const char null[49], cons
     lost_bits(lost);
     const unsigned lost_flags = clean_frame(lost_out, lost, &s);
     (void)clean_frame(twin_lost, lost, &twin);
-    assert((lost_flags
-            & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_MUTE))
-           == (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT));
+    /* The whole result: the context flag the clean result came with, and the two the path sets for a loss. */
+    assert(lost_flags == (MBE_PROCESS_FLAG_C0_VALID | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT));
     assert(s.cur.repeatCount == 1 && s.prev.L == MBE_AMBE_SILENCE_L);
     assert_same_pcm(lost_out, twin_lost, 160, what);
     assert_same_triple(&s, &twin, what);
@@ -4091,13 +4101,12 @@ test_null_frame_after_repeat_limit(void) {
 
         /* The frame itself muted by the error level (the level the history
          * carries, forged over the threshold, decays to 396 on a clean frame). */
-        static const uint32_t nan_bits = 0x7FC00000u;
         struct triple muted = base, twin = base;
         float twin_out[160];
         mbe_process_result r;
         muted.prev.PSIl[0] = 400.0f;
         twin.prev.PSIl[0] = 400.0f;
-        memcpy(&twin.prev.w0, &nan_bits, sizeof(twin.prev.w0));
+        off_rules_twin(&twin);
         make_result(&r, 0);
         mbe_setThreadRngSeed(3);
         const unsigned flags = result_frame(out, null, &muted, &r);
@@ -4132,14 +4141,15 @@ test_null_frame_after_repeat_limit(void) {
  * frame after it plays otherwise than before the rule (the stream's next
  * frame at 16-bit RMS 16925.5 against 17173.5 before it, measured on the
  * library before and after). Here the stream is compared call after call with
- * its twin, the history's w0 forged out of range before the null frame (the
- * start from the history off alone): the null frame and the three frames after
- * it play, and leave, what the twin's do, each call from the state its own
- * stream left.
+ * its twin, off_rules_twin() before the null frame (neither the rule nor the
+ * start from the history): the null frame and the three frames after it play,
+ * and leave, what the twin's do, each call from the state its own stream left.
+ * Mutation: the state a frame under the rule leaves changed after its
+ * synthesis (its noise overlap cleared), which a twin that took the rule too
+ * would share.
  */
 static void
 test_null_frame_after_repeat_limit_successors(void) {
-    static const uint32_t nan_bits = 0x7FC00000u;
     char unvoiced[49], lost[49], null[49], voiced[49];
     float out[160], twin_out[160];
     struct triple s;
@@ -4161,7 +4171,7 @@ test_null_frame_after_repeat_limit_successors(void) {
     assert(s.prev.repeatCount >= MBE_MAX_FRAME_REPEATS);
     assert(has_voiced_band(&s.enh) && !has_voiced_band(&s.prev));
     struct triple twin = s;
-    memcpy(&twin.prev.w0, &nan_bits, sizeof(twin.prev.w0));
+    off_rules_twin(&twin);
     for (int f = 0; f < 4; ++f) {
         mbe_process_result r;
         const char* d = (f == 0) ? null : voiced;
