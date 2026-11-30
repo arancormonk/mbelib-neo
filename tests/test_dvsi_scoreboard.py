@@ -209,12 +209,16 @@ def check_configuration(board):
         seen |= set(names)
     gates = json.loads((Path(board.__file__).with_name("dvsi_gates.json")).read_text())
     rules = {"max", "min", "decrease", "increase", "no_increase", "no_decrease", "abs_delta_max",
-             "all_no_increase", "all_no_decrease"}
+             "all_no_increase", "all_no_decrease", "changed_names"}
     prefixes = ("ours.", "dvsi.", "vs_dvsi.", "pitch.", "encoder.", "tone.", "speech.", "channel.")
     for name, gate_set in gates.items():
         assert gate_set["partition"] in board.PARTITIONS, name
         for check in gate_set["checks"]:
             assert check["rule"] in rules, (name, check)
+            if check["rule"] == "changed_names":
+                # Only the tone and channel change counters keep the changed vectors' names.
+                assert check["metric"] in ("tone.pcm_changed_vectors", "channel.pcm_changed_vectors"), (name, check)
+                assert isinstance(check["value"], list) and all(isinstance(v, str) for v in check["value"]), name
             assert check["metric"].startswith(prefixes), (name, check)
             modes = check["mode"] if isinstance(check["mode"], list) else [check["mode"]]
             assert set(modes) <= set(board.MODES), (name, check)
