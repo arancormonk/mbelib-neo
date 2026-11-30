@@ -1435,9 +1435,13 @@ ambe2400_voicing_bits(int b0, int l) {
  * to which adaptive smoothing can add voiced harmonics. */
 static int
 ambe2400_decoded_voicing(const mbe_parms* mp, int b0) {
+    unsigned bits[57];
+    for (int l = 1; l <= mp->L; ++l) {
+        bits[l] = ambe2400_voicing_bits(b0, l);
+    }
     for (unsigned b1 = 0u; b1 < 16u; ++b1) {
         int l = 1;
-        while (l <= mp->L && mp->Vl[l] == (int)((b1 & ambe2400_voicing_bits(b0, l)) != 0u)) {
+        while (l <= mp->L && mp->Vl[l] == (int)((b1 & bits[l]) != 0u)) {
             ++l;
         }
         if (l > mp->L) {
