@@ -775,14 +775,20 @@ mbe_ambe2450_capped_gain(float sum) {
  * @brief Internal AMBE 2450 frame classification and parameter decode.
  *
  * Unlike the public wrapper, tells silence frames apart from voice frames.
+ * It writes cur_mp between its reads of the bits, so it is never handed a
+ * caller's buffer.
  *
- * @param ambe_d  Demodulated AMBE parameter bits (49).
+ * @param bits    Demodulated AMBE parameter bits (49) as an entry point has
+ *                taken them (mbe_take_bits()): its own validated copy, in
+ *                storage this decode does not write.
  * @param cur_mp  Output: current frame parameters (voice and silence frames).
- * @param prev_mp In/out: last valid voice frame (prediction history).
- * @return An MBE_AMBE2450_FRAME_* value, or a negative MBE_STATUS_* code.
+ *                Not null.
+ * @param prev_mp In/out: last valid voice frame (prediction history). Not
+ *                null.
+ * @return An MBE_AMBE2450_FRAME_* value.
  */
 static int
-mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_mp) {
+mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parms* prev_mp) {
 
     int b0, b2, L = 0;
     float f0 = 0.0f, Cik[5][18], Tl[57] = {0}, Ri[9];
@@ -790,17 +796,6 @@ mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms
     int Ji[5];
     float deltaGamma;
     float unvc;
-    /* The bits as validated: the decode writes cur_mp between its reads. */
-    char bits[49];
-    int ret;
-
-    if (!cur_mp || !prev_mp) {
-        return MBE_STATUS_INVALID_ARGUMENT;
-    }
-    ret = mbe_take_bits(ambe_d, bits, sizeof(bits));
-    if (ret < 0) {
-        return ret;
-    }
 
 #ifdef AMBE_DEBUG
     fprintf(stderr, "\n");
@@ -851,7 +846,18 @@ mbe_decodeAmbe2450ParmsInternal(const char* ambe_d, mbe_parms* cur_mp, mbe_parms
  */
 int
 mbe_decodeAmbe2450Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_mp) {
-    const int kind = mbe_decodeAmbe2450ParmsInternal(ambe_d, cur_mp, prev_mp);
+    /* The caller's bits, taken once (mbe_take_bits()): ambe_d is not read after this. */
+    char bits[49];
+    int ret;
+
+    if (!cur_mp || !prev_mp) {
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    ret = mbe_take_bits(ambe_d, bits, sizeof(bits));
+    if (ret < 0) {
+        return ret;
+    }
+    const int kind = mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
     return (kind == MBE_AMBE2450_FRAME_SILENCE) ? MBE_AMBE2450_FRAME_VOICE : kind;
 }
 

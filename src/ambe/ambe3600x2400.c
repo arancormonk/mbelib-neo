@@ -636,17 +636,14 @@ mbe_ambe2400_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, c
     }
 }
 
-/**
- * @brief Decode AMBE 2400 parameters from demodulated bitstream.
- * @param ambe_d  Demodulated AMBE parameter bits (49).
- * @param cur_mp  Output: current frame parameters.
- * @param prev_mp Input: previous frame parameters (for prediction).
- * @return 0 for voice, a tone index (5..122, 128..147) for a tone frame, 2 for
- *         a frame that plays as a lost frame (b0 125..127: repeat the previous
- *         frame); only voice decodes cur_mp.
+/*
+ * mbe_decodeAmbe2400Parms() on bits an entry point has taken (mbe_take_bits()):
+ * its own validated copy, in storage this decode does not write. It writes
+ * cur_mp between its reads, so it is never handed a caller's buffer. cur_mp
+ * and prev_mp are not null.
  */
-int
-mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_mp) {
+static int
+ambe2400_decode_parms(const char bits[49], mbe_parms* cur_mp, mbe_parms* prev_mp) {
 
     int L = 0;
     int Ji[5];
@@ -654,17 +651,6 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     float Cik[5][18];
     float Tl[57] = {0};
     float Ri[9];
-    /* The bits as validated: the decode writes cur_mp between its reads. */
-    char bits[49];
-    int ret;
-
-    if (!cur_mp || !prev_mp) {
-        return MBE_STATUS_INVALID_ARGUMENT;
-    }
-    ret = mbe_take_bits(ambe_d, bits, sizeof(bits));
-    if (ret < 0) {
-        return ret;
-    }
 
 #ifdef AMBE_DEBUG
     fprintf(stderr, "\n");
@@ -697,6 +683,31 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     cur_mp->Vl[0] &= ~MBE_AMBE2400_HISTORY_BITS;
 
     return 0;
+}
+
+/**
+ * @brief Decode AMBE 2400 parameters from demodulated bitstream.
+ * @param ambe_d  Demodulated AMBE parameter bits (49).
+ * @param cur_mp  Output: current frame parameters.
+ * @param prev_mp Input: previous frame parameters (for prediction).
+ * @return 0 for voice, a tone index (5..122, 128..147) for a tone frame, 2 for
+ *         a frame that plays as a lost frame (b0 125..127: repeat the previous
+ *         frame); only voice decodes cur_mp.
+ */
+int
+mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_mp) {
+    /* The caller's bits, taken once (mbe_take_bits()): ambe_d is not read after this. */
+    char bits[49];
+    int ret;
+
+    if (!cur_mp || !prev_mp) {
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    ret = mbe_take_bits(ambe_d, bits, sizeof(bits));
+    if (ret < 0) {
+        return ret;
+    }
+    return ambe2400_decode_parms(bits, cur_mp, prev_mp);
 }
 
 /**
@@ -1477,7 +1488,7 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
 
     struct ambe2400_amplitudes amp;
     const int held = ambe2400_take_held_amplitudes(cur_mp, prev_mp, prev_mp_enhanced, amp.repeated);
-    bad = mbe_decodeAmbe2400Parms(bits, cur_mp, prev_mp);
+    bad = ambe2400_decode_parms(bits, cur_mp, prev_mp);
     if (bad < 0) {
         return bad;
     }
