@@ -4,18 +4,20 @@
  * @brief Parameter bits that share storage with what the call writes.
  *
  * The parameter-bit entry points take a bit buffer, the caller's state and,
- * the data paths (mbe_process*Data*), a sample buffer. They validate the bits (every byte 0 or
- * 1) and then decode them while writing the state and the samples, and
- * nothing in their signatures says that the buffers are apart. A decoder that
- * read the bits again after its first write would read bytes it had not
- * validated, which need not be bits: the D-STAR decoder formed table indices
- * from such bytes (an index outside its table, a shift of a negative value),
- * rate 33's tone path shifted one, and all three decoded other bits than the
- * caller gave. Each entry point now takes the bits once, on entry, as the
- * frame decoders take their frames: with the buffer anywhere inside the
- * storage of the three states or of the samples, a call returns the status,
- * the samples and the result, and leaves the states, of the same call with
- * the same bits in storage of their own.
+ * the data paths (mbe_process*Data*), a result and a sample buffer. They
+ * validate the bits (every byte 0 or 1) and then decode them while writing
+ * the result, the state and the samples, and nothing in their signatures says
+ * that the buffers are apart. A decoder that read the bits again after its
+ * first write would read bytes it had not validated, which need not be bits:
+ * the D-STAR decoder formed table indices from such bytes (an index outside
+ * its table, a shift of a negative value), rate 33's tone path shifted one,
+ * and all three decoded other bits than the caller gave. Each entry point now
+ * takes the bits once, on entry, before it writes anything of the caller's
+ * (the frame decoders already decode from a copy of their frame, which they
+ * take after clearing the result): with the buffer anywhere inside the
+ * storage of the three states or of the samples, or on the result, a call
+ * returns the status, the samples and the result, and leaves the states, of
+ * the same call with the same bits in storage of their own.
  */
 #include <assert.h>
 #include <stddef.h>
@@ -24,8 +26,8 @@
 #include <string.h>
 #include "mbelib-neo/mbelib.h"
 
-/* Room around the states and the samples for a buffer that only partly
- * overlaps them. */
+/* Room around the states, the samples and the result for a buffer that only
+ * partly overlaps them. */
 #define PAD 96
 
 union samples {
@@ -39,6 +41,8 @@ struct block {
     char between[PAD];
     union samples out;
     char after[PAD];
+    mbe_process_result result;
+    char last[PAD];
 };
 
 enum entry {
@@ -94,11 +98,14 @@ static const char k_r33_tone[] = "1111111111110010100000101000001010000010100010
 
 /* The bit patterns: all zeros, all ones, a pseudo-random one, the codec's
  * tone frame (P25 has none of its own: a second pseudo-random one), and that
- * frame again with four corrected errors reported in the caller's result,
- * where rate 33 decides between the tone and a repeat on the tone's fields. */
-#define PATTERN_COUNT 5
-#define PATTERN_TONE  3
-#define PATTERN_ERRS  4
+ * frame again with four corrected errors reported in the caller's result.
+ * Rate 33 reads the tone's fields for its repeat decision whatever the count
+ * (when no C0 count comes with it); at four or five errors what it reads
+ * decides: a verified tone plays, anything else repeats. */
+#define PATTERN_COUNT  5
+#define PATTERN_RANDOM 2
+#define PATTERN_TONE   3
+#define PATTERN_ERRS   4
 
 static int
 pattern_errors(int pattern) {
@@ -126,37 +133,34 @@ pattern_bits(enum entry e, int pattern, char bits[MAX_BITS]) {
     }
 }
 
-struct outcome {
-    int status;
-    mbe_process_result result;
-};
-
-/* One call of the entry point, its states and its samples those of `b`. */
-static struct outcome
+/* One call of the entry point, its states, its samples and its result those
+ * of `b`, the result reporting `errors` corrected errors on entry. Returns the
+ * call's status. */
+static int
 call(enum entry e, const char* bits, int errors, struct block* b) {
-    struct outcome o;
     mbe_parms* const st = b->st;
-    o.status = 0;
-    mbe_initProcessResult(&o.result);
-    o.result.total_errors = errors;
+    mbe_process_result* const r = &b->result;
+    int status = 0;
+    mbe_initProcessResult(r);
+    r->total_errors = errors;
     /* The mute noise of a muted frame comes from the thread's generator. */
     mbe_setThreadRngSeed(0x4242u);
     switch (e) {
-        case DSTAR_PARMS: o.status = mbe_decodeAmbe2400Parms(bits, &st[0], &st[1]); break;
-        case R33_PARMS: o.status = mbe_decodeAmbe2450Parms(bits, &st[0], &st[1]); break;
-        case P25_PARMS: o.status = mbe_decodeImbe4400Parms(bits, &st[0], &st[1]); break;
-        case DSTAR_DATAF: o.status = mbe_processAmbe2400Dataf(b->out.f, &o.result, bits, &st[0], &st[1], &st[2]); break;
-        case DSTAR_DATA: o.status = mbe_processAmbe2400Data(b->out.s, &o.result, bits, &st[0], &st[1], &st[2]); break;
-        case R33_DATAF: o.status = mbe_processAmbe2450Dataf(b->out.f, &o.result, bits, &st[0], &st[1], &st[2]); break;
-        case R33_DATA: o.status = mbe_processAmbe2450Data(b->out.s, &o.result, bits, &st[0], &st[1], &st[2]); break;
-        case P25_DATA: o.status = mbe_processImbe4400Data(b->out.s, &o.result, bits, &st[0], &st[1], &st[2]); break;
+        case DSTAR_PARMS: status = mbe_decodeAmbe2400Parms(bits, &st[0], &st[1]); break;
+        case R33_PARMS: status = mbe_decodeAmbe2450Parms(bits, &st[0], &st[1]); break;
+        case P25_PARMS: status = mbe_decodeImbe4400Parms(bits, &st[0], &st[1]); break;
+        case DSTAR_DATAF: status = mbe_processAmbe2400Dataf(b->out.f, r, bits, &st[0], &st[1], &st[2]); break;
+        case DSTAR_DATA: status = mbe_processAmbe2400Data(b->out.s, r, bits, &st[0], &st[1], &st[2]); break;
+        case R33_DATAF: status = mbe_processAmbe2450Dataf(b->out.f, r, bits, &st[0], &st[1], &st[2]); break;
+        case R33_DATA: status = mbe_processAmbe2450Data(b->out.s, r, bits, &st[0], &st[1], &st[2]); break;
+        case P25_DATA: status = mbe_processImbe4400Data(b->out.s, r, bits, &st[0], &st[1], &st[2]); break;
         case PROVOICE_DATAF:
-            o.result.flags |= MBE_PROCESS_FLAG_PROVOICE;
-            o.status = mbe_processImbe4400Dataf(b->out.f, &o.result, bits, &st[0], &st[1], &st[2]);
+            r->flags |= MBE_PROCESS_FLAG_PROVOICE;
+            status = mbe_processImbe4400Dataf(b->out.f, r, bits, &st[0], &st[1], &st[2]);
             break;
-        default: o.status = mbe_processImbe4400Dataf(b->out.f, &o.result, bits, &st[0], &st[1], &st[2]); break;
+        default: status = mbe_processImbe4400Dataf(b->out.f, r, bits, &st[0], &st[1], &st[2]); break;
     }
-    return o;
+    return status;
 }
 
 /* Three ordinary frames with their bits apart, so that the states are a
@@ -178,10 +182,11 @@ warm_up(enum entry e, struct block* b) {
             bits[i] = (char)(next_random(&state) & 1u);
         }
         bits[0] = 0; /* a voice pitch code in every codec */
-        const struct outcome o = call(codec, bits, 0, b);
-        assert(o.status >= 0);
+        const int status = call(codec, bits, 0, b);
+        assert(status >= 0);
     }
     memset(&b->out, 0, sizeof(b->out));
+    mbe_initProcessResult(&b->result);
 }
 
 /* Two objects by their bytes, a word at a time: the states and the samples
@@ -207,12 +212,15 @@ same_bytes(const void* a, const void* b, size_t n) {
     return 1;
 }
 
-static int
-same_outcome(const struct outcome* a, const struct outcome* b) {
-    return a->status == b->status && a->result.flags == b->result.flags
-           && a->result.total_errors == b->result.total_errors
-           && a->result.protected_errors == b->result.protected_errors && a->result.c0_errors == b->result.c0_errors
-           && a->result.c4_errors == b->result.c4_errors;
+/* Said when a call with the bits inside the block is not the call with the
+ * same bits apart. */
+static void
+report_difference(enum entry e, int pattern, size_t at, int status_inside, int status_apart) {
+    printf("%s, pattern %d, bits %zu bytes into the block (the states start at %zu, the samples at %zu, the result "
+           "at %zu): status %d inside, %d apart\n",
+           k_entry_names[e], pattern, at, offsetof(struct block, st), offsetof(struct block, out),
+           offsetof(struct block, result), status_inside, status_apart);
+    (void)fflush(stdout);
 }
 
 /*
@@ -221,7 +229,7 @@ same_outcome(const struct outcome* a, const struct outcome* b) {
  * them and, for a data path, on through the samples the same way. The block
  * of the call with the bits inside holds those bits wherever the call left
  * them alone, and so does the copy the other call starts from: the two blocks
- * are compared whole, states and samples.
+ * are compared whole, states, samples and result.
  */
 static long
 check_entry(enum entry e, size_t step) {
@@ -233,7 +241,7 @@ check_entry(enum entry e, size_t step) {
     const size_t last = decodes_only(e) ? (states_at + sizeof(warm.st) - 1u) : (samples_at + sizeof(warm.out) - 1u);
     long cases = 0;
     /* The buffer reaches into the room on each side of the states and of the
-     * samples, and no further. */
+     * samples, and no further: never onto the result here. */
     assert(n <= sizeof(warm.before));
     assert(n <= sizeof(warm.between));
     assert(n <= sizeof(warm.after));
@@ -246,13 +254,10 @@ check_entry(enum entry e, size_t step) {
             memcpy(&inside, &warm, sizeof(inside));
             memcpy(within, bits, n);
             memcpy(&apart, &inside, sizeof(apart));
-            const struct outcome with_inside = call(e, within, pattern_errors(pattern), &inside);
-            const struct outcome with_apart = call(e, bits, pattern_errors(pattern), &apart);
-            if (!same_outcome(&with_inside, &with_apart) || !same_bytes(&inside, &apart, sizeof(inside))) {
-                printf("%s, pattern %d, bits %zu bytes into the block (the states start at %zu, the samples at %zu): "
-                       "status %d inside, %d apart\n",
-                       k_entry_names[e], pattern, at, states_at, samples_at, with_inside.status, with_apart.status);
-                (void)fflush(stdout);
+            const int with_inside = call(e, within, pattern_errors(pattern), &inside);
+            const int with_apart = call(e, bits, pattern_errors(pattern), &apart);
+            if (with_inside != with_apart || !same_bytes(&inside, &apart, sizeof(inside))) {
+                report_difference(e, pattern, at, with_inside, with_apart);
                 assert(0);
             }
             ++cases;
@@ -261,8 +266,58 @@ check_entry(enum entry e, size_t step) {
     return cases;
 }
 
-/* The two tone frames play as tones, with four errors reported too: a fixture
- * that stopped doing so would leave the tone paths' reads unexercised. */
+/*
+ * The bits on the caller's result. A result that reports one corrected error
+ * and nothing else is, byte for byte, bits (zeros and a one), so a frame can
+ * lie on it: a pseudo-random frame whose bits are the result's own bytes
+ * wherever the two share storage. A data path prepares the result before it
+ * writes the states, and that makes the result's count of protected errors 1:
+ * a path that took its bits after it would decode a frame with one bit more
+ * set, another bit of the frame at each offset. At every offset where the
+ * buffer touches the result. (ProVoice's flag in the result is no bit, so its
+ * use of P25's path is not among these.)
+ */
+static long
+check_bits_on_the_result(enum entry e) {
+    static struct block warm, inside, apart;
+    const size_t n = bit_count(e);
+    const size_t result_at = offsetof(struct block, result);
+    const unsigned char* const result_bytes = (const unsigned char*)&inside.result;
+    long cases = 0;
+    assert(n <= sizeof(warm.after));
+    assert(n <= sizeof(warm.last));
+    warm_up(e, &warm);
+    for (size_t at = result_at - (n - 1u); at < result_at + sizeof(warm.result); ++at) {
+        char bits[MAX_BITS];
+        char* const within = (char*)&inside + at;
+        memcpy(&inside, &warm, sizeof(inside));
+        mbe_initProcessResult(&inside.result);
+        inside.result.total_errors = 1;
+        pattern_bits(e, PATTERN_RANDOM, bits);
+        for (size_t i = 0; i < n; ++i) {
+            if (at + i >= result_at && at + i < result_at + sizeof(inside.result)) {
+                assert(result_bytes[at + i - result_at] <= 1u);
+                bits[i] = (char)result_bytes[at + i - result_at];
+            }
+        }
+        memcpy(within, bits, n);
+        memcpy(&apart, &inside, sizeof(apart));
+        const int with_inside = call(e, within, 1, &inside);
+        const int with_apart = call(e, bits, 1, &apart);
+        assert(with_apart >= 0);
+        assert(apart.result.protected_errors == 1);
+        if (with_inside != with_apart || !same_bytes(&inside, &apart, sizeof(inside))) {
+            report_difference(e, PATTERN_RANDOM, at, with_inside, with_apart);
+            assert(0);
+        }
+        ++cases;
+    }
+    return cases;
+}
+
+/* The two tone frames play as tones, neither repeated nor muted, with four
+ * errors reported too: a fixture that stopped doing so would leave the tone
+ * paths' reads unexercised. */
 static void
 check_tone_fixtures(void) {
     static const enum entry entries[] = {DSTAR_DATAF, R33_DATAF};
@@ -273,10 +328,11 @@ check_tone_fixtures(void) {
         for (int pattern = PATTERN_TONE; pattern <= PATTERN_ERRS; ++pattern) {
             warm_up(entries[i], &b);
             pattern_bits(entries[i], pattern, bits);
-            const struct outcome o = call(entries[i], bits, pattern_errors(pattern), &b);
-            assert(o.status >= 0);
-            assert((o.result.flags & MBE_PROCESS_FLAG_TONE) != 0u);
-            assert((o.result.flags & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT)) == 0u);
+            const int status = call(entries[i], bits, pattern_errors(pattern), &b);
+            const unsigned unwanted = MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_MUTE;
+            assert(status >= 0);
+            assert((b.result.flags & MBE_PROCESS_FLAG_TONE) != 0u);
+            assert((b.result.flags & unwanted) == 0u);
         }
     }
 }
@@ -301,8 +357,12 @@ main(void) {
             step = 4u;
         }
         cases += check_entry((enum entry)e, step);
+        if (!decodes_only((enum entry)e) && e != PROVOICE_DATAF) {
+            cases += check_bits_on_the_result((enum entry)e);
+        }
     }
-    printf("parameter bits inside the states' or the samples' storage decode as the same bits apart: %ld cases\n",
+    printf("parameter bits inside the states' or the samples' storage, or on the result, decode as the same bits "
+           "apart: %ld cases\n",
            cases);
     return 0;
 }

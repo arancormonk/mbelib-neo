@@ -970,7 +970,7 @@ ambe2450_prepare_process(mbe_process_result* result, const char ambe_d[49], char
     if (ret < 0) {
         return ret;
     }
-    /* Before the first write to the states: the path reads `bits` from here on. */
+    /* Before the first write to the result or the states: the path reads `bits` from here on. */
     ret = mbe_take_bits(ambe_d, bits, 49u);
     if (ret < 0) {
         return ret;

@@ -1428,7 +1428,7 @@ imbe4400_prepare_process(mbe_process_result* result, const char imbe_d[88], char
     if (ret < 0) {
         return ret;
     }
-    /* Before the first write to the states: the path reads `bits` from here on. */
+    /* Before the first write to the result or the states: the path reads `bits` from here on. */
     ret = mbe_take_bits(imbe_d, bits, 88u);
     if (ret < 0) {
         return ret;
