@@ -12978,10 +12978,9 @@ the first two forms did not hold a frame they held with the bits apart (the revi
 level of 1942 against 3078 in the frame's first half). The rule has no fitted constant, and its
 evidence is hardware data, in that section; what follows shows what does not move and what the
 change costs. Every check below was run on the first form (`0b0510a`) and again on each fix round,
-each against a build of `git archive dd84c55`. A third review found no defect in the rule; its
-points on the tests and on this record are taken (`dee8871`, `2d22f4a`). What the second fix
-round's finding pointed at lay under the rule, in the decoders: they read a caller's bits again after
-they had written the caller's state. That is fixed here too, in commits of its own (`9074e42`,
+each against a build of `git archive dd84c55`. The tests and this record were then corrected
+(`dee8871`, `2d22f4a`). What the second fix round's finding pointed at lay under the rule, in the
+decoders: they read a caller's bits again after they had written the caller's state. That is fixed here too, in commits of its own (`9074e42`,
 `767f43b` and `c874d9d`; "The parameter bits, read once", below), and every check below was run once
 more on that code (`c874d9d`).
 
@@ -13097,16 +13096,20 @@ tone's amplitude and index again after it had rendered the tone, shifts a negati
 bits in the state or in the float sample buffer; P25's and ProVoice's paths give no report; and all
 of them decode other bits than the caller gave. It takes a caller that keeps its bit buffer in
 storage the same call writes: no frame from the channel brings it about. Each entry point now
-copies the bits to storage of its own on entry, validates the copy and reads the copy alone
-(`mbe_take_bits()`), as the frame decoders already did with their frames, and each codec's decode is
-a static function on that copy: one copy and one validation per call, where a data path validated
-twice. With a bit buffer apart from what the call writes nothing changes (the harness above, and the
-606 hashes).
+copies the bits to storage of its own on entry, before it writes anything of the caller's, validates
+the copy and reads the copy alone (`mbe_take_bits()`), and each codec's decode is a static function
+on that copy: one copy and one validation per call, where a data path whose frame reached its decode
+validated twice (a frame that rate 33's repeat criteria reject before the decode was validated once,
+and is now copied as well). The frame decoders already decoded from a copy of their frame; they take
+it after clearing the result, which is why a frame laid on the result still differs below. With a
+bit buffer apart from what the call writes nothing changes (the harness above, and the 606 hashes).
 
 Two sweeps of a scratch program (outside the repository) on Debug builds with AddressSanitizer and
-UndefinedBehaviorSanitizer, which end a case at their first report. "Differs" compares the status,
-the result and every buffer the call writes with those of the same call made from equal buffers
-with the input in storage of its own:
+UndefinedBehaviorSanitizer, which end a case at their first report. "Differs" compares the returned
+status and every byte of the caller's buffers the call writes into (the states, the sample buffer,
+the result, the bit output, a frame output) with those of the same call made from equal buffers with
+the input in storage of its own. An encoder's or the TETRA decoder's own context is not compared,
+and no frame after the swept one is decoded:
 
 | Swept | Cases | `dd84c55`: ended by a sanitizer | `dd84c55`: differs | The fix: ended | The fix: differs |
 |---|---|---|---|---|---|
@@ -13135,7 +13138,7 @@ whatever the writes leave). Not swept: more than one buffer out of place at a ti
 objects that overlap in part.
 
 **The suites and the analyzers**, on `3d2ea88` (the last commit of code and tests: the decoder
-change, `test_bit_buffer_overlap` and the third review's test changes): the ten configurations'
+change, `test_bit_buffer_overlap` and the later changes to the null frame's tests): the ten configurations'
 suites pass (76, 56, 76, 76, 77, 77, 56, 56, 76 and 76 tests, in the order above, one test more
 than before in each), the golden hashes unchanged; so do the consumers' plain Release configure
 (77 tests), CI's Alpine commands in its pinned image (64 tests, GCC 15.2.0, musl) and an
@@ -13192,26 +13195,30 @@ The decoder change, measured apart: `193067b` against `c874d9d`, on DVSI's `clea
 (3,700 frames each, reframed), in the same three builds. Instructions per decoded frame, the same
 counter with address-space randomization off (with it on, P25's count takes one of two values about
 100 instructions a frame apart from run to run, in every revision; with it off every run of one
-binary gives one count); hard and soft decisions give the same difference in every cell:
+binary gives one count); hard and soft decisions give the same difference in instructions in every
+cell, and the percentages are of the hard-decision count (of the soft-decision count they are up to
+0.002 smaller in size):
 
 | | dev-release | GCC's plain Release configure | Clang Release, SIMD, fast-math, LTO |
 |---|---|---|---|
 | D-STAR | -34.7 (-0.042%) | -28.9 (-0.030%) | -76.4 (-0.085%) |
 | Rate 33 | -19.1 (-0.021%) | -22.8 (-0.021%) | -33.1 (-0.033%) |
-| P25 | +22.4 (+0.025%) | -28.4 (-0.028%) | -27.5 (-0.030%) |
+| P25 | +22.4 (+0.026%) | -28.4 (-0.028%) | -27.5 (-0.030%) |
 
-A data path copies the bits once and validates them once, where it validated them twice: fewer
-instructions in eight of the nine cells. The one increase is P25 in dev-release, and it is not work
+A data path whose frame reaches its decode copies the bits once and validates them once, where it
+validated them twice: fewer instructions in eight of the nine cells. The one increase is P25 in dev-release, and it is not work
 added: counted by function on a short run (callgrind), the decoder itself runs 20.6 instructions a
 frame more although its validation went, its listing differing in register allocation and a spill
 inside a loop, and the data path 4.6 fewer. (The change's first version, `9074e42`, copied and
 validated twice in a data path and read P25's bits through a local array: 12 to 13 instructions a
 frame more in D-STAR and rate 33 and 124 in P25, in dev-release; `767f43b` replaced it for that, and
 `c874d9d` took out three tests of the decode's result that could no longer fire.)
-The encoders of rate 33 and P25 run the public parameter decoder once a frame on their own output,
-which now copies the bits: per encoded frame (DVSI's `clean.pcm`, 3,700 frames) rate 33 +12.0, +9.3
-and -7.9 instructions in the three builds (0.004% at most) and P25 +83.1, +18.0 and -18.7 (0.041% at
-most); D-STAR's encoder does not call it and is unchanged to the instruction.
+The encoders of rate 33 and P25 run the public parameter decoder on their own output, which now
+copies the bits: once for a speech frame (rate 33's encoder not at all for a tone it detects, P25's
+more than once for a frame it tries as a tone). Per encoded frame of DVSI's `clean.pcm` (3,700
+frames), rate 33 +12.0, +9.3 and -7.9 instructions in the three builds (0.004% at most) and P25
++83.1, +18.0 and -18.7 (0.041% at most); D-STAR's encoder does not call it and is unchanged to the
+instruction.
 
 Its time, by the declared procedure (dev-release, pairs of runs alternating, 7 pairs and 21 where
 the first seven spread by more than 1%, other builds running), the change's time per frame over
