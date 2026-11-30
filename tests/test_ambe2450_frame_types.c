@@ -1481,6 +1481,17 @@ test_silence_codes_by_row(void) {
                 assert(voice_kind == MBE_AMBE2450_FRAME_VOICE);
                 (void)voice_kind;
                 prev = cur;
+                /* A current model other than the history (another voice
+                 * frame decoded from a copy of it), so that a decode that
+                 * wrote one over the other shows. */
+                {
+                    char next[49];
+                    mbe_parms scratch = prev;
+                    pack_b(next, k_voice_next);
+                    const int next_kind = mbe_decodeAmbe2450Parms(next, &cur, &scratch);
+                    assert(next_kind == MBE_AMBE2450_FRAME_VOICE && cur.L != prev.L);
+                    (void)next_kind;
+                }
                 const mbe_parms cur_before = cur, prev_before = prev;
                 const int decoded = mbe_decodeAmbe2450Parms(d, &cur, &prev);
                 assert(decoded
@@ -1513,13 +1524,12 @@ test_silence_codes_by_row(void) {
                 memset(got, 0x5A, sizeof(got));
                 const int hard_errors = mbe_decodeAmbe3600x2450Frame((const char (*)[24])fr, got, &r);
                 assert(hard_errors == 0 && memcmp(got, d, sizeof(got)) == 0);
-                assert((r.flags & MBE_PROCESS_FLAG_C0_VALID) != 0u && (r.flags & MBE_PROCESS_FLAG_SOFT_INPUT) == 0u);
+                assert(r.flags == MBE_PROCESS_FLAG_C0_VALID);
                 mbe_initProcessResult(&r);
                 memset(got, 0x5A, sizeof(got));
                 const int soft_errors = mbe_decodeAmbe3600x2450SoftFrame((const mbe_soft_bit(*)[24])soft, got, &r);
                 assert(soft_errors == 0 && memcmp(got, d, sizeof(got)) == 0);
-                assert((r.flags & (MBE_PROCESS_FLAG_C0_VALID | MBE_PROCESS_FLAG_SOFT_INPUT))
-                       == (MBE_PROCESS_FLAG_C0_VALID | MBE_PROCESS_FLAG_SOFT_INPUT));
+                assert(r.flags == (MBE_PROCESS_FLAG_C0_VALID | MBE_PROCESS_FLAG_SOFT_INPUT));
                 (void)hard_errors;
                 (void)soft_errors;
 

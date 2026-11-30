@@ -605,14 +605,20 @@ test_silence_gain_paths(void) {
 /*
  * A frame that decodes no model (an erasure: b0 121, and b0 124 under row 16;
  * a tone frame) reads the history's gain as its stored bytes only: from a
- * history holding a signalling NaN it raises no invalid-operation flag (an x87
- * load of that float would, as the decode's first form did) and leaves the
- * history's bytes as they were. Where <fenv.h> has no FE_INVALID the check is
- * left out, and says so.
+ * history holding a signalling NaN it returns its frame kind, leaves the
+ * history's bytes as they were and, where the flag means something
+ * (MBELIB_TEST_FENV_INVALID: an unoptimized IEEE build, the 32-bit Debug
+ * build's x87 among them, which caught the decode's first form), raises no
+ * invalid-operation flag. Elsewhere (optimized or fast-math builds, MSVC, or
+ * no FE_INVALID) the flag is not read, and the test says so.
  */
 static void
 test_snan_history_not_loaded(void) {
-#if defined(FE_INVALID)
+#if defined(MBELIB_TEST_FENV_INVALID) && defined(FE_INVALID)
+    const int read_flag = 1;
+#else
+    const int read_flag = 0;
+#endif
     static const uint32_t snan = UINT32_C(0x7F800001);
     char frames[3][49];
     const int erasure[9] = {121, 0, 31, 0, 0, 0, 0, 0, 0};
@@ -643,9 +649,14 @@ test_snan_history_not_loaded(void) {
         mbe_parms cur, prev, enhanced;
         mbe_initMbeParms(&cur, &prev, &enhanced);
         memcpy(&prev.gamma, &snan, sizeof(snan));
+        int raised = 0;
+#if defined(MBELIB_TEST_FENV_INVALID) && defined(FE_INVALID)
         feclearexcept(FE_INVALID);
+#endif
         const int kind = mbe_decodeAmbe2450Parms(frames[k], &cur, &prev);
-        const int raised = fetestexcept(FE_INVALID) != 0;
+#if defined(MBELIB_TEST_FENV_INVALID) && defined(FE_INVALID)
+        raised = fetestexcept(FE_INVALID) != 0;
+#endif
         uint32_t after;
         memcpy(&after, &prev.gamma, sizeof(after));
         assert(kind == want[k] && !raised && after == snan);
@@ -653,10 +664,11 @@ test_snan_history_not_loaded(void) {
         (void)raised;
         (void)want;
     }
-    puts("r33 gain cap: a frame that decodes no model loads no float from the history's gain");
-#else
-    puts("r33 gain cap: FE_INVALID not available here; the signalling-NaN history check is left out");
-#endif
+    if (read_flag) {
+        puts("r33 gain cap: a frame that decodes no model loads no float from the history's gain (flag read)");
+    } else {
+        puts("r33 gain cap: a frame that decodes no model leaves the history's gain (invalid flag not read here)");
+    }
 }
 
 int
