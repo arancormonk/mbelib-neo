@@ -785,7 +785,8 @@ mbe_ambe2450_capped_gain(float sum) {
  *                Not null.
  * @param prev_mp In/out: last valid voice frame (prediction history). Not
  *                null.
- * @return An MBE_AMBE2450_FRAME_* value.
+ * @return An MBE_AMBE2450_FRAME_* value, never a status error: those are the
+ *         entry point's.
  */
 static int
 mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parms* prev_mp) {
@@ -1534,9 +1535,6 @@ mbe_processAmbe2450Dataf_internal(float* aout_buf, mbe_process_result* result, c
     }
 
     kind = mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
-    if (kind < 0) {
-        return kind;
-    }
     ambe2450_process_frame(aout_buf, result, bits, kind, cur_mp, prev_mp, prev_mp_enhanced);
     return result ? result->total_errors : total_errors;
 }

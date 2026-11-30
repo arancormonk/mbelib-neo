@@ -640,7 +640,9 @@ mbe_ambe2400_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, c
  * mbe_decodeAmbe2400Parms() on bits an entry point has taken (mbe_take_bits()):
  * its own validated copy, in storage this decode does not write. It writes
  * cur_mp between its reads, so it is never handed a caller's buffer. cur_mp
- * and prev_mp are not null.
+ * and prev_mp are not null. Returns the frame's class (0, a tone index or
+ * MBE_AMBE2400_FRAME_LOST), never a status error: those are the entry
+ * point's.
  */
 static int
 ambe2400_decode_parms(const char bits[49], mbe_parms* cur_mp, mbe_parms* prev_mp) {
@@ -1489,9 +1491,6 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
     struct ambe2400_amplitudes amp;
     const int held = ambe2400_take_held_amplitudes(cur_mp, prev_mp, prev_mp_enhanced, amp.repeated);
     bad = ambe2400_decode_parms(bits, cur_mp, prev_mp);
-    if (bad < 0) {
-        return bad;
-    }
     if (!held) {
         memcpy(amp.repeated, prev_mp->log2Ml, sizeof(amp.repeated));
     }

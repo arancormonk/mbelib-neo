@@ -1182,6 +1182,8 @@ imbe_tone_word(const mbe_parms* mp, int b0) {
  * bits an entry point has taken (mbe_take_bits()): its own validated copy, in
  * storage this decode does not write. It writes cur_mp between its reads, so
  * it is never handed a caller's buffer. cur_mp and prev_mp are not null.
+ * Returns 0 for a decoded frame and 1 for a pitch code that gives no model,
+ * never a status error: those are the entry point's.
  */
 static int
 imbe4400_decode_parms(const char bits[88], enum imbe_pitch pitch, mbe_parms* cur_mp, mbe_parms* prev_mp) {
@@ -2147,9 +2149,6 @@ mbe_processImbe4400Dataf_internal(float* aout_buf, mbe_process_result* result, c
     /* P25 plays DVSI's pitch for b0; ProVoice, with no DVSI reference, the nominal one. */
     bad = imbe4400_decode_parms(bits, imbe4400_is_provoice(result) ? IMBE_PITCH_NOMINAL : IMBE_PITCH_DVSI, cur_mp,
                                 prev_mp);
-    if (bad < 0) {
-        return bad;
-    }
     repeat_threshold = 10.0f + (40.0f * cur_mp->errorRate);
     repeat_required = imbe4400_repeat_required(bad, total_errors, c0_errors, c0_errors_valid, repeat_threshold);
 
