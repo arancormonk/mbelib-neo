@@ -969,9 +969,10 @@ from the same streams rebuilt here. The passages are DVSI's frames, so only leve
   `71dfaeb` minus the unit: -59.2, -61.1, -64.6, -70.6; at k 612 -52.8, -52.1, -62.5, -63.5). The last
   synthesized frame there is still the repeat of that speech that the tone's first frame faded out
   under the tone; a lost frame after a single tone silences it (#156), and a voice frame did not.
-  Now a b0 124 frame right after a tone is synthesized against a copy of the last synthesized frame
-  with its amplitudes and its unvoiced overlap cleared (`mbe_ambe2400_null_frame_after_tone()`), the
-  copy's pitch, voicing, phases and pulse train as they stand, and the tone's tail fades out over the
+  Now a b0 124 frame right after a tone is synthesized against the last synthesized frame with its
+  amplitudes and its unvoiced overlap cleared (`mbe_ambe2400_null_frame_after_tone()`; cleared in
+  place, since the frame's own model replaces that state right after and nothing reads it between),
+  its pitch, voicing, phases and pulse train as they stand, and the tone's tail fades out over the
   first 80 samples as before. The second half then plays -94.9, -88.0, -83.5 and -78.4 dBFS at k 393
   (its first two steps 0.59 and 1.30 int16 units rms, 19 and 7 dB under the unit), -92.5, -86.6,
   -80.0 and -75.6 at k 612 and -88.0, -84.0, -77.1 and -73.6 at k 951 (-71.4, -75.5, -71.4, -71.1
@@ -1004,7 +1005,9 @@ from the same streams rebuilt here. The passages are DVSI's frames, so only leve
   held-tone word (at any volume, whether the error level muted the tone or not) or the repeat count of
   the frame before at or past the limit. With one state object in two roles the frame renders as
   before. Voice frames of every other pitch code after a tone or after the repeat limit's mute render
-  as before (after the mute they start from the history, as on the units of #156). No decode of
+  as before: after the mute they start from the history, as on the units of #156, where the history
+  can be rebuilt, and fade in from silence from the initial state or from a history held from an
+  uncorrectable C0 word, as before. No decode of
   DVSI's vectors changes: none holds a b0 124 frame that plays ([November 2026: the D-STAR null frame
   after a tone and after the repeat limit](#november-2026-the-d-star-null-frame-after-a-tone-and-after-the-repeat-limit)).
 - Not measured: the unit played one null payload (b2 4), after one tone (index 32, volume 180) and
@@ -13497,7 +13500,9 @@ change was measured.
 a tone and after the repeat limit's mute"; #218): the gate sets (`7ab75e3`, the branch's first commit),
 the rules and their tests (`b141919`), one more test (`763f31c`), and the review's round: tests and
 golden sequences, the gate declarations' wording and these documents (the library's sources are
-`b141919`'s throughout). The rules have no fitted constant; their evidence is the AMBE-3003 report in that
+`b141919`'s), and after the review's third round the first rule's silencing done in place rather than
+on a copy (`eea46ed`), whose output and stored state are the copy's on every call the harness makes
+(below). The rules have no fitted constant; their evidence is the AMBE-3003 report in that
 section. What follows shows what does not move and what the change costs.
 
 Read before the gate sets were declared: scratch builds of the two rules (environment switches,
@@ -13560,7 +13565,18 @@ address-space randomization off, two runs of each binary agreeing within 600 ins
 plain Release configure, by hard and by soft decisions: DVSI's `dstar/clean.bit` (3,700 frames) -0.018%
 and -0.019%; the same with three tone frames and the null frame in every 20 frames -0.017% and -0.017%;
 with five lost frames and the null frame in every 20 frames -9.1% and -8.9% (the start from the history
-synthesizes two scratch frames, which the null frame there no longer does).
+synthesizes two scratch frames, which the null frame there no longer does). Those are `b141919`'s
+figures; with the silencing in place (`eea46ed`): -0.013% and -0.013%, -0.42% and -0.42%, -9.1% and
+-8.9%.
+
+Stack (GCC's `-fstack-usage`, dev-release's flags, with link-time optimization off and on):
+`mbe_processAmbe2400Dataf()`, into which the D-STAR path's synthesis is inlined, takes 4,480 and 4,608
+bytes on `71dfaeb`. The first form of the first rule synthesized against a copy of the last synthesized
+frame, a whole parameter set on the stack of every voice frame, and took 12,448 and 12,544 (`ff7473c`,
+found in review); clearing that state in place, which the frame's own model replaces right after
+(`eea46ed`), takes 4,480 and 4,640. The harness, run on `ff7473c` against `eea46ed` in Debug,
+dev-release and 32-bit Release with every call required to give the same output and stored state,
+passed in all three.
 
 **Tests and mutations** (docs/testing.md). Twenty-four mutations of `src/ambe/ambe3600x2400.c` in each
 configuration, each run with
@@ -13568,8 +13584,8 @@ the truth table first and last, every one failing the file in Debug and in dev-r
 predicate always 0; the tone condition removed or inverted, and the caller passing no tone; the
 repeat-limit condition removed, inverted or made strict; the frame-class test removed; the null model
 removed, or told by its count or its pitch alone; aliasing allowed, in all pairings and in each one;
-the copy keeping its amplitudes, or its unvoiced overlap; the bypass of the start from the history
-ignored; the copy not used in the synthesis; and the review's four, the null frame's own amplitudes
+the last frame keeping its amplitudes, or its unvoiced overlap, under the first rule; the bypass of
+the start from the history ignored; the first rule's silencing skipped; and the review's four, the null frame's own amplitudes
 halved before the commit under either rule, an error-muted frame under the second rule playing digital
 zero, a NaN written into the first sample after the first rule's crossfade, and the noise overlap a
 frame under the second rule leaves cleared after its synthesis (caught by the frames after it, call

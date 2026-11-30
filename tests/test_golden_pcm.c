@@ -301,10 +301,14 @@ check_ambe_sequence(const char* name, const struct golden_ambe_codec* codec, uin
  * 71dfaeb (Debug, NOTONES, SIMD Debug with each kernel, dev-release and its
  * NOTONES twin, GCC's plain Release configure, the two Clang fast-math LTO
  * builds, 32-bit Release and Debug) the largest difference was 4.2e-6 of a
- * block's level (Clang fast-math LTO). What it cannot tell: a change that keeps
- * every block's level within the tolerance, such as a phase or polarity change
- * or a shift within a block of a steady tone, or a change outside the window;
- * the hashes, where compared, tell those.
+ * block's level (Clang fast-math LTO). The limit of what these sequences
+ * check: exact hashes only in the strict builds (GOLDEN_AMBE_STRICT), which CI
+ * compares by bits; elsewhere repeatability, and this block RMS of the float
+ * windows against 71dfaeb, which cannot see a polarity flip, a shift within a
+ * block, or a fault on the 16-bit path alone (nor a change outside the
+ * windows). The behaviour of a b0 124 frame after a tone or the repeat limit
+ * itself is covered in every build by test_ambe2400_frame_types, against
+ * independent renderings.
  */
 static const double golden_dstar_tone_window[2][GOLDEN_DSTAR_BLOCKS_MAX] = {
     {2.890533678e+03, 2.447612457e+03, 1.705222761e+03, 6.340260462e+02, 3.283115233e+02, 3.283115291e+02,
