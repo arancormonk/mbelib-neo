@@ -311,7 +311,10 @@ enum mbe_frame_mark {
      * frame's end, stands at this frame's mid-frame too: DVSI's rate-33
      * decoder plays it through the first 10 ms of a silence frame and
      * crossfades to the silence model over the second, the pulse train
-     * running on through the frame. */
+     * running on through the frame. A D-STAR b0 124 frame that holds the
+     * frame before is rendered so too (mbe_ambe2400_null_frame_holds()): its
+     * model carries the mark through that synthesis call alone, and D-STAR's
+     * decoder never writes it. */
     MBE_FRAME_MARK_PREVIOUS_HELD = 3,
     /* A P25 tone sent as voice frames, played as DVSI's decoder plays it: the
      * model is the tone model (imbe7200x4400.c), and the frame's own model

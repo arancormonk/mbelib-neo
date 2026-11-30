@@ -17,10 +17,12 @@
  */
 
 #include <assert.h>
+#include <float.h>
 #include <math.h>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
+#include <stddef.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -30,6 +32,7 @@
 #include "ambe_common.h"
 #include "mbe_adaptive.h"
 #include "mbe_pcm_convert.h"
+#include "mbe_subframe.h"
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
@@ -2754,6 +2757,1008 @@ test_invalid_held_tone(void) {
     puts("held tones: a word counts only with a tone D-STAR plays");
 }
 
+/* ---- b0 124 after a frame that was heard: the model before stands at mid-frame (#218) ---- */
+
+/* The frame-muted bit of the word a frame leaves in Vl[0] of its history
+ * (ambe3600x2400.c), as a test forges it there. A voice frame that does not
+ * leave a tone reads it for one thing only, whether the frame before was
+ * heard, so a stream with it forged before a b0 124 frame is that stream's
+ * twin with the hold switched off. */
+#define WORD_FRAME_MUTED (1 << 17)
+
+struct triple {
+    mbe_parms cur, prev, enh;
+};
+
+/* The parameter bits of the D-STAR null frame (b0 124, b2 4). */
+static void
+null_bits(char d[49]) {
+    static const unsigned char null_frame[9] = {0x9E, 0x8D, 0x32, 0x88, 0x26, 0x1A, 0x3F, 0x61, 0xE8};
+    char fr[4][24];
+    mbe_process_result r;
+    assert_status(mbe_decodeDStarDVData(null_frame, fr), 0);
+    assert_status(mbe_decodeAmbe3600x2400Frame((const char (*)[24])fr, d, &r), 0);
+}
+
+/* The parameter bits of a lost frame (b0 125). */
+static void
+lost_bits(char d[49]) {
+    pack_voice(d, 125, 0);
+}
+
+/* One frame through the parameter-bit path with a clean result. */
+static unsigned
+clean_frame(float out[160], const char d[49], struct triple* s) {
+    mbe_process_result r;
+    make_result(&r, 0);
+    assert_status(mbe_processAmbe2400Dataf(out, &r, d, &s->cur, &s->prev, &s->enh), 0);
+    return r.flags;
+}
+
+/* What stands before the b0 124 frame. */
+enum lead {
+    LEAD_VOICED,   /* eight frames of one fully voiced model */
+    LEAD_UNVOICED, /* eight frames with no voiced band, at b0 34 */
+    LEAD_PULSED,   /* eight frames with no voiced band at a reserved pitch code whose own model emits a pulse */
+    LEAD_RESET,    /* nothing: the initial state */
+};
+
+static void
+lead_in(enum lead lead, struct triple* s) {
+    char d[49];
+    float out[160];
+    mbe_setThreadRngSeed(1);
+    mbe_initMbeParms(&s->cur, &s->prev, &s->enh);
+    /* The initial AMBE model, as the path's first call makes the generic
+     * initial state: done here so that a reference rendered from the state
+     * before the first frame starts from what that frame starts from. */
+    mbe_ensureAmbeDefaults_common(&s->cur, &s->prev, &s->enh);
+    if (lead == LEAD_RESET) {
+        return;
+    }
+    /* b0 96: of the pulsed state's patterns, every channel pulsed in the
+     * frame's own subframe and none at mid-frame, so the frame's own model
+     * emits the pulse, MBE_PULSED_DELAY samples into the frame after it. */
+    pack_voice(d, (lead == LEAD_VOICED) ? 40 : ((lead == LEAD_UNVOICED) ? 34 : 96), (lead == LEAD_VOICED) ? 15 : 0);
+    for (int f = 0; f < 8; ++f) {
+        (void)clean_frame(out, d, s);
+    }
+}
+
+static double
+span_rms(const float* x, int n) {
+    double energy = 0.0;
+    for (int i = 0; i < n; ++i) {
+        energy += (double)x[i] * (double)x[i];
+    }
+    return sqrt(energy / (double)n);
+}
+
+/*
+ * Whether the library computes its floats as written (see the same switch in
+ * test_ambe2450_frame_types.c): with MBELIB_ENABLE_FAST_MATH the library's own
+ * call of its synthesis and this test's call of the same function may be
+ * compiled otherwise (link-time inlining), so a frame against a reference this
+ * test renders through the library is compared bit for bit in an IEEE build
+ * and within a few units in the last place of the reference's peak under
+ * fast-math. What that tolerance cannot tell apart is a change under 1e-6 of a
+ * frame's peak; the mutations named beside the tests below that change a
+ * frame's samples move them by percents of it, and those that change none are
+ * caught by a returned mark, a stored pulse count or the predicate's table,
+ * which no tolerance touches. Two streams the library runs the same way are
+ * compared bit for bit in every build.
+ */
+#if defined(MBELIB_TEST_LIBRARY_FAST_MATH) || defined(__FAST_MATH__) || defined(_M_FP_FAST)
+#define K_LIBRARY_FAST_MATH 1
+#else
+#define K_LIBRARY_FAST_MATH 0
+#endif
+
+static int
+rendered_matches(const float* out, const float* want, int n, int tolerant) {
+    double peak = 0.0;
+    for (int i = 0; i < n; ++i) {
+        peak = fmax(peak, fabs((double)want[i]));
+    }
+    const double bound = 8.0 * (double)FLT_EPSILON * peak;
+    for (int i = 0; i < n; ++i) {
+        if (!float_is(out[i], want[i]) && !(tolerant && fabs((double)out[i] - (double)want[i]) <= bound)) {
+            printf("sample %d: %g against the reference's %g\n", i, (double)out[i], (double)want[i]);
+            return 0;
+        }
+    }
+    return 1;
+}
+
+static int
+same_samples(const float* a, const float* b, int n) {
+    for (int i = 0; i < n; ++i) {
+        if (!float_is(a[i], b[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * The frame a decoded voice frame plays, rendered here through the library's
+ * own synthesis as the D-STAR path calls it: `committed` is the model the
+ * frame committed to its history (the state the path copies before it
+ * enhances and synthesizes, as a run of the same frame returns it in prev_mp),
+ * `last` the last synthesized frame before it; with `held`, the model carries
+ * MBE_FRAME_MARK_PREVIOUS_HELD for the synthesis and the decoder's mark of a
+ * b0 124 frame after it. `model`, if given, gets the model as the synthesis
+ * leaves it, which the path moves to prev_mp_enhanced.
+ */
+static void
+render_voice_frame(float out[160], const mbe_parms* committed, const mbe_parms* last, int held, mbe_parms* model) {
+    mbe_parms cur = *committed, before = *last;
+    const float rm0 = mbe_spectralAmpEnhanceWithRm0(&cur, MBE_HIGH_BAND_GAIN_AMBE2400);
+    if (held) {
+        mbe_set_frame_mark(&cur, MBE_FRAME_MARK_PREVIOUS_HELD);
+    }
+    mbe_synthesizeSpeechWithPreEnhRm0Startf(out, &cur, &before, rm0, MBE_MUTE_NOISE_COMFORT, MBE_VOICED_SYNTHESIS_DVSI,
+                                            MBE_AMPLITUDE_LIMIT_SPEC, MBE_SYNTHESIS_CONTINUES,
+                                            MBE_OUTPUT_LIMITED_FULL_SCALE);
+    if (held) {
+        mbe_set_frame_mark(&cur, MBE_FRAME_MARK_PITCH_ABSENT);
+    }
+    if (model) {
+        *model = cur;
+    }
+}
+
+/* The states the path hands the rule for the frame `d` after the states `s`:
+ * the current model as the decoder leaves it, with the word of a frame that
+ * is not muted. Returns the frame's class. */
+static int
+decoded_for_rule(const struct triple* s, const char d[49], struct triple* t) {
+    *t = *s;
+    const int frame_class = mbe_decodeAmbe2400Parms(d, &t->cur, &t->prev);
+    assert(frame_class >= 0);
+    t->cur.Vl[0] = 0;
+    return frame_class;
+}
+
+/*
+ * When a b0 124 frame holds the frame before (mbe_ambe2400_null_frame_holds(),
+ * the one decision of the rule): a decoded voice frame (a lost frame has
+ * another class by the time the path asks) whose model is the one b0 124
+ * decodes to, after a frame that left no tone, was not muted by the error
+ * level and was not at the repeat limit, itself not muted by the error level,
+ * with three distinct states. The rule reads the frame's class, the decoded
+ * model (its pitch by bit pattern and its harmonic count: never the frame's
+ * bits again, which the decode may have overwritten in a caller's storage)
+ * and stored words; each condition alone decides, and nothing else in the
+ * states does. Every condition also fails one of the tests below when it is
+ * removed, but for four that rest on this table alone. Two are pairings of
+ * states: one object as the current model and the last synthesized frame, and
+ * all three one object, where the model a hold would keep is the frame's own
+ * and the two renderings are one (test_null_frame_unheld_cases()). Two are
+ * the halves of the null model's test, its pitch and its harmonic count: the
+ * frames of the other tests are b0 124 or far from it, so a rule that read
+ * the pitch alone, or the count alone, plays them all the same; here a
+ * model with one of the two and not the other does not hold.
+ */
+static void
+test_null_frame_hold_conditions(void) {
+    struct triple s, t;
+    char null[49], d[49];
+    null_bits(null);
+    lead_in(LEAD_VOICED, &s);
+    const int null_class = decoded_for_rule(&s, null, &t);
+    assert(null_class == 0);
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &t.cur, &t.prev, &t.enh) == 1);
+    /* b0 124 alone of the 128 pitch codes, whatever its other fields: by the
+     * model the decoder leaves, and by its class for a code that is no voice
+     * frame. */
+    for (int b0 = 0; b0 < 128; ++b0) {
+        for (int other = 0; other < 2; ++other) {
+            struct triple u;
+            pack_voice(d, b0, other ? 15 : 0);
+            put_b2(d, other ? 63 : 0);
+            const int frame_class = decoded_for_rule(&s, d, &u);
+            assert(mbe_ambe2400_null_frame_holds(frame_class, 0, &u.cur, &u.prev, &u.enh) == (b0 == 124));
+        }
+    }
+    /* A frame that does not play its own decoded model: a lost frame or a tone,
+     * by its class, whatever model stands in the current state. */
+    assert(mbe_ambe2400_null_frame_holds(MBE_AMBE2400_FRAME_LOST, 0, &t.cur, &t.prev, &t.enh) == 0);
+    assert(mbe_ambe2400_null_frame_holds(32, 0, &t.cur, &t.prev, &t.enh) == 0);
+    /* The null model is its pitch and its harmonic count together. */
+    struct triple v = t;
+    v.cur.L = 15;
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &v.cur, &v.prev, &v.enh) == 0);
+    v = t;
+    v.cur.w0 = nextafterf(t.cur.w0, 1.0f);
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &v.cur, &v.prev, &v.enh) == 0);
+    /* The frame before left a tone (the caller's validated reading of its word). */
+    assert(mbe_ambe2400_null_frame_holds(0, 1, &t.cur, &t.prev, &t.enh) == 0);
+    /* The frame before was muted by the error level, or stood at the repeat limit. */
+    v = t;
+    v.prev.Vl[0] |= WORD_FRAME_MUTED;
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &v.cur, &v.prev, &v.enh) == 0);
+    v = t;
+    v.prev.repeatCount = MBE_MAX_FRAME_REPEATS - 1;
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &v.cur, &v.prev, &v.enh) == 1);
+    v.prev.repeatCount = MBE_MAX_FRAME_REPEATS;
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &v.cur, &v.prev, &v.enh) == 0);
+    v.prev.repeatCount = MBE_MAX_FRAME_REPEATS + 5;
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &v.cur, &v.prev, &v.enh) == 0);
+    /* The frame itself is muted by the error level (the word the path has
+     * just stored in the current model). */
+    v = t;
+    v.cur.Vl[0] |= WORD_FRAME_MUTED;
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &v.cur, &v.prev, &v.enh) == 0);
+    /* Every other bit of the two words, and the words of the last synthesized
+     * frame, decide nothing. */
+    v = t;
+    v.prev.Vl[0] |= ~WORD_FRAME_MUTED;
+    v.cur.Vl[0] |= ~WORD_FRAME_MUTED;
+    v.enh.Vl[0] = ~0;
+    v.enh.repeatCount = MBE_MAX_FRAME_REPEATS;
+    v.cur.repeatCount = MBE_MAX_FRAME_REPEATS;
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &v.cur, &v.prev, &v.enh) == 1);
+    /* One object in two roles, in any pairing, and in all three. */
+    assert(t.cur.repeatCount < MBE_MAX_FRAME_REPEATS);
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &t.cur, &t.prev, &t.cur) == 0);
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &t.cur, &t.cur, &t.enh) == 0);
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &t.cur, &t.prev, &t.prev) == 0);
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &t.cur, &t.cur, &t.cur) == 0);
+    puts("b0 124: holds after a frame that was heard, and only then");
+}
+
+/*
+ * The library plays the frame before a b0 124 frame on through that frame's
+ * first half and brings the frame's own model in over the second, as an
+ * AMBE-3003's reported waveform after speech and a ThumbDV's frame levels
+ * after speech and 16-sample levels from reset suggest (#218;
+ * docs/dvsi-parity.md "D-STAR b0 124"). After
+ * eight frames of one loud voiced model the null frame's first 80 samples stay
+ * at the level of that model (within 1 dB of the last 80 samples before it),
+ * and its last 40 lie at least 6 dB under its first 80. Before the rule the
+ * frame faded from its first sample: the mid-frame model was the log mean of
+ * the two, and the first 80 samples of this stream lay 3.6 dB under the model
+ * before (measured on the twin; +0.4 dB with the hold).
+ */
+static void
+test_null_frame_holds_the_frame_before(void) {
+    struct triple s;
+    char voiced[49], null[49];
+    float before[160], out[160];
+    pack_voice(voiced, 40, 15);
+    null_bits(null);
+    mbe_initMbeParms(&s.cur, &s.prev, &s.enh);
+    for (int f = 0; f < 8; ++f) {
+        (void)clean_frame(before, voiced, &s);
+    }
+    const unsigned flags = clean_frame(out, null, &s);
+    assert(
+        (flags & (MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_MUTE))
+        == 0u);
+    const double level_before = span_rms(before + 80, 80);
+    const double first = span_rms(out, 80);
+    const double last = span_rms(out + 120, 40);
+    assert(level_before > 100.0);
+    assert(fabs(20.0 * log10(first / level_before)) < 1.0);
+    assert(20.0 * log10(last / first) < -6.0);
+    puts("b0 124: the frame before plays on through its first half");
+}
+
+static void
+assert_same_triple(const struct triple* a, const struct triple* b, const char* what) {
+    assert_same_state(&a->cur, &b->cur, what);
+    assert_same_state(&a->prev, &b->prev, what);
+    assert_same_state(&a->enh, &b->enh, what);
+}
+
+/* The elements of the stored train: the pulse count, the pulse times and the
+ * pulse phase (mbe_subframe.h); the stored words follow them. */
+#define TRAIN_ELEMENTS (MBE_PULSE_HISTORY + 2)
+
+/* Two states that differ in nothing but the pulse train and the harmonic
+ * phases it gives: the model, the mark, the words, the error state, the
+ * unvoiced generator's seed and overlap, and the stored words after the train
+ * (the pulsed state's, the low cut's tracker and corner) are one, bit for bit. */
+static void
+assert_same_but_train(const mbe_parms* a, const mbe_parms* b, const char* what) {
+    mbe_parms x = *a, y = *b;
+    for (int i = 0; i < TRAIN_ELEMENTS; ++i) {
+        x.noiseOverlap[i] = 0.0f;
+        y.noiseOverlap[i] = 0.0f;
+    }
+    for (int l = 1; l <= 56; ++l) {
+        x.PHIl[l] = 0.0f;
+        y.PHIl[l] = 0.0f;
+        x.PSIl[l] = 0.0f;
+        y.PSIl[l] = 0.0f;
+    }
+    assert_same_state(&x, &y, what);
+}
+
+/* What a held frame leaves, against its twin with the hold off. */
+enum leaves {
+    LEAVES_THE_SAME,  /* every state, and the frames after, as the twin's */
+    LEAVES_ITS_TRAIN, /* the pulse train of the pulses it played, which is not the twin's */
+};
+
+/*
+ * A b0 124 frame from the states `base`, where it holds the frame before: it
+ * is the synthesis of its own model with the last synthesized model standing
+ * at mid-frame too (MBE_FRAME_MARK_PREVIOUS_HELD for that call), and its twin
+ * with the frame before forged as muted is the synthesis without the mark, as
+ * every b0 124 frame was before the rule; both references are rendered here
+ * through the library's synthesis from the model the frame committed. The
+ * frame leaves the decoder's mark of such a frame (MBE_FRAME_MARK_PITCH_ABSENT)
+ * in the three states and the history its twin commits. With `expect`
+ * LEAVES_THE_SAME every returned state is the twin's, field for field, and so
+ * are three voiced frames after it, samples and states. With
+ * LEAVES_ITS_TRAIN the pulse train and the harmonic phases it gives are the
+ * held synthesis's, not the twin's, everything else in the three states is
+ * still the twin's, bit for bit (assert_same_but_train()), and the voiced
+ * frame after it follows that train.
+ *
+ * Mutations these fail under: the predicate false (the frame is the unheld
+ * synthesis); any other mark (not the held synthesis); the mark not put back
+ * (the returned mark); the mark set before the commit (the committed
+ * history's mark, and the twin's state); a train reset after the synthesis
+ * (LEAVES_ITS_TRAIN).
+ */
+static void
+check_null_frame_held(const struct triple* base, const char test[49], enum leaves expect, const char* what) {
+    struct triple held = *base, twin = *base;
+    float out[160], twin_out[160], want[160], want_unheld[160];
+    mbe_parms want_model;
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    const unsigned flags = clean_frame(out, test, &held);
+    (void)clean_frame(twin_out, test, &twin);
+    assert(
+        (flags & (MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_MUTE))
+        == 0u);
+    render_voice_frame(want, &twin.prev, &base->enh, 1, &want_model);
+    render_voice_frame(want_unheld, &twin.prev, &base->enh, 0, NULL);
+    if (!rendered_matches(twin_out, want_unheld, 160, K_LIBRARY_FAST_MATH)) {
+        printf("%s: the twin with the hold off is not the synthesis without the mark\n", what);
+        assert(0);
+    }
+    if (!rendered_matches(out, want, 160, K_LIBRARY_FAST_MATH)) {
+        printf("%s: the frame is not the synthesis with the frame before held\n", what);
+        assert(0);
+    }
+    assert(!same_samples(out, twin_out, 160));
+    assert(mbe_frame_mark(&held.cur) == MBE_FRAME_MARK_PITCH_ABSENT
+           && mbe_frame_mark(&held.prev) == MBE_FRAME_MARK_PITCH_ABSENT
+           && mbe_frame_mark(&held.enh) == MBE_FRAME_MARK_PITCH_ABSENT);
+    assert_same_state(&held.prev, &twin.prev, what);
+    char voiced[49];
+    float after[160], twin_after[160];
+    pack_voice(voiced, 44, 15);
+    if (expect == LEAVES_THE_SAME) {
+        assert_same_triple(&held, &twin, what);
+        for (int f = 0; f < 3; ++f) {
+            (void)clean_frame(after, voiced, &held);
+            (void)clean_frame(twin_after, voiced, &twin);
+            assert_same_pcm(after, twin_after, 160, what);
+            assert_same_triple(&held, &twin, what);
+        }
+        return;
+    }
+    /* The train is the held synthesis's and not the twin's: the pulse count
+     * (element 0, a whole number stored as a float), then the pulse times and
+     * the pulse phase, and the harmonic phases, as rendered_matches() compares
+     * a reference. Nothing else differs from the twin, in any of the three
+     * states. */
+    assert(float_is(held.enh.noiseOverlap[0], want_model.noiseOverlap[0]));
+    assert(rendered_matches(held.enh.noiseOverlap + 1, want_model.noiseOverlap + 1, TRAIN_ELEMENTS - 1,
+                            K_LIBRARY_FAST_MATH));
+    assert(rendered_matches(held.enh.PHIl + 1, want_model.PHIl + 1, 56, K_LIBRARY_FAST_MATH));
+    assert(rendered_matches(held.enh.PSIl + 1, want_model.PSIl + 1, 56, K_LIBRARY_FAST_MATH));
+    assert(!same_samples(held.enh.noiseOverlap, twin.enh.noiseOverlap, TRAIN_ELEMENTS));
+    assert_same_but_train(&held.enh, &twin.enh, what);
+    assert_same_but_train(&held.cur, &twin.cur, what);
+    (void)clean_frame(after, voiced, &held);
+    (void)clean_frame(twin_after, voiced, &twin);
+    assert(!same_samples(after, twin_after, 160));
+}
+
+/*
+ * After each kind of frame, and from the initial state, the b0 124 frame is
+ * the held synthesis and leaves what its twin leaves: the committed history,
+ * the mark, the unvoiced generator's seed and overlap, the low cut's tracker,
+ * the pulsed-state words and the pulse train, and so the frames after it,
+ * sample for sample. A frame of the pulsed state before it plays its pulse in
+ * the b0 124 frame's first interval in both (the pattern belongs to the last
+ * frame's own model, not to the copy held at mid-frame).
+ */
+static void
+test_null_frame_is_the_held_synthesis(void) {
+    static const enum lead leads[] = {LEAD_VOICED, LEAD_UNVOICED, LEAD_PULSED, LEAD_RESET};
+
+    static const char* const names[] = {"after voice", "after an unvoiced frame", "after a pulsed frame", "from reset"};
+    char null[49], loud[49];
+    struct triple base;
+    null_bits(null);
+    pack_voice(loud, 124, 0);
+    for (size_t i = 0; i < sizeof(leads) / sizeof(leads[0]); ++i) {
+        lead_in(leads[i], &base);
+        check_null_frame_held(&base, null, LEAVES_THE_SAME, names[i]);
+        check_null_frame_held(&base, loud, LEAVES_THE_SAME, names[i]);
+    }
+    /* A voiced model of the low bands alone before it. */
+    char low[49];
+    float out[160];
+    lead_in(LEAD_RESET, &base);
+    pack_voice(low, 40, 8);
+    for (int f = 0; f < 8; ++f) {
+        (void)clean_frame(out, low, &base);
+    }
+    check_null_frame_held(&base, null, LEAVES_THE_SAME, "after a frame voiced in its low bands");
+    check_null_frame_held(&base, loud, LEAVES_THE_SAME, "after a frame voiced in its low bands");
+
+    /* The pulse the pulsed frame's own model emits sounds in the b0 124
+     * frame's first interval, held or not. With that pulse suppressed (the
+     * stored word saying that the frame's mid-frame model had emitted one,
+     * which no frame of this code stores) the first 80 samples are others, in
+     * the frame and in its twin alike. */
+    lead_in(LEAD_PULSED, &base);
+    assert(float_is_zero(base.enh.noiseOverlap[MBE_PULSED_SLOT]));
+    for (int unheld = 0; unheld < 2; ++unheld) {
+        struct triple emits = base, silenced = base;
+        float with_pulse[160], without[160];
+        silenced.enh.noiseOverlap[MBE_PULSED_SLOT] = MBE_PULSED_EMITTED;
+        if (unheld) {
+            emits.prev.Vl[0] |= WORD_FRAME_MUTED;
+            silenced.prev.Vl[0] |= WORD_FRAME_MUTED;
+        }
+        (void)clean_frame(with_pulse, loud, &emits);
+        (void)clean_frame(without, loud, &silenced);
+        assert(!same_samples(with_pulse, without, 80));
+    }
+    puts("b0 124: the synthesis of its model with the last synthesized model at mid-frame");
+}
+
+static int
+has_voiced_band(const mbe_parms* mp) {
+    int voiced = 0;
+    for (int l = 1; l <= mp->L; ++l) {
+        voiced |= mp->Vl[l] == 1;
+    }
+    return voiced;
+}
+
+/*
+ * The cases where the held frame's pulse train is not its twin's
+ * (docs/dvsi-parity.md, "D-STAR b0 124"), none of them measured on a unit:
+ *  - the last synthesized model is voiced only in a band that covers no
+ *    500 Hz column (harmonic 3 alone, which adaptive smoothing can leave):
+ *    without the hold the train starts afresh, with it the harmonic sounds on
+ *    through the first half and the train runs on;
+ *  - adaptive smoothing voices a band of the b0 124 frame's own model (an
+ *    error rate above its threshold): the mid-frame model without the hold
+ *    lies between the two frames', with it it is the last frame's. After a
+ *    voiced frame of another pitch the two run the train at different
+ *    pitches, and so they do after the silent model a lost frame leaves
+ *    behind a single-frequency tone (that model with its magnitudes cleared:
+ *    the first half of the frame is silent either way); after a frame with no
+ *    voiced band, on the loud frame of this test, the train starts with the
+ *    frame without the hold and at mid-frame with it (other states leave the
+ *    two trains alike: a quiet frame voiced in its top bands alone).
+ * In each the frame is the held synthesis, the train it leaves is that
+ * synthesis's, everything else it leaves is its twin's, and the voiced frame
+ * after follows the train.
+ */
+static void
+test_null_frame_keeps_the_train_it_played(void) {
+    struct triple base;
+    char null[49], loud[49];
+    null_bits(null);
+    pack_voice(loud, 124, 0);
+    lead_in(LEAD_VOICED, &base);
+    for (int l = 1; l <= 56; ++l) {
+        base.enh.Vl[l] = (l == 3);
+    }
+    check_null_frame_held(&base, null, LEAVES_ITS_TRAIN, "after a model voiced at harmonic 3 alone");
+    struct triple held = base, twin = base;
+    float out[160];
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    (void)clean_frame(out, null, &held);
+    (void)clean_frame(out, null, &twin);
+    assert(!float_is_zero(held.enh.noiseOverlap[0]) && float_is_zero(twin.enh.noiseOverlap[0]));
+
+    lead_in(LEAD_VOICED, &base);
+    base.prev.errorRate = 0.08f;
+    base.enh.localEnergy = 10000.0f;
+    held = base;
+    (void)clean_frame(out, loud, &held);
+    assert(has_voiced_band(&held.enh) && held.enh.L == 14);
+    check_null_frame_held(&base, loud, LEAVES_ITS_TRAIN, "a b0 124 model that smoothing voices");
+
+    lead_in(LEAD_UNVOICED, &base);
+    base.prev.errorRate = 0.08f;
+    base.enh.localEnergy = 10000.0f;
+    held = base;
+    (void)clean_frame(out, loud, &held);
+    assert(has_voiced_band(&held.enh) && !has_voiced_band(&base.enh));
+    twin = base;
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    (void)clean_frame(out, loud, &twin);
+    /* On this loud frame the train starts with the frame without the hold
+     * and at mid-frame with it: 6 pulses kept against 3. */
+    assert(float_is(held.enh.noiseOverlap[0], 3.0f) && float_is(twin.enh.noiseOverlap[0], 6.0f));
+    check_null_frame_held(&base, loud, LEAVES_ITS_TRAIN, "a b0 124 model that smoothing voices, after an unvoiced one");
+
+    /* A quiet one (the lowest gain index), which smoothing voices in its top
+     * two harmonics alone: there the two trains are one (3 pulses each), and
+     * so is everything the frame leaves. */
+    char quiet[49];
+    pack_voice(quiet, 124, 0);
+    put_b2(quiet, 0);
+    lead_in(LEAD_UNVOICED, &base);
+    base.prev.errorRate = 0.08f;
+    base.enh.localEnergy = 1.0f;
+    held = base;
+    twin = base;
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    (void)clean_frame(out, quiet, &held);
+    (void)clean_frame(out, quiet, &twin);
+    assert(held.enh.L == 14);
+    for (int l = 1; l <= 14; ++l) {
+        assert(held.enh.Vl[l] == (l >= 13));
+    }
+    assert(float_is(held.enh.noiseOverlap[0], 3.0f) && float_is(twin.enh.noiseOverlap[0], 3.0f));
+    check_null_frame_held(&base, quiet, LEAVES_THE_SAME,
+                          "a quiet b0 124 model that smoothing voices in two harmonics, after an unvoiced one");
+
+    char tone[49], lost[49];
+    pack_tone(tone, 126, 32, 180);
+    lost_bits(lost);
+    lead_in(LEAD_VOICED, &base);
+    (void)clean_frame(out, tone, &base);
+    (void)clean_frame(out, tone, &base);
+    (void)clean_frame(out, lost, &base);
+    assert(base.prev.Vl[0] == 0 && base.prev.repeatCount == 1);
+    base.prev.errorRate = 0.08f;
+    base.enh.localEnergy = 10000.0f;
+    held = base;
+    twin = base;
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    float twin_out[160];
+    (void)clean_frame(out, loud, &held);
+    (void)clean_frame(twin_out, loud, &twin);
+    assert(has_voiced_band(&held.enh));
+    for (int n = 0; n < 80; ++n) {
+        assert(float_is_zero(out[n]) && float_is_zero(twin_out[n]));
+    }
+    check_null_frame_held(&base, loud, LEAVES_ITS_TRAIN,
+                          "a b0 124 model that smoothing voices, after a tone's lost frame");
+    puts("b0 124: the train of the pulses the held frame played goes on");
+}
+
+/* A frame from `s` with a given result, through the parameter-bit path. */
+static unsigned
+result_frame(float out[160], const char d[49], struct triple* s, const mbe_process_result* result) {
+    mbe_process_result r = *result;
+    assert_status_ok(mbe_processAmbe2400Dataf(out, &r, d, &s->cur, &s->prev, &s->enh));
+    return r.flags;
+}
+
+/*
+ * A b0 124 frame that does not hold the frame before: from the states `base`
+ * and with `result`, it plays as its twin with the frame before forged as
+ * muted, sample for sample from sample `from` on (a frame that leaves a tone
+ * plays the tone's tail over its first 80 samples, which the forged word
+ * silences; the hold would move the second half too), with the same flags, and
+ * leaves the twin's states. Compared bit for bit in every build: the two runs
+ * differ in one stored bit that this frame reads for the hold alone.
+ * Mutation: the condition that keeps this frame from holding removed (the
+ * frame then is the held synthesis, which its twin is not).
+ */
+static void
+check_null_frame_not_held(const struct triple* base, const char test[49], const mbe_process_result* result, int from,
+                          const char* what) {
+    struct triple plain = *base, twin = *base;
+    float out[160], twin_out[160];
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    mbe_setThreadRngSeed(1);
+    const unsigned flags = result_frame(out, test, &plain, result);
+    mbe_setThreadRngSeed(1);
+    const unsigned twin_flags = result_frame(twin_out, test, &twin, result);
+    assert(flags == twin_flags);
+    assert_same_pcm(out + from, twin_out + from, (size_t)160 - (size_t)from, what);
+    assert_same_triple(&plain, &twin, what);
+}
+
+/*
+ * Where a b0 124 frame keeps the rendering it had before the rule:
+ *  - right after a tone, at any volume, 0 included, and after a stored word
+ *    of a tone D-STAR plays (the speech before the tone was not the last
+ *    thing heard);
+ *  - right after the repeat limit's mute, where the model the voice resumes
+ *    from stands in for the frame before;
+ *  - right after frames the error level muted, the library's own mute and
+ *    not a forged word: the first frame the level lets through is the
+ *    synthesis without the mark, as rendered here from the same states;
+ *  - with an uncorrectable C0 word, by hard or soft decisions: a lost frame;
+ *  - with one state object in two roles, in every pairing.
+ * A lost frame that repeats a b0 124 model is not held either: it is a
+ * repeat. A stored tone word whose index D-STAR does not play is no tone: the
+ * frame holds, as after the same stream without the word.
+ */
+static void
+test_null_frame_unheld_cases(void) {
+    static const int volumes[] = {180, 0};
+    struct triple base;
+    char null[49], tone[49], lost[49];
+    float out[160];
+    mbe_process_result clean, bad;
+    null_bits(null);
+    lost_bits(lost);
+    make_result(&clean, 0);
+    for (size_t v = 0; v < sizeof(volumes) / sizeof(volumes[0]); ++v) {
+        pack_tone(tone, 126, 32, volumes[v]);
+        lead_in(LEAD_VOICED, &base);
+        (void)clean_frame(out, tone, &base);
+        (void)clean_frame(out, tone, &base);
+        check_null_frame_not_held(&base, null, &clean, 80, "right after a tone");
+        /* The same word, forged on a history that played no tone. */
+        lead_in(LEAD_VOICED, &base);
+        base.prev.Vl[0] = (1 << 16) | (volumes[v] << 8) | 32;
+        check_null_frame_not_held(&base, null, &clean, 80, "after a stored word of a tone D-STAR plays");
+    }
+    lead_in(LEAD_VOICED, &base);
+    base.prev.Vl[0] = (1 << 16) | (180 << 8) | 255;
+    check_null_frame_held(&base, null, LEAVES_THE_SAME, "after a stored word of no tone");
+
+    lead_in(LEAD_VOICED, &base);
+    for (int f = 0; f < 5; ++f) {
+        (void)clean_frame(out, lost, &base);
+    }
+    assert(base.prev.repeatCount >= MBE_MAX_FRAME_REPEATS);
+    check_null_frame_not_held(&base, null, &clean, 0, "right after the repeat limit's mute");
+
+    /* Hard-decision voice frames that each report three corrections in both
+     * of their Golay words, the most a frame that still plays can report (the
+     * counts come in with the result, as a frame decoder gives them), raise
+     * the error level until it mutes, and thirty more of them take it well
+     * over the limit; clean frames then stay muted while it decays, up to the
+     * last one before a clean frame comes out unmuted. */
+    char voiced[49];
+    mbe_process_result noisy;
+    unsigned flags = 0u;
+    int muted_clean_frames = 0;
+    pack_voice(voiced, 40, 15);
+    make_result_c0(&noisy, 3, 3);
+    lead_in(LEAD_VOICED, &base);
+    for (int f = 0; f < 400 && (flags & MBE_PROCESS_FLAG_MUTE) == 0u; ++f) {
+        flags = result_frame(out, voiced, &base, &noisy);
+    }
+    assert((flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+    for (int f = 0; f < 30; ++f) {
+        flags = result_frame(out, voiced, &base, &noisy);
+        assert((flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+    }
+    for (int f = 0;; ++f) {
+        struct triple probe = base;
+        assert(f < 400);
+        if ((clean_frame(out, null, &probe) & MBE_PROCESS_FLAG_MUTE) == 0u) {
+            break;
+        }
+        flags = clean_frame(out, voiced, &base);
+        assert((flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+        ++muted_clean_frames;
+    }
+    assert(muted_clean_frames >= 1);
+    assert((base.prev.Vl[0] & WORD_FRAME_MUTED) != 0 && base.prev.repeatCount == 0);
+    struct triple released = base;
+    float want_unheld[160], want_held[160];
+    flags = clean_frame(out, null, &released);
+    assert(
+        (flags & (MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_MUTE))
+        == 0u);
+    render_voice_frame(want_unheld, &released.prev, &base.enh, 0, NULL);
+    render_voice_frame(want_held, &released.prev, &base.enh, 1, NULL);
+    assert(rendered_matches(out, want_unheld, 160, K_LIBRARY_FAST_MATH));
+    /* And the two renderings are far apart on this frame: their difference is
+     * over a tenth of the held one's level. */
+    float apart[160];
+    for (int n = 0; n < 160; ++n) {
+        apart[n] = want_held[n] - want_unheld[n];
+    }
+    assert(span_rms(apart, 160) > 0.1 * span_rms(want_held, 160));
+
+    /* A lost frame that repeats a b0 124 model is a repeat, not a b0 124
+     * frame: the model in the current state is the null model, and the frame's
+     * class alone says that it is not this frame's own. With a last
+     * synthesized model that a held rendering and an unheld one tell apart
+     * (voiced at harmonic 3 alone, as a caller's state can hold it), the lost
+     * frame plays as its twin. */
+    lead_in(LEAD_VOICED, &base);
+    (void)clean_frame(out, null, &base);
+    for (int l = 1; l <= 56; ++l) {
+        base.enh.Vl[l] = (l == 3);
+    }
+    check_null_frame_not_held(&base, lost, &clean, 0, "a lost frame that repeats a b0 124 model");
+
+    lead_in(LEAD_VOICED, &base);
+    make_uncorrectable_result(&bad, 4);
+    check_null_frame_not_held(&base, null, &bad, 0, "with an uncorrectable C0 word");
+    bad.flags |= MBE_PROCESS_FLAG_SOFT_INPUT;
+    check_null_frame_not_held(&base, null, &bad, 0, "with an uncorrectable C0 word, soft decisions");
+
+    /* One object in two roles: cur and last (the tolerated one state), cur and
+     * history, history and last, and all three. Every arrangement plays as its
+     * twin and leaves the twin's states, but the twin tells a held frame from
+     * an unheld one in the third alone (the history as the last synthesized
+     * frame). With the current model as the last synthesized frame too (the
+     * first, and all three) the model a hold would keep at mid-frame is the
+     * frame's own, so the two renderings are one: those two rest on the
+     * predicate's table (test_null_frame_hold_conditions()). With the current
+     * model as the history (the second) the frame's own word replaces the
+     * forged bit before the rule reads it, and that pairing is told by its
+     * level, below. */
+    for (int alias = 0; alias < 4; ++alias) {
+        struct triple plain, twin;
+        float twin_out[160];
+        lead_in(LEAD_VOICED, &plain);
+        twin = plain;
+        mbe_parms* const p_prev = (alias == 1 || alias == 3) ? &plain.cur : &plain.prev;
+        mbe_parms* const p_last = (alias == 0 || alias == 3) ? &plain.cur : ((alias == 2) ? p_prev : &plain.enh);
+        mbe_parms* const t_prev = (alias == 1 || alias == 3) ? &twin.cur : &twin.prev;
+        mbe_parms* const t_last = (alias == 0 || alias == 3) ? &twin.cur : ((alias == 2) ? t_prev : &twin.enh);
+        mbe_process_result r = clean, tr = clean;
+        t_prev->Vl[0] |= WORD_FRAME_MUTED;
+        assert_status(mbe_processAmbe2400Dataf(out, &r, null, &plain.cur, p_prev, p_last), 0);
+        assert_status(mbe_processAmbe2400Dataf(twin_out, &tr, null, &twin.cur, t_prev, t_last), 0);
+        assert(r.flags == tr.flags);
+        assert_same_pcm(out, twin_out, 160, "one state object in two roles");
+        assert_same_triple(&plain, &twin, "one state object in two roles");
+    }
+    /* The current model as the history too, the last synthesized frame apart:
+     * an unheld frame falls from its first sample (its first 80 samples lie
+     * 3.6 dB under the last 80 before it here), where a held one stays at the
+     * level of the frame before through its first half (within 1 dB with
+     * three states, test_null_frame_holds_the_frame_before()). */
+    struct triple s;
+    float before[160];
+    mbe_initMbeParms(&s.cur, &s.prev, &s.enh);
+    for (int f = 0; f < 8; ++f) {
+        (void)clean_frame(before, voiced, &s);
+    }
+    mbe_process_result r = clean;
+    assert_status(mbe_processAmbe2400Dataf(out, &r, null, &s.cur, &s.cur, &s.enh), 0);
+    assert((r.flags & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_MUTE)) == 0u);
+    assert(span_rms(before + 80, 80) > 100.0);
+    assert(20.0 * log10(span_rms(out, 80) / span_rms(before + 80, 80)) < -2.0);
+    puts("b0 124: after a tone or the repeat limit, as a lost frame, or with aliased states, as before the rule");
+}
+
+/*
+ * Where the rule applies without a measurement of DVSI's decoder behind it
+ * (docs/dvsi-parity.md), pinned as the library's behaviour:
+ *  - after an audible repeat of voice, the repeated model is held;
+ *  - in a run of b0 124 frames, each holds the one before;
+ *  - after a lost frame that followed a single-frequency tone, the model
+ *    before is silent (the tone's tail, then silence), so the frame's first
+ *    half is silent whether or not it holds, and it plays as its twin;
+ *  - a lost frame after a dual-frequency tone keeps the tone and its word, so
+ *    the frame after it does not hold;
+ *  - from the initial state the first 80 samples do not depend on the frame's
+ *    gain, as on a ThumbDV's 16-sample levels, where before the rule they
+ *    carried it.
+ * After the held frame, lost frames up to the repeat limit's fade and mute,
+ * and the voice after them, play as after its twin.
+ */
+static void
+test_null_frame_held_cases(void) {
+    struct triple base;
+    char null[49], loud[49], lost[49], tone[49], voiced[49];
+    float out[160], twin_out[160];
+    mbe_process_result clean;
+    null_bits(null);
+    lost_bits(lost);
+    pack_voice(loud, 124, 0);
+    pack_voice(voiced, 44, 15);
+    make_result(&clean, 0);
+
+    lead_in(LEAD_VOICED, &base);
+    (void)clean_frame(out, lost, &base);
+    assert(base.prev.repeatCount == 1);
+    check_null_frame_held(&base, null, LEAVES_THE_SAME, "after an audible repeat");
+
+    lead_in(LEAD_VOICED, &base);
+    (void)clean_frame(out, loud, &base);
+    check_null_frame_held(&base, loud, LEAVES_THE_SAME, "the second frame of a run");
+
+    pack_tone(tone, 126, 32, 180);
+    lead_in(LEAD_VOICED, &base);
+    (void)clean_frame(out, tone, &base);
+    (void)clean_frame(out, tone, &base);
+    (void)clean_frame(out, lost, &base);
+    assert(base.prev.Vl[0] == 0 && base.prev.repeatCount == 1);
+    struct triple ruled;
+    const int ruled_class = decoded_for_rule(&base, null, &ruled);
+    assert(ruled_class == 0);
+    assert(mbe_ambe2400_null_frame_holds(0, 0, &ruled.cur, &ruled.prev, &ruled.enh) == 1);
+    check_null_frame_not_held(&base, null, &clean, 0, "after a lost frame that followed a single tone");
+    (void)clean_frame(out, null, &base);
+    for (int n = 0; n < 80; ++n) {
+        assert(float_is_zero(out[n]));
+    }
+
+    pack_tone(tone, 126, 134, 180);
+    lead_in(LEAD_VOICED, &base);
+    (void)clean_frame(out, tone, &base);
+    (void)clean_frame(out, tone, &base);
+    (void)clean_frame(out, lost, &base);
+    assert((base.prev.Vl[0] & (1 << 16)) != 0);
+    check_null_frame_not_held(&base, null, &clean, 80, "after a lost frame that kept a dual tone");
+
+    /* From the initial state: three gains, one first half. */
+    static const int gains[] = {12, 34, 59};
+    /* Zero-initialised: MSVC (C4701) cannot see that the first pass fills it. */
+    float first[160] = {0};
+    for (size_t g = 0; g < sizeof(gains) / sizeof(gains[0]); ++g) {
+        lead_in(LEAD_RESET, &base);
+        put_b2(loud, gains[g]);
+        (void)clean_frame(out, loud, &base);
+        if (g == 0) {
+            memcpy(first, out, sizeof(first));
+        }
+        assert_same_pcm(out, first, 80, "the first half of a b0 124 frame from reset, by gain");
+        assert((g == 0) || !same_samples(out + 80, first + 80, 80));
+    }
+
+    /* Lost frames and voice after a held frame, against the same after its twin. */
+    struct triple held, twin;
+    lead_in(LEAD_VOICED, &held);
+    twin = held;
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    (void)clean_frame(out, null, &held);
+    (void)clean_frame(twin_out, null, &twin);
+    assert(!same_samples(out, twin_out, 160));
+    for (int f = 0; f < 8; ++f) {
+        const char* d = (f < 5) ? lost : voiced;
+        mbe_setThreadRngSeed(1);
+        (void)clean_frame(out, d, &held);
+        mbe_setThreadRngSeed(1);
+        (void)clean_frame(twin_out, d, &twin);
+        assert_same_pcm(out, twin_out, 160, "frames after a held b0 124 frame");
+        assert_same_triple(&held, &twin, "states after a held b0 124 frame");
+    }
+    puts("b0 124: held after a repeat, in a run and from reset; what follows is as after its twin");
+}
+
+/* Frame bits with a reliability for every bit. */
+static void
+soft_frame_at(const char fr[4][24], mbe_soft_bit soft[4][24], uint8_t reliability) {
+    for (int i = 0; i < 4; ++i) {
+        for (int j = 0; j < 24; ++j) {
+            soft[i][j].bit = (uint8_t)fr[i][j];
+            soft[i][j].reliability = reliability;
+        }
+    }
+}
+
+/*
+ * The decisions around the rule, by entry point and by kind of decision.
+ *  - Every entry point plays the held frame: the parameter-bit, hard-frame and
+ *    soft-frame paths (clean bits at reliability 255, 1 and 0, the highest,
+ *    the lowest that is a confidence and "unknown"), in float and 16-bit, give
+ *    one frame and leave one state.
+ *  - A frame the error level mutes is heard by nobody and renders as before
+ *    the rule: a hard-decision frame at a stored error level over the mute's
+ *    plays the mute noise and leaves its twin's states, where its
+ *    soft-decision twin from the same states, which the level does not mute,
+ *    holds. The frame before is a model voiced at harmonic 3 alone, after
+ *    which a held frame and an unheld one leave different pulse trains, so
+ *    the states tell the two apart.
+ */
+static void
+test_null_frame_hold_by_decision(void) {
+    struct triple base, s;
+    char null[49], d[49], fr[4][24];
+    /* Zero-initialised: each path fills the float frame or the 16-bit one,
+     * which MSVC (C4701) cannot follow to the comparison of the same one. */
+    float want[160], out[160] = {0};
+    short pcm[160] = {0}, want_pcm[160];
+    mbe_soft_bit soft[4][24];
+    mbe_process_result r;
+    null_bits(null);
+    air_frame(null, fr);
+    lead_in(LEAD_VOICED, &base);
+    struct triple want_state = base;
+    (void)clean_frame(want, null, &want_state);
+    to_int16(want, want_pcm);
+    for (int path = 0; path < 9; ++path) {
+        const int is_pcm = (path % 2) == 0;
+        s = base;
+        if (path == 0) {
+            make_result(&r, 0);
+            assert_status(mbe_processAmbe2400Data(pcm, &r, null, &s.cur, &s.prev, &s.enh), 0);
+        } else if (path == 1) {
+            assert_status(mbe_processAmbe3600x2400Framef(out, &r, (const char (*)[24])fr, d, &s.cur, &s.prev, &s.enh),
+                          0);
+        } else if (path == 2) {
+            assert_status(mbe_processAmbe3600x2400Frame(pcm, &r, (const char (*)[24])fr, d, &s.cur, &s.prev, &s.enh),
+                          0);
+        } else {
+            soft_frame_at((const char (*)[24])fr, soft, (path < 5) ? 255 : ((path < 7) ? 1 : 0));
+            if (!is_pcm) {
+                assert_status(mbe_processAmbe3600x2400SoftFramef(out, &r, (const mbe_soft_bit(*)[24])soft, d, &s.cur,
+                                                                 &s.prev, &s.enh),
+                              0);
+            } else {
+                assert_status(mbe_processAmbe3600x2400SoftFrame(pcm, &r, (const mbe_soft_bit(*)[24])soft, d, &s.cur,
+                                                                &s.prev, &s.enh),
+                              0);
+            }
+        }
+        if (is_pcm) {
+            assert(memcmp(pcm, want_pcm, sizeof(pcm)) == 0);
+        } else {
+            assert_same_pcm(out, want, 160, "the held frame by entry point");
+        }
+        assert_same_triple(&s, &want_state, "the held frame's states by entry point");
+    }
+
+    /* The frame itself under the error level's mute. */
+    lead_in(LEAD_VOICED, &base);
+    for (int l = 1; l <= 56; ++l) {
+        base.enh.Vl[l] = (l == 3);
+    }
+    base.prev.PSIl[0] = 400.0f; /* the stored error level, over the mute's 342 after its decay */
+    mbe_process_result hard, soft_result;
+    make_result(&hard, 0);
+    make_result(&soft_result, 0);
+    soft_result.flags |= MBE_PROCESS_FLAG_SOFT_INPUT;
+    s = base;
+    mbe_setThreadRngSeed(1);
+    const unsigned hard_flags = result_frame(out, null, &s, &hard);
+    assert((hard_flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+    assert(float_is_zero(s.enh.noiseOverlap[0]));
+    check_null_frame_not_held(&base, null, &hard, 0, "a frame the error level mutes");
+    s = base;
+    const unsigned soft_flags = result_frame(out, null, &s, &soft_result);
+    assert((soft_flags & MBE_PROCESS_FLAG_MUTE) == 0u);
+    assert(!float_is_zero(s.enh.noiseOverlap[0]));
+    struct triple twin = base;
+    float twin_out[160];
+    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
+    (void)result_frame(twin_out, null, &twin, &soft_result);
+    assert(!same_samples(out, twin_out, 160) && float_is_zero(twin.enh.noiseOverlap[0]));
+    puts("b0 124: one held frame by every entry point; a frame the error level mutes renders as before");
+}
+
+/*
+ * The rule reads the decoded model, never the frame's bits a second time. A
+ * caller's bit buffer is validated on entry and read by the decoder, which
+ * then writes the state; if that buffer overlaps the state (here the 49 bytes
+ * lie in the storage of the current model's Ml[1..14], which the decoder
+ * writes after it has read every bit), a later read finds other bytes, which
+ * need not even be bits. The frame holds, and leaves what it leaves, as with the bits
+ * in storage of their own. (A rule that read b0 from the buffer again did not
+ * hold here: 1942 against 3078 in the first half's level.)
+ */
+static void
+test_null_frame_bits_in_the_state(void) {
+    struct triple apart, inside;
+    char null[49];
+    float want[160], out[160];
+    mbe_process_result r;
+    null_bits(null);
+    lead_in(LEAD_VOICED, &apart);
+    inside = apart;
+    (void)clean_frame(want, null, &apart);
+    /* From the model's second magnitude on, as bytes of the state. */
+    char* const bits = (char*)&inside.cur + offsetof(mbe_parms, Ml) + sizeof(inside.cur.Ml[0]);
+    memcpy(bits, null, sizeof(null));
+    make_result(&r, 0);
+    assert_status(mbe_processAmbe2400Dataf(out, &r, bits, &inside.cur, &inside.prev, &inside.enh), 0);
+    assert_same_pcm(out, want, 160, "the frame's bits in the state's storage");
+    assert_same_triple(&inside, &apart, "the frame's bits in the state's storage");
+    puts("b0 124: the rule does not read the frame's bits after the decode");
+}
+
 int
 main(void) {
     test_voicing_bands();
@@ -2796,5 +3801,13 @@ main(void) {
     test_tone_volume_step();
     test_tone_played_frequencies();
     test_invalid_held_tone();
+    test_null_frame_hold_conditions();
+    test_null_frame_holds_the_frame_before();
+    test_null_frame_is_the_held_synthesis();
+    test_null_frame_keeps_the_train_it_played();
+    test_null_frame_unheld_cases();
+    test_null_frame_held_cases();
+    test_null_frame_hold_by_decision();
+    test_null_frame_bits_in_the_state();
     return 0;
 }

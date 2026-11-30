@@ -1530,6 +1530,28 @@ if(MBELIB_BUILD_TESTS)
     endif()
     add_test(NAME test_noise_determinism COMMAND test_noise_determinism)
 
+    # Parameter bits kept inside the caller's state: public entry points only.
+    add_executable(test_bit_buffer_overlap tests/test_bit_buffer_overlap.c)
+    target_link_libraries(
+        test_bit_buffer_overlap
+        PRIVATE ${MBELIB_EXEC_LINK_TGT}
+    )
+    target_include_directories(
+        test_bit_buffer_overlap
+        PRIVATE "${PROJECT_SOURCE_DIR}/include"
+    )
+    if(_SAN_CFLAGS)
+        target_compile_options(test_bit_buffer_overlap PRIVATE ${_SAN_CFLAGS})
+    endif()
+    if(_SAN_LDFLAGS)
+        target_link_options(
+            test_bit_buffer_overlap
+            BEFORE
+            PRIVATE ${_SAN_LDFLAGS}
+        )
+    endif()
+    add_test(NAME test_bit_buffer_overlap COMMAND test_bit_buffer_overlap)
+
     add_executable(test_params tests/test_params.c)
     # The WOLA invariant exercises private DSP symbols without exporting them.
     target_link_libraries(test_params PRIVATE mbe-static)
@@ -2244,6 +2266,7 @@ if(MBELIB_BUILD_TESTS)
         test_speech_analysis
         test_simd_numerics
         test_noise_determinism
+        test_bit_buffer_overlap
         test_params
         test_fixed_point
         test_tetra_decoder

@@ -62,7 +62,11 @@
  *       strictly. Hard bits must be exactly 0 or 1, and soft bit `bit` fields
  *       must be exactly 0 or 1. Invalid arguments return
  *       `MBE_STATUS_INVALID_ARGUMENT`; invalid bit values return
- *       `MBE_STATUS_INVALID_BITS`.
+ *       `MBE_STATUS_INVALID_BITS`. The parameter-bit entry points (the
+ *       `mbe_decode*Parms()` and `mbe_process*Data*()` functions) read
+ *       their bits once, on entry, before they write the state, the result
+ *       or the samples: bits kept in storage the call writes decode as the
+ *       same bits kept apart.
  *
  * @note Threading: processing APIs are reentrant when each stream has its own
  *       state: an `mbe_parms` triplet for IMBE/AMBE, an `mbe_tetra_decoder`

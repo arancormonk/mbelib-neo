@@ -636,17 +636,16 @@ mbe_ambe2400_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, c
     }
 }
 
-/**
- * @brief Decode AMBE 2400 parameters from demodulated bitstream.
- * @param ambe_d  Demodulated AMBE parameter bits (49).
- * @param cur_mp  Output: current frame parameters.
- * @param prev_mp Input: previous frame parameters (for prediction).
- * @return 0 for voice, a tone index (5..122, 128..147) for a tone frame, 2 for
- *         a frame that plays as a lost frame (b0 125..127: repeat the previous
- *         frame); only voice decodes cur_mp.
+/*
+ * mbe_decodeAmbe2400Parms() on bits an entry point has taken (mbe_take_bits()):
+ * its own validated copy, in storage this decode does not write. It writes
+ * cur_mp between its reads, so it is never handed a caller's buffer. cur_mp
+ * and prev_mp are not null. Returns the frame's class (0, a tone index or
+ * MBE_AMBE2400_FRAME_LOST), never a status error: those are the entry
+ * point's.
  */
-int
-mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_mp) {
+static int
+ambe2400_decode_parms(const char bits[49], mbe_parms* cur_mp, mbe_parms* prev_mp) {
 
     int L = 0;
     int Ji[5];
@@ -654,22 +653,13 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     float Cik[5][18];
     float Tl[57] = {0};
     float Ri[9];
-    int ret;
-
-    if (!cur_mp || !prev_mp) {
-        return MBE_STATUS_INVALID_ARGUMENT;
-    }
-    ret = mbe_validate_bits(ambe_d, 49u);
-    if (ret < 0) {
-        return ret;
-    }
 
 #ifdef AMBE_DEBUG
     fprintf(stderr, "\n");
 #endif
 
-    int b0 = ambe2400_decode_b0(ambe_d);
-    int special = ambe2400_special_frame(ambe_d, b0);
+    int b0 = ambe2400_decode_b0(bits);
+    int special = ambe2400_special_frame(bits, b0);
     if (special != 0) {
         return special;
     }
@@ -677,11 +667,11 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     ambe2400_setup_voice_model(cur_mp, b0, &L, &f0);
     float unvc = (float)0.2046 / sqrtf(cur_mp->w0);
 
-    ambe2400_decode_vuv(ambe_d, cur_mp, b0, L, f0);
+    ambe2400_decode_vuv(bits, cur_mp, b0, L, f0);
     mbe_ambe2400_mark_unvoiced_pitch(cur_mp, b0);
-    ambe2400_decode_gain(ambe_d, cur_mp);
-    ambe2400_decode_ri(ambe_d, Ri);
-    ambe2400_decode_cik(ambe_d, L, Ri, Cik, Ji);
+    ambe2400_decode_gain(bits, cur_mp);
+    ambe2400_decode_ri(bits, Ri);
+    ambe2400_decode_cik(bits, L, Ri, Cik, Ji);
     mbe_ambe2400_inverse_dct_tl(Cik, Ji, Tl);
     mbe_parms history;
     mbe_parms* predict_from = prev_mp;
@@ -695,6 +685,31 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     cur_mp->Vl[0] &= ~MBE_AMBE2400_HISTORY_BITS;
 
     return 0;
+}
+
+/**
+ * @brief Decode AMBE 2400 parameters from demodulated bitstream.
+ * @param ambe_d  Demodulated AMBE parameter bits (49).
+ * @param cur_mp  Output: current frame parameters.
+ * @param prev_mp Input: previous frame parameters (for prediction).
+ * @return 0 for voice, a tone index (5..122, 128..147) for a tone frame, 2 for
+ *         a frame that plays as a lost frame (b0 125..127: repeat the previous
+ *         frame); only voice decodes cur_mp.
+ */
+int
+mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_mp) {
+    /* The caller's bits, taken once (mbe_take_bits()): ambe_d is not read after this. */
+    char bits[49];
+    int ret;
+
+    if (!cur_mp || !prev_mp) {
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    ret = mbe_take_bits(ambe_d, bits, sizeof(bits));
+    if (ret < 0) {
+        return ret;
+    }
+    return ambe2400_decode_parms(bits, cur_mp, prev_mp);
 }
 
 /**
@@ -806,8 +821,8 @@ ambe2400_prior_error_level(const mbe_parms* prev_mp) {
 }
 
 static int
-ambe2400_prepare_process(mbe_process_result* result, const char ambe_d[49], mbe_parms* cur_mp, mbe_parms* prev_mp,
-                         mbe_parms* prev_mp_enhanced, int* total_errors) {
+ambe2400_prepare_process(mbe_process_result* result, const char ambe_d[49], char bits[49], mbe_parms* cur_mp,
+                         mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced, int* total_errors) {
     int ret;
 
     if (!cur_mp || !prev_mp || !prev_mp_enhanced || !total_errors) {
@@ -817,7 +832,8 @@ ambe2400_prepare_process(mbe_process_result* result, const char ambe_d[49], mbe_
     if (ret < 0) {
         return ret;
     }
-    ret = mbe_validate_bits(ambe_d, 49u);
+    /* Before the first write to the result or the states: the path reads `bits` from here on. */
+    ret = mbe_take_bits(ambe_d, bits, 49u);
     if (ret < 0) {
         return ret;
     }
@@ -1184,6 +1200,33 @@ ambe2400_last_frame_audible(const mbe_parms* prev_mp) {
     return !ambe2400_last_frame_muted(prev_mp) && prev_mp->repeatCount < MBE_MAX_FRAME_REPEATS;
 }
 
+/* Whether a decoded voice model is the one b0 124 decodes to
+ * (ambe2400_setup_voice_model()): the silence pitch, by its bit pattern, with
+ * its 14 harmonics. No other pitch code decodes to that pitch (the predicate's
+ * table in tests/test_ambe2400_frame_types.c decodes all 128; test_low_cut_range
+ * in tests/test_subframe_synthesis.c), so the model says what the frame's bits
+ * said. */
+static int
+ambe2400_null_model(const mbe_parms* mp) {
+    const float silence_w0 = MBE_AMBE_SILENCE_W0;
+    uint32_t have, want;
+    memcpy(&have, &mp->w0, sizeof(have));
+    memcpy(&want, &silence_w0, sizeof(want));
+    return mp->L == MBE_AMBE_SILENCE_L && have == want;
+}
+
+int
+mbe_ambe2400_null_frame_holds(int frame_class, int leaving_tone, const mbe_parms* cur_mp, const mbe_parms* prev_mp,
+                              const mbe_parms* prev_mp_enhanced) {
+    if (frame_class != 0 || !ambe2400_null_model(cur_mp)) {
+        return 0;
+    }
+    if (leaving_tone || !ambe2400_last_frame_audible(prev_mp) || (cur_mp->Vl[0] & MBE_AMBE2400_FRAME_MUTED) != 0) {
+        return 0;
+    }
+    return cur_mp != prev_mp && cur_mp != prev_mp_enhanced && prev_mp != prev_mp_enhanced;
+}
+
 /* Under the first tone frame, the last frame repeated, as a lost frame plays
  * it (the prediction history is unchanged), to be faded out. */
 static void
@@ -1342,10 +1385,19 @@ ambe2400_tone_outlasts_lost_frame(int index) {
  * last frame apart from this one to resume from after the repeat limit's
  * mute: the frame plays its own model, and commits it, as any voice frame
  * does with one state.
+ *
+ * With `holds` (mbe_ambe2400_null_frame_holds(): a b0 124 frame after a frame
+ * that was heard) the last synthesized model stands at this frame's mid-frame
+ * too: the model carries MBE_FRAME_MARK_PREVIOUS_HELD through the synthesis
+ * and gets the decoder's mark of such a frame back after it, so the history
+ * committed before and the last synthesized frame left after carry
+ * MBE_FRAME_MARK_PITCH_ABSENT as they always have (a repeat of the model, the
+ * repeat limit's fade and the frame after read what they read before the
+ * rule).
  */
 static void
 ambe2400_synthesize_voice(float* aout_buf, mbe_process_result* result, const struct ambe2400_amplitudes* amp,
-                          mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced) {
+                          mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced, int holds) {
     if (cur_mp->repeatCount < MBE_MAX_FRAME_REPEATS) {
         const int one_state = cur_mp == prev_mp_enhanced;
         if (prev_mp->repeatCount >= MBE_MAX_FRAME_REPEATS && !one_state) {
@@ -1354,9 +1406,16 @@ ambe2400_synthesize_voice(float* aout_buf, mbe_process_result* result, const str
         ambe2400_commit(cur_mp, prev_mp, amp);
         memcpy(cur_mp->log2Ml, amp->played, sizeof(cur_mp->log2Ml));
         float pre_enh_rm0 = mbe_spectralAmpEnhanceWithRm0(cur_mp, MBE_HIGH_BAND_GAIN_AMBE2400);
+        if (holds) {
+            mbe_set_frame_mark(cur_mp, MBE_FRAME_MARK_PREVIOUS_HELD);
+        }
         mbe_synthesizeSpeechWithPreEnhRm0Startf(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_COMFORT,
                                                 MBE_VOICED_SYNTHESIS_DVSI, MBE_AMPLITUDE_LIMIT_SPEC,
                                                 MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
+        if (holds) {
+            /* The mark a b0 124 frame decodes with (mbe_ambe2400_mark_unvoiced_pitch()). */
+            mbe_set_frame_mark(cur_mp, MBE_FRAME_MARK_PITCH_ABSENT);
+        }
         if (!one_state) {
             mbe_moveMbeParms(cur_mp, prev_mp_enhanced);
             memcpy(cur_mp->log2Ml, amp->committed, sizeof(cur_mp->log2Ml));
@@ -1397,7 +1456,8 @@ ambe2400_synthesize_frame(float* aout_buf, mbe_process_result* result, const cha
     if (leaving && repeat) {
         ambe2400_silence_after_tone(cur_mp, prev_mp_enhanced);
     }
-    ambe2400_synthesize_voice(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced);
+    const int holds = mbe_ambe2400_null_frame_holds(bad, leaving, cur_mp, prev_mp, prev_mp_enhanced);
+    ambe2400_synthesize_voice(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced, holds);
     /* The tone that went on fades out under the repeat limit's mute. */
     const int fades_out =
         (result->flags & MBE_PROCESS_FLAG_MUTE) == 0u || (outlasts && !ambe2400_error_rate_mutes(result, cur_mp));
@@ -1421,17 +1481,16 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
     if (!aout_buf) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
-    ret = ambe2400_prepare_process(result, ambe_d, cur_mp, prev_mp, prev_mp_enhanced, &total_errors);
+    /* The caller's bits, taken once (mbe_take_bits()): ambe_d is not read after this. */
+    char bits[49];
+    ret = ambe2400_prepare_process(result, ambe_d, bits, cur_mp, prev_mp, prev_mp_enhanced, &total_errors);
     if (ret < 0) {
         return ret;
     }
 
     struct ambe2400_amplitudes amp;
     const int held = ambe2400_take_held_amplitudes(cur_mp, prev_mp, prev_mp_enhanced, amp.repeated);
-    bad = mbe_decodeAmbe2400Parms(ambe_d, cur_mp, prev_mp);
-    if (bad < 0) {
-        return bad;
-    }
+    bad = ambe2400_decode_parms(bits, cur_mp, prev_mp);
     if (!held) {
         memcpy(amp.repeated, prev_mp->log2Ml, sizeof(amp.repeated));
     }
@@ -1439,7 +1498,7 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
     float history[57];
     int history_bits;
     bad = ambe2400_take_lost_frame(result, bad, cur_mp, history, &history_bits);
-    ambe2400_update_decode_state(ambe_d, bad, result, cur_mp, prev_mp);
+    ambe2400_update_decode_state(bits, bad, result, cur_mp, prev_mp);
     /* A voice frame decoded plays its own model; any other frame, the repeated
      * one (a tone's first frame, under the tone). */
     memcpy(amp.played, (bad == 0) ? cur_mp->log2Ml : amp.repeated, sizeof(amp.played));
@@ -1453,7 +1512,7 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
     if (cur_mp == prev_mp_enhanced) {
         memcpy(cur_mp->log2Ml, amp.played, sizeof(cur_mp->log2Ml));
     }
-    ambe2400_synthesize_frame(aout_buf, result, ambe_d, bad, &amp, cur_mp, prev_mp, prev_mp_enhanced);
+    ambe2400_synthesize_frame(aout_buf, result, bits, bad, &amp, cur_mp, prev_mp, prev_mp_enhanced);
     return result->total_errors;
 }
 

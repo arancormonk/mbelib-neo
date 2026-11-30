@@ -208,6 +208,46 @@ void mbe_ambe2400_inverse_dct_tl(float Cik[5][18], const int Ji[5], float Tl[57]
  * decoder-equivalent model both take their mark from it. */
 void mbe_ambe2400_mark_unvoiced_pitch(mbe_parms* cur_mp, int b0);
 
+/*
+ * Whether a D-STAR frame holds the frame before: the library's rule for how a
+ * b0 124 frame (the null frame among them) joins the frame before it, played
+ * on through the frame's first half with the frame's own model coming in over
+ * the second. An AMBE-3003's reported waveform after speech, and an
+ * AMBE-3000R's frame levels after speech and 16-sample levels from reset,
+ * support it there; its other cases are the library's
+ * (docs/dvsi-parity.md, "D-STAR b0 124"). The frame is then synthesized with
+ * the last synthesized model standing at mid-frame too
+ * (MBE_FRAME_MARK_PREVIOUS_HELD, for that synthesis alone: the decoder's mark
+ * of the frame stays MBE_FRAME_MARK_PITCH_ABSENT in every state it leaves).
+ * It holds when all of these do, and any other b0 124 frame renders as it did
+ * before the rule:
+ *  - the frame plays its own decoded model, and that model is b0 124's:
+ *    `frame_class` 0 (voice) and, in cur_mp as the decode has just left it,
+ *    the silence pitch by its bit pattern with its 14 harmonics, which no
+ *    other pitch code decodes to. A lost frame has the class
+ *    MBE_AMBE2400_FRAME_LOST by the time the path asks, one with an
+ *    uncorrectable C0 word included, by hard or soft decisions
+ *    (ambe2400_take_lost_frame()). The frame's bits are not read here: the
+ *    decode has written the state since they were validated, and a caller's
+ *    bit buffer that overlaps that state no longer holds them;
+ *  - the frame before left no tone: `leaving_tone` is the caller's reading of
+ *    the word it stored, counted only with an index D-STAR plays (at any
+ *    volume, 0 included, and with tones built out, NOTONES);
+ *  - the frame before was heard: not muted by the error level (the bit of the
+ *    word in prev_mp's Vl[0]) and not at the repeat limit (prev_mp's repeat
+ *    count), where a silent copy or the model the voice resumes from stands
+ *    in for it;
+ *  - the frame itself is heard: not muted by the error level (the same bit of
+ *    the word the path has stored in cur_mp's Vl[0] before it synthesizes);
+ *  - the three states are three objects: with one object in two roles there
+ *    is no last synthesized frame apart from the others.
+ * Every test reads an integer or a stored value as it stands, a float by its
+ * bit pattern; none is compared against a threshold. The states are caller
+ * state: a word or a count a caller forged decides as the decoder's own would.
+ */
+int mbe_ambe2400_null_frame_holds(int frame_class, int leaving_tone, const mbe_parms* cur_mp, const mbe_parms* prev_mp,
+                                  const mbe_parms* prev_mp_enhanced);
+
 /* Preserve the decoder's full update loop, including its previous-spectrum
  * fix-ups and Ml scaling. The encoder passes a private copy of prev_mp. */
 void mbe_ambe2400_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const float Tl[57], float unvc);

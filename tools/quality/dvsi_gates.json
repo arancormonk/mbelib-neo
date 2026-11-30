@@ -13008,5 +13008,115 @@
         "value": 0
       }
     ]
+  },
+  "dstar-null-frame-development": {
+    "description": "A D-STAR frame of pitch code b0 124 (the null frame among them) that follows a frame that was heard is synthesized with the last synthesized model standing at mid-frame too, as DVSI's decoder plays it on two units (docs/dvsi-parity.md, \"D-STAR b0 124\": an AMBE-3003's waveform after speech, issue #218; a ThumbDV's frame levels after speech and its 16-sample levels from reset, issue #106). Every other frame renders as before: a b0 124 frame right after a tone or a mute, one the error level mutes, a lost frame, and every frame of another pitch code. DVSI's vectors hold one b0 124 frame, dam_e5_hd frame 1102, whose C0 word is uncorrectable, so it plays as a lost frame; and the change is in D-STAR's path alone. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. The evidence for the rule is hardware data outside these sets; these sets only show that DVSI's vectors do not move. Measured before they were declared: a scratch build of the rule (an environment switch, outside the repository) decoded all 108 D-STAR bit files of DVSI's archive with the switch off and on, the held-out recordings irstia and mark among them, and no decode differed; the held-out partition is therefore not unread for D-STAR's decodes in this change set, and its set can show no more than the others do. The baseline is origin/main (dd84c55). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Development: every decode and every encoder row of the three modes the baseline's (the counters over the run).",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "dstar-null-frame-validation": {
+    "description": "A D-STAR frame of pitch code b0 124 (the null frame among them) that follows a frame that was heard is synthesized with the last synthesized model standing at mid-frame too, as DVSI's decoder plays it on two units (docs/dvsi-parity.md, \"D-STAR b0 124\": an AMBE-3003's waveform after speech, issue #218; a ThumbDV's frame levels after speech and its 16-sample levels from reset, issue #106). Every other frame renders as before: a b0 124 frame right after a tone or a mute, one the error level mutes, a lost frame, and every frame of another pitch code. DVSI's vectors hold one b0 124 frame, dam_e5_hd frame 1102, whose C0 word is uncorrectable, so it plays as a lost frame; and the change is in D-STAR's path alone. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. The evidence for the rule is hardware data outside these sets; these sets only show that DVSI's vectors do not move. Measured before they were declared: a scratch build of the rule (an environment switch, outside the repository) decoded all 108 D-STAR bit files of DVSI's archive with the switch off and on, the held-out recordings irstia and mark among them, and no decode differed; the held-out partition is therefore not unread for D-STAR's decodes in this change set, and its set can show no more than the others do. The baseline is origin/main (dd84c55). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Validation: every decode and every encoder row of the three modes the baseline's (the counters over the run).",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "dstar-null-frame-tones": {
+    "description": "A D-STAR frame of pitch code b0 124 (the null frame among them) that follows a frame that was heard is synthesized with the last synthesized model standing at mid-frame too, as DVSI's decoder plays it on two units (docs/dvsi-parity.md, \"D-STAR b0 124\": an AMBE-3003's waveform after speech, issue #218; a ThumbDV's frame levels after speech and its 16-sample levels from reset, issue #106). Every other frame renders as before: a b0 124 frame right after a tone or a mute, one the error level mutes, a lost frame, and every frame of another pitch code. DVSI's vectors hold one b0 124 frame, dam_e5_hd frame 1102, whose C0 word is uncorrectable, so it plays as a lost frame; and the change is in D-STAR's path alone. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. The evidence for the rule is hardware data outside these sets; these sets only show that DVSI's vectors do not move. Measured before they were declared: a scratch build of the rule (an environment switch, outside the repository) decoded all 108 D-STAR bit files of DVSI's archive with the switch off and on, the held-out recordings irstia and mark among them, and no decode differed; the held-out partition is therefore not unread for D-STAR's decodes in this change set, and its set can show no more than the others do. The baseline is origin/main (dd84c55). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Tones: every tone decode of the three modes the baseline's.",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "dstar-null-frame-channel": {
+    "description": "A D-STAR frame of pitch code b0 124 (the null frame among them) that follows a frame that was heard is synthesized with the last synthesized model standing at mid-frame too, as DVSI's decoder plays it on two units (docs/dvsi-parity.md, \"D-STAR b0 124\": an AMBE-3003's waveform after speech, issue #218; a ThumbDV's frame levels after speech and its 16-sample levels from reset, issue #106). Every other frame renders as before: a b0 124 frame right after a tone or a mute, one the error level mutes, a lost frame, and every frame of another pitch code. DVSI's vectors hold one b0 124 frame, dam_e5_hd frame 1102, whose C0 word is uncorrectable, so it plays as a lost frame; and the change is in D-STAR's path alone. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. The evidence for the rule is hardware data outside these sets; these sets only show that DVSI's vectors do not move. Measured before they were declared: a scratch build of the rule (an environment switch, outside the repository) decoded all 108 D-STAR bit files of DVSI's archive with the switch off and on, the held-out recordings irstia and mark among them, and no decode differed; the held-out partition is therefore not unread for D-STAR's decodes in this change set, and its set can show no more than the others do. The baseline is origin/main (dd84c55). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Channel errors (hard and soft decisions): every decode of the three modes the baseline's, dam_e5_hd with its one b0 124 frame among them.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "dstar-null-frame-final": {
+    "description": "A D-STAR frame of pitch code b0 124 (the null frame among them) that follows a frame that was heard is synthesized with the last synthesized model standing at mid-frame too, as DVSI's decoder plays it on two units (docs/dvsi-parity.md, \"D-STAR b0 124\": an AMBE-3003's waveform after speech, issue #218; a ThumbDV's frame levels after speech and its 16-sample levels from reset, issue #106). Every other frame renders as before: a b0 124 frame right after a tone or a mute, one the error level mutes, a lost frame, and every frame of another pitch code. DVSI's vectors hold one b0 124 frame, dam_e5_hd frame 1102, whose C0 word is uncorrectable, so it plays as a lost frame; and the change is in D-STAR's path alone. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change: every decode and every encoder row of D-STAR, P25 and rate 33 is to be the baseline's, by hash. The evidence for the rule is hardware data outside these sets; these sets only show that DVSI's vectors do not move. Measured before they were declared: a scratch build of the rule (an environment switch, outside the repository) decoded all 108 D-STAR bit files of DVSI's archive with the switch off and on, the held-out recordings irstia and mark among them, and no decode differed; the held-out partition is therefore not unread for D-STAR's decodes in this change set, and its set can show no more than the others do. The baseline is origin/main (dd84c55). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counter has a value only in a run that holds speech vectors, so it is declared in the development, validation and final sets and not in the tones or channel sets. Final (irstia and mark), scored once on a run of its own: a prediction of no change, which asks no gain and can show none: every decode and every encoder row of the three modes the baseline's.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
   }
 }
