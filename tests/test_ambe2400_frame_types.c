@@ -30,6 +30,7 @@
 
 #include "ambe3600x2400_internal.h"
 #include "ambe_common.h"
+#include "dstar_tone_train_oracle.h"
 #include "mbe_adaptive.h"
 #include "mbe_pcm_convert.h"
 #include "mbe_subframe.h"
@@ -527,7 +528,14 @@ foreign_mark_stream(int onset, mbe_parms* cur, mbe_parms* prev, mbe_parms* enh) 
  * the same stream with no mark there, through the frame after. With the last frame
  * played unvoiced and the history voiced, the repeat is an onset, and still
  * only the late onset acts, as it always has there (test_late_onset() in
- * test_subframe_synthesis.c).
+ * test_subframe_synthesis.c). One thing a mark's word does decide: a tone
+ * after a voiced frame continues that frame's pulse train only from models
+ * whose words are all a D-STAR voice decode's (no mark word but +0; P25's
+ * model of a D-STAR code's pitch carries its onset columns'), so a marked
+ * history would start the tone fresh where the unmarked one continues
+ * (test_ambe2400_tone_train). For the tone, both streams' histories carry a
+ * repeat count of 1, which withholds the continuation in both and changes
+ * nothing else a tone frame plays: the two still compare like with like.
  */
 static void
 test_foreign_marks_in_history(void) {
@@ -555,6 +563,10 @@ test_foreign_marks_in_history(void) {
                         if (target != 0) {
                             mbe_set_frame_mark(&enh[s], mark);
                         }
+                    }
+                    if (n == 1) {
+                        prev[0].repeatCount = 1; /* the tone starts fresh in both */
+                        prev[1].repeatCount = 1;
                     }
                     for (int s = 0; s < 2; ++s) {
                         mbe_process_result r;
@@ -1286,7 +1298,10 @@ test_one_state_held_history(void) {
  * tone, which goes on, to the voice (what it plays after that lost frame).
  * Outside the crossfades the output is the plain tone and the plain voice.
  * At volume 255 the tone passes full scale: its tail fades out from full
- * scale, and each crossfade is limited after the blend (full_scale()).
+ * scale, and each crossfade is limited after the blend (full_scale()). After
+ * this voiced speech the tone starts where the voiced frame's train leaves it
+ * (dstar_tone_train_oracle.h; the fresh start after speech with no voiced band:
+ * test_noise_overlap_across_a_tone(), lost_after_tone_run()).
  */
 static void
 tone_transitions_at(int volume) {
@@ -1308,7 +1323,9 @@ tone_transitions_at(int volume) {
     }
     /* The tone frame: the lost frame's speech fading out, the tone fading in. */
     mbe_parms tone_state = cur;
-    mbe_startToneDstar(&tone_state, 130); /* after a frame that was not a tone */
+    struct train_oracle train;
+    oracle_tone_start(&tone_state, &prev, &enh, 130, &train);
+    assert(train.continues);
     dstar_path_tone(plain, tone, &tone_state, 130);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
@@ -1357,7 +1374,8 @@ tone_transitions_at(int volume) {
     }
     assert((r.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
     tone_state = cur;
-    mbe_startToneDstar(&tone_state, 130); /* after a frame that was not a tone */
+    oracle_tone_start(&tone_state, &prev, &enh, 130, &train);
+    assert(!train.continues); /* after the repeat limit's mute */
     dstar_path_tone(plain, tone, &tone_state, 130);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
@@ -2412,7 +2430,9 @@ lost_after_tone_run(int unvoiced) {
     }
     before = prev;
     tone_state = cur;
-    mbe_startToneDstar(&tone_state, 32); /* after a frame that was not a tone */
+    struct train_oracle train;
+    oracle_tone_start(&tone_state, &prev, &enh, 32, &train);
+    assert(train.continues == !unvoiced);
     for (int i = 0; i < 2; ++i) {
         dstar_path_tone(plain, tone, &tone_state, 32);
         make_result(&r, 0);
@@ -2444,7 +2464,7 @@ lost_after_tone_run(int unvoiced) {
     assert_same_pcm(&prev.log2Ml[1], &before.log2Ml[1], (size_t)before.L, "history after the tone");
 }
 
-static void lost_after_dual_tone_run(int index);
+static void lost_after_dual_tone_run(int index, int unvoiced);
 
 /*
  * Lost frames after a dual tone, as on a DVMEGA DVstick 30 (#156): the tone
@@ -2456,15 +2476,20 @@ static void
 test_lost_after_dual_tone(void) {
     static const int indexes[] = {128, 143, 144, 147};
     for (size_t i = 0; i < sizeof(indexes) / sizeof(indexes[0]); ++i) {
-        lost_after_dual_tone_run(indexes[i]);
+        for (int unvoiced = 0; unvoiced <= 1; ++unvoiced) {
+            lost_after_dual_tone_run(indexes[i], unvoiced);
+        }
     }
     puts("lost frames after a dual tone: the tone goes on for three, fades out on the 4th");
 }
 
 static void
-lost_after_dual_tone_run(int index) {
+lost_after_dual_tone_run(int index, int unvoiced) {
     char voice[NVOICE][49], tone[49], b125[49];
     make_voice(voice);
+    for (int f = 0; unvoiced && f < NVOICE; ++f) {
+        memset(voice[f] + 38, 0, 4); /* b1 0: every band unvoiced */
+    }
     pack_tone(tone, 126, index, 180);
     memcpy(b125, voice[3], sizeof(b125));
     put_b0(b125, 125);
@@ -2479,7 +2504,9 @@ lost_after_dual_tone_run(int index) {
     }
     before = prev;
     tone_state = cur;
-    mbe_startToneDstar(&tone_state, index); /* after a frame that was not a tone */
+    struct train_oracle train;
+    oracle_tone_start(&tone_state, &prev, &enh, index, &train);
+    assert(train.continues == !unvoiced);
     for (int i = 0; i < 2; ++i) {
         dstar_path_tone(plain, tone, &tone_state, index);
         make_result(&r, 0);
@@ -2639,11 +2666,13 @@ float_is_zero(float x) {
  * 7968 steps of 2^-19 cycle per sample), the row tone first; call progress
  * 144..147 as AMBE+2's 160..163 (145: 161, harmonics 7 and 6 of 4642), the
  * upper first; single tones as AMBE+2's (30: harmonic 2 of 30720). The
- * nominal lookup is unchanged. A tone after a voice frame starts as a fresh
- * pulse train: past the crossfade, sample t of the tone from its first frame's
- * start is the amplitude times cos(2 pi F (t - 16) + p), p the output
- * high-pass's phase at F, within a few 1e-4 of the amplitude; the tone's
- * second frame goes on from there.
+ * nominal lookup is unchanged. A tone after a voice frame with no voiced band
+ * starts as a fresh pulse train: past the crossfade, sample t of the tone from
+ * its first frame's start is the amplitude times cos(2 pi F (t - 16) + p), p
+ * the output high-pass's phase at F, within a few 1e-4 of the amplitude; the
+ * tone's second frame goes on from there. After a heard voiced frame each
+ * component of harmonic number h of the tone's fundamental is h psi cycles
+ * further on, psi the train's offset (dstar_tone_train_oracle.h).
  */
 static void
 test_tone_played_frequencies(void) {
@@ -2691,33 +2720,46 @@ test_tone_played_frequencies(void) {
     if (float_is_zero(probe_out[40]) && float_is_zero(probe_out[41])) {
         return;
     }
-    mbe_parms cur, prev, enh;
-    mbe_process_result r;
-    float out[160];
-    mbe_initMbeParms(&cur, &prev, &enh);
-    for (int i = 0; i < 4; ++i) {
-        make_result(&r, 0);
-        assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i], &cur, &prev, &enh), 0);
-    }
     const double amplitude = sqrt(2.0) * 32768.0 * pow(10.0, mbe_tone_dstar_level_db(volume) / 20.0) / 7.0;
-    for (int f = 0; f < 2; ++f) {
-        make_result(&r, 0);
-        assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
-        assert((r.flags & MBE_PROCESS_FLAG_TONE) != 0u);
-        for (int n = (f == 0) ? 80 : 0; n < 160; ++n) {
-            const double t = (double)(160 * f + n);
-            double want = 0.0;
-            for (int harmonic = 7; harmonic <= 11; harmonic += 4) {
-                const double cycles = (double)harmonic * 7968.0 / 524288.0;
-                /* DVSI's fixed high-pass: a third-order Butterworth at 75 Hz. */
-                const double x = cycles * 8000.0 / 75.0;
-                const double high_pass = (1.5 * M_PI) - atan(x) - atan2(x, 1.0 - (x * x));
-                want += amplitude * cos((2.0 * M_PI * cycles * (t - 16.0)) + high_pass);
+    for (int voiced = 0; voiced <= 1; ++voiced) {
+        mbe_parms cur, prev, enh;
+        mbe_process_result r;
+        float out[160];
+        char lead[NVOICE][49];
+        memcpy(lead, voice, sizeof(lead));
+        for (int f = 0; !voiced && f < NVOICE; ++f) {
+            memset(lead[f] + 38, 0, 4); /* b1 0: every band unvoiced */
+        }
+        mbe_initMbeParms(&cur, &prev, &enh);
+        for (int i = 0; i < 4; ++i) {
+            make_result(&r, 0);
+            assert_status(mbe_processAmbe2400Dataf(out, &r, lead[i], &cur, &prev, &enh), 0);
+        }
+        struct train_oracle train;
+        oracle_train(&prev, &enh, 134, &train);
+        assert(train.continues == voiced && train.h1 == 7u && train.h2 == 11u);
+        const double psi = (double)train.offset / 4294967296.0; /* 0 when fresh */
+        for (int f = 0; f < 2; ++f) {
+            make_result(&r, 0);
+            assert_status(mbe_processAmbe2400Dataf(out, &r, tone, &cur, &prev, &enh), 0);
+            assert((r.flags & MBE_PROCESS_FLAG_TONE) != 0u);
+            for (int n = (f == 0) ? 80 : 0; n < 160; ++n) {
+                const double t = (double)(160 * f + n);
+                double want = 0.0;
+                for (int harmonic = 7; harmonic <= 11; harmonic += 4) {
+                    const double cycles = (double)harmonic * 7968.0 / 524288.0;
+                    /* DVSI's fixed high-pass: a third-order Butterworth at 75 Hz. */
+                    const double x = cycles * 8000.0 / 75.0;
+                    const double high_pass = (1.5 * M_PI) - atan(x) - atan2(x, 1.0 - (x * x));
+                    want +=
+                        amplitude
+                        * cos((2.0 * M_PI * cycles * (t - 16.0)) + high_pass + (2.0 * M_PI * (double)harmonic * psi));
+                }
+                assert(fabs((double)out[n] - want) < 3e-4 * amplitude);
             }
-            assert(fabs((double)out[n] - want) < 3e-4 * amplitude);
         }
     }
-    puts("tones: DVSI's frequencies, started as a fresh pulse train after voice");
+    puts("tones: DVSI's frequencies, started fresh after unvoiced speech, on the train after voiced speech");
 }
 
 /*
@@ -2728,7 +2770,10 @@ test_tone_played_frequencies(void) {
  * that was not one (the last frame's speech fading out under it, the fresh
  * start), the next voice frame without a tone's tail and a lost frame a plain
  * repeat: each plays as the stream without the word, bit for bit, and so does
- * the voice frame after it.
+ * the voice frame after it. (The tone frame after this voiced lead would
+ * continue its train in the stream without the word and not with it, since
+ * any word in Vl[0] withholds the continuation: both histories carry a repeat
+ * count of 1 there, which withholds it in both.)
  */
 static void
 test_invalid_held_tone(void) {
@@ -2750,6 +2795,12 @@ test_invalid_held_tone(void) {
                 assert_status(mbe_processAmbe2400Dataf(out, &r, voice[f], &cur, &prev, &enh), 0);
             }
             assert(prev.Vl[0] == 0);
+            if (k == 0) {
+                /* A word in Vl[0] withholds a tone's continuation of the voiced
+                 * train (test_ambe2400_tone_train); a repeat count of 1 in both
+                 * streams withholds it in both, so they compare like with like. */
+                prev.repeatCount = 1;
+            }
             mbe_parms pcur = cur, pprev = prev, penh = enh;
             prev.Vl[0] = (1 << 16) | indexes[i]; /* held, with the index */
             for (int f = 0; f < 2; ++f) {

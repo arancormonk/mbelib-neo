@@ -46,7 +46,7 @@
 /* The largest magnitude a model takes. */
 #define MAGNITUDE_LIMIT   1.0e30f
 /* Where noiseOverlap holds the pulse phase, after the count and the pulses. */
-#define PHASE_SLOT        (1 + MBE_PULSE_HISTORY)
+#define PHASE_SLOT        MBE_PULSE_PHASE_SLOT
 /* Where it holds whether the frame's mid-frame model emitted its pulse
  * (pulsed_frame()): exactly PULSED_EMITTED for one that did, 0 otherwise. */
 #define PULSED_SLOT       MBE_PULSED_SLOT

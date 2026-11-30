@@ -66,6 +66,10 @@
  * stream's (not emitted, not read, a count of 0). The TIA-102.BABA rendering
  * keeps its noise overlap in all these elements instead. */
 #define MBE_PULSE_HISTORY              32
+/* The pulse phase the train reached at the frame's end, in cycles of [0, 1)
+ * (mbe_subframe.c stores it; the D-STAR path reads it where a tone continues a
+ * voiced frame's train, ambe3600x2400.c). */
+#define MBE_PULSE_PHASE_SLOT           (1 + MBE_PULSE_HISTORY)
 #define MBE_PULSED_SLOT                (MBE_PULSE_HISTORY + 2)
 #define MBE_PULSED_EMITTED             1.0f
 #define MBE_PULSED_READ_SLOT           (MBE_PULSE_HISTORY + 3)

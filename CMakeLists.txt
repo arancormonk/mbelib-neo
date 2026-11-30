@@ -1589,6 +1589,7 @@ if(MBELIB_BUILD_TESTS)
             test_subframe_synthesis
             test_adaptive_equations
             test_ambe2400_frame_types
+            test_ambe2400_tone_train
             test_ambe2450_frame_types
             test_ambe2450_gain_cap
             test_untrusted_magnitudes
@@ -1643,6 +1644,15 @@ if(MBELIB_BUILD_TESTS)
         add_test(NAME ${_mbelib_private_test} COMMAND ${_mbelib_private_test})
     endforeach()
     unset(_mbelib_private_test)
+    # The D-STAR tone-train test checks that a pitch no normal float raises no
+    # division-by-zero flag; as for the encoder's overflow flag, the flags tell
+    # what the library computed only in an unoptimized IEEE build.
+    if(NOT MBELIB_ENABLE_FAST_MATH AND NOT MSVC)
+        target_compile_definitions(
+            test_ambe2400_tone_train
+            PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FENV_FLAGS=1>
+        )
+    endif()
     # The rate-33 gain history's signalling-NaN check reads the
     # invalid-operation flag, which, as the encoder's overflow check above,
     # means something only in an unoptimized IEEE build of the library and the
@@ -1760,7 +1770,10 @@ if(MBELIB_BUILD_TESTS)
         foreach(
             _mbelib_notones_test
             IN
-            ITEMS test_output_clip test_ambe2400_frame_types
+            ITEMS
+                test_output_clip
+                test_ambe2400_frame_types
+                test_ambe2400_tone_train
         )
             target_compile_definitions(
                 ${_mbelib_notones_test}
@@ -2299,6 +2312,7 @@ if(MBELIB_BUILD_TESTS)
         test_ambe2450_gain_cap
         test_untrusted_magnitudes
         test_ambe2400_frame_types
+        test_ambe2400_tone_train
         test_p25_tones
         test_p25_quiet_frames
         test_p25_rendering_copies

@@ -14,6 +14,7 @@
 #define MBELIB_NEO_INTERNAL_AMBE3600X2400_H
 
 #include <math.h>
+#include <stdint.h>
 
 #include "mbe_math.h"
 #include "mbe_validation.h"
@@ -280,6 +281,14 @@ int mbe_ambe2400_null_frame_after_tone(int frame_class, int leaving_tone, const 
  */
 int mbe_ambe2400_null_frame_after_mute(int frame_class, const mbe_parms* cur_mp, const mbe_parms* prev_mp,
                                        const mbe_parms* prev_mp_enhanced);
+
+/* The octave step a voiced frame's pulse train takes into a tone it runs on
+ * into (ambe3600x2400.c): `rate` the voice's pitch in 2^-35 cycle per sample
+ * (below 2^60), `tone` the tone's fundamental in 2^-19 cycle per sample; 1
+ * halves (the ratio rate / tone strictly inside (1.6, 2.4)), -1 doubles
+ * (strictly inside (0.4, 0.6)), 0 glides. Declared here so that a test can
+ * call it. */
+int mbe_ambe2400_tone_octave(uint64_t rate, unsigned tone);
 
 /* Preserve the decoder's full update loop, including its previous-spectrum
  * fix-ups and Ml scaling. The encoder passes a private copy of prev_mp. */
