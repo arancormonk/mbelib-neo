@@ -1653,6 +1653,17 @@ if(MBELIB_BUILD_TESTS)
             PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FENV_FLAGS=1>
         )
     endif()
+    # The rate-33 gain history's signalling-NaN check reads the
+    # invalid-operation flag, which, as the encoder's overflow check above,
+    # means something only in an unoptimized IEEE build of the library and the
+    # test; elsewhere the test checks the frame kind and the history's bytes
+    # alone.
+    if(NOT MBELIB_ENABLE_FAST_MATH AND NOT MSVC)
+        target_compile_definitions(
+            test_ambe2450_gain_cap
+            PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FENV_INVALID=1>
+        )
+    endif()
 
     add_executable(
         test_frame_paths
@@ -1794,6 +1805,13 @@ if(MBELIB_BUILD_TESTS)
         PRIVATE
             $<$<CONFIG:Debug>:MBELIB_TEST_STRICT_FLOAT=1;MBELIB_TEST_STRICT_INT16=1>
     )
+    # The D-STAR tone sequence's hashes and window differ with tones built out.
+    if(NOTONES)
+        target_compile_definitions(
+            test_golden_pcm
+            PRIVATE MBELIB_TEST_NOTONES=1
+        )
+    endif()
     if(_SAN_CFLAGS)
         target_compile_options(test_golden_pcm PRIVATE ${_SAN_CFLAGS})
     endif()

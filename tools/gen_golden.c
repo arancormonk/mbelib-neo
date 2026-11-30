@@ -108,5 +108,29 @@ main(int argc, char** argv) {
     }
     printf("GOLDEN_IMBE_TONE_F32_FNV1A=0x%08X\n", (unsigned)imbe_tone.f32);
     printf("GOLDEN_IMBE_TONE_S16_FNV1A=0x%08X\n", (unsigned)imbe_tone.s16);
+
+    // D-STAR transitions around a b0 124 frame's rules (see tests/golden_sequences.h)
+    static const char* const names[GOLDEN_DSTAR_TRANSITIONS] = {"TONE_AFTER_UNVOICED", "NULL_AFTER_SPEECH",
+                                                                "VOICE_AFTER_TONE"};
+    for (int k = 0; k < GOLDEN_DSTAR_TRANSITIONS; ++k) {
+        struct golden_hashes h;
+        if (golden_hash_dstar_transition((enum golden_dstar_transition)k, &h) != 0) {
+            fprintf(stderr, "D-STAR transition golden sequence decode failed\n");
+            return 1;
+        }
+        printf("GOLDEN_DSTAR_%s_F32_FNV1A=0x%08X\n", names[k], (unsigned)h.f32);
+        printf("GOLDEN_DSTAR_%s_S16_FNV1A=0x%08X\n", names[k], (unsigned)h.s16);
+        double rms[GOLDEN_DSTAR_BLOCKS_MAX];
+        int blocks = 0;
+        if (golden_dstar_window_rms((enum golden_dstar_transition)k, rms, &blocks) != 0) {
+            fprintf(stderr, "D-STAR transition window decode failed\n");
+            return 1;
+        }
+        printf("GOLDEN_DSTAR_%s_WINDOW_RMS=", names[k]);
+        for (int b = 0; b < blocks; ++b) {
+            printf("%s%.9e", b ? "," : "", rms[b]);
+        }
+        printf("\n");
+    }
     return 0;
 }

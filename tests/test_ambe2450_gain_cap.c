@@ -7,14 +7,18 @@
  * Rate 33's gain cap (docs/dvsi-parity.md, "Rate 33: the gain cap"): the gain
  * a frame decodes is min(13, Dg[b2] + 0.5 gamma(-1)), the capped value the
  * next frame's recursion reads, decided on the stored float by its bit
- * pattern. Through the public decoder: the recursion, its boundary and an
- * untrusted history; through the data and frame paths, float and 16-bit, hard
- * and soft: a stream that holds the top gain index plays at the capped level.
+ * pattern; a silence frame, which is never the history, plays the sum uncapped
+ * from a history of at most 13. Through the public decoder: the recursion, its
+ * boundary, an untrusted history and the silence frame's gain (one object for
+ * both models included); through the data and frame paths, float and 16-bit,
+ * hard and soft: a stream that holds the top gain index plays at the capped
+ * level, and a silence frame after it at the sum.
  * The gain levels used are the test's own copy of TIA-102.BABA-1 Annex E's
  * values (AmbeDg[] in the library); every sum is formed in float as the
  * decoder forms it, through volatile storage.
  */
 #include <assert.h>
+#include <fenv.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
@@ -195,7 +199,8 @@ test_untrusted_history(void) {
 }
 
 /* The other frames that decode a gain take the cap too: a band-grid row (18)
- * and a silence frame (pitch code 124). */
+ * and, from a history no decode leaves (30), a silence frame (pitch code 124,
+ * V/UV row 16; from a history of at most 13 it plays the sum, test_silence_gain()). */
 static void
 test_other_rows(void) {
     const uint32_t grid = bits_of(decode_gain(31, 18, 30.0f));
@@ -203,7 +208,7 @@ test_other_rows(void) {
     (void)grid;
     mbe_parms cur, prev, enhanced;
     char d[49];
-    const int b[9] = {124, 0, 31, 0, 0, 0, 0, 0, 0};
+    const int b[9] = {124, 16, 31, 0, 0, 0, 0, 0, 0};
     mbe_initMbeParms(&cur, &prev, &enhanced);
     prev.gamma = 30.0f;
     mbe_ambe2450_pack(b, d);
@@ -352,6 +357,320 @@ test_frame_paths(void) {
     puts("r33 gain cap: a stream at the top index plays at the capped level on every path");
 }
 
+/* A silence frame's 49 parameter bits: pitch code b0 (124 or 125), V/UV row
+ * `row` (16 to 23), gain index b2, the vector indices of voice_bits(). */
+static void
+silence_bits_at(char d[49], int b0, int row, int b2) {
+    const int b[9] = {b0, row, b2, 0, 0, 0, 0, 0, 0};
+    mbe_ambe2450_pack(b, d);
+}
+
+/* The standard silence code and row: b0 124, row 16. */
+static void
+silence_bits(char d[49], int b2) {
+    silence_bits_at(d, 124, 16, b2);
+}
+
+/* One silence frame (b0, row) through the public decoder from history `prev`:
+ * its stored gain, the history left as it was (the decoder does not write its
+ * gain). */
+static float
+decode_silence_gain_at(int b0, int row, int b2, float history) {
+    mbe_parms cur, prev, enhanced;
+    char d[49];
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    prev.gamma = history;
+    silence_bits_at(d, b0, row, b2);
+    const int kind = mbe_decodeAmbe2450Parms(d, &cur, &prev);
+    assert(kind == MBE_AMBE2450_FRAME_VOICE);
+    (void)kind;
+    assert(same_float(prev.gamma, history));
+    return cur.gamma;
+}
+
+static float
+decode_silence_gain(int b2, float history) {
+    return decode_silence_gain_at(124, 16, b2, history);
+}
+
+/*
+ * A silence frame plays the recursion's sum uncapped where the history is at
+ * most 13, as every history a decode leaves is, and the history it reads stays
+ * as it was (docs/dvsi-parity.md, "Rate 33: the gain cap"): from 13.0 at b2 31 the
+ * sum 13.374496 (a voice frame there stores 13.0), from 12.4 (a legal history
+ * under 13 whose sum passes 13) 13.0745, from 13.0 at b2 16 and from 0 the sum
+ * itself as before. Outside that range the frame takes the cap as any frame
+ * does: one float above 13 and 2 Dg[31] give 13.0, as do +infinity, 1e30 and
+ * FLT_MAX; a NaN stays a NaN; negative histories (-3, -1e30, -infinity) give
+ * the sum, which is under 13. The same at both silence codes (124, 125) and
+ * every silence row (16 to 23): from 13.0 and 12.4 the sum, from one float
+ * above 13 the cap. Its played magnitudes follow the gain stored:
+ * from 13.0 they lie above those from 11.0 (an uncapped sum either way) by the
+ * difference of the two sums, 1.0, where a capped silence frame would give
+ * 0.6255.
+ */
+static void
+test_silence_gain(void) {
+    const float above = float_of(CAP_BITS + 1u);
+    const float inf = float_of(UINT32_C(0x7F800000)), minus_inf = float_of(UINT32_C(0xFF800000));
+    const float sum13 = recursion_sum(DG_31, 13.0f), sum124 = recursion_sum(DG_31, 12.4f);
+    const float sum16 = recursion_sum(DG_16, 13.0f), sum0 = recursion_sum(DG_31, 0.0f);
+    const float sum_negative = recursion_sum(DG_5, -3.0f), sum_negative_huge = recursion_sum(DG_5, -1.0e30f);
+    /* Within the range: the sum, uncapped (a voice frame stores 13.0 there). */
+    const float from13 = decode_silence_gain(31, 13.0f), from124 = decode_silence_gain(31, 12.4f);
+    const float voice13 = decode_gain(31, 0, 13.0f), voice124 = decode_gain(31, 0, 12.4f);
+    const float from13_b16 = decode_silence_gain(16, 13.0f), from0 = decode_silence_gain(31, 0.0f);
+    /* Outside it: as any frame. */
+    const uint32_t from_above = bits_of(decode_silence_gain(31, above));
+    const uint32_t from_fixed_point = bits_of(decode_silence_gain(31, 2.0f * DG_31));
+    const uint32_t from_inf = bits_of(decode_silence_gain(31, inf));
+    const uint32_t from_huge = bits_of(decode_silence_gain(5, 1.0e30f));
+    const uint32_t from_max = bits_of(decode_silence_gain(5, FLT_MAX));
+    const uint32_t nan = bits_of(decode_silence_gain(5, float_of(UINT32_C(0x7FC00000))));
+    const float from_negative = decode_silence_gain(5, -3.0f);
+    const float from_negative_huge = decode_silence_gain(5, -1.0e30f);
+    const uint32_t from_minus_inf = bits_of(decode_silence_gain(5, minus_inf));
+    assert(bits_of(sum13) > CAP_BITS && bits_of(sum124) > CAP_BITS && sum13 < 13.375f);
+    assert(same_float(from13, sum13) && same_float(from124, sum124));
+    assert(bits_of(voice13) == CAP_BITS && bits_of(voice124) == CAP_BITS);
+    assert(same_float(from13_b16, sum16) && same_float(from0, sum0));
+    assert(from_above == CAP_BITS && from_fixed_point == CAP_BITS && from_inf == CAP_BITS);
+    assert(from_huge == CAP_BITS && from_max == CAP_BITS);
+    assert((nan & UINT32_C(0x7F800000)) == UINT32_C(0x7F800000) && (nan & UINT32_C(0x007FFFFF)) != 0u);
+    assert(same_float(from_negative, sum_negative) && same_float(from_negative_huge, sum_negative_huge));
+    assert(from_minus_inf == UINT32_C(0xFF800000));
+    /* Both silence codes and every silence row: the sum over 13 from 13.0 and
+     * from 12.4, 13.0 from one float above 13. */
+    int every_row = 1;
+    for (int b0 = 124; b0 <= 125; ++b0) {
+        for (int row = 16; row < 24; ++row) {
+            const float at13 = decode_silence_gain_at(b0, row, 31, 13.0f);
+            const float at124 = decode_silence_gain_at(b0, row, 31, 12.4f);
+            const float over = decode_silence_gain_at(b0, row, 31, above);
+            every_row &= same_float(at13, sum13) && same_float(at124, sum124) && bits_of(over) == CAP_BITS;
+        }
+    }
+    assert(every_row);
+    (void)every_row;
+    (void)sum124;
+    (void)sum16;
+    (void)sum0;
+    (void)sum_negative;
+    (void)sum_negative_huge;
+    (void)from13;
+    (void)from124;
+    (void)voice13;
+    (void)voice124;
+    (void)from13_b16;
+    (void)from0;
+    (void)from_above;
+    (void)from_fixed_point;
+    (void)from_inf;
+    (void)from_huge;
+    (void)from_max;
+    (void)nan;
+    (void)from_negative;
+    (void)from_negative_huge;
+    (void)from_minus_inf;
+
+    mbe_parms cur[2], prev[2], enhanced;
+    char d[49];
+    const float histories[2] = {13.0f, 11.0f};
+    silence_bits(d, 31);
+    for (int i = 0; i < 2; ++i) {
+        mbe_initMbeParms(&cur[i], &prev[i], &enhanced);
+        prev[i].gamma = histories[i];
+        const int kind = mbe_decodeAmbe2450Parms(d, &cur[i], &prev[i]);
+        assert(kind == MBE_AMBE2450_FRAME_VOICE);
+        (void)kind;
+    }
+    const float sum11 = recursion_sum(DG_31, 11.0f);
+    const double want = (double)sum13 - (double)sum11;
+    int within = cur[0].L == 15 && cur[1].L == 15;
+    for (int l = 1; l <= cur[0].L; ++l) {
+        const double step = (double)cur[0].log2Ml[l] - (double)cur[1].log2Ml[l];
+        const double ratio = (double)cur[0].Ml[l] / (double)cur[1].Ml[l];
+        within &= (fabs(step - want) < 1.0e-4) && (fabs(ratio / exp2(want) - 1.0) < 1.0e-4);
+    }
+    assert(within && fabs(want - 1.0) < 1.0e-6);
+    (void)within;
+    (void)want;
+    (void)sum11;
+    puts("r33 gain cap: a silence frame plays the sum uncapped from a history of at most 13, capped above it");
+}
+
+/*
+ * mbe_decodeAmbe2450Parms() accepts the current model and the history as one
+ * object: the history's gain is read before the decode writes, so a silence
+ * frame from 12.4 stores 13.0745 there too (not the sum from the 13.0 a voice
+ * frame's cap would have written first), and a voice frame 13.0, as with two
+ * objects.
+ */
+static void
+test_silence_gain_aliased(void) {
+    char d[49];
+    const float histories[3] = {12.4f, 13.0f, 3.0f};
+    for (int h = 0; h < 3; ++h) {
+        for (int silent = 0; silent <= 1; ++silent) {
+            mbe_parms p, cur, prev, enhanced;
+            mbe_initMbeParms(&p, &prev, &enhanced);
+            mbe_initMbeParms(&cur, &prev, &enhanced);
+            p.gamma = histories[h];
+            prev.gamma = histories[h];
+            if (silent) {
+                silence_bits(d, 31);
+            } else {
+                voice_bits(d, 31, 0);
+            }
+            const int kind = mbe_decodeAmbe2450Parms(d, &p, &p);
+            const int distinct = mbe_decodeAmbe2450Parms(d, &cur, &prev);
+            const float sum = recursion_sum(DG_31, histories[h]);
+            const float want = silent ? sum : capped(sum);
+            assert(kind == MBE_AMBE2450_FRAME_VOICE && distinct == MBE_AMBE2450_FRAME_VOICE);
+            assert(same_float(p.gamma, cur.gamma) && same_float(cur.gamma, want));
+            (void)kind;
+            (void)distinct;
+            (void)want;
+        }
+    }
+    puts("r33 gain cap: the parameter decode with one object for both models reads the history's gain first");
+}
+
+/*
+ * Through every data and frame path: a stream at the top index (16 frames at
+ * b2 31) carries a capped history of 13.0; a silence frame at b2 31 then plays
+ * the sum 13.374496, stored in the current model and the last synthesized one
+ * (the repeat source) while the history keeps 13.0, and plays otherwise than
+ * the same state with a history of 2 Dg[31] (out of range: capped, 13.0), which
+ * stores 13.0. Then, separately from the same state:
+ *  - a lost frame repeats the silence model, its gain 13.374496 kept in both
+ *    models, the history still 13.0, and plays otherwise than the lost frame
+ *    after the capped silence frame;
+ *  - a voice frame at b2 16 decodes from the history 13.0, exactly as the
+ *    same voice frame with no silence frame before it: Dg[16] + 6.5, and the
+ *    same amplitudes.
+ */
+static void
+test_silence_gain_paths(void) {
+    char voice[49], silence[49], lost[49], quiet[49];
+    voice_bits(voice, 31, 0);
+    silence_bits(silence, 31);
+    voice_bits(quiet, 16, 0);
+    {
+        const int b[9] = {121, 0, 0, 0, 0, 0, 0, 0, 0}; /* an erasure */
+        mbe_ambe2450_pack(b, lost);
+    }
+    const float sum13 = recursion_sum(DG_31, 13.0f), sum16 = recursion_sum(DG_16, 13.0f);
+    for (int p = 0; p < PATHS; ++p) {
+        mbe_parms s[3], at[3], capped_state[3], direct[3];
+        float out[160], a[160], b[160];
+        mbe_setThreadRngSeed(0x5EEDu);
+        mbe_initMbeParms(&s[0], &s[1], &s[2]);
+        for (int f = 0; f < 16; ++f) {
+            play((enum path)p, voice, s, out);
+        }
+        assert(bits_of(s[1].gamma) == CAP_BITS);
+        memcpy(direct, s, sizeof(direct));
+        memcpy(capped_state, s, sizeof(capped_state));
+        capped_state[1].gamma = 2.0f * DG_31;
+        play((enum path)p, silence, s, a);
+        play((enum path)p, silence, capped_state, b);
+        assert(same_float(s[0].gamma, sum13) && same_float(s[2].gamma, sum13));
+        assert(bits_of(s[1].gamma) == CAP_BITS);
+        assert(bits_of(capped_state[0].gamma) == CAP_BITS && bits_of(capped_state[2].gamma) == CAP_BITS);
+        const int apart = !same_samples(a, b);
+        assert(apart);
+        (void)apart;
+        memcpy(at, s, sizeof(at));
+
+        play((enum path)p, lost, s, a);
+        play((enum path)p, lost, capped_state, b);
+        assert(same_float(s[0].gamma, sum13) && same_float(s[2].gamma, sum13));
+        assert(bits_of(s[1].gamma) == CAP_BITS);
+        const int repeat_apart = !same_samples(a, b);
+        assert(repeat_apart);
+        (void)repeat_apart;
+
+        play((enum path)p, quiet, at, a);
+        play((enum path)p, quiet, direct, b);
+        assert(same_float(at[0].gamma, sum16));
+        assert(same_float(at[1].gamma, direct[1].gamma) && at[1].L == direct[1].L);
+        for (int l = 1; l <= at[1].L; ++l) {
+            assert(same_float(at[1].log2Ml[l], direct[1].log2Ml[l]));
+        }
+    }
+    puts("r33 gain cap: on every path a silence frame after a capped run plays the sum; the history stays 13");
+}
+
+/*
+ * A frame that decodes no model (an erasure: b0 121, and b0 124 under row 16;
+ * a tone frame) reads the history's gain as its stored bytes only: from a
+ * history holding a signalling NaN it returns its frame kind, leaves the
+ * history's bytes as they were and, where the flag means something
+ * (MBELIB_TEST_FENV_INVALID: an unoptimized IEEE build, the 32-bit Debug
+ * build's x87 among them, which caught the decode's first form), raises no
+ * invalid-operation flag. Elsewhere (optimized or fast-math builds, MSVC, or
+ * no FE_INVALID) the flag is not read, and the test says so.
+ */
+static void
+test_snan_history_not_loaded(void) {
+#if defined(MBELIB_TEST_FENV_INVALID) && defined(FE_INVALID)
+    const int read_flag = 1;
+#else
+    const int read_flag = 0;
+#endif
+    static const uint32_t snan = UINT32_C(0x7F800001);
+    char frames[3][49];
+    const int erasure[9] = {121, 0, 31, 0, 0, 0, 0, 0, 0};
+    const int low_row[9] = {124, 3, 31, 0, 0, 0, 0, 0, 0};
+    mbe_ambe2450_pack(erasure, frames[0]);
+    mbe_ambe2450_pack(low_row, frames[1]);
+    /* A tone frame (TIA-102.BABA-1 7.2 Table 10): u0 = 63 then AD(6..1), ID 64
+     * in u1, u2 and u3, the last four bits 0. */
+    memset(frames[2], 0, 49);
+    for (int i = 0; i < 6; ++i) {
+        frames[2][i] = 1;
+        frames[2][6 + i] = 1;
+    }
+    for (int i = 0; i < 8; ++i) {
+        frames[2][12 + i] = (char)((64 >> (7 - i)) & 1);
+        frames[2][36 + i] = (char)((64 >> (7 - i)) & 1);
+    }
+    for (int i = 0; i < 4; ++i) {
+        frames[2][20 + i] = (char)((64 >> (7 - i)) & 1);
+        frames[2][24 + i] = (char)((64 >> (3 - i)) & 1);
+    }
+    for (int i = 0; i < 7; ++i) {
+        frames[2][28 + i] = (char)((64 >> (7 - i)) & 1);
+    }
+    frames[2][44] = 1;
+    const int want[3] = {MBE_AMBE2450_FRAME_ERASURE, MBE_AMBE2450_FRAME_ERASURE, MBE_AMBE2450_FRAME_TONE};
+    for (int k = 0; k < 3; ++k) {
+        mbe_parms cur, prev, enhanced;
+        mbe_initMbeParms(&cur, &prev, &enhanced);
+        memcpy(&prev.gamma, &snan, sizeof(snan));
+        int raised = 0;
+#if defined(MBELIB_TEST_FENV_INVALID) && defined(FE_INVALID)
+        feclearexcept(FE_INVALID);
+#endif
+        const int kind = mbe_decodeAmbe2450Parms(frames[k], &cur, &prev);
+#if defined(MBELIB_TEST_FENV_INVALID) && defined(FE_INVALID)
+        raised = fetestexcept(FE_INVALID) != 0;
+#endif
+        uint32_t after;
+        memcpy(&after, &prev.gamma, sizeof(after));
+        assert(kind == want[k] && !raised && after == snan);
+        (void)kind;
+        (void)raised;
+        (void)want;
+    }
+    if (read_flag) {
+        puts("r33 gain cap: a frame that decodes no model loads no float from the history's gain (flag read)");
+    } else {
+        puts("r33 gain cap: a frame that decodes no model leaves the history's gain (invalid flag not read here)");
+    }
+}
+
 int
 main(void) {
     test_recursion();
@@ -360,5 +679,9 @@ main(void) {
     test_other_rows();
     test_played_ceiling();
     test_frame_paths();
+    test_silence_gain();
+    test_silence_gain_aliased();
+    test_silence_gain_paths();
+    test_snan_history_not_loaded();
     return 0;
 }

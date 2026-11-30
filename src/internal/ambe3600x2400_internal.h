@@ -236,8 +236,9 @@ void mbe_ambe2400_mark_unvoiced_pitch(mbe_parms* cur_mp, int b0);
  *    volume, 0 included, and with tones built out, NOTONES);
  *  - the frame before was heard: not muted by the error level (the bit of the
  *    word in prev_mp's Vl[0]) and not at the repeat limit (prev_mp's repeat
- *    count), where a silent copy or the model the voice resumes from stands
- *    in for it;
+ *    count), where the silent copy the mute left stands in for it (a b0 124
+ *    frame does not start from the history there:
+ *    mbe_ambe2400_null_frame_after_mute());
  *  - the frame itself is heard: not muted by the error level (the same bit of
  *    the word the path has stored in cur_mp's Vl[0] before it synthesizes);
  *  - the three states are three objects: with one object in two roles there
@@ -248,6 +249,38 @@ void mbe_ambe2400_mark_unvoiced_pitch(mbe_parms* cur_mp, int b0);
  */
 int mbe_ambe2400_null_frame_holds(int frame_class, int leaving_tone, const mbe_parms* cur_mp, const mbe_parms* prev_mp,
                                   const mbe_parms* prev_mp_enhanced);
+
+/*
+ * Whether a b0 124 frame right after a tone starts from a silent last frame
+ * (#218: an AMBE-3003 fades the tone out over the frame's first 80 samples and
+ * is silent after, where the last synthesized frame, the speech from before
+ * the tone, played on): the synthesis takes the last synthesized frame with
+ * its amplitudes and unvoiced overlap cleared (in place: the frame's own model
+ * replaces that state right after). All of:
+ *  - a decoded b0 124 frame, as for mbe_ambe2400_null_frame_holds(): class 0
+ *    and the null model in cur_mp, by bit pattern;
+ *  - the frame before left a tone: `leaving_tone`, the caller's validated
+ *    reading of the held-tone word (muted or not);
+ *  - three distinct state objects; with one object in two roles the frame
+ *    keeps the rendering it had before the rule.
+ * Any other frame that leaves a tone (voice of another pitch code, a lost
+ * frame) plays as before.
+ */
+int mbe_ambe2400_null_frame_after_tone(int frame_class, int leaving_tone, const mbe_parms* cur_mp,
+                                       const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced);
+
+/*
+ * Whether a b0 124 frame right after the repeat limit's mute plays without
+ * the start from the prediction history (#218: an AMBE-3003 plays it almost
+ * silent, where the voice after the mute resumed from the history at gain
+ * 0.3): the synthesis takes the silent last frame the mute left. All of: a
+ * decoded b0 124 frame, as above; the frame before at or past the repeat
+ * limit (prev_mp's repeat count); three distinct state objects (with one
+ * object in two roles the rendering before the rule stands). The frame still
+ * resets the repeat count and commits its decode.
+ */
+int mbe_ambe2400_null_frame_after_mute(int frame_class, const mbe_parms* cur_mp, const mbe_parms* prev_mp,
+                                       const mbe_parms* prev_mp_enhanced);
 
 /* The octave step a voiced frame's pulse train takes into a tone it runs on
  * into (ambe3600x2400.c): `rate` the voice's pitch in 2^-35 cycle per sample

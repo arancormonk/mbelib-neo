@@ -551,14 +551,28 @@ ambe2450_tone_id_usable(const char* ambe_d) {
     return mbe_tone_id_is_valid(ambe2450_read_tone_id(ambe_d));
 }
 
+/*
+ * The lowest V/UV row (b1) a silence frame plays with. Table 4 types a frame
+ * by b0 alone (124 and 125 silence), and 4.2 has the encoder send b1 = 0 with
+ * a silence frame; DVSI's decoder plays b0 124 as silence only with b1 16 to
+ * 23 and as a lost frame with b1 0 to 15 (an AMBE-3003's report on issue #219,
+ * all 32 values of b1 after speech; DVSI's channel-error vectors), and b0 125
+ * is taken to play as it does. Rows 24 to 31 with b0 124 or 125 set the first
+ * six bits of u0, the tone identifier, and are classified as tone frames
+ * before b0 is read. docs/dvsi-parity.md, "Rate 33 silence frames".
+ */
+#define AMBE2450_SILENCE_FIRST_ROW 16
+
 /**
  * Frame type from the parameter bits alone. A tone frame (7) is recognised
  * before b0: its other bits follow Table 10, not Tables 5-8, so its b0 reads
  * 120-127 (a single tone can read as silence). A tone frame whose index is
  * invalid (Table 9) or the zero-amplitude ID 255 (ambe2450_tone_id_usable()),
  * or whose redundant fields disagree, is an erasure (7.3).
- * Otherwise b0 gives the type (4.1 Table 4); b0 126/127 without the tone
- * identifier cannot be decoded as a tone and is an erasure too.
+ * Otherwise b0 gives the type (4.1 Table 4), but for b0 124 and 125 with a
+ * V/UV row under AMBE2450_SILENCE_FIRST_ROW, which DVSI's decoder plays as a
+ * lost frame: an erasure. b0 126/127 without the tone identifier cannot be
+ * decoded as a tone and is an erasure too.
  */
 static int
 ambe2450_classify_frame(const char* ambe_d) {
@@ -572,14 +586,16 @@ ambe2450_classify_frame(const char* ambe_d) {
         return MBE_AMBE2450_FRAME_VOICE;
     }
     if ((b0 == 124) || (b0 == 125)) {
-        return MBE_AMBE2450_FRAME_SILENCE;
+        return (ambe2450_field(ambe_d, 1) >= AMBE2450_SILENCE_FIRST_ROW) ? MBE_AMBE2450_FRAME_SILENCE
+                                                                         : MBE_AMBE2450_FRAME_ERASURE;
     }
     return MBE_AMBE2450_FRAME_ERASURE;
 }
 
 /*
- * Silence frames (b0 124 and 125; DVSI's encoder sends 124, and 125 is taken
- * to play as it does). TIA-102.BABA-1 4.1 eqs 1-3 give w0 = 2*pi/32, L = 14
+ * Silence frames (b0 124 and 125 with V/UV row b1 16 to 23,
+ * AMBE2450_SILENCE_FIRST_ROW; DVSI's encoder sends 124, and 125 is taken to
+ * play as it does). TIA-102.BABA-1 4.1 eqs 1-3 give w0 = 2*pi/32, L = 14
  * and every band unvoiced, the spectral amplitudes decoded like a voice
  * frame's (4.4); the spec says nothing of how the frame joins the one before.
  * DVSI's decoder plays the frame on 15 bands at that pitch, its amplitudes a
@@ -745,9 +761,12 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
  * overload ends), at an rms error of the log2 level of 0.0466 at 13.0 against
  * 0.2562 with no cap (0.0462 at 12.99, the least of a 0.01 grid); capping the
  * played gain alone (0.0760) or the history alone (0.0962) fits worse. Every
- * frame that decodes a gain here takes it: the ordinary voice rows, the
- * band-grid rows 18 to 31 and silence frames (which are not committed to the
- * history). Tone frames decode no gain.
+ * voice frame that decodes a gain here takes it, the ordinary voice rows and
+ * the band-grid rows 18 to 31, and so the history the next frame reads is
+ * capped. A silence frame, which is never the history, plays the sum
+ * uncapped from a non-negative history up to the cap (ambe2450_silence_gain(),
+ * as an AMBE-3003 plays it, issue #219) and takes the cap only from a
+ * history above it (a caller's). Tone frames decode no gain.
  */
 #define AMBE2450_GAIN_CAP      13.0f
 #define AMBE2450_GAIN_CAP_BITS UINT32_C(0x41500000) /* 13.0f */
@@ -769,6 +788,34 @@ mbe_ambe2450_capped_gain(float sum) {
     uint32_t bits;
     memcpy(&bits, &gamma, sizeof(bits));
     return (bits > AMBE2450_GAIN_CAP_BITS && bits <= UINT32_C(0x7F800000)) ? AMBE2450_GAIN_CAP : gamma;
+}
+
+/*
+ * The gain a silence frame plays (docs/dvsi-parity.md, "Rate 33: the gain
+ * cap"): the recursion's sum Dg[b2] + 0.5 gamma(-1), uncapped, where the
+ * history is a non-negative float up to the cap, 13.0f, decided on its stored
+ * bit pattern (the sum is then at most Dg[31] + 6.5, 13.374496). Every
+ * history a decode leaves is at most 13; a negative one is legal too (b2 0
+ * from the initial history of 0 leaves -2), and it takes
+ * mbe_ambe2450_capped_gain(), which leaves its sum, under 13, as it is. A
+ * silence frame is never the history (4.3), so the history the next frame
+ * reads stays capped. An AMBE-3003 (issue #219) plays silence frames at b2 31
+ * after a capped history 2.02 dB over the library's capped decode (measured);
+ * the sum lies 2.25 dB over the capped level (calculated), which leaves the
+ * library 0.23 dB over the unit there, as it lies 0.17 to 0.35 dB over it in
+ * the seven other conditions measured. Every other history (a caller's above
+ * 13, infinite or NaN) takes mbe_ambe2450_capped_gain() as any frame does, so
+ * that an untrusted history cannot reach the synthesis uncapped. Takes the
+ * history as its bit pattern, so that the decision reads no float.
+ */
+static float
+ambe2450_silence_gain(float dg, uint32_t history_bits) {
+    float history;
+    memcpy(&history, &history_bits, sizeof(history));
+    if (history_bits <= AMBE2450_GAIN_CAP_BITS) {
+        return mbe_round_to_float(dg + (0.5f * history));
+    }
+    return mbe_ambe2450_capped_gain(dg + (0.5f * history));
 }
 
 /**
@@ -797,6 +844,12 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
     int Ji[5];
     float deltaGamma;
     float unvc;
+    /* The history's gain, its stored representation copied once before cur_mp
+     * is written (the public wrapper accepts cur_mp == prev_mp), and as bytes:
+     * a frame that decodes no model loads no float from it (under x87 a load
+     * of a signalling NaN raises the invalid-operation flag). */
+    uint32_t history_bits;
+    memcpy(&history_bits, &prev_mp->gamma, sizeof(history_bits));
 
 #ifdef AMBE_DEBUG
     fprintf(stderr, "\n");
@@ -820,9 +873,15 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
     b2 = ambe2450_field(bits, 2);
 
     deltaGamma = AmbeDg[b2];
-    cur_mp->gamma = mbe_ambe2450_capped_gain(deltaGamma + ((float)0.5 * prev_mp->gamma));
+    if (silence) {
+        cur_mp->gamma = ambe2450_silence_gain(deltaGamma, history_bits);
+    } else {
+        float history;
+        memcpy(&history, &history_bits, sizeof(history));
+        cur_mp->gamma = mbe_ambe2450_capped_gain(deltaGamma + ((float)0.5 * history));
+    }
 #ifdef AMBE_DEBUG
-    fprintf(stderr, "b2: %i, deltaGamma: %f gamma: %f gamma-1: %f\n", b2, deltaGamma, cur_mp->gamma, prev_mp->gamma);
+    fprintf(stderr, "b2: %i, deltaGamma: %f gamma: %f\n", b2, deltaGamma, cur_mp->gamma);
 #endif
 
     // decode PRBA/HOC vectors and inverse DCT
