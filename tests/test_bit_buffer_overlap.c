@@ -4,7 +4,7 @@
  * @brief Parameter bits that share storage with what the call writes.
  *
  * The parameter-bit entry points take a bit buffer, the caller's state and,
- * the frame paths, a sample buffer. They validate the bits (every byte 0 or
+ * the data paths (mbe_process*Data*), a sample buffer. They validate the bits (every byte 0 or
  * 1) and then decode them while writing the state and the samples, and
  * nothing in their signatures says that the buffers are apart. A decoder that
  * read the bits again after its first write would read bytes it had not
@@ -218,7 +218,7 @@ same_outcome(const struct outcome* a, const struct outcome* b) {
 /*
  * One entry point: the bits of each pattern at every `step`-th offset from
  * where the buffer only just reaches the states to where it only just leaves
- * them and, for a frame path, on through the samples the same way. The block
+ * them and, for a data path, on through the samples the same way. The block
  * of the call with the bits inside holds those bits wherever the call left
  * them alone, and so does the copy the other call starts from: the two blocks
  * are compared whole, states and samples.
@@ -289,7 +289,7 @@ main(void) {
         /* Each byte of the buffer lies on each four-byte field of a state, and
          * on each sample, at four consecutive offsets, so a step of four or
          * less leaves out no pairing of a bit and a field: the parameter
-         * decoders at every third offset, the float frame paths, which run
+         * decoders at every third offset, the float data paths, which run
          * them after writes of their own, at every fourth. The 16-bit variants
          * convert the float frame, and ProVoice runs P25's path with another
          * pitch table: both are sampled at every sixteenth. */
