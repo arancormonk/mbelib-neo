@@ -1338,9 +1338,10 @@ run_path(enum r33_path p, const char bits[49], int n, struct path_run* run) {
         pack_b(d, lead[i]);
         (void)path_frame(p, d, s, out);
     }
-    assert(n + 1 <= K_ROW_FRAMES);
-    for (int f = 0; f <= n; ++f) {
-        if (f < n) {
+    const int last = (n < K_ROW_FRAMES - 1) ? n : K_ROW_FRAMES - 1;
+    assert(last == n);
+    for (int f = 0; f <= last; ++f) {
+        if (f < last) {
             memcpy(d, bits, sizeof(d));
         } else {
             pack_b(d, k_voice_next);
