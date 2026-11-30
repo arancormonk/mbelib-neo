@@ -42,7 +42,7 @@ enum entry {
     P25_DATAF,
     P25_DATA,
     PROVOICE_DATAF,
-    ENTRY_COUNT
+    ENTRY_COUNT,
 };
 
 static const char* const k_entry_names[ENTRY_COUNT] = {
@@ -50,7 +50,8 @@ static const char* const k_entry_names[ENTRY_COUNT] = {
     "mbe_processAmbe2400Data",  "mbe_decodeAmbe2450Parms",
     "mbe_processAmbe2450Dataf", "mbe_processAmbe2450Data",
     "mbe_decodeImbe4400Parms",  "mbe_processImbe4400Dataf",
-    "mbe_processImbe4400Data",  "mbe_processImbe4400Dataf (ProVoice)"};
+    "mbe_processImbe4400Data",  "mbe_processImbe4400Dataf (ProVoice)",
+};
 
 static size_t
 bit_count(enum entry e) {
@@ -72,18 +73,35 @@ next_random(uint32_t* state) {
 static const char k_dstar_tone[] = "1111110100001011000000000000000000000000001010000";
 static const char k_r33_tone[] = "1111111111110010100000101000001010000010100010000";
 
-/* The bit patterns: all zeros, all ones, two pseudo-random ones, and the
- * codec's tone frame (P25 has none of its own: a third pseudo-random one). */
+/* The bit patterns: all zeros, all ones, a pseudo-random one, the codec's
+ * tone frame (P25 has none of its own: a second pseudo-random one), and that
+ * frame again with four corrected errors reported in the caller's result,
+ * where rate 33 decides between the tone and a repeat on the tone's fields. */
 #define PATTERN_COUNT 5
+#define PATTERN_TONE  3
+#define PATTERN_ERRS  4
+
+static int
+pattern_errors(int pattern) {
+    return (pattern == PATTERN_ERRS) ? 4 : 0;
+}
 
 static void
 pattern_bits(enum entry e, int pattern, char* bits, size_t n) {
-    uint32_t state = 0x9E3779B9u + ((uint32_t)pattern * 7919u);
-    const char* const tone = (e <= DSTAR_DATA) ? k_dstar_tone : ((e <= R33_DATA) ? k_r33_tone : NULL);
+    const int shape = (pattern == PATTERN_ERRS) ? PATTERN_TONE : pattern;
+    uint32_t state = 0x9E3779B9u + ((uint32_t)shape * 7919u);
+    const char* tone = NULL;
+    if (e <= DSTAR_DATA) {
+        tone = k_dstar_tone;
+    } else if (e <= R33_DATA) {
+        tone = k_r33_tone;
+    }
     for (size_t i = 0; i < n; ++i) {
         const uint32_t r = next_random(&state);
-        bits[i] = (char)((pattern == 0) ? 0u : ((pattern == 1) ? 1u : (r & 1u)));
-        if (pattern == 4 && tone != NULL) {
+        bits[i] = (char)(r & 1u);
+        if (shape <= 1) {
+            bits[i] = (char)shape;
+        } else if (shape == PATTERN_TONE && tone != NULL) {
             bits[i] = (char)(tone[i] - '0');
         }
     }
@@ -106,8 +124,13 @@ process_float(enum entry e, float* out, mbe_process_result* r, const char* bits,
 /* Three ordinary frames with their bits apart, so that the states are a stream's. */
 static void
 warm_up(enum entry e, struct block* b) {
-    const enum entry codec = (e <= DSTAR_DATA) ? DSTAR_DATAF : ((e <= R33_DATA) ? R33_DATAF : P25_DATAF);
+    enum entry codec = (e == PROVOICE_DATAF) ? PROVOICE_DATAF : P25_DATAF;
     uint32_t state = 0x01234567u;
+    if (e <= DSTAR_DATA) {
+        codec = DSTAR_DATAF;
+    } else if (e <= R33_DATA) {
+        codec = R33_DATAF;
+    }
     memset(b, 0, sizeof(*b));
     mbe_initMbeParms(&b->st[0], &b->st[1], &b->st[2]);
     for (int f = 0; f < 3; ++f) {
@@ -119,7 +142,7 @@ warm_up(enum entry e, struct block* b) {
         }
         bits[0] = 0; /* a voice pitch code in every codec */
         mbe_initProcessResult(&r);
-        const int status = process_float((e == PROVOICE_DATAF) ? PROVOICE_DATAF : codec, out, &r, bits, b->st);
+        const int status = process_float(codec, out, &r, bits, b->st);
         assert(status >= 0);
     }
 }
@@ -132,9 +155,10 @@ struct outcome {
 };
 
 static void
-call(enum entry e, const char* bits, mbe_parms st[3], struct outcome* o) {
+call(enum entry e, const char* bits, int errors, mbe_parms st[3], struct outcome* o) {
     memset(o, 0, sizeof(*o));
     mbe_initProcessResult(&o->result);
+    o->result.total_errors = errors;
     /* The mute noise of a muted frame comes from the thread's generator. */
     mbe_setThreadRngSeed(0x4242u);
     switch (e) {
@@ -191,9 +215,14 @@ static long
 check_entry(enum entry e, size_t step) {
     static struct block warm, inside, apart;
     const size_t n = bit_count(e);
-    const size_t first = (size_t)PAD - (n - 1u);
-    const size_t last = (size_t)PAD + sizeof(warm.st) - 1u;
+    const size_t states_at = offsetof(struct block, st);
+    const size_t first = states_at - (n - 1u);
+    const size_t last = states_at + sizeof(warm.st) - 1u;
     long cases = 0;
+    /* The buffer reaches into the room before the states and into the room
+     * after them, and no further. */
+    assert(n <= sizeof(warm.before));
+    assert(n <= sizeof(warm.after));
     warm_up(e, &warm);
     for (int pattern = 0; pattern < PATTERN_COUNT; ++pattern) {
         char bits[88];
@@ -204,12 +233,13 @@ check_entry(enum entry e, size_t step) {
             memcpy(&inside, &warm, sizeof(inside));
             memcpy(within, bits, n);
             memcpy(&apart, &inside, sizeof(apart));
-            call(e, within, inside.st, &with_inside);
-            call(e, bits, apart.st, &with_apart);
+            call(e, within, pattern_errors(pattern), inside.st, &with_inside);
+            call(e, bits, pattern_errors(pattern), apart.st, &with_apart);
             if (!same_outcome(&with_inside, &with_apart) || !same_bytes(&inside, &apart, sizeof(inside))) {
-                printf("%s, pattern %d, bits %zu bytes into the block (the states start at %d): status %d inside, %d "
+                printf("%s, pattern %d, bits %zu bytes into the block (the states start at %zu): status %d inside, %d "
                        "apart\n",
-                       k_entry_names[e], pattern, at, PAD, with_inside.status, with_apart.status);
+                       k_entry_names[e], pattern, at, states_at, with_inside.status, with_apart.status);
+                (void)fflush(stdout);
                 assert(0);
             }
             ++cases;
@@ -218,8 +248,8 @@ check_entry(enum entry e, size_t step) {
     return cases;
 }
 
-/* The two tone frames play as tones: a fixture that stopped doing so would
- * leave the tone paths' reads unexercised. */
+/* The two tone frames play as tones, with four errors reported too: a fixture
+ * that stopped doing so would leave the tone paths' reads unexercised. */
 static void
 check_tone_fixtures(void) {
     static const enum entry entries[] = {DSTAR_DATAF, R33_DATAF};
@@ -229,34 +259,35 @@ check_tone_fixtures(void) {
         char bits[49];
         struct outcome o;
         warm_up(entries[i], &b);
-        pattern_bits(entries[i], 4, bits, sizeof(bits));
-        call(entries[i], bits, b.st, &o);
-        assert(o.status >= 0);
-        assert((o.result.flags & MBE_PROCESS_FLAG_TONE) != 0u);
-        assert((o.result.flags & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT)) == 0u);
+        for (int pattern = PATTERN_TONE; pattern <= PATTERN_ERRS; ++pattern) {
+            pattern_bits(entries[i], pattern, bits, sizeof(bits));
+            call(entries[i], bits, pattern_errors(pattern), b.st, &o);
+            assert(o.status >= 0);
+            assert((o.result.flags & MBE_PROCESS_FLAG_TONE) != 0u);
+            assert((o.result.flags & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT)) == 0u);
+        }
     }
 }
 
 int
 main(void) {
     long cases = 0;
-    /* Unbuffered: a failure's line reaches the log before the abort. */
-    setvbuf(stdout, NULL, _IONBF, 0);
     check_tone_fixtures();
     for (int e = 0; e < ENTRY_COUNT; ++e) {
-        /* A byte of the buffer and a four-byte field of a state meet at four
-         * consecutive offsets, so a step of four or less skips no pair of a
-         * late read and an earlier write: the parameter decoders at every
-         * third offset, the frame paths, which run them after writes of their
-         * own, at every fourth. The 16-bit variants convert the float frame
-         * and are sampled at every sixteenth. */
-        const int converts = (e == DSTAR_DATA || e == R33_DATA || e == P25_DATA);
+        /* Each byte of the buffer lies on each four-byte field of a state at
+         * four consecutive offsets, so a step of four or less leaves out no
+         * pairing of a bit and a field: the parameter decoders at every third
+         * offset, the float frame paths, which run them after writes of their
+         * own, at every fourth. The 16-bit variants convert the float frame,
+         * and ProVoice runs P25's path with another pitch table: both are
+         * sampled at every sixteenth. */
         const int decodes = (e == DSTAR_PARMS || e == R33_PARMS || e == P25_PARMS);
-        size_t step = 4u;
-        if (converts) {
-            step = 16u;
-        } else if (decodes) {
+        const int floats = (e == DSTAR_DATAF || e == R33_DATAF || e == P25_DATAF);
+        size_t step = 16u;
+        if (decodes) {
             step = 3u;
+        } else if (floats) {
+            step = 4u;
         }
         cases += check_entry((enum entry)e, step);
     }
