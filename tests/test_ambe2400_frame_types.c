@@ -153,9 +153,19 @@ assert_same_pcm(const float* a, const float* b, size_t n, const char* what) {
 /* Two computed samples, equal up to rounding (optimized builds may fuse the
  * crossfade's multiply-adds differently in the library and here, or
  * reassociate them, which near a zero crossing of a signal in the hundreds
- * leaves a few 1e-5; 1e-4 is under a thousandth of an int16 step). */
+ * leaves a few 1e-5; 1e-4 is under a thousandth of an int16 step). Both must
+ * be finite, told by their bit patterns before the tolerance (a NaN fails no
+ * comparison, and fast-math builds may fold isfinite() away). */
 static void
 assert_close_sample(float got, float want, const char* what, int n) {
+    uint32_t got_bits, want_bits;
+    memcpy(&got_bits, &got, sizeof(got_bits));
+    memcpy(&want_bits, &want, sizeof(want_bits));
+    if ((got_bits & 0x7F800000u) == 0x7F800000u || (want_bits & 0x7F800000u) == 0x7F800000u) {
+        printf("%s: sample %d is not finite (bits 0x%08x vs 0x%08x)\n", what, n, (unsigned)got_bits,
+               (unsigned)want_bits);
+        assert(0);
+    }
     const float tolerance = 1e-5f * fmaxf(10.0f, fabsf(want));
     if (fabsf(got - want) > tolerance) {
         printf("%s: sample %d differs (%g vs %g)\n", what, n, (double)got, (double)want);
@@ -3777,7 +3787,9 @@ silent_copy(const mbe_parms* last) {
 
 /* The decoded model the frame committed is the one the parameter decoder
  * gives for its bits from the same incoming history: pitch, harmonic count,
- * voicing, gain and log2 amplitudes, and the mark of a b0 124 frame. */
+ * voicing, gain, the linear amplitudes the synthesis plays and the log2
+ * amplitudes, by their bits, and the mark of a b0 124 frame (so a rule that
+ * silenced the frame's own model, and not only the last one, fails here). */
 static void
 assert_commits_its_decode(const struct triple* before, const char d[49], const mbe_parms* committed, const char* what) {
     struct triple t = *before;
@@ -3786,6 +3798,7 @@ assert_commits_its_decode(const struct triple* before, const char d[49], const m
     assert(committed->L == t.cur.L && committed->repeatCount == 0);
     assert(float_is(committed->w0, t.cur.w0) && float_is(committed->gamma, t.cur.gamma));
     assert(memcmp(&committed->Vl[1], &t.cur.Vl[1], sizeof(t.cur.Vl) - sizeof(t.cur.Vl[0])) == 0);
+    assert_same_pcm(&committed->Ml[1], &t.cur.Ml[1], (size_t)t.cur.L, what);
     assert_same_pcm(&committed->log2Ml[1], &t.cur.log2Ml[1], 56, what);
     assert(mbe_frame_mark(committed) == MBE_FRAME_MARK_PITCH_ABSENT);
 }
@@ -3947,8 +3960,9 @@ check_null_frame_after_tone(const struct triple* base, const char null[49], cons
     lost_bits(lost);
     const struct triple after = s;
     const unsigned lost_flags = clean_frame(lost_out, lost, &s);
-    assert((lost_flags & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT)) != 0u);
-    assert((lost_flags & (MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_MUTE)) == 0u);
+    assert((lost_flags
+            & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_MUTE))
+           == (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT));
     assert(s.cur.repeatCount == 1 && s.prev.repeatCount == 1 && s.prev.L == after.prev.L);
     assert(float_is(s.prev.w0, after.prev.w0));
     render_voice_frame(lost_want, &s.prev, &after.enh, 0, NULL);
@@ -4042,7 +4056,9 @@ check_null_frame_after_mute(const struct triple* base, const char null[49], cons
     lost_bits(lost);
     const unsigned lost_flags = clean_frame(lost_out, lost, &s);
     (void)clean_frame(twin_lost, lost, &twin);
-    assert((lost_flags & MBE_PROCESS_FLAG_REPEAT) != 0u && (lost_flags & MBE_PROCESS_FLAG_MUTE) == 0u);
+    assert((lost_flags
+            & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_MUTE))
+           == (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT));
     assert(s.cur.repeatCount == 1 && s.prev.L == MBE_AMBE_SILENCE_L);
     assert_same_pcm(lost_out, twin_lost, 160, what);
     assert_same_triple(&s, &twin, what);
@@ -4052,7 +4068,10 @@ check_null_frame_after_mute(const struct triple* base, const char null[49], cons
  * After audible voiced speech and four or five lost frames (the 4th reaches
  * the repeat limit), the b0 124 frame, at the null frame's gain and at a
  * louder one, does not resume from the history. A b0 124 frame the error
- * level mutes there plays the mute noise and leaves what its twin leaves.
+ * level mutes there plays DVSI's AMBE mute noise from the thread's generator
+ * (against the generator's own output from the same seed: bit for bit in the
+ * IEEE builds, within the references' tolerance under fast-math), commits its
+ * decode with the repeat count reset, and leaves what its twin leaves.
  */
 static void
 test_null_frame_after_repeat_limit(void) {
@@ -4085,10 +4104,79 @@ test_null_frame_after_repeat_limit(void) {
         mbe_setThreadRngSeed(3);
         const unsigned twin_flags = result_frame(twin_out, null, &twin, &r);
         assert(flags == twin_flags && (flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+        float noise[160];
+        mbe_setThreadRngSeed(3);
+        mbe_synthesizeUniformNoisef(noise, MBE_AMBE_MUTE_NOISE_AMPLITUDE * MBE_SPEECH_OUTPUT_GAIN);
+        assert(span_rms(noise, 160) > 0.0);
+        if (!rendered_matches(out, noise, 160, K_LIBRARY_FAST_MATH)) {
+            printf("a muted b0 124 frame after the repeat limit: not the mute noise\n");
+            assert(0);
+        }
+        struct triple forged = base;
+        forged.prev.PSIl[0] = 400.0f;
+        assert_commits_its_decode(&forged, null, &muted.prev, "a muted b0 124 frame after the repeat limit");
+        assert(muted.cur.repeatCount == 0);
         assert_same_pcm(out, twin_out, 160, "a muted b0 124 frame after the repeat limit");
         assert_same_triple(&muted, &twin, "a muted b0 124 frame after the repeat limit");
     }
     puts("b0 124 after the repeat limit's mute: no start from the history");
+}
+
+/*
+ * Consecutive calls after the repeat limit's mute with channel errors: eight
+ * unvoiced frames at b0 3 and b2 52, four lost frames and the null frame, each
+ * reporting one corrected C0 error and two others, then clean voiced frames.
+ * Adaptive smoothing has left voiced bands in the silent last frame the mute
+ * left (asserted) and none in the prediction history, so a null frame that no
+ * longer starts from the history carries another pulse train, and the voice
+ * frame after it plays otherwise than before the rule (the stream's next
+ * frame at 16-bit RMS 16925.5 against 17173.5 before it, measured on the
+ * library before and after). Here the stream is compared call after call with
+ * its twin, the history's w0 forged out of range before the null frame (the
+ * start from the history off alone): the null frame and the three frames after
+ * it play, and leave, what the twin's do, each call from the state its own
+ * stream left.
+ */
+static void
+test_null_frame_after_repeat_limit_successors(void) {
+    static const uint32_t nan_bits = 0x7FC00000u;
+    char unvoiced[49], lost[49], null[49], voiced[49];
+    float out[160], twin_out[160];
+    struct triple s;
+    mbe_process_result noisy;
+    pack_voice(unvoiced, 3, 0);
+    put_b2(unvoiced, 52);
+    lost_bits(lost);
+    null_bits(null);
+    pack_voice(voiced, 40, 15);
+    make_result_c0(&noisy, 1, 2);
+    mbe_setThreadRngSeed(1);
+    mbe_initMbeParms(&s.cur, &s.prev, &s.enh);
+    for (int f = 0; f < 8; ++f) {
+        (void)result_frame(out, unvoiced, &s, &noisy);
+    }
+    for (int f = 0; f < 4; ++f) {
+        (void)result_frame(out, lost, &s, &noisy);
+    }
+    assert(s.prev.repeatCount >= MBE_MAX_FRAME_REPEATS);
+    assert(has_voiced_band(&s.enh) && !has_voiced_band(&s.prev));
+    struct triple twin = s;
+    memcpy(&twin.prev.w0, &nan_bits, sizeof(twin.prev.w0));
+    for (int f = 0; f < 4; ++f) {
+        mbe_process_result r;
+        const char* d = (f == 0) ? null : voiced;
+        if (f == 0) {
+            r = noisy;
+        } else {
+            make_result(&r, 0);
+        }
+        const unsigned flags = result_frame(out, d, &s, &r);
+        const unsigned twin_flags = result_frame(twin_out, d, &twin, &r);
+        assert(flags == twin_flags && (flags & MBE_PROCESS_FLAG_MUTE) == 0u);
+        assert_same_pcm(out, twin_out, 160, "after the repeat limit, call after call");
+        assert_same_triple(&s, &twin, "after the repeat limit, call after call");
+    }
+    puts("b0 124 after the repeat limit's mute: the frames after it, call after call");
 }
 
 int
@@ -4144,5 +4232,6 @@ main(void) {
     test_null_frame_after_tone_and_mute_conditions();
     test_null_frame_after_tone();
     test_null_frame_after_repeat_limit();
+    test_null_frame_after_repeat_limit_successors();
     return 0;
 }
