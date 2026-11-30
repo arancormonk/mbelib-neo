@@ -712,7 +712,8 @@ becomes the history's model at that gain (its amplitudes built from log2Ml as th
 them, then the spectral enhancement), with that model's own unvoiced overlap. Only that frame
 changes; the state it commits and every frame after it are as before. A history held from an
 uncorrectable C0 word, whose pitch and voicing are not kept, and the initial state keep the fade-in
-from silence. A caller that keeps one state as `cur_mp` and `prev_mp_enhanced`, outside the
+from silence, and so does a b0 124 frame, which an AMBE-3003 plays almost silent there ([D-STAR
+b0 124](#d-star-b0-124), "After a tone and after the repeat limit's mute"). A caller that keeps one state as `cur_mp` and `prev_mp_enhanced`, outside the
 library's contract of three distinct objects, has no last synthesized frame apart from the frame
 itself, and there the frame plays and commits its own decoded model ([Phase
 regeneration](#phase-regeneration), "D-STAR held histories", says what is checked for that
@@ -856,7 +857,7 @@ as it did before otherwise:
 2. the frame before left no tone: no stored tone word with an index D-STAR plays, at any volume, 0
    included, and under `-DNOTONES=ON` too (a stored word with any other index is no tone);
 3. the frame before was heard: not muted by the error level and not at the repeat limit, so that
-   neither a frame nobody heard nor the model the voice resumes from stands in for it;
+   neither a frame nobody heard nor the silent copy the repeat limit's mute left stands in for it;
 4. the frame itself is not muted by the error level (the bit the decoder has just stored for it, read
    as stored; soft decisions do not mute on the error level, so a soft frame holds where its hard twin
    mutes and does not);
@@ -922,8 +923,10 @@ The evidence by case:
   comes in over the second, sample for sample as before the rule unless adaptive smoothing voices a
   band of that model (below). No measurement. After a dual-frequency tone the lost frame keeps the
   tone and its word, and the frame is not held (condition 2).
-- **Right after a tone, right after a mute** (the error level's or the repeat limit's), **a muted
-  frame, a lost frame, one state in two roles**: not held, as before. No measurement of any.
+- **Right after a tone** and **right after the repeat limit's mute**: not held. Each has a rule of
+  its own, measured on the AMBE-3003 ("After a tone and after the repeat limit's mute", below).
+- **Right after the error level's mute, a muted frame, a lost frame, one state in two roles**: not
+  held, as before. No measurement of any.
 - **When adaptive smoothing voices a band of the frame's own model** the hold still stands (the mark
   is read before any voicing rule, as for rate 33's silence frame). No measurement.
 
@@ -946,6 +949,55 @@ the two trains are the same (3 pulses each, element for element). In each case t
 the pulses the frame played, and everything else the frame leaves is still what the rendering before
 left (the tests compare it bit for bit). No measurement covers any of these; tests pin the cases
 named.
+
+**After a tone and after the repeat limit's mute.** The same AMBE-3003 (#218; the report of
+2026-11-30, the owner's measurements of the unit against 2.6.13, `9d680bf`, and `71dfaeb`, both fed
+parameter bits through `mbe_processAmbe2400Dataf()`, every stream from a reset) played the null frame
+(b2 4) at stream index 50 of streams built from `dstar/clean.bit` around its 0-based frames k = 393,
+612 and 951 (voiced, b2 48 to 62 around k): frames k-50 to k-11, ten tone frames (b0 126, index 32,
+volume 180), the null frame, frames k+1 to k+10; and frames k-50 to k-6, five lost frames (b0 125,
+every other bit 0), the null frame, frames k+1 to k+10. The report gives the unit's level and the
+level of each build's output minus the unit's, per 20 samples; the library's own levels below come
+from the same streams rebuilt here. The passages are DVSI's frames, so only levels are given.
+
+- **After a tone** the unit fades the tone out over the null frame's first 80 samples and is silent
+  after it: -24.0, -26.9, -31.1 and -39.2, then -75.9, -80.8, -79.7 and -80.1 dBFS per 20 samples at
+  k 393 (k 612 the same within 1.5 dB, by the report). The library played the speech from before the
+  tone on through the frame's second half, at -58.8, -60.4, -63.6 and -68.4 dBFS at k 393 (the report,
+  `71dfaeb` minus the unit: -59.2, -61.1, -64.6, -70.6; at k 612 -52.8, -52.1, -62.5, -63.5). The last
+  synthesized frame there is still the repeat of that speech that the tone's first frame faded out
+  under the tone; a lost frame after a single tone silences it (#156), and a voice frame did not.
+  Now a b0 124 frame right after a tone is synthesized against a copy of the last synthesized frame
+  with its amplitudes and its unvoiced overlap cleared (`mbe_ambe2400_null_frame_after_tone()`), the
+  copy's pitch, voicing, phases and pulse train as they stand, and the tone's tail fades out over the
+  first 80 samples as before. The second half then plays -94.9, -88.0, -83.5 and -78.4 dBFS at k 393
+  (its first two steps 0.59 and 1.30 int16 units rms, 19 and 7 dB under the unit), -92.5, -86.6,
+  -80.0 and -75.6 at k 612 and -88.0, -84.0, -77.1 and -73.6 at k 951 (-71.4, -75.5, -71.4, -71.1
+  before). The rule is for b0 124 alone: on scratch builds, starting every voice frame after a tone
+  from a silent last frame, or every frame with no voiced band, moved DVSI's decodes of `dtmfvbad`
+  (156 frames by more than 0.5 dB), `dtmf60` and `dtmf180` further from DVSI's own.
+- **After the repeat limit's mute** the unit plays the null frame almost silent: -78.1, -78.8 and
+  -81.8 dBFS over the frame at k 393, 612 and 951, rising from about -91 to -75 dBFS per 20 samples.
+  The library started it from the prediction history at gain 0.3, as any voice frame after that mute
+  ([D-STAR lost frames](#d-star-lost-frames)), and played it at -54.4, -56.5 and -65.7 dBFS, fading
+  (k 393 per 20 samples: -55.2, -47.2, -55.2, -59.4, -57.2, -61.7, -65.0, -69.9; the report, `71dfaeb`
+  minus the unit: -55.2, -47.3, -55.2, -59.7, -58.2, -63.2, -68.2, -73.1). Now a b0 124 frame right
+  after the repeat limit's mute does not start from the history (`mbe_ambe2400_null_frame_after_mute()`)
+  and plays from the silent last frame the mute left: -82.0, -83.0 and -86.5 dBFS over the frame; at
+  k 393 digital zero over its first 80 samples, then -89.2, -83.3, -78.3 and -75.3 dBFS. It still
+  resets the repeat count and commits its decode, so a lost frame after it repeats it at count 1, and
+  the voice frame after it plays as before.
+- Both rules read what the hold reads (conditions 1 and 5 above): the frame's class, its decoded model
+  by bit pattern, and three distinct state objects; and in place of conditions 2 to 4 the validated
+  held-tone word (at any volume, whether the error level muted the tone or not) or the repeat count of
+  the frame before at or past the limit. With one state object in two roles the frame renders as
+  before. Voice frames of every other pitch code after a tone or after the repeat limit's mute render
+  as before (after the mute they start from the history, as on the units of #156). No decode of
+  DVSI's vectors changes: none holds a b0 124 frame that plays ([November 2026: the D-STAR null frame
+  after a tone and after the repeat limit](#november-2026-the-d-star-null-frame-after-a-tone-and-after-the-repeat-limit)).
+- Not measured: the unit played one null payload (b2 4); the frame at other gains, after a tone the
+  error level muted, after a dual tone or a lost run that kept a tone going, and after six or more
+  lost frames follows the same rules here without a measurement.
 
 Still different from DVSI:
 - **The first frame from a fresh start** plays louder here: RMS 560 against the ThumbDV's 394 at
@@ -1318,6 +1370,9 @@ capture was repeated, and every repeat was sample-identical.
   that frame's first 80 samples (0.97 at sample 4, 0.06 at 76). The voice fades in over those 80
   samples too: per 16 samples, the median ratio to the voice with no tone is 0.08, 0.22, 0.54, 0.40,
   0.94, and scattered around 1 after that. A tone that follows a tone plays on without a crossfade.
+  A b0 124 frame right after a tone starts from a silent last frame under the tone's tail, as an
+  AMBE-3003 plays it ([D-STAR b0 124](#d-star-b0-124), "After a tone and after the repeat limit's
+  mute").
   (Which frequencies a tone plays and the phase it starts at: [Tones as harmonics of a
   fundamental](#tones-as-harmonics-of-a-fundamental).)
 
@@ -13421,6 +13476,85 @@ renders as before: so it does from equal incoming states, and a voiced frame aft
 differ where that frame left another pulse train ([D-STAR b0 124](#d-star-b0-124), "What a held frame
 leaves"). The file stays as declared: a declaration is the record of what was promised before the
 change was measured.
+
+### November 2026: the D-STAR null frame after a tone and after the repeat limit
+
+`main` at `71dfaeb` against two rules for a D-STAR b0 124 frame ([D-STAR b0 124](#d-star-b0-124), "After
+a tone and after the repeat limit's mute"; #218): the gate sets (`7ab75e3`, the branch's first commit),
+the rules and their tests (`b141919`), and one more test (`763f31c`, tests only: the library's sources
+are `b141919`'s). The rules have no fitted constant; their evidence is the AMBE-3003 report in that
+section. What follows shows what does not move and what the change costs.
+
+Read before the gate sets were declared: scratch builds of the two rules (environment switches,
+outside the repository) decoded all 108 D-STAR bit files of DVSI's archive with each switch off and on,
+`irstia` and `mark` among them, and no decode differed; so no partition is out of sample for D-STAR's
+decodes, as the declaration says. The same builds were measured on the report's streams, and the
+change was then held to them: on the nine streams rebuilt from the report (k 393, 612 and 951; after
+speech, after the tone and after the five lost frames) and on the same nine with the null frame at
+b2 40, the change's 16-bit output equals the scratch builds' sample for sample, the null frame is the
+only frame that changes in the streams after a tone and after the lost frames, and the streams after
+speech do not change.
+
+**DVSI's vectors, by hash.** A build of `git archive 71dfaeb` and the change (Debug): every bit file of
+`dstar/`, `p25/` and `r33/` decoded (the `_sd` files by soft decisions) and each of the 95 inputs other
+than `irstia` and `mark` encoded by the three encoders: 606 outputs, the SHA-256 of each equal between
+the two.
+
+**The gate sets**, declared in `7ab75e3`, scored on 2026-11-30 in one combined run of the development,
+validation, tone and channel partitions, a build of `git archive 71dfaeb` against a build of
+`git archive 763f31c`, Release, SIMD, IEEE arithmetic, both runs aligning freely first and then at
+their joint lags, the baseline first paired with itself (all four sets pass there): the four sets
+pass, 22 of 22 checks, every counter 0. The standing sets `tone-edges` and `dvsi-parity-development`,
+`-validation`, `-tones` and `-channel` pass on the same runs. The final set is scored once, on a run of
+its own, on the head the review passes.
+
+**The differential harness** (scratch, public entry points and the decoder's internal header; the
+round before's harness with a fixture for these cases): the D-STAR streams of 12,048 calls on forged
+states through the six D-STAR paths, twice, and a fixture of 5,184 calls that leads into a b0 124 frame
+(the null frame, a b0 124 frame at b2 46, and the null frame with an uncorrectable C0 word) through all
+six paths after voiced and unvoiced speech, a reset, single, dual and call-progress tones at volumes 180
+and 0, a tone the error level muted, a lost frame after a single and after a dual tone, one to six lost
+frames and a b0 124 frame, each in every arrangement of the three states (three objects, and one
+object in two roles in each pairing and in all three), followed by a voice frame and a lost frame.
+Every call is entered from the baseline's states: after a call of the two rules the second run goes on
+from the states the baseline's call returned. Every other codec, the public synthesis, the encoders
+and TETRA are compared whole. In each of the ten local configurations (Debug, dev-release, the
+sanitizers, `NOTONES`, SIMD Debug, `x86-64-v3` Debug, the two Clang fast-math LTO builds, 32-bit Release
+and 32-bit Debug): 221,944 lines outside D-STAR's calls equal; of 149,760 D-STAR calls, every call of
+neither rule equal; after a tone 60 calls, 52 of them changed (the eight others the hard-decision
+frames after a tone the error level muted, which the level mutes too: mute noise, and the same
+states); after the repeat limit 36 calls, all changed; the 300 and 180 calls in an aliased arrangement
+with the conditions of either rule all equal. The forged streams reach neither rule: they are the
+fixture's.
+
+**Cost**, `bench_replay` under `perf stat` (user-space instructions of the whole run, three passes,
+address-space randomization off, two runs of each binary agreeing within 600 instructions), GCC's
+plain Release configure, by hard and by soft decisions: DVSI's `dstar/clean.bit` (3,700 frames) -0.018%
+and -0.019%; the same with three tone frames and the null frame in every 20 frames -0.017% and -0.017%;
+with five lost frames and the null frame in every 20 frames -9.1% and -8.9% (the start from the history
+synthesizes two scratch frames, which the null frame there no longer does).
+
+**Tests and mutations** (docs/testing.md). Twenty mutations of `src/ambe/ambe3600x2400.c`, each run with
+the truth table first and last, every one failing the file in Debug and in dev-release: either
+predicate always 0; the tone condition removed or inverted, and the caller passing no tone; the
+repeat-limit condition removed, inverted or made strict; the frame-class test removed; the null model
+removed, or told by its count or its pitch alone; aliasing allowed, in all pairings and in each one;
+the copy keeping its amplitudes, or its unvoiced overlap; the bypass of the start from the history
+ignored; the copy not used in the synthesis. The class, null-model and aliasing mutations and the
+repeat-limit condition removed are caught by the truth table alone: the rendered tests cannot tell
+them (the last is equivalent in rendering, since the start from the history needs the limit in any
+case; aliased arrangements render as before by the harness). The tests first fail on `71dfaeb` at the
+frame after a tone (sample 1) and at the frame after the repeat limit (sample 0).
+
+**Not in this change.** A tone entered after a voiced frame still starts as a fresh pulse train ([Tones
+as harmonics of a fundamental](#tones-as-harmonics-of-a-fundamental)). The report shows the tone's
+phase at k 612 differing from the unit's by -17 dB through the last tone frame, and a start offset
+from the voiced frame's pulse train brings DVSI's tone vectors closer from sample 80 on (over the first
+tone frames after a voiced frame, 29 frames of eight vectors, the residual over DVSI's energy over
+samples 80 to 159 0.484 against 1.744 with the fresh start). Over samples 0 to 79 a start offset and a rendered pitch
+crossing to the tone's could not be told apart on those frames (residual 0.907 and 0.884; DVSI's decode
+between the two, at 0.56 of the way to the crossing; 21 of the 29 frames nearer the crossing): which
+trajectory DVSI's decoder plays is open.
 
 ### Untrusted magnitudes
 
