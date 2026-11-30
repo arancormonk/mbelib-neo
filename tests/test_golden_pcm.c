@@ -122,6 +122,11 @@
  * MSVC's /fp:fast), where they check determinism and the sanity bounds. The
  * tone sequence (quiet voice, eight dial-tone frames at code 141 under a
  * quiet-frame gain, voice) renders a P25 tone model and the frames after it.
+ * The three D-STAR transition sequences (a tone after unvoiced speech, the
+ * null frame after speech, the voice frame after a tone from its sample 80 on)
+ * are exact where the AMBE sequences are, their hashes taken from 71dfaeb,
+ * before the rules of a b0 124 frame after a tone or the repeat limit, which
+ * they do not reach; elsewhere they check determinism and energy.
  */
 #if defined(MBE_ARCH_X86_64) && defined(GOLDEN_FLOAT_EXACT) && defined(MBELIB_TEST_STRICT_INT16) && defined(__GLIBC__)
 #define GOLDEN_AMBE_STRICT 1
@@ -176,11 +181,13 @@ struct golden_ambe_expect {
     uint32_t ambe2450_f32, ambe2450_s16, ambe2400_f32, ambe2400_s16;
     uint32_t imbe_loud_f32, imbe_loud_s16, imbe_quiet_f32, imbe_quiet_s16, provoice_quiet_f32, provoice_quiet_s16;
     uint32_t imbe_tone_f32, imbe_tone_s16;
+    uint32_t dstar_f32[GOLDEN_DSTAR_TRANSITIONS], dstar_s16[GOLDEN_DSTAR_TRANSITIONS];
 };
 
 static struct golden_ambe_expect
 golden_ambe_expected(int isa, int method) {
-    struct golden_ambe_expect e = {0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u, 0u};
+    struct golden_ambe_expect e;
+    memset(&e, 0, sizeof(e));
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
         e.ambe2450_f32 = 0x835A58CBu;
@@ -191,6 +198,11 @@ golden_ambe_expected(int isa, int method) {
         e.imbe_quiet_f32 = 0x0EB8EE64u;
         e.provoice_quiet_f32 = 0xE8B7AA45u;
         e.imbe_tone_f32 = 0x441625C9u;
+        e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0xAA2FF7EEu;
+        e.dstar_f32[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x9297BD44u;
+        e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x65ACA9C3u;
+        e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0xA4A535BEu;
+        e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xD1457B7Bu;
     } else {
         e.ambe2450_f32 = 0xC5E039D5u;
         e.ambe2450_s16 = 0x93807CBCu;
@@ -200,7 +212,13 @@ golden_ambe_expected(int isa, int method) {
         e.imbe_quiet_f32 = 0x28546228u;
         e.provoice_quiet_f32 = 0xF356E69Cu;
         e.imbe_tone_f32 = 0x38BFE8B1u;
+        e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x03EE0626u;
+        e.dstar_f32[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x49B441FDu;
+        e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x684AE12Du;
+        e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x4A35C87Bu;
+        e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xDD3EF1B4u;
     }
+    e.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x90DE53D3u;
     e.imbe_loud_s16 = 0xA081D020u;
     if (method == 2) {
         /* x87 (the measured method 2: the 32-bit builds without SSE arithmetic): the four rules of DVSI's P25
@@ -247,6 +265,38 @@ check_ambe_sequence(const char* name, const struct golden_ambe_codec* codec, uin
     double mean_sq = first.sumsq / (double)(GOLDEN_AMBE_FRAMES * 160);
     if (!(mean_sq > 1e-6 && mean_sq < 1e8)) {
         fprintf(stderr, "%s: sanity: mean square out of range: %g\n", name, mean_sq);
+        return 1;
+    }
+    if (GOLDEN_AMBE_STRICT && (first.f32 != exp_f32 || first.s16 != exp_s16)) {
+        fprintf(stderr, "%s: hash mismatch: f32 got=0x%08X exp=0x%08X, s16 got=0x%08X exp=0x%08X\n", name,
+                (unsigned)first.f32, (unsigned)exp_f32, (unsigned)first.s16, (unsigned)exp_s16);
+        return 1;
+    }
+    return 0;
+}
+
+/**
+ * @brief Check one D-STAR transition sequence (golden_sequences.h): determinism,
+ *        energy, and (strict builds, as the AMBE sequences) exact hashes, taken
+ *        from the library before the rules of a b0 124 frame after a tone or the
+ *        repeat limit (71dfaeb), which these paths do not reach.
+ * @return 0 on success, 1 on failure.
+ */
+static int
+check_dstar_transition(enum golden_dstar_transition which, const char* name, uint32_t exp_f32, uint32_t exp_s16) {
+    struct golden_hashes first;
+    struct golden_hashes second;
+
+    if (golden_hash_dstar_transition(which, &first) != 0 || golden_hash_dstar_transition(which, &second) != 0) {
+        fprintf(stderr, "%s: sequence decode failed\n", name);
+        return 1;
+    }
+    if (first.f32 != second.f32 || first.s16 != second.s16) {
+        fprintf(stderr, "%s: determinism failure across runs\n", name);
+        return 1;
+    }
+    if (!(first.sumsq > 1e-3 && first.sumsq < 1e12)) {
+        fprintf(stderr, "%s: sanity: energy out of range: %g\n", name, first.sumsq);
         return 1;
     }
     if (GOLDEN_AMBE_STRICT && (first.f32 != exp_f32 || first.s16 != exp_s16)) {
@@ -366,7 +416,16 @@ main(int argc, char** argv) {
         || check_imbe_sequence("provoice-quiet", GOLDEN_IMBE_QUIET_SEED, 1, 1, ambe.provoice_quiet_f32,
                                ambe.provoice_quiet_s16, &imbe_strict)
         || check_imbe_sequence("imbe-tone", GOLDEN_IMBE_TONE_SEED, -1, 0, ambe.imbe_tone_f32, ambe.imbe_tone_s16,
-                               &imbe_strict)) {
+                               &imbe_strict)
+        || check_dstar_transition(GOLDEN_DSTAR_TONE_AFTER_UNVOICED, "dstar-tone-after-unvoiced",
+                                  ambe.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED],
+                                  ambe.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED])
+        || check_dstar_transition(GOLDEN_DSTAR_NULL_AFTER_SPEECH, "dstar-null-after-speech",
+                                  ambe.dstar_f32[GOLDEN_DSTAR_NULL_AFTER_SPEECH],
+                                  ambe.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH])
+        || check_dstar_transition(GOLDEN_DSTAR_VOICE_AFTER_TONE, "dstar-voice-after-tone",
+                                  ambe.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE],
+                                  ambe.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE])) {
         return 1;
     }
 
