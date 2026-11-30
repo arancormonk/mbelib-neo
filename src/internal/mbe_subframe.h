@@ -89,8 +89,8 @@
  * the last frame's model is the band-grid model of the word's code; any value
  * no frame stores (a held word, a row 26..31, anything that is no word) reads
  * as none. A caller's word of rows 18..25 there with such a last model is, to
- * the library, the state of a stream that had such a frame (two codes of one
- * harmonic count share a grid model). */
+ * the library, the state of a stream that had such a frame (every code shares
+ * the one grid model of 56 bands). */
 #define MBE_PULSED_ROW_SLOT            (MBE_PULSE_HISTORY + 5)
 /* In D-STAR's, P25's and rate 33's renderings alone, the two elements after
  * that hold DVSI's adaptive low cut (mbe_low_band.h; docs/dvsi-parity.md,

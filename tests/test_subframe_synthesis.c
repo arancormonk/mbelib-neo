@@ -11263,21 +11263,24 @@ static const uint32_t k_row_values[] = {
  * 18..31 at codes 0..119 not held, the decoder's 1,680; rows 18..25 held, the
  * repeat's 960) with their fields, and neither neighbour of any of them, nor a
  * held form of rows 26..31, nor any of k_slot_values and k_row_values that is
- * not one of them. On a grid model of row 21's code 40 after a plain frame,
- * each of those values in PHIl[0] plays and stores exactly what the frame with
- * no word does, or, a word of a code with the model's L (whose grid model is
- * the same: the model cannot tell the codes apart), plays otherwise than the
- * frame with no word and stores the word of its row (that each pair plays as
- * the rule says is the waveform test's); a word whose code has another L, a
- * word on the model with a voiced band, on a pitch an ulp off the grid's or on
- * the grid pitch with another harmonic count, a held word of rows 26..31 play
- * as no word. In slot 37 of the last frame's state, after a frame of row 21 at
- * code 40 (which stores its word), each value plays the next frame (row 16) as
- * with 0 there, but for a word as a frame stores it of a code with that
- * model's L, whose pulse sounds where its response reaches the frame; the
- * state each leaves is the one with 0. A held word, a word of rows 26..31, a
- * word of another L, the stored word with the last model an ulp off its grid
- * pitch and a state without the subframe mark are all as 0.
+ * not one of them. On the grid model (56 bands, every code's since the
+ * 56-band grid) after a plain frame, each value in PHIl[0] that is no word
+ * plays and stores exactly what the frame with no word does, and every word,
+ * of any code (the model cannot tell the codes apart), stores the word of its
+ * row and plays otherwise than the frame with no word when one of its pulses
+ * sounds in the frame: always for rows 24..31 and held words (which pulse the
+ * mid-frame subframe), for rows 18..23 while the own pulse's first sample lies
+ * inside the frame (that each pair plays as the rule says is the waveform
+ * test's); a word on the model with a voiced band, on a pitch an ulp off the
+ * grid's, on the grid with 55 bands, on an earlier release's grid of the
+ * code's own harmonic count (L bands at 2.81 / L), and a held
+ * word of rows 26..31 play as no word. In slot 37 of the last frame's state,
+ * after a frame of row 21 at code 40 (which stores its word), each value plays
+ * the next frame (row 16) as with 0 there, but for a word as a frame stores
+ * it, whose pulse sounds where its response reaches the frame; the state each
+ * leaves is the one with 0. A held word, a word of rows 26..31, the stored
+ * word with the last model an ulp off its grid pitch or on an earlier
+ * release's grid, and a state without the subframe mark are all as 0.
  */
 static void
 test_untrusted_row_words(void) {
@@ -11358,26 +11361,32 @@ test_untrusted_row_words(void) {
         model.PHIl[0] = value;
         r33_after(&last, &model, out, &state);
         if (same_L) {
-            /* The word of a code of the model's L is taken (the grid model is the
-             * same) and plays its pulses, so the frame differs from the one with no
-             * word, and the frame stores the word of a row with an own mask; that
-             * each pair plays as the rule says, its times included, is checked
-             * against the independent rendering in test_waveform_through_pulsed_rows(). */
+            /* Every code's word is taken (the grid model is one for every code)
+             * and the frame stores the word of a row with an own mask. A row
+             * that pulses the mid-frame subframe (24..31) plays its pulse there,
+             * so the frame differs from the one with no word; one that pulses
+             * its own subframe alone (18..23) plays its pulse in this frame when
+             * the pulse's first sample, the whole sample at or after its time
+             * 160 + 1.016 b0 - 80.89, lies inside it (b0 up to 78), and else in
+             * the next one. That each pair plays as the rule says, its times
+             * included, is checked against the independent rendering in
+             * test_waveform_through_pulsed_rows(). */
             const uint32_t stored_want =
                 (word.row <= 25) ? test_row_word_bits(test_row_word(word.row, word.b0, 0)) : 0u;
-            assert(!same_bits(out, plain_out, 160) && stored_row_bits(&state) == stored_want);
+            const double own_time = 160.0 + (1.016 * (double)word.b0) - 80.89;
+            const int sounds = word.row >= 24 || word.held || ceil(own_time) < 160.0;
+            assert(same_bits(out, plain_out, 160) != sounds && stored_row_bits(&state) == stored_want);
             (void)stored_want;
+            (void)sounds;
         } else {
             assert(same_bits(out, plain_out, 160) && same_state_but_mark(&state, &plain_state));
         }
     }
     /* A word on a model it is not the word of (with a voiced band; a pitch an
-     * ulp off the grid's; a code whose L differs), and a held word of a row
-     * whose own mask pulses nothing. */
-    float other_w0;
-    int other_L;
-    r33_grid(0, &other_w0, &other_L);
-    assert(other_L != L);
+     * ulp off the grid's; the grid an earlier release stored, code 40's own
+     * harmonic count at 2.81 / L), and a held word of a row whose own mask
+     * pulses nothing. */
+    assert(L == 56);
     mbe_parms checks[5][2];
     for (int c = 0; c < 4; ++c) {
         checks[c][0] = model;
@@ -11385,10 +11394,17 @@ test_untrusted_row_words(void) {
     }
     checks[0][0].Vl[3] = 1;
     checks[1][0].w0 = nextafterf(w0, 1.0f);
-    checks[2][0].PHIl[0] = (float)test_row_word(21, 0, 0);
+    {
+        const int legacy_L = mbe_ambe2450_harmonic_count(40);
+        const volatile float span = 2.81f;
+        assert(legacy_L >= 9 && legacy_L < 56);
+        blank_model(&checks[2][0], 125.0, legacy_L, 0, 8.0f);
+        checks[2][0].w0 = span / (float)legacy_L;
+        checks[2][0].PHIl[0] = own_word;
+    }
     checks[3][0].PHIl[0] = (float)test_row_word(28, 40, 1);
-    /* The grid pitch of code 40 with a harmonic count one above its own. */
-    blank_model(&checks[4][0], 125.0, L + 1, 0, 8.0f);
+    /* The grid pitch with a harmonic count one below the grid's. */
+    blank_model(&checks[4][0], 125.0, L - 1, 0, 8.0f);
     checks[4][0].w0 = w0;
     checks[4][0].PHIl[0] = own_word;
     for (int c = 0; c < 5; ++c) {
@@ -11475,6 +11491,19 @@ test_untrusted_row_words(void) {
     r33_after(&off, &model, out, &state);
     r33_after(&off_zero, &model, canonical, &canonical_state);
     assert(same_bits(out, canonical, 160) && same_stream_state(&state, &canonical_state));
+    /* The same with the last frame's model on an earlier release's grid (code
+     * 40's own harmonic count at 2.81 / L): no slot is read. */
+    {
+        const volatile float span = 2.81f;
+        mbe_parms legacy = stored, legacy_zero = zero;
+        legacy.L = mbe_ambe2450_harmonic_count(40);
+        legacy.w0 = span / (float)legacy.L;
+        legacy_zero.L = legacy.L;
+        legacy_zero.w0 = legacy.w0;
+        r33_after(&legacy, &model, out, &state);
+        r33_after(&legacy_zero, &model, canonical, &canonical_state);
+        assert(same_bits(out, canonical, 160) && same_stream_state(&state, &canonical_state));
+    }
     /* Without the subframe mark: no slot is read. */
     mbe_parms unmarked = stored, unmarked_zero = zero;
     unmarked.noiseOverlap[MBE_SUBFRAME_STATE_SLOT] = 0.0f;
@@ -11603,10 +11632,11 @@ test_row_words_in_codec_states(void) {
  * row 16 at b0 40 (a coded pitch, no grid model), a caller's value in the
  * enhanced model's PHIl[0], then an erasure (b0 121). For each of a word of
  * row 20 (1320.0f), one of row 28, a held word of row 20, and a word of code
- * 40 on the grid model of another harmonic count (code 0's, L 9), the three
- * returned PHIl[0] are the branch point's values, the value itself in cur_mp
- * and prev_mp_enhanced and 0 in prev_mp ([1320, 0, 1320] for the first), and
- * the samples and the states but for that word are those of the same stream
+ * 40 on the grid model an earlier release stored for code 0 (its own 9 bands
+ * at 2.81 / 9; the 56-band grid is every code's), the three returned PHIl[0]
+ * are the branch point's values, the value itself in cur_mp and
+ * prev_mp_enhanced and 0 in prev_mp ([1320, 0, 1320] for the first), and the
+ * samples and the states but for that word are those of the same stream
  * without the forged value.
  */
 static void
@@ -11616,9 +11646,10 @@ test_r33_repeat_leaves_foreign_words(void) {
     char frame[49], lost[49];
     set_ambe2450(frame, 40, 16);
     set_ambe2450(lost, 121, 0);
-    float grid0_w0;
-    int grid0_L;
-    r33_grid(0, &grid0_w0, &grid0_L);
+    const int grid0_L = mbe_ambe2450_harmonic_count(0);
+    const volatile float span = 2.81f;
+    const float grid0_w0 = span / (float)grid0_L;
+    assert(grid0_L == 9);
     for (int c = 0; c < 4; ++c) {
         mbe_parms s[3], plain[3];
         float out[2][160];
@@ -11643,6 +11674,48 @@ test_r33_repeat_leaves_foreign_words(void) {
         assert(same_bits(out[0], out[1], 160));
         for (int i = 0; i < 3; ++i) {
             assert(same_state_but_mark(&s[i], &plain[i]));
+        }
+    }
+}
+
+/*
+ * The repeat loader reads a word of any code on the grid model, which is
+ * every code's since the 56-band grid. Through mbe_processAmbe2450Dataf(): a
+ * frame of row 16 at b0 40, the enhanced model given the grid model (56 bands
+ * at the grid's pitch, no voiced band), a word of row 20 or of row 28 at code
+ * 0, 40 or 119 in its PHIl[0], then an erasure: a word of row 20 comes back in
+ * its held form (that code's) in cur_mp and prev_mp_enhanced, a word of row 28
+ * cleared, and 0 in prev_mp, as the repeat loader's rule gives them.
+ */
+static void
+test_r33_repeat_word_of_any_code(void) {
+    static const int codes[3] = {0, 40, 119};
+    char frame[49], lost[49];
+    set_ambe2450(frame, 40, 16);
+    set_ambe2450(lost, 121, 0);
+    float w0;
+    int L;
+    r33_grid(40, &w0, &L);
+    assert(L == 56);
+    for (int c = 0; c < 3; ++c) {
+        for (int r = 0; r < 2; ++r) {
+            const int row = r ? 28 : 20;
+            const float value = (float)test_row_word(row, codes[c], 0);
+            const float want = r ? 0.0f : (float)test_row_word(row, codes[c], 1);
+            mbe_parms s[3];
+            float out[160];
+            mbe_initMbeParms(&s[0], &s[1], &s[2]);
+            (void)r33_frame(frame, out, s, 0);
+            s[2].w0 = w0;
+            s[2].L = L;
+            s[2].PHIl[0] = value;
+            const unsigned flags = r33_frame(lost, out, s, -1);
+            assert((flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
+            (void)flags;
+            assert(same_bits(&s[0].PHIl[0], &want, 1) && same_bits(&s[2].PHIl[0], &want, 1));
+            uint32_t history;
+            memcpy(&history, &s[1].PHIl[0], sizeof(history));
+            assert(history == 0u);
         }
     }
 }
@@ -11708,8 +11781,8 @@ test_r33_repeat_on_a_voiced_grid_model(void) {
  * What is not promised: a caller's state that holds a word on the band-grid
  * model of its code, or the word in slot 37 with such a last model, is to the
  * library the history of a frame of that row, which its bits never held. The
- * representation cannot tell the two apart (and two codes of one harmonic count
- * share a grid model). After a frame of row 16 at b0 40, the enhanced model set
+ * representation cannot tell the two apart (and every code shares the one grid
+ * model of 56 bands). After a frame of row 16 at b0 40, the enhanced model set
  * to the grid model of code 40 with the word of row 20 at code 40: the erasure
  * after it repeats a pulsed-row frame (the held word in the returned states,
  * its samples other than the same stream's without the word: 159 of 160 in
@@ -12999,7 +13072,8 @@ test_low_cut_r33_mutes(void) {
  * at its floor, that smoothing (mbe_applyAdaptiveSmoothingWithRm0Limit()) of a
  * silence frame's (b0 124) decoded, enhanced model at the error rate the path
  * computes voices all 15 bands, and of a voice frame of V/UV row 18 at b0 37
- * under a history of 17 every band. Rate 33's smoothing voices no band
+ * under a history of 17 47 of its 56 bands (every band of its code's own count
+ * before the 56-band grid). Rate 33's smoothing voices no band
  * (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no band"), so the
  * path renders each as decoded, with no voiced band: the silence frame leaves
  * the tracker (its mark, MBE_FRAME_MARK_PREVIOUS_HELD, and the silence model),
@@ -13047,7 +13121,12 @@ test_low_cut_r33_smoothed(void) {
             dcur.errorCount4 = 0;
             const float rm0 = mbe_spectralAmpEnhanceWithRm0(&dcur, MBE_HIGH_BAND_GAIN_AMBE2450);
             mbe_applyAdaptiveSmoothingWithRm0Limit(&dcur, &s[2], rm0, MBE_AMPLITUDE_LIMIT_NONE);
-            assert(fully_voiced(&dcur));
+            int voiced = 0;
+            for (int l = 1; l <= dcur.L; ++l) {
+                voiced += dcur.Vl[l] == 1;
+            }
+            assert((kind == 4) ? (dcur.L == 56 && voiced == 47) : fully_voiced(&dcur));
+            (void)voiced;
         }
         const unsigned flags = low_path_frame(LOW_R33, bits, s, LOW_HOLDS, NULL, 0);
         assert(!low_any_voiced(&s[2]));
@@ -13370,6 +13449,7 @@ main(void) {
     test_row_slot_between_renderings();
     test_row_words_in_codec_states();
     test_r33_repeat_leaves_foreign_words();
+    test_r33_repeat_word_of_any_code();
     test_r33_repeat_on_a_voiced_grid_model();
     test_r33_forged_history_plays();
     test_r33_pulsed_magnitude_cap();

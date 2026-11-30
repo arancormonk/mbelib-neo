@@ -2612,8 +2612,10 @@ row_mask(const struct mbe_pulsed_row* word, int pattern) {
  * rate 33's adaptive smoothing voices no band), a pitch that is positive and normal, and the band-grid
  * model of the word's code by the decoder's own grid function
  * (mbe_ambe2450_pulsed_row_model(), mbe_pulsed.h): the harmonic count equal
- * and the pitch equal by bit pattern. A word on any other model (another code's
- * L, a voiced model, a pitch a unit in the last place off) plays as no word. */
+ * and the pitch equal by bit pattern (56 bands, one model for every code). A
+ * word on any other model (an earlier release's grid of the code's own
+ * harmonic count, a voiced model, a pitch a unit in the last place off) plays
+ * as no word. */
 static int
 row_model(const mbe_parms* mp, const struct mbe_pulsed_row* word) {
     return !model_has_voiced_band(mp) && positive_normal(&mp->w0)

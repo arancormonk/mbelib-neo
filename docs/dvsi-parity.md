@@ -1593,7 +1593,8 @@ of a table (`ambe2450_played_steps[]`, through the one non-inlined `ambe2450_cod
 `ambe3600x2450.c`), formed in double and rounded to float once: every entry's `2 pi N / 2^19` lies
 at least 5.2e-11 of itself from a float's rounding edge (N 8331), so every build's double
 arithmetic, x87's wider one and fast-math's reordering included, rounds it to the same float. Rows
-18 to 31 keep the band grid (`w0 = 2.81 / L`, from L alone), and silence and tone frames are
+18 to 31 keep the band grid (`w0 = 2.81 / L`; 56 bands for every code since issue #219's third
+reply), and silence and tone frames are
 untouched. The unvoiced factor `0.2046 / sqrt(w0)` of a band's stored amplitude reads the stored,
 played pitch, as the synthesis that takes it out again (`common_log2_magnitudes()`, the pulsed
 bands) does; `log2Ml`, the prediction's state, does not read the pitch and stays bit for bit; the
@@ -2185,8 +2186,10 @@ differences](#known-differences)).
 of the [mbevocoder](https://github.com/srcejon/mbevocoder) project (`docs/decoder-quality.md`,
 "Unvoiced rows 18-31: the band grid") report that the chip plays these rows on a band grid whose L
 bands always span 3.58 kHz, `w0 = 2.81 / L` radians per sample, the pitch code setting only L. The
-decoder now does so: a voice frame of rows 18 to 31 takes that w0, with L from b0 as before, and its
-unvoiced factor `0.2046 / sqrt(w0)` from it. The grid's w0 is the model's pitch like any other and
+decoder first did so: a voice frame of rows 18 to 31 took that w0, with L from b0 as before, and its
+unvoiced factor `0.2046 / sqrt(w0)` from it. Since issue #219's third reply it decodes those frames'
+magnitudes on 56 bands whatever the pitch code (**56 bands for every code**, below); what follows up
+to there describes the first grid, with the code's own L. The grid's w0 is the model's pitch like any other and
 enters the history; the prediction (4.4) depends on L alone, so for the same history the next voice
 frame's predicted log2 amplitudes do not change. Rows 0 to 17, silence and tone frames decode to the
 same parameters as before, and lost frames are classified and repeated by the same rule, so a lost
@@ -2211,6 +2214,78 @@ pitch, is
 
 Paired against 2.81 frame for frame, 2.78 is -0.002 ± 0.010 dB (standard error), so the published
 value stands.
+
+**56 bands for every code.** A voice frame of rows 18 to 31 decodes its magnitudes on L = 56 bands,
+`w0 = 2.81 / 56` (rounded to float once), whatever its pitch code: the 56 bands are the L of the
+block lengths, the reconstruction and the prediction (4.4), the unvoiced factor is taken from that w0,
+and the frame enters the history with them, so the next frame of any row predicts from 56 bands. The
+pitch code gives only the pulse time of the pulsed rows ([Rate 33: the pulsed
+rows](#rate-33-the-pulsed-rows)), and one grid model now serves every code: a pulsed-row word of any
+code 0..119 is read on it. A state saved by an earlier release, a grid frame of the code's own L, is no
+grid model now, and its word plays as no word. Rows 0 to 17, silence and tone frames decode as before;
+the encoder never sends rows 18 to 31, so its bits and the model it returns do not change.
+
+The evidence. An AMBE-3003 (issue #219, the reporter's third reply, rate 33; the input recipe:
+`r33/clean.bit` frame 2360 copied 31 times, b0 set to one code in every copy, b1 set to the row in
+copy 10 and 16 elsewhere): on the decode with the code's own L, the row's output against row 16's is
+the band grid's doing, the pulses moving it by at most 4 LSB; L(b0) plus or minus one to four, the
+coded pitch on L(b0), and a prediction read by frequency all stay far from the unit. The unit's level
+of the row-18 family over copies 10 and 11 at b0 20, 21, 22 and 60 is -27.1, -27.1, -27.1 and -24.8
+dBFS; the code's own L gave -26.2, -26.2, -26.4 and -23.7, 56 bands give -27.3, -27.3, -27.2 and
+-24.7. Over rows 18, 20, 23, 24 and 28 at b0 20, 21, 22, 60, 100 and 105 (30 cells): the mean
+absolute level error over the two copies 0.52 -> 0.27 dB; the mean absolute error of the whole-copy
+correlation with the earlier decode (the library's against the unit's) 0.110 -> 0.036; the mean over
+the cells of the rms over the 20-sample steps of the same correlation, step by step, 0.255 -> 0.120.
+The step where the row adds the most energy over row 16, at b0 20, 21, 22, 60, 100 and 105: unit 8,
+8, 8, 6, 6, 6; the code's own L 10, 11, 11, 10, 10, 9; 56 bands 8, 8, 12, 6, 5, 9 (nearer at five
+codes, farther at b0 22). What the unit plays after copy 11 was not measured.
+
+DVSI's vectors, 22 of the 25 development and validation speech vectors (three low-level ones left
+out), the frames of rows 18 to 31 with no synthesized voiced band and the frame after each (a frame
+inside a run can count twice). Scanned over fixed lengths L' = 9 to 56 on isolated such frames (an
+unvoiced row-16 voice frame on each side, decoded rms 300 or more, file edges left out), the code's
+own L ranks a median 45.5 of the 48 lengths over the 40 codes below b0 40 that the 189 frames cover
+(each code's lengths ranked by pooled correlation over two-frame windows). Over every context and
+L' = 30 to 56, 56 bands at a span of 2.81 are the best pooled choice among the lengths and spans
+tried: residual against DVSI's decode over its energy on those frames -7.8 -> -11.1 dB
+(development), -6.5 -> -14.1 dB (validation); by context, isolated 0.0789 -> 0.0368, in runs of two
+or more 0.2413 -> 0.0873, other 0.0805 -> 0.0376. Decoding on L(b0) and resampling to 56 bands, or
+on 56 and resampling back, do worse.
+
+Full length, against the decoder with the smoothing change of [Rate 33: adaptive smoothing voices no
+band](#rate-33-adaptive-smoothing-voices-no-band) and the code's own L (16-bit output, lag 0): 53
+rate-33 files change, every D-STAR and P25 file decodes byte for byte as before; every development
+and validation speech vector comes nearer DVSI's decode on the frames it changes; over the changed
+frames of every rate-33 file outside the final partition, residual over DVSI's energy 0.03810 ->
+0.03536. Four files move farther, each over the frames the grid alone changes at the branch point
+(fixed sets: 485, 8, 18 and 598 frames): `alltone` 0.1943 -> 0.1986, `sine0_1k` 0.7456 -> 0.7471,
+`sine0_4k` 0.8489 -> 0.8491, and `dam_e10_hd` 1.3808 -> 1.3851 (1.4868 at the branch point, before
+the smoothing change). Without the smoothing change, the 56 bands moved the channel-error and DTX
+files' frames that the smoothing voiced farther from DVSI (`noisy_dtx` 0.0289 -> 1.6823 over the
+smoothed grid frames and the 12 frames after each): a grid frame the smoothing voiced drove the pulse
+train at the grid's pitch, and the train carried the shift through the voiced run after it; with
+the smoothing change every such window comes nearer DVSI than at the branch point. On the scoreboard,
+against the smoothing change alone (both runs at their joint lags): the log-spectral distance from
+DVSI's decode 0.107 dB lower on the development vectors and 0.159 dB lower on the validation vectors,
+every vector lower; the unshifted waveform correlation 0.00073 and 0.00155 higher, every vector
+higher; the log-spectral distance from the input speech 0.025 and 0.045 dB lower; under channel
+errors 0.059 dB (hard decisions) and 0.058 dB (soft) lower on the frames neither run nor DVSI mutes,
+the mute decisions unchanged; the tone results, every encoder's bits and every D-STAR and P25 decode
+unchanged.
+
+The cost: every per-band stage of a grid frame (the decode's block transforms, the spectral
+enhancement, the phase regeneration, the mid-frame reads, the unvoiced and pulsed rendering) now works
+on 56 bands where it worked on the code's own 9 to 56, and a profile shows the extra work spread over
+those stages, no single function holding it. Release instruction counts of the hard-decision frame
+path (`bench_replay`), against the decoder before both changes: +4.68% on `r33/clean.bit` (the
+smoothing change alone +0.04%), +14.0% on a stream that is `clean`'s with every third frame given a
+row of 18 to 31, +3.9% on `dam_e10_hd`.
+
+What 56 bands leave open: the pulse times and the 250 Hz reach of [Rate 33: the pulsed
+rows](#rate-33-the-pulsed-rows) were fitted on the code's own L, and so were the pulse levels given
+there (DVSI's pulses 1.03 to 1.89 times the rule's), which are withdrawn: on 56 bands a pulse gain of
+0.9 to 1.0 fits the pooled selection best and 1.1 worse (1.1 improves some subsets). Refitting the
+times, the reach and the gain on 56 bands is a measurement of its own, not made here.
 
 The same document's other statement, that row 17 plays as row 16, does not hold on DVSI's vectors:
 played all unvoiced, row-17 frames lose 0.064 of waveform correlation with DVSI's decode and gain
@@ -3206,7 +3281,7 @@ behaviour is the library's choice, not a measurement):
 | P25 | a voice frame the error rate mutes, advanced | as decoded or smoothed | as its model | `test_low_cut_p25_path` |
 | P25 | a caller's `PREVIOUS_HELD` on a voiced model | the rendering gives the model its own mark first | as the model without the mark: moves when it is fully voiced | `test_low_cut_p25_path`, `test_low_cut_tracker` |
 | rate 33 | a silence frame (b0 124 or 125, 15 bands, `PREVIOUS_HELD`), heard or synthesized unheard under a mute | no: rate 33's smoothing voices no band (under an error rate of 0.08 and a loud history TIA-102.BABA's would voice all 15) | holds (its mark, and the silence model) | `test_low_cut_r33_smoothed` (b0 124), `test_low_cut_range` (both codes) |
-| rate 33 | a voice frame of V/UV rows 18 to 31 (the pulsed rows) | no, the same way (row 18 at b0 37, which TIA-102.BABA's smoothing would voice throughout) | holds | `test_low_cut_r33_smoothed` |
+| rate 33 | a voice frame of V/UV rows 18 to 31 (the pulsed rows) | no, the same way (row 18 at b0 37, of whose 56 bands TIA-102.BABA's smoothing would voice 47) | holds | `test_low_cut_r33_smoothed` |
 | rate 33 | a lost frame's repeat of the last synthesized model (its mark kept, the marks of rows 13, 15 and 17 dropped) | as that model | as that model; a repeat of a silence frame and of a model with a caller's `PREVIOUS_HELD` hold | `test_low_cut_r33_path`, `test_low_cut_r33_smoothed` |
 | rate 33 | a valid voice frame the error rate mutes (synthesized unheard), one after another | as decoded | as its model, each frame: three fully voiced ones in a row move it three times; frames of V/UV row 16 (no voiced band as decoded) hold it | `test_low_cut_r33_mutes`, `test_low_cut_conditional_rows` |
 | rate 33 | the first muted frame after a heard one that is no valid voice or silence frame (an invalid frame, the repeat limit's 4th, a tone at a muting error rate): its fade to a silent copy of the last model (voicing kept, no mark) | as the last model | as the copy: moves after a fully voiced model, a caller's `PREVIOUS_HELD` on it included (the copy drops the mark); a copy of a silence model holds | `test_low_cut_r33_mutes`, `test_low_cut_r33_path`, `test_low_cut_r33_smoothed` |
@@ -7292,7 +7367,9 @@ two scratch decodes that differ only in the pulse's gain) is 1.42, 1.37, 1.89, 1
 for the mid-frame pulses and, for the own pulses, -0.43 at codes 0..19 (at a correlation of
 -0.113: a poor fit), then 1.46, 1.04, 1.22, 1.03 and 1.04: DVSI's pulses are louder than the
 rule's, the mid-frame ones most, and what DVSI plays for an own pulse at the lowest codes is not
-this pulse.
+this pulse. These gains were measured with the grid of the code's own L and are withdrawn: on the
+56 bands of [Rate 33: V/UV vectors](#rate-33-vuv-vectors) ("56 bands for every code") a gain of 0.9
+to 1.0 fits best, and the times and the reach above were fitted on the earlier grid too.
 
 **Onsets.** On the voiced frame after a voice frame with no voiced band (the 22 vectors, the onset
 frame's DVSI rms 100 or more), the residual over the onset frame's own signal, by the row of the
@@ -8232,7 +8309,7 @@ point under either decoder; that is not this change's to correct.
 | Amplitude limit (P25, rate 33) | eqs 115-116 scale a frame whose amplitudes sum past 20480 (error-free) | no scaling | DVSI ([Amplitude limit](#amplitude-limit)) |
 | Output limit (D-STAR, P25, rate 33) | none stated | saturates at int16's range, +32767 and -32768 | DVSI: float output limited at 32767 / 7 and the float nearest -32768 / 7, 16-bit output rounded and saturated there; ProVoice and the public synthesizers keep 0.95 of full scale ([The clip level](#the-clip-level)) |
 | Rate-33 V/UV vectors | Annex B rows and eq 5's columns, one voicing per frame; rows 17-31 all unvoiced | each voiced column reaches 250 Hz into an unvoiced one below; each row's own voicing, at the frame's end, is Annex B's; rows 13, 15 and 17 voice the first half of the frame otherwise (row 13 columns 0 and 1, row 15 none, row 17 column 0) | DVSI ([Rate 33: V/UV vectors](#rate-33-vuv-vectors), [Rate 33: rows 13, 15 and 17](#rate-33-rows-13-15-and-17)) |
-| Rate-33 V/UV rows 18-31 | Annex B: every band unvoiced, as row 16; 4.1 (Annex A): the fundamental of the frame's pitch code | on DVSI's encodings, a band grid whose L bands span 3.58 kHz, `w0 = 2.81 / L`, the pitch code setting only L; the row names pulsed 500 Hz channels of one subframe (rows 24 and 25: both), whose bands play one pulse each at a time the pitch code gives | the band grid and the pulsed rows as measured on DVSI's decodes ([Rate 33: V/UV vectors](#rate-33-vuv-vectors), [Rate 33: the pulsed rows](#rate-33-the-pulsed-rows)) |
+| Rate-33 V/UV rows 18-31 | Annex B: every band unvoiced, as row 16; 4.1 (Annex A): the fundamental of the frame's pitch code | on DVSI's encodings and an AMBE-3003, 56 bands spanning 3.58 kHz, `w0 = 2.81 / 56`, whatever the pitch code (the magnitudes decoded, predicted and played on them); the row names pulsed 500 Hz channels of one subframe (rows 24 and 25: both), whose bands play one pulse each at a time the pitch code gives | the band grid and the pulsed rows as measured on DVSI's decodes ([Rate 33: V/UV vectors](#rate-33-vuv-vectors), [Rate 33: the pulsed rows](#rate-33-the-pulsed-rows)) |
 | Encoder pitch code of a frame with no voiced band | TIA-102.BABA-1 4.1 and TIA-102.BABA 6.1 (eq 45): the code of the frame's own estimated fundamental, for every voice frame | D-STAR and P25: never the tracked pitch (a default code or one of 56 codes kept for such frames); rate 33: b0 119 on 20.7% of its row-16 frames | one fixed code per codec: D-STAR b0 123, rate 33 b0 119, P25 b0 127, amplitudes measured on its grid ([Encoder pitch code of unvoiced frames](#encoder-pitch-code-of-unvoiced-frames)) |
 | Encoder spectral vectors (D-STAR, rate 33) | TIA-102.BABA-1 4.3.1 and 4.3.2: each of b3..b8 the row closest to its own target (minimum mean-squared error) | appears to follow the text (its re-quantizations pick this library's nearest PRBA rows on 84-91% of frames) | the nearest rows, then the six refined together to lower the amplitude-weighted error of the residual the decoder reconstructs ([Joint choice of the AMBE spectral vectors](#joint-choice-of-the-ambe-spectral-vectors)) |
 | Encoder voicing over background noise | eq (37) decides voicing from the fit error and E(P) alone | suppresses background noise by default (documented); voices far less of it at low pitches | at pitches below about 90 Hz a 500 Hz column holding little more than the learned background noise is unvoiced ([Encoder voicing over background noise](#encoder-voicing-over-background-noise)) |
@@ -8292,8 +8369,9 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   frame; against 0.08 for a frame between two frames of row 16); why the change costs a little against the input (+0.008 and +0.016 dB of log-spectral
   distance from it on development and validation; PESQ against the input -0.0094 ± 0.0071, a 95%
   interval of -0.0250 to +0.0062 over the 12 recordings, which establishes neither a cost nor its
-  absence); the pulses' level (DVSI's louder than the rule's, least-squares gains 1.19 to 1.89 for
-  the mid-frame pulses, 1.03 to 1.46 for the own ones) and DVSI's own pulse at the lowest codes
+  absence); the pulses' level, times and reach on the 56 bands, all fitted on the code's own L
+  (the gains measured there, 1.19 to 1.89 and 1.03 to 1.46, are withdrawn: on 56 bands 0.9 to 1.0
+  fits best; [Rate 33: V/UV vectors](#rate-33-vuv-vectors)) and DVSI's own pulse at the lowest codes
   (rows 18..23 at b0 0..19 leave 0.761 of DVSI's in-channel energy, more than no pulse, 0.674, the
   least-squares gain there -0.43 at a correlation of -0.113);
   the onsets after a pulsed row (0.0747, 0.2027 and 0.0689 of the onset frame's own signal after

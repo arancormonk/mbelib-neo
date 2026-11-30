@@ -688,30 +688,33 @@ ambe2450_code_pitch(int b0, float* f0, float* w0) {
 
 /*
  * V/UV rows 18-31 (Annex B: every band unvoiced, as row 16). DVSI's decoder
- * plays them on a band grid whose L bands always span 3.58 kHz, w0 = 2.81 / L
- * radians per sample, the pitch code setting only L (the published AMBE-3000R
+ * plays them on a band grid that spans 3.58 kHz (the published AMBE-3000R
  * measurement, mbevocoder's docs/decoder-quality.md "Unvoiced rows 18-31: the
- * band grid", which DVSI's vectors bear out: docs/dvsi-parity.md "Rate 33:
- * V/UV vectors"). The grid's w0 is the model's pitch like any other: the
+ * band grid") and decodes their magnitudes on 56 bands, w0 = 2.81 / 56
+ * radians per sample, whatever the pitch code: an AMBE-3003's rows 18 to 31
+ * and DVSI's vectors bear that out (docs/dvsi-parity.md, "Rate 33: V/UV
+ * vectors", issue #219). The pitch code gives only the pulse time of the
+ * pulsed rows. The grid's w0 is the model's pitch like any other: the
  * unvoiced factor 0.2046 / sqrt(w0) is taken from it, and it enters the
- * history; the prediction (4.4) depends on L alone. Row 17 keeps the coded
- * pitch. The encoder never sends these rows (4.2).
+ * history; the 56 bands are the L of the block lengths, the reconstruction and
+ * the prediction (4.4), so the next frame reads a history of 56 bands. Row 17
+ * keeps the coded pitch. The encoder never sends these rows (4.2).
  */
 #define MBE_AMBE2450_GRID_FIRST_ROW 18
 #define MBE_AMBE2450_GRID_SPAN      2.81f
+#define MBE_AMBE2450_GRID_BANDS     56
 
 /*
- * The band-grid model of pitch code b0 (0..119): its harmonic count and w0 =
+ * The band-grid model: its harmonic count, MBE_AMBE2450_GRID_BANDS, and w0 =
  * MBE_AMBE2450_GRID_SPAN / L, rounded to float (also under x87 excess
  * precision, where it is otherwise rounded only when stored). One body, not
  * inlined, serves the decode and mbe_ambe2450_pulsed_row_model(), which asks
- * whether a model carrying a pulsed-row word is the grid model of the word's
- * code, so that the two round alike in every build; the arithmetic is the one
- * the decode has used since the grid.
+ * whether a model carrying a pulsed-row word is the grid model, so that the
+ * two round alike in every build.
  */
 static MBE_NOINLINE void
-ambe2450_grid_model(int b0, int* L, float* w0) {
-    *L = mbe_ambe2450_harmonic_count(b0);
+ambe2450_grid_model(int* L, float* w0) {
+    *L = MBE_AMBE2450_GRID_BANDS;
     *w0 = mbe_round_to_float(MBE_AMBE2450_GRID_SPAN / (float)*L);
 }
 
@@ -720,7 +723,10 @@ mbe_ambe2450_pulsed_row_model(float w0, int L, int b0) {
     int grid_L;
     float grid_w0;
     uint32_t bits, grid_bits;
-    ambe2450_grid_model(b0, &grid_L, &grid_w0);
+    if (b0 < 0 || b0 >= MBE_PULSED_ROW_CODES) {
+        return 0;
+    }
+    ambe2450_grid_model(&grid_L, &grid_w0);
     memcpy(&bits, &w0, sizeof(bits));
     memcpy(&grid_bits, &grid_w0, sizeof(grid_bits));
     return L == grid_L && bits == grid_bits;
@@ -742,7 +748,7 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
         *L = mbe_ambe2450_harmonic_count(*b0);
         cur_mp->L = *L;
         if (ambe2450_field(ambe_d, 1) >= MBE_AMBE2450_GRID_FIRST_ROW) {
-            ambe2450_grid_model(*b0, L, &cur_mp->w0);
+            ambe2450_grid_model(L, &cur_mp->w0);
             cur_mp->L = *L;
             *f0 = cur_mp->w0 / (2.0f * (float)M_PI);
         }
