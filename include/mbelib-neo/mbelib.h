@@ -212,8 +212,8 @@ typedef struct mbe_soft_bit {
 /** Processing/result flag: output was muted/comfort-noise substituted. */
 #define MBE_PROCESS_FLAG_MUTE             0x0080u
 /**
- * Processing/result flag: an AMBE 3600x2450 silence frame (b0 124/125) was
- * decoded and synthesized. Silence frames do not update the prediction
+ * Processing/result flag: an AMBE 3600x2450 silence frame (b0 124/125 with V/UV
+ * row b1 16..23) was decoded and synthesized. Silence frames do not update the prediction
  * history (TIA-102.BABA-1 4.3). Not rendered by mbe_formatProcessResult().
  */
 #define MBE_PROCESS_FLAG_SILENCE          0x0100u
@@ -645,13 +645,18 @@ MBE_API int mbe_eccAmbe3600x2450C0(char ambe_fr[4][24]);
 MBE_API int mbe_eccAmbe3600x2450Data(char ambe_fr[4][24], char* ambe_d);
 /** AMBE 2450 frame type: voice frame; the only type that may be committed as prediction history. */
 #define MBE_AMBE2450_FRAME_VOICE   0
-/** AMBE 2450 frame type: silence frame (b0 124/125); decoded but never committed to prev_mp. */
+/**
+ * AMBE 2450 frame type: silence frame (b0 124/125 with V/UV row b1 16..23, as DVSI's
+ * decoder plays them); decoded but never committed to prev_mp.
+ */
 #define MBE_AMBE2450_FRAME_SILENCE 1
 /**
- * AMBE 2450 frame type: erasure (b0 120-123, or a tone frame whose tone index is
- * invalid or whose redundant fields disagree, TIA-102.BABA-1 7.3); a frame repeat.
- * Tone ID 255, which Table 9 lists as a zero-amplitude tone, is an erasure too,
- * as DVSI's decoder plays it.
+ * AMBE 2450 frame type: erasure (b0 120-123, 126 or 127 without the tone identifier,
+ * or a tone frame whose tone index is invalid or whose redundant fields disagree,
+ * TIA-102.BABA-1 7.3); a frame repeat. Tone ID 255, which Table 9 lists as a
+ * zero-amplitude tone, is an erasure too, as DVSI's decoder plays it, and so are
+ * b0 124 and 125 with V/UV row b1 0..15, which Table 4 types as silence (4.2
+ * sends b1 = 0) and DVSI's decoder plays as lost frames.
  */
 #define MBE_AMBE2450_FRAME_ERASURE 2
 /** AMBE 2450 frame type: tone frame with a usable tone index (TIA-102.BABA-1 7, 7.3). */
@@ -660,7 +665,13 @@ MBE_API int mbe_eccAmbe3600x2450Data(char ambe_fr[4][24], char* ambe_d);
  * @brief Classify AMBE 2450 parameter bits without decoding them.
  *
  * A tone frame is recognised by the first six bits of u0 equal to 63
- * (TIA-102.BABA-1 7), before b0 is read; otherwise b0 gives the type (4.1).
+ * (TIA-102.BABA-1 7), before b0 is read; otherwise b0 gives the type (4.1),
+ * but for b0 124 and 125, a silence frame only with V/UV row b1 16..23 and an
+ * erasure under it (b1 24..31 with those codes set the tone identifier).
+ * For b0 124 that boundary is measured: DVSI's decoder (an AMBE-3003) plays
+ * b1 0..15 as lost frames and 16..23 as silence. b0 125 was not measured on
+ * the unit and takes the same rule by analogy (one channel-error frame of
+ * DVSI's vectors, b1 8, lies nearer DVSI's decode played so).
  *
  * @param ambe_d Demodulated parameter bits (49).
  * @return An `MBE_AMBE2450_FRAME_*` value, or a negative `MBE_STATUS_*` code.
@@ -674,7 +685,12 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * frames both decode into `cur_mp` and return `MBE_AMBE2450_FRAME_VOICE`, as
  * in 2.1. A silence frame decodes as DVSI's decoder plays it: w0 = 2*pi/32,
  * every band unvoiced, on 15 bands (where TIA-102.BABA-1 4.1 gives 14) and
- * with its amplitudes `Ml` a further 13.8 dB below the voice-frame law. A
+ * with its amplitudes `Ml` a further 13.8 dB below the voice-frame law. b0 124
+ * and 125 with V/UV row b1 0..15 are not silence frames but erasures: they
+ * return `MBE_AMBE2450_FRAME_ERASURE` and decode nothing. The gain decodes as
+ * `min(13, Dg[b2] + 0.5 gamma(-1))` from `prev_mp->gamma`, as DVSI's decoder
+ * plays it, but for a silence frame from a gain history of at most 13 (any a
+ * decode leaves), which keeps the sum (at most 13.3745). A
  * voice frame of V/UV row (b1) 18 to 31, every band unvoiced, decodes as DVSI's
  * decoder plays it, on a band grid: `w0 = 2.81 / L` radians per sample with
  * the L of its pitch code b0 (the coded pitch itself is not returned), and the

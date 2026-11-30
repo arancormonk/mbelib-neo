@@ -10827,7 +10827,8 @@ r33_frame(const char bits[49], float out[160], mbe_parms s[3], int c0_errors) {
  * of 18..31 gives exactly the word of that row and code in cur_mp (the public
  * decoder) and in all three returned states (the data path), which
  * mbe_frame_mark() reads as no mark, on the band-grid model of the code; no
- * other row gives a word. No silence frame (b0 124, 125) at any row, no
+ * other row gives a word. No frame of b0 124 or 125 at any row (silence frames
+ * on rows 16 to 23, erasures under them, tone frames above), no other
  * erasure (b0 120..123, 126, 127), no tone frame and no rejected repeat gives
  * one from a fresh state; after a frame of row 20 (code 50) a rejected repeat,
  * whatever row it was coded with, holds the held word of the repeated frame,
@@ -12145,9 +12146,11 @@ test_low_cut_ties(void) {
  * codecs decodes to a fundamental from 50 to 500 Hz (mbe_low_band.h, the
  * range a stored tracker is read in: D-STAR b0 0..124, P25 b0 0..207, rate 33
  * b0 0..119 on every V/UV row (the pulsed rows' band grid, rows 18 to 31,
- * included) and its silence frames, b0 124 and 125 on the rows whose bits do
- * not make a tone frame of them), so that a tracker moved only by the decoders'
- * models stays inside it; and the AMBE silence pitch, 2 pi / 32: D-STAR's b0 124
+ * included) and its silence frames, b0 124 and 125 on rows 16 to 23 (under row
+ * 16 the two codes are erasures that decode no model, as DVSI's decoder plays
+ * them; from row 24 their bits make a tone frame of them), so that a tracker
+ * moved only by the decoders' models stays inside it; and the AMBE silence
+ * pitch, 2 pi / 32: D-STAR's b0 124
  * decodes to it with 14 harmonics, rate 33's b0 124 and 125 with 15 (and the
  * silence mark), and no voice code of either codec decodes to that pitch at
  * any harmonic count (the pitch alone, by bit pattern).
@@ -12182,11 +12185,17 @@ test_low_cut_range(void) {
             mbe_initMbeParms(&cur, &prev, &enhanced);
             set_ambe2450(ambe_d, b0, row);
             const int status = mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev);
-            assert(status >= 0);
+            if (b0 >= 124 && row < 16) {
+                assert(status == MBE_AMBE2450_FRAME_ERASURE);
+                assert(mbe_classifyAmbe2450Frame(ambe_d) == MBE_AMBE2450_FRAME_ERASURE);
+                continue;
+            }
+            assert(status == MBE_AMBE2450_FRAME_VOICE);
             (void)status;
             const double f0 = (double)cur.w0 * 8000.0 / (2.0 * M_PI);
             assert(f0 >= 50.0 && f0 <= 500.0);
             const int is_silence = b0 >= 124;
+            assert(!is_silence || mbe_classifyAmbe2450Frame(ambe_d) == MBE_AMBE2450_FRAME_SILENCE);
             assert(is_silence == same_bits(&cur.w0, &silence, 1));
             assert(!is_silence || (cur.L == 15 && mbe_frame_mark(&cur) == MBE_FRAME_MARK_PREVIOUS_HELD));
         }
@@ -12839,7 +12848,7 @@ test_low_cut_r33_path(void) {
     mbe_parms s[3];
     set_ambe2450(voiced, 40, 0);
     set_ambe2450(voiced2, 70, 0);
-    set_ambe2450(silence, 124, 0);
+    set_ambe2450(silence, 124, 16);
     r33_tone_bits(tone, 132, 100);
     mbe_initMbeParms(&s[0], &s[1], &s[2]);
     for (int f = 0; f < 6; ++f) {
@@ -12950,7 +12959,7 @@ test_low_cut_r33_smoothed(void) {
          * rate 33's gain cap holds its gain at 13 (the history of 21 gave
          * 14.42 before), the frame's vector indices are chosen so that its
          * weakest band still passes the voicing threshold. */
-        const int fields[9] = {124, 0, 20, 76, 0, 10, 5, 5, 3};
+        const int fields[9] = {124, 16, 20, 76, 0, 10, 5, 5, 3};
         mbe_ambe2450_pack(fields, silence);
     }
     set_ambe2450(row18, 37, 18);
