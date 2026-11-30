@@ -120,6 +120,17 @@ main(int argc, char** argv) {
         }
         printf("GOLDEN_DSTAR_%s_F32_FNV1A=0x%08X\n", names[k], (unsigned)h.f32);
         printf("GOLDEN_DSTAR_%s_S16_FNV1A=0x%08X\n", names[k], (unsigned)h.s16);
+        double rms[GOLDEN_DSTAR_BLOCKS_MAX];
+        int blocks = 0;
+        if (golden_dstar_window_rms((enum golden_dstar_transition)k, rms, &blocks) != 0) {
+            fprintf(stderr, "D-STAR transition window decode failed\n");
+            return 1;
+        }
+        printf("GOLDEN_DSTAR_%s_WINDOW_RMS=", names[k]);
+        for (int b = 0; b < blocks; ++b) {
+            printf("%s%.9e", b ? "," : "", rms[b]);
+        }
+        printf("\n");
     }
     return 0;
 }

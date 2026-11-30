@@ -1781,6 +1781,13 @@ if(MBELIB_BUILD_TESTS)
         PRIVATE
             $<$<CONFIG:Debug>:MBELIB_TEST_STRICT_FLOAT=1;MBELIB_TEST_STRICT_INT16=1>
     )
+    # The D-STAR tone sequence's hashes and window differ with tones built out.
+    if(NOTONES)
+        target_compile_definitions(
+            test_golden_pcm
+            PRIVATE MBELIB_TEST_NOTONES=1
+        )
+    endif()
     if(_SAN_CFLAGS)
         target_compile_options(test_golden_pcm PRIVATE ${_SAN_CFLAGS})
     endif()

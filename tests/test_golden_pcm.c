@@ -9,6 +9,7 @@
  */
 
 #include <float.h>
+#include <math.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
@@ -126,7 +127,9 @@
  * null frame after speech, the voice frame after a tone from its sample 80 on)
  * are exact where the AMBE sequences are, their hashes taken from 71dfaeb,
  * before the rules of a b0 124 frame after a tone or the repeat limit, which
- * they do not reach; elsewhere they check determinism and energy.
+ * they do not reach (with tones built out, NOTONES, the tone sequence's own
+ * hashes, also 71dfaeb's); every build also compares each sequence's
+ * transition window with 71dfaeb's level per 20 samples (check_dstar_window()).
  */
 #if defined(MBE_ARCH_X86_64) && defined(GOLDEN_FLOAT_EXACT) && defined(MBELIB_TEST_STRICT_INT16) && defined(__GLIBC__)
 #define GOLDEN_AMBE_STRICT 1
@@ -198,7 +201,11 @@ golden_ambe_expected(int isa, int method) {
         e.imbe_quiet_f32 = 0x0EB8EE64u;
         e.provoice_quiet_f32 = 0xE8B7AA45u;
         e.imbe_tone_f32 = 0x441625C9u;
+#ifdef MBELIB_TEST_NOTONES
+        e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x538CB187u;
+#else
         e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0xAA2FF7EEu;
+#endif
         e.dstar_f32[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x9297BD44u;
         e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x65ACA9C3u;
         e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0xA4A535BEu;
@@ -212,13 +219,22 @@ golden_ambe_expected(int isa, int method) {
         e.imbe_quiet_f32 = 0x28546228u;
         e.provoice_quiet_f32 = 0xF356E69Cu;
         e.imbe_tone_f32 = 0x38BFE8B1u;
+#ifdef MBELIB_TEST_NOTONES
+        e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0xADD17F89u;
+#else
         e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x03EE0626u;
+#endif
         e.dstar_f32[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x49B441FDu;
         e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x684AE12Du;
         e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x4A35C87Bu;
         e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xDD3EF1B4u;
     }
+#ifdef MBELIB_TEST_NOTONES
+    /* Built without tones (NOTONES): the tone frames play silence, the first under the speech fading out. */
+    e.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x6C403152u;
+#else
     e.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x90DE53D3u;
+#endif
     e.imbe_loud_s16 = 0xA081D020u;
     if (method == 2) {
         /* x87 (the measured method 2: the 32-bit builds without SSE arithmetic): the four rules of DVSI's P25
@@ -275,6 +291,68 @@ check_ambe_sequence(const char* name, const struct golden_ambe_codec* codec, uin
     return 0;
 }
 
+/*
+ * Each D-STAR sequence's transition window (golden_dstar_window_rms(): the
+ * tone frames after unvoiced speech, the null frame after speech, the voiced
+ * frame after the tone from its sample 80), its RMS per 20 samples on 71dfaeb's
+ * scalar Debug build, with tones and without (NOTONES). Every build compares
+ * the window with it, the hashes' builds too: within 1e-4 of the block's level
+ * plus 0.01 (on the float scale, 0.07 of an int16 step). Over eleven builds of
+ * 71dfaeb (Debug, NOTONES, SIMD Debug with each kernel, dev-release and its
+ * NOTONES twin, GCC's plain Release configure, the two Clang fast-math LTO
+ * builds, 32-bit Release and Debug) the largest difference was 4.2e-6 of a
+ * block's level (Clang fast-math LTO). What it cannot tell: a change that keeps
+ * every block's level within the tolerance, such as a phase or polarity change
+ * or a shift within a block of a steady tone, or a change outside the window;
+ * the hashes, where compared, tell those.
+ */
+static const double golden_dstar_tone_window[2][GOLDEN_DSTAR_BLOCKS_MAX] = {
+    {2.890533678e+03, 2.447612457e+03, 1.705222761e+03, 6.340260462e+02, 3.283115233e+02, 3.283115291e+02,
+     3.283115279e+02, 3.283115315e+02, 3.283115407e+02, 3.283115226e+02, 3.283115230e+02, 3.283115375e+02,
+     3.283115366e+02, 3.283115311e+02, 3.283115456e+02, 3.283115350e+02, 3.283115192e+02, 3.283115353e+02,
+     3.283115394e+02, 3.283115347e+02, 3.283115422e+02, 3.283115461e+02, 3.283115324e+02, 3.283115291e+02},
+    /* NOTONES */
+    {2.891379722e+03, 2.443304343e+03, 1.685870937e+03, 5.678557900e+02},
+};
+static const double golden_dstar_null_window[8] = {3.101261552e+03, 3.066630611e+03, 3.164270618e+03, 2.978764464e+03,
+                                                   2.713354045e+03, 1.911531442e+03, 1.320816255e+03, 5.245265911e+02};
+static const double golden_dstar_voice_window[4] = {2.877725736e+03, 3.006608521e+03, 3.108151110e+03, 3.122854103e+03};
+
+/** The reference window of a sequence and its block count. */
+static const double*
+golden_dstar_reference(enum golden_dstar_transition which, int* blocks) {
+    switch (which) {
+        case GOLDEN_DSTAR_TONE_AFTER_UNVOICED: *blocks = GOLDEN_DSTAR_BLOCKS_MAX;
+#ifdef MBELIB_TEST_NOTONES
+            return golden_dstar_tone_window[1];
+#else
+            return golden_dstar_tone_window[0];
+#endif
+        case GOLDEN_DSTAR_NULL_AFTER_SPEECH: *blocks = 8; return golden_dstar_null_window;
+        default: *blocks = 4; return golden_dstar_voice_window;
+    }
+}
+
+/** @return 0 if the window matches the reference within the tolerance, 1 otherwise. */
+static int
+check_dstar_window(enum golden_dstar_transition which, const char* name) {
+    double rms[GOLDEN_DSTAR_BLOCKS_MAX];
+    int blocks = 0, want_blocks = 0;
+    const double* want = golden_dstar_reference(which, &want_blocks);
+    if (golden_dstar_window_rms(which, rms, &blocks) != 0 || blocks != want_blocks) {
+        fprintf(stderr, "%s: window decode failed\n", name);
+        return 1;
+    }
+    for (int b = 0; b < blocks; ++b) {
+        /* NaN fails the comparison too. */
+        if (!(fabs(rms[b] - want[b]) <= 1e-4 * want[b] + 0.01)) {
+            fprintf(stderr, "%s: window block %d RMS %.9e, reference %.9e\n", name, b, rms[b], want[b]);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /**
  * @brief Check one D-STAR transition sequence (golden_sequences.h): determinism,
  *        energy, and (strict builds, as the AMBE sequences) exact hashes, taken
@@ -304,7 +382,7 @@ check_dstar_transition(enum golden_dstar_transition which, const char* name, uin
                 (unsigned)first.f32, (unsigned)exp_f32, (unsigned)first.s16, (unsigned)exp_s16);
         return 1;
     }
-    return 0;
+    return check_dstar_window(which, name);
 }
 
 /** Which P25 hashes a build checks (check_imbe_sequence()). */
