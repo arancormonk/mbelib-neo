@@ -690,7 +690,7 @@ ambe2450_code_pitch(int b0, float* f0, float* w0) {
  * V/UV rows 18-31 (Annex B: every band unvoiced, as row 16). DVSI's decoder
  * plays them on a band grid that spans 3.58 kHz (the published AMBE-3000R
  * measurement, mbevocoder's docs/decoder-quality.md "Unvoiced rows 18-31: the
- * band grid") and decodes their magnitudes on 56 bands, w0 = 2.81 / 56
+ * band grid") and decodes their magnitudes on 56 bands, w0 = 2.81f / 56.0f
  * radians per sample, whatever the pitch code: an AMBE-3003's rows 18 to 31
  * and DVSI's vectors bear that out (docs/dvsi-parity.md, "Rate 33: V/UV
  * vectors", issue #219). The pitch code gives only the pulse time of the
@@ -701,21 +701,26 @@ ambe2450_code_pitch(int b0, float* f0, float* w0) {
  * keeps the coded pitch. The encoder never sends these rows (4.2).
  */
 #define MBE_AMBE2450_GRID_FIRST_ROW 18
-#define MBE_AMBE2450_GRID_SPAN      2.81f
 #define MBE_AMBE2450_GRID_BANDS     56
+/* The grid's w0, 2.81f / 56.0f as IEEE single-precision arithmetic forms it
+ * (the float 2.81f divided by 56 and rounded to nearest): 0.050178569 radians
+ * per sample, binary32 0x3D4D880B. Fixed as a bit pattern, so that every
+ * build stores the one value a saved grid model is compared with by bits:
+ * x87 arithmetic, which divides 2.81f in extended precision, would round the
+ * quotient to 0x3D4D880C. */
+#define MBE_AMBE2450_GRID_W0_BITS   UINT32_C(0x3D4D880B)
 
 /*
- * The band-grid model: its harmonic count, MBE_AMBE2450_GRID_BANDS, and w0 =
- * MBE_AMBE2450_GRID_SPAN / L, rounded to float (also under x87 excess
- * precision, where it is otherwise rounded only when stored). One body, not
- * inlined, serves the decode and mbe_ambe2450_pulsed_row_model(), which asks
- * whether a model carrying a pulsed-row word is the grid model, so that the
- * two round alike in every build.
+ * The band-grid model: its harmonic count, MBE_AMBE2450_GRID_BANDS, and w0 of
+ * the bit pattern MBE_AMBE2450_GRID_W0_BITS. One body, not inlined, serves the
+ * decode and mbe_ambe2450_pulsed_row_model(), which asks whether a model
+ * carrying a pulsed-row word is the grid model.
  */
 static MBE_NOINLINE void
 ambe2450_grid_model(int* L, float* w0) {
+    const uint32_t bits = MBE_AMBE2450_GRID_W0_BITS;
     *L = MBE_AMBE2450_GRID_BANDS;
-    *w0 = mbe_round_to_float(MBE_AMBE2450_GRID_SPAN / (float)*L);
+    memcpy(w0, &bits, sizeof(*w0));
 }
 
 int

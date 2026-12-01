@@ -1284,13 +1284,17 @@ voicing_hash(uint64_t h, const mbe_parms* mp) {
     return (h ^ (uint64_t)(unsigned)mp->L) * 1099511628211ull;
 }
 
-/* The band grid of rows 18-31: 56 bands, w0 the float nearest 2.81 / 56. */
-#define R33_GRID_BANDS 56
+/* The band grid of rows 18-31: 56 bands, w0 2.81f / 56.0f, the binary32 bit
+ * pattern 0x3D4D880B in every build (IEEE single-precision arithmetic's
+ * quotient; x87's extended arithmetic would round it to 0x3D4D880C). */
+#define R33_GRID_BANDS   56
+#define R33_GRID_W0_BITS UINT32_C(0x3D4D880B)
 
 static float
 r33_grid_w0(void) {
-    const volatile float span = 2.81f;
-    const volatile float w0 = span / (float)R33_GRID_BANDS;
+    const uint32_t bits = R33_GRID_W0_BITS;
+    float w0;
+    memcpy(&w0, &bits, sizeof(w0));
     return w0;
 }
 
@@ -1300,7 +1304,7 @@ r33_grid_w0(void) {
  * the decoded voicing of every harmonic of every code and row 0..17 is the one
  * the code's nominal pitch gives, pinned by a hash of all of them as at the
  * change's base (the hash of rows 0..17 alone, the same at 3976e58); rows
- * 18..31 decode on the band grid, 56 bands at the float nearest 2.81 / 56,
+ * 18..31 decode on the band grid, 56 bands at w0 2.81f / 56.0f (0x3D4D880B),
  * every band unvoiced (test_ambe2450_grid_56_bands()). The series law gives
  * every table entry but 78 and 116.
  */
@@ -1892,7 +1896,7 @@ relative_close(double a, double b, double tol) {
 }
 
 /* V/UV rows 18-31 play, as on DVSI's decoder, on a band grid of 56 bands
- * spanning 3.58 kHz, w0 the float nearest 2.81 / 56, whatever the pitch
+ * spanning 3.58 kHz, w0 2.81f / 56.0f (0x3D4D880B), whatever the pitch
  * code, every band unvoiced, the unvoiced factor 0.2046 / sqrt(w0) taken from
  * that w0. The pitch code does not enter their magnitudes: every row 18..31 at
  * every code listed decodes the same log2Ml and Ml, bit for bit, from a fresh
@@ -2022,12 +2026,13 @@ r33_grid_prediction(const float history[57], int L, double out[57]) {
 /*
  * Rows 18-31 decode their magnitudes on 56 bands whatever the pitch code
  * (docs/dvsi-parity.md, "Rate 33: V/UV vectors"): at b0 0, 20, 60 and 119 and
- * every row 18..31, L is 56 and w0 the float nearest 2.81 / 56 by bits, every
+ * every row 18..31, L is 56 and w0 2.81f / 56.0f, 0x3D4D880B by bits in every
+ * build (and the IEEE quotient where float arithmetic is binary32), every
  * band unvoiced at that w0's unvoiced factor; the model is the grid model
  * mbe_ambe2450_pulsed_row_model() accepts for every pitch code 0..119 (and for
- * none outside, -1 and 120), which refuses 55 bands at the same pitch and the grid of the pitch code's own
- * harmonic count (the decode before the 56-band grid; at b0 119, whose own
- * count is 56, the same model). The next frame (a voice frame of row 3 at b0 60, or a
+ * none outside, -1 and 120), which refuses 55 bands at the same pitch and the
+ * grid of the pitch code's own harmonic count (the decode before the 56-band
+ * grid; at b0 119, whose own count is 56, the same model). The next frame (a voice frame of row 3 at b0 60, or a
  * grid frame) reads the 56-band history: its log2 magnitudes, decoded once on
  * that history and once on the same history with every log2 magnitude 0,
  * differ by the prediction the test computes from the 56 decoded bands.
@@ -2036,6 +2041,13 @@ static void
 test_ambe2450_grid_56_bands(void) {
     static const int b0s[] = {0, 20, 60, 119};
     const float grid_w0 = r33_grid_w0();
+#if FLT_EVAL_METHOD == 0
+    {
+        const volatile float span = 2.81f, bands = 56.0f;
+        const float quotient = span / bands;
+        assert(float_bits_equal(quotient, grid_w0));
+    }
+#endif
     for (size_t i = 0; i < sizeof(b0s) / sizeof(b0s[0]); ++i) {
         for (int row = 18; row < 32; ++row) {
             const int b[9] = {b0s[i], row, 20, 100, 30, 10, 5, 5, 3};
