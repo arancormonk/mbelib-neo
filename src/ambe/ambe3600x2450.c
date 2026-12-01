@@ -967,19 +967,6 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
      * of a signalling NaN raises the invalid-operation flag). */
     uint32_t history_bits;
     memcpy(&history_bits, &prev_mp->gamma, sizeof(history_bits));
-    /* One object as both models (the public wrapper accepts cur_mp ==
-     * prev_mp): the prediction reads the history as it came in, from a copy
-     * taken before cur_mp is written (its harmonic count, its log2
-     * magnitudes), and so decodes as into separate models. The eq 44-45 edge
-     * values are written to the copy; element 0 of each array, which the
-     * frame's own model does not write, is copied back to the object, as an
-     * in-place decode wrote it before. */
-    mbe_parms history_copy;
-    const int in_place = prev_mp == cur_mp;
-    if (in_place) {
-        history_copy = *prev_mp;
-        prev_mp = &history_copy;
-    }
 
 #ifdef AMBE_DEBUG
     fprintf(stderr, "\n");
@@ -1021,11 +1008,29 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
 
     // determine log2Ml by applying ci,j to previous log2Ml
     ambe2450_update_spectral_amplitudes(cur_mp, prev_mp, Tl, unvc);
-    if (in_place) {
-        cur_mp->log2Ml[0] = history_copy.log2Ml[0];
-        cur_mp->Ml[0] = history_copy.Ml[0];
-    }
 
+    return kind;
+}
+
+/*
+ * The decode with one object as both models (the public wrapper accepts
+ * cur_mp == prev_mp): the prediction reads the history as it came in, from a
+ * copy taken before the object is written (its harmonic count, its log2
+ * magnitudes), so that the frame decodes as into separate models. The eq
+ * 44-45 edge values are written to the copy; element 0 of log2Ml and Ml, which
+ * the frame's own model does not write, is copied back to the object, as an
+ * in-place decode wrote it before. Not inlined, so that the copy's storage is
+ * on this function's stack alone and a decode into separate models keeps its
+ * own frame as it was.
+ */
+static MBE_NOINLINE int
+ambe2450_decode_in_place(const char bits[49], mbe_parms* mp) {
+    mbe_parms history = *mp;
+    const int kind = mbe_decodeAmbe2450ParmsInternal(bits, mp, &history);
+    if (kind == MBE_AMBE2450_FRAME_VOICE || kind == MBE_AMBE2450_FRAME_SILENCE) {
+        mp->log2Ml[0] = history.log2Ml[0];
+        mp->Ml[0] = history.Ml[0];
+    }
     return kind;
 }
 
@@ -1051,7 +1056,8 @@ mbe_decodeAmbe2450Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     if (ret < 0) {
         return ret;
     }
-    const int kind = mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
+    const int kind = (cur_mp == prev_mp) ? ambe2450_decode_in_place(bits, cur_mp)
+                                         : mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
     return (kind == MBE_AMBE2450_FRAME_SILENCE) ? MBE_AMBE2450_FRAME_VOICE : kind;
 }
 
