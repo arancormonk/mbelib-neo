@@ -1862,29 +1862,101 @@ voice_after_silence_case(const struct stream* before, const int voice[9], struct
 /* A voice frame of V/UV row 20, a band-grid row, whose model carries its
  * pulsed-row word in PHIl[0] (this test's own quantizer values). */
 static const int k_voice_grid[9] = {60, 20, 20, 200, 90, 17, 11, 3, 6};
+/* A voice frame loud enough after a heard silence frame to reach the rail. */
+static const int k_voice_rail[9] = {40, 0, 31, 100, 40, 9, 5, 7, 2};
+
+/* Whether every sample is finite, by its stored bit pattern (so under
+ * fast-math too). */
+static int
+samples_finite(const float* x, int n) {
+    for (int i = 0; i < n; ++i) {
+        uint32_t bits;
+        memcpy(&bits, &x[i], sizeof(bits));
+        if ((bits & UINT32_C(0x7FFFFFFF)) >= UINT32_C(0x7F800000)) {
+            return 0;
+        }
+    }
+    return 1;
+}
 
 /*
- * The whole frame against a render that knows nothing of the rule: the same
- * synthesis, continuing, from the last synthesized model with its two log2
- * readings moved by hand (its magnitudes times 2^s, its log2Ml plus s over its
- * 15 harmonics, s = 3.5 - gamma), its unvoiced overlap, pulse state and every
- * other value as they were, and the frame's own model as decoded. A silence
- * model has no voiced or pulsed band, so its own model plays nothing that the
- * shift could move; the reading at mid-frame is the one place the two differ.
- * The hand-shifted model is rounded to float where the rule shifts in
- * binary64: within 1e-4 of the frame's peak, in every build.
+ * The voice frame `voice` rendered, unlimited and continuing, from the state
+ * `before` with `last` as the last synthesized model: decoded against the
+ * history, enhanced and smoothed with the frame's error accounting (read from
+ * `after`). With `silent_own` the frame's own magnitudes are set to 0 after the
+ * enhancement (its voicing kept), so its own model and the mid-frame model
+ * (the log mean with a silent frame lies under the floor) play nothing: what is
+ * left is the last frame's own model and the unvoiced overlap from before.
+ */
+static void
+render_continuing(float out[160], const struct stream* before, const mbe_parms* last, const char voice[49],
+                  const struct stream* after, int silent_own) {
+    mbe_parms prev = before->prev;
+    mbe_parms enh = *last;
+    mbe_parms model = before->cur;
+    model.mutingThreshold = MBE_MUTING_THRESHOLD_AMBE;
+    model.errorRate = after->cur.errorRate;
+    model.errorCountTotal = after->cur.errorCountTotal;
+    model.errorCount4 = 0;
+    model.repeatCount = 0;
+    model.Vl[0] = 0;
+    const int kind = mbe_decodeAmbe2450Parms(voice, &model, &prev);
+    assert(kind == MBE_AMBE2450_FRAME_VOICE);
+    (void)kind;
+    const float rm0 = mbe_spectralAmpEnhanceWithRm0(&model, MBE_HIGH_BAND_GAIN_AMBE2450);
+    if (silent_own) {
+        for (int l = 1; l <= model.L; ++l) {
+            model.Ml[l] = 0.0f;
+        }
+    }
+    enh.Vl[0] = 0;
+    mbe_synthesizeSpeechWithPreEnhRm0Startf(out, &model, &enh, rm0, MBE_MUTE_NOISE_SPEC,
+                                            MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE,
+                                            MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
+}
+
+/*
+ * The whole frame against a render that knows nothing of the rule. The rule
+ * moves the last synthesized model's two log2 readings in the mid-frame mean
+ * alone, by s = 3.5 - gamma; the last model's own model plays as synthesized.
+ * A continuing render from that model with its magnitudes times 2^s and its
+ * log2Ml plus s over its 15 harmonics (finite ones; a band read as silent or
+ * at the phase floor stays so) has the mid-frame model the rule builds, and
+ * the last model's own model moved too, which plays only where that model has
+ * a voiced band (adaptive smoothing can voice a silence model). The render is
+ * linear in the last model's own magnitudes, the pulse train set by the
+ * pitches and voicing alone, so that part is taken out and put back as
+ * synthesized: the same frame with its own magnitudes silent, from the moved
+ * model and from the model as it is (unvoiced overlap and noise alike in
+ * both). The sum is limited at the rate-33 path's full scale, as the frame is.
+ * Every sample of both must be finite (by bit pattern), and they agree within
+ * 1e-4 of the frame's peak: the moved model is rounded to float where the rule
+ * moves the readings in binary64.
  */
 static int
 matches_hand_shifted(const float* out, const struct stream* before, const char voice[49], const struct stream* after) {
-    struct stream shifted = *before;
+    mbe_parms moved = before->prev_enh;
     const double s = 3.5 - (double)before->prev_enh.gamma;
-    for (int l = 1; l <= shifted.prev_enh.L; ++l) {
-        shifted.prev_enh.Ml[l] = (float)((double)before->prev_enh.Ml[l] * exp2(s));
-        shifted.prev_enh.log2Ml[l] = (float)((double)before->prev_enh.log2Ml[l] + s);
+    for (int l = 1; l <= moved.L; ++l) {
+        moved.Ml[l] = (float)((double)before->prev_enh.Ml[l] * exp2(s));
+        uint32_t bits;
+        memcpy(&bits, &before->prev_enh.log2Ml[l], sizeof(bits));
+        if ((bits & UINT32_C(0x7FFFFFFF)) < UINT32_C(0x7F800000)) {
+            moved.log2Ml[l] = (float)((double)before->prev_enh.log2Ml[l] + s);
+        }
     }
-    float want[160];
-    mbe_parms model;
-    frame_reference(want, &model, &shifted, voice, after, MBE_SYNTHESIS_CONTINUES);
+    float whole[160], moved_own[160], own[160], want[160];
+    render_continuing(whole, before, &moved, voice, after, 0);
+    render_continuing(moved_own, before, &moved, voice, after, 1);
+    render_continuing(own, before, &before->prev_enh, voice, after, 1);
+    for (int n = 0; n < 160; ++n) {
+        const double sum = ((double)whole[n] - (double)moved_own[n]) + (double)own[n];
+        want[n] = (float)sum;
+    }
+    limit_sum(want, 160);
+    if (!samples_finite(out, 160) || !samples_finite(want, 160)) {
+        return 0;
+    }
     const double bound = 1e-4 * (1.0 + peak_of(want, 160));
     for (int n = 0; n < 160; ++n) {
         if (fabs((double)out[n] - (double)want[n]) > bound) {
@@ -1894,45 +1966,103 @@ matches_hand_shifted(const float* out, const struct stream* before, const char v
     return 1;
 }
 
+/* A stream into a heard silence frame of fields `pause`, after twelve frames
+ * of `speech`, every frame with `errors` protected-bit errors. */
+static void
+lead_into_silence(struct stream* s, const int speech[9], const int pause[9], int errors) {
+    stream_init(s);
+    for (int i = 0; i < 12; ++i) {
+        stream_frame_b(s, speech, 0, errors);
+    }
+    stream_frame_b(s, pause, 0, errors);
+    assert(has_flag(s, MBE_PROCESS_FLAG_SILENCE) && !has_flag(s, MBE_PROCESS_FLAG_MUTE));
+}
+
+/* The rule's checks on the voice frame `voice` after the state `before`, a
+ * heard silence frame's. */
+static void
+check_after_heard_silence(const struct stream* before, const int voice_b[9]) {
+    struct stream s, twin;
+    const int fires = voice_after_silence_case(before, voice_b, &s, &twin);
+    assert(fires);
+    (void)fires;
+    char voice[49];
+    float want[160], plain[160];
+    mbe_parms model, plain_model;
+    pack_b(voice, voice_b);
+    /* The rule renders as a synthesis told the frame follows a heard silence
+     * frame, and as the render above that knows nothing of it; the twin as an
+     * ordinary continuing one; and the states either leaves are the same (the
+     * mean moves no state). */
+    frame_reference_out(want, &model, before, voice, &s, MBE_SYNTHESIS_AFTER_SILENCE_FRAME,
+                        MBE_OUTPUT_LIMITED_FULL_SCALE);
+    frame_reference_out(plain, &plain_model, before, voice, &s, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
+    const int by_hand = matches_hand_shifted(s.out, before, voice, &s);
+    assert(by_hand);
+    (void)by_hand;
+    assert(matches_reference(s.out, want, 160));
+    assert(matches_reference(twin.out, plain, 160));
+    assert(parms_equal(&s.prev_enh, &twin.prev_enh) && parms_equal(&s.cur, &twin.cur)
+           && parms_equal(&s.prev, &twin.prev));
+    /* A triplet copied right after the silence frame plays as the original. */
+    struct stream copy = *before;
+    stream_frame_b(&copy, voice_b, 0, 0);
+    assert(float_array_bits_equal(copy.out, s.out, 160));
+}
+
 static void
 test_frame_after_heard_silence(void) {
     const int levels[2] = {1, 31};
-    const int* voices[2] = {k_voice_next, k_voice_grid};
-    for (int v = 0; v < 2; ++v) {
+    const int* voices[3] = {k_voice_next, k_voice_grid, k_voice_rail};
+    for (int v = 0; v < 3; ++v) {
         for (int k = 0; k < 2; ++k) {
             for (int c = 0; c < SILENCE_CASES; ++c) {
                 struct stream before, s, twin;
                 lead_to_silence_case(&before, (enum silence_case)c, levels[k]);
-                const int fires = voice_after_silence_case(&before, voices[v], &s, &twin);
                 const int expected = (c == SILENCE_HEARD) || (c == SILENCE_AFTER_TONE) || (c == SILENCE_AFTER_MUTE);
-                assert(fires == expected);
-                (void)fires;
-                if (!expected) {
-                    continue;
+                if (expected) {
+                    check_after_heard_silence(&before, voices[v]);
+                } else {
+                    const int fires = voice_after_silence_case(&before, voices[v], &s, &twin);
+                    assert(!fires);
+                    (void)fires;
                 }
-                /* The rule renders as a synthesis told the frame follows a
-                 * heard silence frame, and as a continuing render from the
-                 * hand-shifted model; the twin as an ordinary continuing one;
-                 * and the states either leaves are the same (the mean moves no
-                 * state). */
-                char voice[49];
-                float want[160], plain[160];
-                mbe_parms model, plain_model;
-                pack_b(voice, voices[v]);
-                frame_reference(want, &model, &before, voice, &s, MBE_SYNTHESIS_AFTER_SILENCE_FRAME);
-                frame_reference(plain, &plain_model, &before, voice, &s, MBE_SYNTHESIS_CONTINUES);
-                const int by_hand = matches_hand_shifted(s.out, &before, voice, &s);
-                assert(by_hand);
-                (void)by_hand;
-                assert(matches_reference(s.out, want, 160));
-                assert(matches_reference(twin.out, plain, 160));
-                assert(parms_equal(&s.prev_enh, &twin.prev_enh) && parms_equal(&s.cur, &twin.cur)
-                       && parms_equal(&s.prev, &twin.prev));
-                /* A triplet copied right after the silence frame plays as the original. */
-                struct stream copy = before;
-                stream_frame_b(&copy, voices[v], 0, 0);
-                assert(float_array_bits_equal(copy.out, s.out, 160));
             }
+        }
+    }
+    /* The rail: the loud successor after the b2-31 silence frame reaches it. */
+    {
+        struct stream before, s, twin;
+        lead_to_silence_case(&before, SILENCE_HEARD, 31);
+        (void)voice_after_silence_case(&before, k_voice_rail, &s, &twin);
+        assert(peak_abs(s.out) >= K_OUTPUT_UPPER);
+    }
+    /* A quiet silence model (gamma under 3.5: the rule raises it), after
+     * ordinary speech at b2 0. */
+    {
+        struct stream before;
+        const int quiet_pause[9] = {124, 17, 0, 40, 70, 9, 6, 5, 3};
+        lead_into_silence(&before, k_voice_next, quiet_pause, 0);
+        assert(before.prev_enh.gamma < 3.5f && before.prev_enh.gamma > 0.0f);
+        for (int v = 0; v < 3; ++v) {
+            check_after_heard_silence(&before, voices[v]);
+        }
+    }
+    /* A silence model that adaptive smoothing voiced (two protected-bit errors
+     * on every frame): its own model plays a voiced band, which the rule leaves
+     * as synthesized. */
+    {
+        struct stream before;
+        const int smoothed_pause[9] = {124, 17, 31, 399, 121, 5, 10, 5, 7};
+        lead_into_silence(&before, k_voice_loud, smoothed_pause, 2);
+        int voiced = 0;
+        for (int l = 1; l <= before.prev_enh.L; ++l) {
+            voiced += before.prev_enh.Vl[l] == 1;
+        }
+        assert(voiced > 0);
+        (void)voiced;
+        for (int v = 0; v < 3; ++v) {
+            check_after_heard_silence(&before, voices[v]);
         }
     }
 }
