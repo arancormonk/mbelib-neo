@@ -832,17 +832,17 @@ ambe2450_silence_gain(float dg, uint32_t history_bits) {
  * constant: on DVSI's three DTX vectors (clean_dtx, dam_dtx, noisy_dtx) and its
  * two 10% channel-error vectors, over the 57 voice frames this library plays
  * right after a heard silence frame, the pooled residual against DVSI's decode
- * is least at 3.5 on a 0.5 grid (0.0517, against 0.1531 without the rule; 4 is
- * within 0.00002 of it), the files' own optima lying from 3.5 to 5.5, and every
- * DTX file nearer DVSI's decode from 2.5 to 6; against the input speech those
- * frames' log-spectral distance rises in each DTX file (on noisy_dtx and
- * dam_dtx DVSI's own decode lies further from the input than this library's;
- * docs/dvsi-parity.md gives the figures). An AMBE-3003's frame levels after b2
- * 0, 1, 12 and 31 silence frames agree within a few tenths of a dB but cannot
- * tell this form from a cap on the gain or a fixed level. A silence model
- * repeated for a lost frame or kept through a mute or a tone, and a voice frame
- * that is not heard, keep the ordinary mean: DVSI's vectors hold no such case
- * to compare with.
+ * is least at 3.5 on a 0.5 grid (0.0517, against 0.1531 without the rule; 4
+ * gives about 0.00002 more), the three DTX files' own optima lying from 3.5 to
+ * 5.5, and every DTX file nearer DVSI's decode from 2.5 to 6; against the input
+ * speech those frames' log-spectral distance rises in each DTX file (on
+ * noisy_dtx and dam_dtx DVSI's own decode lies further from the input than this
+ * library's did before the rule; docs/dvsi-parity.md gives the figures). An
+ * AMBE-3003's frame levels after b2 0, 1, 12 and 31 silence frames agree within
+ * a few tenths of a dB but cannot tell this form from a cap on the gain or a
+ * fixed level. A silence model repeated for a lost frame or kept through a mute
+ * or a tone, and a voice frame that is not heard, keep the ordinary mean:
+ * DVSI's vectors hold no such case to compare with.
  */
 #define AMBE2450_SILENCE_MEAN_GAIN        3.5
 /* The bounds of a silence frame's decoded gain, Dg[b2] + 0.5 gamma(-1) over a

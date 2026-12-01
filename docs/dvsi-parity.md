@@ -2392,8 +2392,11 @@ How the frame is told, with no new state: the rate-33 processor reads, with the 
 every frame's start, what the last frame left. A heard silence frame leaves its model, marked
 `MBE_FRAME_MARK_PREVIOUS_HELD`, with a repeat count of 0 and no word; a repeat of that model leaves a
 repeat count of 1 to 3, a silence frame muted on the error rate and the repeat limit's mute the
-start-afresh bit, a tone over a silence model the held tone. So a triplet saved by an earlier release
-right after a heard silence frame reads as one. The processor passes `MBE_SYNTHESIS_AFTER_SILENCE_FRAME`
+start-afresh bit, a tone over a silence model the held tone. The word is read as every frame's start
+reads it: a held bit with an ID rate 33 does not play is no held tone, and its other bits are not read,
+so a caller's word that holds neither a held tone nor the start-afresh bit counts as none (not the
+narrower test of a zero word, which would read that word otherwise here than everywhere else). So a
+triplet saved by an earlier release right after a heard silence frame reads as one. The processor passes `MBE_SYNTHESIS_AFTER_SILENCE_FRAME`
 to the audible synthesis of a decoded voice frame alone; only the rate-33 rendering honours it, and
 only on a previous model that is the silence model as the decode leaves it (15 bands, the silence
 pitch by bit pattern, a gain by bit pattern within the bounds a silence frame decodes to, -4.0 to
@@ -2429,13 +2432,13 @@ The rule's pooled residual is least at 3.5 on a grid of 0.5 from 2 to 6 (0.05172
 and every DTX file is nearer DVSI's decode than without the rule from 2.5 to 6. At 3.5, 53 of the 57
 frames move nearer one by one; two of `dam_dtx` (frames 30 and 40, where DVSI's decode lies at -66.5
 and -63.8 dBFS) move slightly away (0.5474 to 0.5578, 0.0244 to 0.0265), and so do both channel-error
-frames: `dam_e10_hd` frame 819, where DVSI's decode lies at -78.0 dBFS after a frame at -90.0,
+frames: `dam_e10_hd` frame 819, where DVSI's decode lies at -78.0 dBFS after a frame at -90.9,
 0.6367 to 0.9840, and `dam_e10_sd` frame 1240, at -48.8 dBFS, after a frame that DVSI's decode plays
 about 10 dB over the library's silence model (-41.1 against -51.4 dBFS), 0.8307 to 0.8520. A flat
-level does a little better pooled (0.0508), but its files' best values lie further apart (0, 1 and
-1.5 in log2, a factor of 2.8), and the unit's figures below cannot tell any of these forms apart: the
-fixed gain was kept as the form the measurements were planned on. The value is a fit on these 57
-frames, not a known constant.
+level does a little better pooled (0.0508; its files' best values 0, 1 and 1.5 in log2, where the fixed
+gain's lie from 3.5 to 5.5), and the unit's figures below cannot tell any of these forms apart: the
+fixed gain is kept because it was the form chosen before these measurements were made. The value is
+a fit on these 57 frames, not a known constant.
 
 **The unit.** Round 2's eight return streams of issue #219 (eight silence frames at b2 1, 0, 12 or
 31, after ordinary speech and after a loud run, then voice: [Rate 33: the gain cap](#rate-33-the-gain-cap),
@@ -2444,8 +2447,9 @@ frames, not a known constant.
 loud run and without one), rebuilt and decoded
 through `mbe_processAmbe2450Dataf()` (float times 7, rounded and clipped): the first voice frame's
 whole-frame level lies within 0.54 dB of the unit in all eight conditions (rms 0.23 dB; before, rms 1.94
-and up to 3.94), the largest after the loud run at b2 31, and within 0.36 dB of it in the three
-passages' frames 30 and 31 (before, up to 0.53). The unit's figures are whole-frame levels, dominated
+and up to 3.94), the largest after the loud run at b2 31, and within 0.36 dB of it in the nine
+passage frames the reply gives (frames 30 and 31 after the loud run and frame 30 without it, on each
+of the three passages; before, up to 0.53). The unit's figures are whole-frame levels, dominated
 by the frame's second half, so they cannot tell this form from a cap on the gain or a flat level.
 
 **Known limit: the input speech.** Against the input speech the rule moves these frames away. The
@@ -2455,8 +2459,8 @@ archive), aligned with DVSI's decode by the quality evaluator's envelope alignme
 cross-correlation of the waveforms, tried first, aligned at correlations of 0.07 to 0.10 and put
 three decodes of one recording (`dam`) at lags 285, 380 and 429 samples, so it was not used. The
 measure: per frame, the rms over the bins of 125 to 3750 Hz of the difference in dB between the
-decode's and the input's power spectra (a 160-sample Hann window, 256 points, a floor of 1000 on the
-16-bit scale's power), averaged over the file's frames; and the level of each 80-sample half against
+decode's and the input's power spectra, each bin's level taken as 10 log10(P + 1000), P its power on
+the 16-bit scale (a 160-sample Hann window, 256 points), averaged over the file's frames; and the level of each 80-sample half against
 the input's (dBFS, floored at -90):
 
 | File | Spectral distance, dB: `3976e58` / rule / DVSI's decode | Level against the input, dB, first half / second half: `3976e58` / rule / DVSI's decode |
@@ -2467,9 +2471,9 @@ the input's (dBFS, floored at -90):
 
 The spectral distance rises in each DTX file with the rule. DVSI's decode and this library's
 decode the same bits, so what lies between the two is the decoder's alone; the input also carries what
-the encoder did, and DVSI's own decode lies further from the input than this library's on `noisy_dtx`
-and `dam_dtx`. On `noisy_dtx` DVSI's decoder plays these onsets 2 to 4 dB under this library's base
-decode (DVSI's encoders suppress background noise, which the input keeps: [Encoder voicing over
+the encoder did, and DVSI's own decode lies further from the input than `3976e58`'s on `noisy_dtx`
+and `dam_dtx` (on `noisy_dtx` it lies nearer the input than the rule's, 14.420 against 15.495 dB). On
+`noisy_dtx` DVSI's decoder plays these onsets 2 to 4 dB under `3976e58`'s decode (DVSI's encoders suppress background noise, which the input keeps: [Encoder voicing over
 background noise](#encoder-voicing-over-background-noise)), and the
 rule follows DVSI there; on `clean_dtx` and `dam_dtx` the rule raises the level toward both the input
 and DVSI's decode, while the spectral distance rises a little. DVSI's decode is the target where the
