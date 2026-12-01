@@ -419,9 +419,9 @@ int mbe_ambe2450_silence_mean_shift(const mbe_parms* mp, double* shift);
  * crosses under that model's falling crossfade, within the response's bound
  * (the last frame's mid-frame pulse through the last frame's own model, where
  * the stored slot says it emitted; the last frame's own model's pulse through
- * the mid-frame model); a frame with no code of its own at the pitch of
- * D-STAR's default code, b0 34 (mbe_pulsed.h, by bit pattern; a follower at
- * any other pitch is as before), after a frame whose own model has a pulsed
+ * the mid-frame model); a frame with no code of its own at the pitch of b0 34
+ * or b0 120 (mbe_pulsed.h, by bit pattern; a follower at any other pitch is
+ * as before), after a frame whose own model has a pulsed
  * band, with no voiced band at mid-frame or in its own model and not marked
  * MBE_FRAME_MARK_PREVIOUS_HELD or MBE_FRAME_MARK_TONE, gives its mid-frame
  * model channel k (0..6) where the last frame's own pattern pulses channels k

@@ -2618,11 +2618,12 @@ repeat_rule(const mbe_parms* cur_mp, int code, enum mbe_voiced_synthesis renderi
  * frame with no code of its own and no mark that puts another model at
  * mid-frame (pulsed_frame() asks both): where the last frame's own model
  * (models[0]) has a pulsed band, neither the mid-frame model nor this frame's
- * own has a voiced band, and this frame's model is at the pitch of D-STAR's
- * default code, b0 34 (mbe_ambe2400_default_pitch(), the decoder's own pitch
- * function, by bit pattern: the one follower the rule was measured on; a
- * follower at any other pitch keeps its mid-frame model as before), the
- * mid-frame model takes the pair channels
+ * own has a voiced band, and this frame's model is at the pitch of b0 34 or
+ * b0 120 (mbe_ambe2400_code_pitch_is(), the decoder's own pitch function, by
+ * bit pattern: the two followers the rule was measured on, b0 34 on the
+ * AMBE-3000R's streams and DVSI's speech vectors, b0 120 on DVSI's DTX
+ * vectors; a follower at any other pitch keeps its mid-frame model as before),
+ * the mid-frame model takes the pair channels
  * of the last frame's code's own pattern, channel k (0..6) where that pattern
  * pulses channels k and k + 1, channel 7 never, through pulse_bands() (the
  * 250 Hz reach as for any pattern). Those bands play no noise; the model emits
@@ -2633,7 +2634,9 @@ pair_bands(const mbe_parms* cur_mp, struct mbe_subframe_model models[3], int las
     const char* own = code_mask(last_code, PULSED_OWN);
     char pair[9] = "UUUUUUUU";
     if (own == NULL || !models[0].any_pulsed || models[1].any_voiced || models[2].any_voiced
-        || !positive_normal(&cur_mp->w0) || !mbe_ambe2400_default_pitch(cur_mp->w0)) {
+        || !positive_normal(&cur_mp->w0)
+        || !(mbe_ambe2400_code_pitch_is(MBE_PULSED_DSTAR_DEFAULT, cur_mp->w0)
+             || mbe_ambe2400_code_pitch_is(MBE_PULSED_DSTAR_B0_120, cur_mp->w0))) {
         return;
     }
     for (int k = 0; k < 7; k++) {
