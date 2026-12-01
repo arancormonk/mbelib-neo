@@ -201,6 +201,36 @@ and disconnected mode, and both release/VCS recipes generated the expected
 `.SRCINFO` with makepkg. Windows, macOS and ARM execution remains covered by
 the existing CI matrix and was not run on this Linux x86 host.
 
+### pffft-neo update to fd97fd6
+
+The update from `ac99e75` to `fd97fd6` changes no output. The fork's commits in
+between split large real and complex transforms into blocks that stay in the
+cache (results keep their bits), choose the split limits and the NEON
+depth-first threshold by kind of CPU (Arm CPUs identified on Linux and Android
+in a new header, `src/pffft_cpu_arm.h`, the limits in another,
+`src/pffft_split_select.h`), evaluate the twiddles in double on Linux AArch64
+with a guard that keeps the floats of the long double evaluation, and widen
+the 8-lane AVX2 sizes on Zen 3 above 2^20 points; the rest touches the fork's
+CMake, CI, benchmarks, tests, tools and README. The 256- and 512-point real
+transforms this project runs are far below every split limit. The compiled
+files are still `src/pffft.c` and `src/pffft_common.c`, so the source lists
+stay as they are; the two new headers they include are the fork's own
+GPL-2.0-or-later code, and the fork's `LICENSE` and
+`third_party/pffft/LicenseRef-PFFFT.txt` are unchanged, so
+`LICENSES/LicenseRef-PFFFT.txt` and the notice hashes in `legal/components.json`
+stay as they are. Both pins were regenerated from the immutable archive.
+
+The forward and backward 256- and 512-point real transforms gave the same bits
+under both pins (2,000 inputs per size, with and without a work buffer) built
+with GCC (scalar and SSE2 at `-O0`, SSE2 and `-march=x86-64-v3` at `-O2`,
+`-march=native`, fast-math at `-O3`, 32-bit x87 at `-O0` and `-O2`) and with
+Clang (`-O0`, `-O2`, and fast-math with LTO at `-march=x86-64-v3`). The suite
+passed in Debug (scalar, SIMD, `-march=x86-64-v3`), Release, ASan/UBSan,
+NOTONES, Clang Release with fast-math and LTO (portable and
+`-march=x86-64-v3`), 32-bit x87 Debug and Release and the consumers' plain
+Release configure, each fetching the new pin, with every golden hash (scalar,
+SSE2, AVX2) unchanged.
+
 ### pffft-neo update to ac99e75
 
 The update from `0a3abd8` to `ac99e75` changes no output. The fork's commits in
