@@ -1847,86 +1847,146 @@ lead_to_silence_case(struct stream* s, enum silence_case c, int b2) {
 /* The voice frame from `s` and from its NaN-gain twin; returns whether the two
  * outputs differ. */
 static int
-voice_after_silence_case(const struct stream* before, struct stream* s, struct stream* twin) {
+voice_after_silence_case(const struct stream* before, const int voice[9], struct stream* s, struct stream* twin) {
     const float nan = nanf("");
     *s = *before;
     *twin = *before;
     twin->prev_enh.gamma = nan;
-    stream_frame_b(s, k_voice_next, 0, 0);
-    stream_frame_b(twin, k_voice_next, 0, 0);
+    stream_frame_b(s, voice, 0, 0);
+    stream_frame_b(twin, voice, 0, 0);
     assert((s->result.flags & ~MBE_PROCESS_FLAG_C0_VALID) == 0u);
     assert(s->result.flags == twin->result.flags);
     return !float_array_bits_equal(s->out, twin->out, 160);
 }
 
+/* A voice frame of V/UV row 20, a band-grid row, whose model carries its
+ * pulsed-row word in PHIl[0] (this test's own quantizer values). */
+static const int k_voice_grid[9] = {60, 20, 20, 200, 90, 17, 11, 3, 6};
+
+/*
+ * The whole frame against a render that knows nothing of the rule: the same
+ * synthesis, continuing, from the last synthesized model with its two log2
+ * readings moved by hand (its magnitudes times 2^s, its log2Ml plus s over its
+ * 15 harmonics, s = 3.5 - gamma), its unvoiced overlap, pulse state and every
+ * other value as they were, and the frame's own model as decoded. A silence
+ * model has no voiced or pulsed band, so its own model plays nothing that the
+ * shift could move; the reading at mid-frame is the one place the two differ.
+ * The hand-shifted model is rounded to float where the rule shifts in
+ * binary64: within 1e-4 of the frame's peak, in every build.
+ */
+static int
+matches_hand_shifted(const float* out, const struct stream* before, const char voice[49], const struct stream* after) {
+    struct stream shifted = *before;
+    const double s = 3.5 - (double)before->prev_enh.gamma;
+    for (int l = 1; l <= shifted.prev_enh.L; ++l) {
+        shifted.prev_enh.Ml[l] = (float)((double)before->prev_enh.Ml[l] * exp2(s));
+        shifted.prev_enh.log2Ml[l] = (float)((double)before->prev_enh.log2Ml[l] + s);
+    }
+    float want[160];
+    mbe_parms model;
+    frame_reference(want, &model, &shifted, voice, after, MBE_SYNTHESIS_CONTINUES);
+    const double bound = 1e-4 * (1.0 + peak_of(want, 160));
+    for (int n = 0; n < 160; ++n) {
+        if (fabs((double)out[n] - (double)want[n]) > bound) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
 static void
 test_frame_after_heard_silence(void) {
     const int levels[2] = {1, 31};
-    for (int k = 0; k < 2; ++k) {
-        for (int c = 0; c < SILENCE_CASES; ++c) {
-            struct stream before, s, twin;
-            lead_to_silence_case(&before, (enum silence_case)c, levels[k]);
-            const int fires = voice_after_silence_case(&before, &s, &twin);
-            const int expected = (c == SILENCE_HEARD) || (c == SILENCE_AFTER_TONE) || (c == SILENCE_AFTER_MUTE);
-            assert(fires == expected);
-            (void)fires;
-            (void)expected;
-            if (!expected) {
-                continue;
+    const int* voices[2] = {k_voice_next, k_voice_grid};
+    for (int v = 0; v < 2; ++v) {
+        for (int k = 0; k < 2; ++k) {
+            for (int c = 0; c < SILENCE_CASES; ++c) {
+                struct stream before, s, twin;
+                lead_to_silence_case(&before, (enum silence_case)c, levels[k]);
+                const int fires = voice_after_silence_case(&before, voices[v], &s, &twin);
+                const int expected = (c == SILENCE_HEARD) || (c == SILENCE_AFTER_TONE) || (c == SILENCE_AFTER_MUTE);
+                assert(fires == expected);
+                (void)fires;
+                if (!expected) {
+                    continue;
+                }
+                /* The rule renders as a synthesis told the frame follows a
+                 * heard silence frame, and as a continuing render from the
+                 * hand-shifted model; the twin as an ordinary continuing one;
+                 * and the states either leaves are the same (the mean moves no
+                 * state). */
+                char voice[49];
+                float want[160], plain[160];
+                mbe_parms model, plain_model;
+                pack_b(voice, voices[v]);
+                frame_reference(want, &model, &before, voice, &s, MBE_SYNTHESIS_AFTER_SILENCE_FRAME);
+                frame_reference(plain, &plain_model, &before, voice, &s, MBE_SYNTHESIS_CONTINUES);
+                const int by_hand = matches_hand_shifted(s.out, &before, voice, &s);
+                assert(by_hand);
+                (void)by_hand;
+                assert(matches_reference(s.out, want, 160));
+                assert(matches_reference(twin.out, plain, 160));
+                assert(parms_equal(&s.prev_enh, &twin.prev_enh) && parms_equal(&s.cur, &twin.cur)
+                       && parms_equal(&s.prev, &twin.prev));
+                /* A triplet copied right after the silence frame plays as the original. */
+                struct stream copy = before;
+                stream_frame_b(&copy, voices[v], 0, 0);
+                assert(float_array_bits_equal(copy.out, s.out, 160));
             }
-            /* The rule renders as a synthesis told the frame follows a heard
-             * silence frame, the twin as an ordinary continuing one; and the
-             * states either leaves are the same (the mean moves no state). */
-            char voice[49];
-            float want[160], plain[160];
-            mbe_parms model, plain_model;
-            pack_b(voice, k_voice_next);
-            frame_reference(want, &model, &before, voice, &s, MBE_SYNTHESIS_AFTER_SILENCE_FRAME);
-            frame_reference(plain, &plain_model, &before, voice, &s, MBE_SYNTHESIS_CONTINUES);
-            assert(matches_reference(s.out, want, 160));
-            assert(matches_reference(twin.out, plain, 160));
-            assert(parms_equal(&s.prev_enh, &twin.prev_enh) && parms_equal(&s.cur, &twin.cur)
-                   && parms_equal(&s.prev, &twin.prev));
-            /* A triplet copied right after the silence frame plays as the original. */
-            struct stream copy = before;
-            stream_frame_b(&copy, k_voice_next, 0, 0);
-            assert(float_array_bits_equal(copy.out, s.out, 160));
         }
     }
 }
 
+/* Whether the voice frame shifts from `forged`, the state before it. */
+static int
+forged_shifts(const struct stream* forged) {
+    struct stream s, twin;
+    return voice_after_silence_case(forged, k_voice_next, &s, &twin);
+}
+
 /*
  * What the rule reads is caller state: the last synthesized model counts as a
- * heard silence frame only with no word (no tone, not starting afresh), the
- * held mark, a repeat count of 0, 15 bands at the silence pitch by bit pattern
- * and a gain by bit pattern within what a silence frame decodes to
- * ([-4.0, 13.374496]). Each forgery of the state a heard silence frame leaves
- * plays as its own NaN-gain twin (no shift); each gain within the bounds,
- * the ends included, shifts (but 3.5 itself, a shift of zero, which plays as the
- * twin bit for bit).
+ * heard silence frame only with no held tone (a valid ID) and no start-afresh
+ * bit in its word, the held mark, a repeat count of 0, 15 bands at the silence
+ * pitch by bit pattern and a gain by bit pattern within what a silence frame
+ * decodes to ([-4.0, 13.374496]). Each forgery of the state a heard silence
+ * frame leaves plays as its own NaN-gain twin (no shift); each gain within the
+ * bounds, the ends included, shifts (but 3.5 itself, a shift of zero, which
+ * plays as the twin bit for bit). The word is read as the frame's start reads
+ * it (ambe2450_take_snapshot()): a held bit with an ID rate 33 does not play
+ * (255) is no held tone, and other bits are not read, so a word of either kind
+ * without the start-afresh bit leaves the frame as it plays with no word.
  */
 static void
 test_frame_after_forged_silence(void) {
     struct stream before, s, twin;
     lead_to_silence_case(&before, SILENCE_HEARD, 31);
-    assert(voice_after_silence_case(&before, &s, &twin));
+    const int heard = voice_after_silence_case(&before, k_voice_next, &s, &twin);
+    assert(heard);
+    (void)heard;
     const float inf = INFINITY;
     const float out_of_bounds[] = {nanf(""), -nanf(""), inf, -inf, nextafterf(13.374496f, inf), nextafterf(-4.0f, -inf),
                                    1e30f,    -FLT_MAX};
     for (size_t i = 0; i < sizeof(out_of_bounds) / sizeof(out_of_bounds[0]); ++i) {
         struct stream forged = before;
         forged.prev_enh.gamma = out_of_bounds[i];
-        assert(!voice_after_silence_case(&forged, &s, &twin));
+        const int shifts = forged_shifts(&forged);
+        assert(!shifts);
+        (void)shifts;
     }
     const float within[] = {13.374496f, -4.0f, 0.0f, -0.0f, nextafterf(3.5f, inf), FLT_MIN};
     for (size_t i = 0; i < sizeof(within) / sizeof(within[0]); ++i) {
         struct stream forged = before;
         forged.prev_enh.gamma = within[i];
-        assert(voice_after_silence_case(&forged, &s, &twin));
+        const int shifts = forged_shifts(&forged);
+        assert(shifts);
+        (void)shifts;
     }
     struct stream zero = before;
     zero.prev_enh.gamma = 3.5f;
-    assert(!voice_after_silence_case(&zero, &s, &twin));
+    const int zero_shifts = forged_shifts(&zero);
+    assert(!zero_shifts);
+    (void)zero_shifts;
     for (int f = 0; f < 8; ++f) {
         struct stream forged = before;
         switch (f) {
@@ -1939,7 +1999,19 @@ test_frame_after_forged_silence(void) {
             case 6: forged.prev_enh.Vl[0] = W_AFRESH; break;
             default: forged.prev_enh.Vl[0] = tone_word(50); break;
         }
-        assert(!voice_after_silence_case(&forged, &s, &twin));
+        const int shifts = forged_shifts(&forged);
+        assert(!shifts);
+        (void)shifts;
+    }
+    /* Words that are no held tone and carry no start-afresh bit: the frame
+     * plays as with no word, shift included. */
+    const int ignored[2] = {W_TONE_HELD | (127 << 8) | 255, 1};
+    for (int w = 0; w < 2; ++w) {
+        struct stream forged = before, f_out, f_twin;
+        forged.prev_enh.Vl[0] = ignored[w];
+        const int shifts = voice_after_silence_case(&forged, k_voice_next, &f_out, &f_twin);
+        assert(shifts && float_array_bits_equal(f_out.out, s.out, 160));
+        (void)shifts;
     }
 }
 
@@ -1987,7 +2059,9 @@ test_silence_mean_oracle(void) {
     (void)mbe_spectralAmpEnhanceWithRm0(&cur, MBE_HIGH_BAND_GAIN_AMBE2450);
 
     double shift = 0.0;
-    assert(mbe_ambe2450_silence_mean_shift(&prev, &shift));
+    const int counts = mbe_ambe2450_silence_mean_shift(&prev, &shift);
+    assert(counts);
+    (void)counts;
     const double expected = 3.5 - (double)prev.gamma;
     uint64_t shift_bits, expected_bits;
     memcpy(&shift_bits, &shift, sizeof(shift_bits));
@@ -2071,7 +2145,9 @@ test_silence_mean_oracle(void) {
             default: forged.gamma = nextafterf(-4.0f, -inf); break;
         }
         double unused = 0.0;
-        assert(!mbe_ambe2450_silence_mean_shift(&forged, &unused));
+        const int forged_counts = mbe_ambe2450_silence_mean_shift(&forged, &unused);
+        assert(!forged_counts);
+        (void)forged_counts;
         struct mbe_subframe_model a, b;
         mbe_subframe_mid_model(&forged, &cur, 0, MBE_SYNTHESIS_AFTER_SILENCE_FRAME, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
                                &a);
@@ -2098,22 +2174,34 @@ test_silence_gain_bounds_are_the_decoders(void) {
     mbe_parms cur, prev, enh;
     mbe_initMbeParms(&cur, &prev, &enh);
     for (int i = 0; i < 40; ++i) {
-        assert(mbe_decodeAmbe2450Parms(loud, &cur, &prev) == MBE_AMBE2450_FRAME_VOICE);
+        const int kind = mbe_decodeAmbe2450Parms(loud, &cur, &prev);
+        assert(kind == MBE_AMBE2450_FRAME_VOICE);
+        (void)kind;
         prev = cur;
     }
     assert(float_bits_equal(prev.gamma, 13.0f));
-    assert(mbe_decodeAmbe2450Parms(top, &cur, &prev) == MBE_AMBE2450_FRAME_VOICE);
+    const int top_kind = mbe_decodeAmbe2450Parms(top, &cur, &prev);
+    assert(top_kind == MBE_AMBE2450_FRAME_VOICE);
+    (void)top_kind;
     assert(float_bits_equal(cur.gamma, 13.374496f));
     double shift = 0.0;
-    assert(mbe_ambe2450_silence_mean_shift(&cur, &shift));
+    const int top_counts = mbe_ambe2450_silence_mean_shift(&cur, &shift);
+    assert(top_counts);
+    (void)top_counts;
     for (int i = 0; i < 200; ++i) {
-        assert(mbe_decodeAmbe2450Parms(quiet, &cur, &prev) == MBE_AMBE2450_FRAME_VOICE);
+        const int kind = mbe_decodeAmbe2450Parms(quiet, &cur, &prev);
+        assert(kind == MBE_AMBE2450_FRAME_VOICE);
+        (void)kind;
         prev = cur;
     }
     assert(float_bits_equal(prev.gamma, -4.0f));
-    assert(mbe_decodeAmbe2450Parms(bottom, &cur, &prev) == MBE_AMBE2450_FRAME_VOICE);
+    const int bottom_kind = mbe_decodeAmbe2450Parms(bottom, &cur, &prev);
+    assert(bottom_kind == MBE_AMBE2450_FRAME_VOICE);
+    (void)bottom_kind;
     assert(float_bits_equal(cur.gamma, -4.0f));
-    assert(mbe_ambe2450_silence_mean_shift(&cur, &shift));
+    const int bottom_counts = mbe_ambe2450_silence_mean_shift(&cur, &shift);
+    assert(bottom_counts);
+    (void)bottom_counts;
     (void)shift;
 }
 
