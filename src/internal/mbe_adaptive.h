@@ -215,6 +215,14 @@ enum mbe_synthesis_start {
      * MBE_FRAME_MARK_PREVIOUS_HELD (a rate-33 silence frame) does not hold a
      * previous model that was not heard: it rises from silence to its own. */
     MBE_SYNTHESIS_FROM_SILENCE,
+    /** As MBE_SYNTHESIS_CONTINUES, from a rate-33 silence frame that was heard,
+     * in the rate-33 rendering (any other takes it as
+     * MBE_SYNTHESIS_CONTINUES): the silence model enters the mid-frame mean
+     * as if decoded at a fixed gain (mbe_ambe2450_silence_mean_shift();
+     * docs/dvsi-parity.md, "Rate 33: the frame after a silence frame"). The
+     * rate-33 processor passes it to the audible synthesis of a decoded voice
+     * frame alone. */
+    MBE_SYNTHESIS_AFTER_SILENCE_FRAME,
 };
 
 /** Whether the synthesis core (or a tone renderer) limits the frame it

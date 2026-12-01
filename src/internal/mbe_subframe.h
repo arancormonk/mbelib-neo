@@ -307,7 +307,29 @@ void mbe_subframe_rendered_own_model(const mbe_parms* mp, enum mbe_voiced_synthe
  * @param model      Receives the model.
  */
 void mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int late_onset,
-                            enum mbe_voiced_synthesis rendering, struct mbe_subframe_model* model);
+                            enum mbe_synthesis_start start, enum mbe_voiced_synthesis rendering,
+                            struct mbe_subframe_model* model);
+
+/**
+ * @brief The shift, in log2, at which a heard rate-33 silence model enters the
+ *        next voice frame's mid-frame mean.
+ *
+ * Rate 33's rule for the frame after a heard silence frame (ambe3600x2450.c,
+ * docs/dvsi-parity.md "Rate 33: the frame after a silence frame"): the
+ * silence model's magnitudes and phase source enter the mean as if decoded at
+ * a fixed gain, so its two log2 readings move by that gain less the model's
+ * own. Read on the previous model only under
+ * MBE_SYNTHESIS_AFTER_SILENCE_FRAME in the rate-33 rendering, where the
+ * model is caller state: it counts only as the silence decode leaves it (L
+ * MBE_AMBE2450_SILENCE_L, the silence pitch by bit pattern, a gain and every
+ * band's log2Ml within the decode's bounds and every band's Ml within the
+ * range a shift keeps normal, each by bit pattern); any other model takes no
+ * shift (the ordinary mean). The decoder implements it.
+ * @param mp    The previous model.
+ * @param shift Receives the shift (finite) when the model counts.
+ * @return 1 when @p mp is such a silence model, 0 otherwise (no shift).
+ */
+int mbe_ambe2450_silence_mean_shift(const mbe_parms* mp, double* shift);
 
 /**
  * @brief Synthesize one frame in subframes.
@@ -410,18 +432,18 @@ void mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, i
  * @param prev_mp      Previous frame as synthesized.
  * @param plan         Transform plan, or NULL (no unvoiced part).
  * @param voiced_gain  Render gain of the voiced harmonics.
- * @param from_silence Nonzero for a frame that starts from silence.
+ * @param how          How the frame starts (mbe_synthesis_start).
  * @param rendering    The codec's subframe rendering (mbe_subframe_mid_model()).
  */
 void mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* prev_mp, mbe_fft_plan* plan,
-                              float voiced_gain, int from_silence, enum mbe_voiced_synthesis rendering);
+                              float voiced_gain, enum mbe_synthesis_start how, enum mbe_voiced_synthesis rendering);
 
 /**
  * @brief Move a stream's synthesis state one frame on without rendering it.
  *
  * For a frame muted inside the synthesis core: the pulse train and the noise
  * generator run on (the pulses still sounding are kept for the next frame),
- * and no unvoiced overlap is left for it. @p from_silence starts the train as
+ * and no unvoiced overlap is left for it. @p start starts the train as
  * mbe_synthesize_subframes() does, so that the pulse train, the noise
  * generator and the pulsed state (the stored emission, MBE_PULSED_SLOT, in
  * P25's rendering the code read and the validity counter, and in rate 33's the
@@ -432,7 +454,7 @@ void mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parm
  * rendering leaves in full: a rendered frame with unvoiced bands leaves its own
  * subframe's second half in previousUw, an advanced one leaves none.
  */
-void mbe_advance_subframes(mbe_parms* cur_mp, const mbe_parms* prev_mp, int from_silence,
+void mbe_advance_subframes(mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_synthesis_start start,
                            enum mbe_voiced_synthesis rendering);
 
 #endif /* MBEINT_MBE_SUBFRAME_H */
