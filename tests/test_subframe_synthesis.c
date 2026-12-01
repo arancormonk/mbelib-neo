@@ -2911,8 +2911,9 @@ test_pulsed_channel_edges(int inexact) {
  * alone pulses gives its mid-frame model the code's own pattern and every
  * model with a pulsed band emits; a frame with no code of its own, no voiced
  * band at mid-frame or in its own model and no mark that puts another model
- * at mid-frame, after a frame whose own model has a pulsed band, gives its
- * mid-frame model the pair channels of that frame's own pattern
+ * at mid-frame, at the pitch the public decoder gives b0 34 (bit for bit),
+ * after a frame whose own model has a pulsed band, gives its mid-frame model
+ * the pair channels of that frame's own pattern
  * (reference_pair_bands()); the last frame's mid-frame pulse plays on through
  * its own model where that model has a pulsed band, and the last frame's own
  * model's pulse through the mid-frame model. `stream` carries what the frame
@@ -2929,7 +2930,9 @@ reference_pulsed_frame(const mbe_parms* cur, const struct mbe_subframe_model mod
     const int any0 = reference_pulse_bands(&models[0], codes[0], 0, p->pulsed[0]);
     int any1 = reference_pulse_bands(&models[1], replaced ? -1 : codes[1], p->repeat ? 0 : 1, p->pulsed[1]);
     (void)reference_pulse_bands(&models[2], codes[1], 0, p->pulsed[2]);
-    if (dstar && any0 && codes[1] < 0 && !replaced && !models[1].any_voiced && !models[2].any_voiced) {
+    const float default_pitch = edge_pitch(MBE_VOICED_SYNTHESIS_DVSI, -3); /* b0 34's, as the public decoder gives it */
+    if (dstar && any0 && codes[1] < 0 && !replaced && !models[1].any_voiced && !models[2].any_voiced
+        && same_bits(&cur->w0, &default_pitch, 1)) {
         any1 = reference_pair_bands(&models[1], codes[0], p->pulsed[1]);
     }
     p->emits[0] = any0 && (p->repeat || !stream->emitted);
@@ -11043,9 +11046,11 @@ test_late_pulse_plays_on(void) {
  * first model emits at 24 and plays on through the pair channels past 80;
  * after b0 100 (one channel alone) the pair is empty, nothing is emitted at
  * mid-frame and the slot stores 0; after b0 102 (channels 1 to 7) channel 7
- * stays unpulsed. Not on a frame marked MBE_FRAME_MARK_PREVIOUS_HELD (the
- * incoming pulse still plays on) or MBE_FRAME_MARK_TONE, nor on one with a
- * code (b0 96), nor after a frame whose own pattern pulses channels 4 to 7
+ * stays unpulsed. Only a follower at b0 34's pitch (bit for bit) takes them:
+ * not one at b0 40's or one unit in the last place off b0 34's (the incoming
+ * pulse still plays on, nothing is emitted at mid-frame). Not on a frame
+ * marked MBE_FRAME_MARK_PREVIOUS_HELD (the incoming pulse still plays on) or
+ * MBE_FRAME_MARK_TONE, nor on one with a code (b0 96), nor after a frame whose own pattern pulses channels 4 to 7
  * but whose own model has no harmonic there or within 250 Hz under them (b0
  * 69 at 8 harmonics, up to 1181 Hz): its mid-frame model then has harmonics
  * in the pair channels and plays them as noise. Where the pair channels hold
@@ -11100,6 +11105,23 @@ test_late_pulse_follower(void) {
                 last = before;
                 stream = at;
                 (void)late_frame(&last, vetoes[v], 0, &stream, plan, out);
+            }
+            /* Followers with no code of their own at another pitch than b0
+             * 34's: b0 40's, and a float one unit in the last place above b0
+             * 34's. No pair channels (the mid-frame model emits nothing, the
+             * slot stores 0), the incoming pulse still playing on. */
+            mbe_parms other = follower, off = follower;
+            other.w0 = decoded_pitch(1, 40);
+            other.L = (int)floor(0.9254 * M_PI / (double)other.w0);
+            off.w0 = nextafterf(follower.w0, 1.0f);
+            const mbe_parms* pitches[2] = {&other, &off};
+            const float zero = 0.0f;
+            for (int v = 0; v < 2; ++v) {
+                last = before;
+                stream = at;
+                const double pulses_energy = late_frame(&last, pitches[v], 0, &stream, plan, out);
+                assert(pulses_energy > 0.0 && !stream.emitted);
+                assert(same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
             }
         }
     }

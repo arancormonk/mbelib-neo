@@ -29,12 +29,15 @@
 #define MBEINT_MBE_PULSED_H
 
 /* The reserved codes, and the index of a code among them (0..55). */
-#define MBE_PULSED_CODES       56
-#define MBE_PULSED_P25_FIRST   128
-#define MBE_PULSED_DSTAR_FIRST 64
+#define MBE_PULSED_CODES         56
+#define MBE_PULSED_P25_FIRST     128
+#define MBE_PULSED_DSTAR_FIRST   64
 /* P25's default code for a frame with no voiced band, which the validity
  * counter counts as a code of the table (mbe_subframe.c). */
-#define MBE_PULSED_P25_DEFAULT 25
+#define MBE_PULSED_P25_DEFAULT   25
+/* D-STAR's default code for a frame with no voiced band, the one follower the
+ * follower's pair channels are measured on (mbe_subframe.c). */
+#define MBE_PULSED_DSTAR_DEFAULT 34
 
 /**
  * @brief The reserved P25 pitch code whose pitch @p w0 is, as an index.
@@ -70,6 +73,20 @@ int mbe_imbe4400_pitch_code(float w0);
  * @return b0 - MBE_PULSED_DSTAR_FIRST (0..55), or -1 for any other pitch.
  */
 int mbe_ambe2400_pulsed_code(float w0);
+
+/**
+ * @brief Whether @p w0 is the pitch D-STAR's decoder stores for its default
+ *        code, b0 34 (MBE_PULSED_DSTAR_DEFAULT).
+ *
+ * The pitch mbe_ambe2400_code_pitch() gives b0 34 (the table's fundamental of
+ * that code, formed in double and rounded to float once), compared by bit
+ * pattern. The follower's pair channels of D-STAR's rendering (mbe_subframe.c)
+ * apply only to a frame at that pitch, the one follower they were measured on;
+ * any other pitch, a float one unit in the last place off included, is not it.
+ * @param w0 A pitch, positive, finite and normal (the caller checks).
+ * @return 1 for b0 34's pitch, 0 otherwise.
+ */
+int mbe_ambe2400_default_pitch(float w0);
 
 /**
  * @brief Whether a model is the rate-33 band-grid model of pitch code @p b0.

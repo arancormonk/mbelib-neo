@@ -2617,18 +2617,23 @@ repeat_rule(const mbe_parms* cur_mp, int code, enum mbe_voiced_synthesis renderi
  * docs/dvsi-parity.md, "D-STAR and P25: the pulsed state", clause 10), for a
  * frame with no code of its own and no mark that puts another model at
  * mid-frame (pulsed_frame() asks both): where the last frame's own model
- * (models[0]) has a pulsed band and neither the mid-frame model nor this
- * frame's own has a voiced band, the mid-frame model takes the pair channels
+ * (models[0]) has a pulsed band, neither the mid-frame model nor this frame's
+ * own has a voiced band, and this frame's model is at the pitch of D-STAR's
+ * default code, b0 34 (mbe_ambe2400_default_pitch(), the decoder's own pitch
+ * function, by bit pattern: the one follower the rule was measured on; a
+ * follower at any other pitch keeps its mid-frame model as before), the
+ * mid-frame model takes the pair channels
  * of the last frame's code's own pattern, channel k (0..6) where that pattern
  * pulses channels k and k + 1, channel 7 never, through pulse_bands() (the
  * 250 Hz reach as for any pattern). Those bands play no noise; the model emits
  * where it then has a pulsed band and the model before it did not.
  */
 static void
-pair_bands(struct mbe_subframe_model models[3], int last_code) {
+pair_bands(const mbe_parms* cur_mp, struct mbe_subframe_model models[3], int last_code) {
     const char* own = code_mask(last_code, PULSED_OWN);
     char pair[9] = "UUUUUUUU";
-    if (own == NULL || !models[0].any_pulsed || models[1].any_voiced || models[2].any_voiced) {
+    if (own == NULL || !models[0].any_pulsed || models[1].any_voiced || models[2].any_voiced
+        || !positive_normal(&cur_mp->w0) || !mbe_ambe2400_default_pitch(cur_mp->w0)) {
         return;
     }
     for (int k = 0; k < 7; k++) {
@@ -2698,7 +2703,7 @@ pulsed_frame(const mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_voiced_
     }
     pulse_bands(&models[2], code_mask(code, PULSED_OWN));
     if (dstar && code < 0 && !replaced) {
-        pair_bands(models, last_code);
+        pair_bands(cur_mp, models, last_code);
     }
     pulsed->emits[0] = models[0].any_pulsed && (pulsed->repeat || !emitted);
     pulsed->emits[1] = models[1].any_pulsed && (pulsed->repeat || !pulsed->emits[0]);
