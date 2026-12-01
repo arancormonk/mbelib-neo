@@ -11056,8 +11056,9 @@ test_late_pulse_plays_on(void) {
  * in the pair channels and plays them as noise. Where the pair channels hold
  * no band of the mid-frame model that can be pulsed (bands with no state),
  * nothing is emitted at mid-frame and the slot stores 0. Nor after b0 113
- * on a frame with a voiced band in its own model and none at mid-frame (one
- * voiced below 500 Hz alone, one whose voicing starts late), through the
+ * on a frame at b0 34's pitch with a voiced band in its own model and none
+ * at mid-frame (one voiced below 500 Hz alone, one whose voicing starts
+ * late), through the
  * voiced-capable independent rendering (run_waveform()).
  */
 static void
@@ -11180,16 +11181,17 @@ test_late_pulse_follower(void) {
     const float zero = 0.0f;
     assert(!stream.emitted && same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
     /* The voiced vetoes, through the independent rendering (run_waveform()):
-     * after b0 113 a frame voiced below 500 Hz alone (no two neighbouring
-     * voiced columns, so none at mid-frame) and one whose voicing starts late
+     * after b0 113 a frame at b0 34's pitch voiced below 500 Hz alone (its
+     * first harmonic: no two neighbouring voiced columns, so none at
+     * mid-frame) and one at that pitch whose voicing starts late
      * (MBE_FRAME_MARK_LATE_ONSET): each has a voiced band in its own model and
      * none at mid-frame, and its mid-frame model takes no pair channels. */
     struct wave_frame frames[6];
     frames[0] = (struct wave_frame){125.0, 30, 0, 8.0f, MBE_FRAME_MARK_NONE, 0, -3};
     frames[1] = code_frame(MBE_VOICED_SYNTHESIS_DVSI, LATE_CODE(113), 0);
-    frames[2] = (struct wave_frame){150.0, 24, 2, 16.0f, MBE_FRAME_MARK_NONE, 0, 0};
+    frames[2] = (struct wave_frame){125.0, 14, 1, 16.0f, MBE_FRAME_MARK_NONE, 0, -3};
     frames[3] = frames[1];
-    frames[4] = (struct wave_frame){150.0, 24, 12, 16.0f, MBE_FRAME_MARK_LATE_ONSET, 0, 0};
+    frames[4] = (struct wave_frame){125.0, 14, 8, 16.0f, MBE_FRAME_MARK_LATE_ONSET, 0, -3};
     frames[5] = frames[0];
     const struct waveform_levels levels = run_waveform(MBE_VOICED_SYNTHESIS_DVSI, MID_PITCH_INEXACT, frames, 6);
     assert(levels.pulsed_rms > 1.0);
