@@ -11238,9 +11238,7 @@ test_late_pulse_follower(void) {
         (void)late_frame_in(MBE_VOICED_SYNTHESIS_DVSI_IMBE, &last, &p177, 0, &stream, plan, out);
         assert(stream.read && stream.emitted);
         (void)late_frame_in(MBE_VOICED_SYNTHESIS_DVSI_IMBE, &last, &p25_follower, 0, &stream, plan, out);
-        const float zero = 0.0f;
         assert(!stream.emitted && same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
-        (void)zero;
     }
     mbe_fft_plan_free(plan);
 }
