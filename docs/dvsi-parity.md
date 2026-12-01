@@ -7162,8 +7162,10 @@ declaration (clauses 2 and 3); the gain was not measured again.
    0.0910 → 0.0166 (b0 96, 102 and 103, whose mid-frame models emit
    nothing, unchanged).
 10. **D-STAR: the follower's mid-frame model.** In D-STAR's rendering alone, a frame with no code of
-   its own after a frame whose own model has a pulsed band, with no voiced band in its mid-frame
-   model or its own and not marked `MBE_FRAME_MARK_PREVIOUS_HELD` or `MBE_FRAME_MARK_TONE`, gives
+   its own at the pitch of b0 34 or b0 120 (the pitch the decoder stores for that code, compared by
+   its bit pattern; the two followers the rule was measured on), after a frame whose own model has a
+   pulsed band, with no voiced band in its mid-frame model or its own and not marked
+   `MBE_FRAME_MARK_PREVIOUS_HELD` or `MBE_FRAME_MARK_TONE`, gives
    its mid-frame model the channels in pairs of the last frame's own pattern: channel k (0 to 6)
    where that pattern pulses k and k + 1, channel 7 never (clause 2's reach as for any pattern).
    Those bands play no noise, and the model emits at sample 104 where it has a pulsed band and the
@@ -7187,9 +7189,14 @@ declaration (clauses 2 and 3); the gain was not measured again.
    (b0 64 to 111 but 96, 102 and 103; 0.0139 before). Each count takes no follower in a vector's last
    complete frame, which leaves out one pair of the selection, `tambf22b` 2609 (a b0 34 frame after
    b0 88), from the 3,350. `clean` frame 607 against DVSI's decode per 10 samples:
-   -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). That the follower plays nothing of
-   its own before sample 80 behind other followers with no code of their own than b0 34 is an
-   extrapolation.
+   -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). The b0 120 followers: in DVSI's DTX
+   vectors, which the figures above leave out, 24 frames at b0 120 with no voiced band follow a frame
+   with a code and no voiced band (`clean_dtx` 18, `dam_dtx` 3, `noisy_dtx` 3); the rule takes their
+   residual over DVSI's energy from 0.2206 to 0.0037 pooled (`clean_dtx` 0.1152 → 0.0137, `dam_dtx`
+   1.0952 → 0.0345, `noisy_dtx` 0.2218 → 0.0036), none of them worse. A follower with no code of its
+   own at any other pitch keeps its mid-frame model as before the change: the rule was not measured
+   there (one frame of DVSI's vectors meets the rule's other conditions at another pitch, `dam_e10_sd`
+   851 at b0 35 and -94.7 dBFS).
 11. **D-STAR: repeats of a coded frame.** In D-STAR's rendering alone, a model rendered with a repeat
    count of 1 to 3 (a lost frame's repeat within the limit; the repeat limit's fade and every other
    count are no repeat) gives its mid-frame model its code's own pattern in place of its mid-frame
@@ -8670,8 +8677,9 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   over time ([Rate 33: the high-pass over time](#rate-33-the-high-pass-over-time)) plays a part is
   not tested. An AMBE-3000R's repeats grow by about 0.7 dB a repeat (pulse windows -34.4, -33.8, -33.1
   dBFS in the first three, at `clean` frame 605), the library's do not; repeats of a code whose own pattern alone pulses play as before the change,
-  unmeasured on a unit; the follower rule is measured after b0 34 followers, and its reach to other
-  followers with no code of their own is an extrapolation; after b0 116 at `clean` frame 605 the
+  unmeasured on a unit; the follower rule applies after b0 34 and b0 120 followers, where it was
+  measured, and followers with no code of their own at any other pitch keep the old behaviour,
+  unmeasured; after b0 116 at `clean` frame 605 the
   library's follower moves by +6.5, +3.7 and about +2.0 dB in three of its 20-sample windows, where
   the report gives no figure (DVSI's own pairs of b0 116 and b0 34 improve, 18 of them over samples 0
   to 19 from 0.43 to 0.024 of DVSI's energy); P25's counterparts were not measured and are left as
@@ -14737,12 +14745,12 @@ every bit file of DVSI's archive (soft decisions for the `_sd` files); residuals
 0, over DVSI's energy:
 
 - **What moves.** Every P25 file (105) and rate-33 file (108) decodes byte for byte as before, parameter
-  records too. D-STAR: 3,846 frames change in 48 of 108 files, the parameter records of none (the held-out
+  records too. D-STAR: 3,845 frames change in 48 of 108 files, the parameter records of none (the held-out
   `irstia` 181 frames and `mark` 46, counted only). Over the changed frames of the development and validation
   vectors: those after a b0 112, 113 or 117 frame with no voiced band 0.153 → 0.028 (331 frames, 27 worse),
   the others 0.142 → 0.025 (1,826, 167 worse); the tone vectors 0.067 → 0.046 (959 other frames) and 0.0081
   → 0.0040 (77 followers). Per file the residual over its changed frames falls in every file but
-  `dam_e10_sd` (5.34 → 9.50 over 35 frames, which holds the near-silent repeats of the known differences).
+  `dam_e10_sd` (5.34 → 9.50 over 34 frames, which holds the near-silent repeats of the known differences).
   Of the 279 runs of changed frames that come out worse, 11 lie at -60 dBFS or above and rise by more than
   0.01 (`clean` 1884, `dtmf` 3459, `lvl` 801, `t03` 211 and 273, `t04` 385, `tambf22b` 1436 and 1997,
   `tambf32e` 593, `tia11` 339, `xfer` 251; the largest `tambf22b` 1436, 0.277 → 0.462).
