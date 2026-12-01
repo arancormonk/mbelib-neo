@@ -1025,7 +1025,8 @@ test_rounding_mode_replay(void) {
  * tone continues where it has a voiced band). Code 42, fully voiced, with
  * harmonic 3 cleared in both models (no b1 gives that voicing), and a fully
  * voiced history with the synthesized model of a b1 8 frame (four voiced
- * harmonics), start fresh. A b1 8 frame under a high error rate (soft
+ * harmonics), and a b1 8 history with one more harmonic voiced in its
+ * synthesized model (the voicing of the two must be one), start fresh. A b1 8 frame under a high error rate (soft
  * decisions), which TIA-102.BABA's adaptive smoothing voiced further, keeps
  * its decoded voicing in the synthesized model (D-STAR's smoothing voices no
  * band, docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing voices
@@ -1062,9 +1063,25 @@ test_decoded_voicing(void) {
         full.enh = partial.enh;
         (void)check_tone_words(&full, 32, 180, 0, 0, "b1 8 model after a fully voiced history");
     }
+    /* One more voiced harmonic in the synthesized model than in the decoded
+     * one, everything else a heard b1 8 frame's: a caller's state (D-STAR's
+     * smoothing voices no band, so no decode leaves it), which starts fresh;
+     * the same lead untouched continues. */
+    {
+        struct triple t;
+        voiced_lead_b1(&t, 42, 8);
+        (void)check_tone_words(&t, 32, 180, 0, 1, "b1 8 lead");
+        voiced_lead_b1(&t, 42, 8);
+        int l = 1;
+        while (l <= t.prev.L && t.prev.Vl[l] != 0) {
+            ++l;
+        }
+        assert(l <= t.prev.L && t.enh.Vl[l] == 0);
+        t.enh.Vl[l] = 1;
+        (void)check_tone_words(&t, 32, 180, 0, 0, "one more voiced harmonic in the synthesized model");
+    }
     /* A voicing word other than 0 or 1 in the synthesized model at a harmonic
-     * the decoded model leaves unvoiced (which neither the b1 row nor the kept
-     * voicing reads). */
+     * the decoded model leaves unvoiced (which the b1 row does not read). */
     for (int k = 0; k < 2; ++k) {
         struct triple t;
         voiced_lead_b1(&t, 42, 8);

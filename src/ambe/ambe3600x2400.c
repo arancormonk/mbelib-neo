@@ -1473,12 +1473,15 @@ ambe2400_decoded_voicing(const mbe_parms* mp, int b0) {
     return 0;
 }
 
-/* Whether every harmonic the decoded model voices stays voiced in the
- * synthesized one (smoothing adds voiced harmonics, never removes one). */
+/* Whether the synthesized model voices exactly the harmonics the decoded one
+ * does, word for word over 1..L: D-STAR's adaptive smoothing voices no band
+ * (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing voices no
+ * band"), so a heard decode leaves one voicing in both, and any other pair is
+ * a caller's state. */
 static int
 ambe2400_voicing_kept(const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced) {
     for (int l = 1; l <= prev_mp->L; ++l) {
-        if (prev_mp->Vl[l] == 1 && prev_mp_enhanced->Vl[l] != 1) {
+        if (prev_mp_enhanced->Vl[l] != prev_mp->Vl[l]) {
             return 0;
         }
     }

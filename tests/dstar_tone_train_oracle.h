@@ -213,8 +213,8 @@ oracle_whole_count(const float* count) {
 
 /* Whether the decoded model's voicing is the one some b1 (0..15) gives the
  * code at its law fundamental, by the library's per-harmonic decision
- * (mbe_ambe2400_harmonic_voiced()), and every harmonic it voices stays voiced
- * in the synthesized model. */
+ * (mbe_ambe2400_harmonic_voiced()), and the synthesized model holds the same
+ * voicing word at every harmonic 1..L. */
 static int
 oracle_voicing(const mbe_parms* prev, const mbe_parms* enh, int code) {
     float f0, w0;
@@ -228,7 +228,7 @@ oracle_voicing(const mbe_parms* prev, const mbe_parms* enh, int code) {
         reachable = same;
     }
     for (int l = 1; l <= prev->L; ++l) {
-        if (prev->Vl[l] == 1 && enh->Vl[l] != 1) {
+        if (enh->Vl[l] != prev->Vl[l]) {
             return 0;
         }
     }
