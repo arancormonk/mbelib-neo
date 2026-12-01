@@ -2047,6 +2047,17 @@ test_silence_mean_oracle(void) {
     mbe_advance_subframes(&adv_b, &prev, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450);
     assert(parms_equal(&adv_a, &adv_b));
 
+    /* A silence frame after a heard silence frame holds the previous model at mid-frame
+     * (MBE_FRAME_MARK_PREVIOUS_HELD), so the start cannot move it: the processor's test that the frame is a
+     * voice frame changes no output, and the mid-frame model is the same either way. */
+    {
+        struct mbe_subframe_model a, b;
+        mbe_subframe_mid_model(&prev, &prev, 0, MBE_SYNTHESIS_AFTER_SILENCE_FRAME, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
+                               &a);
+        mbe_subframe_mid_model(&prev, &prev, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &b);
+        assert(mid_models_equal(&a, &b));
+    }
+
     /* The silence model as the decode leaves it, and nothing else. */
     const float inf = INFINITY;
     for (int f = 0; f < 6; ++f) {
