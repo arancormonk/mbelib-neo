@@ -599,7 +599,8 @@ imbe_rendering(enum mbe_voiced_synthesis rendering) {
 
 /* The reserved code (0..55) a model has in `rendering`, or -1: one with no
  * voiced band, as the synthesis renders it (after adaptive smoothing, which
- * can voice a band of a frame decoded with none: it then has no code), whose
+ * in P25's rendering can voice a band of a frame decoded with none: it then
+ * has no code), whose
  * pitch is the one the codec's decoder stores for a reserved code, by its bit
  * pattern (mbe_imbe4400_pulsed_code() for P25, mbe_ambe2400_pulsed_code() for
  * D-STAR, each with its decoder's own pitch function). Nothing but the model's
@@ -2096,8 +2097,8 @@ ambe_silence_model(const mbe_parms* mp, enum mbe_voiced_synthesis rendering) {
 
 /* Whether a rendered model moves the tracker: speech with every band 1..L
  * voiced (a state of exactly 1: as the synthesis renders it, after adaptive
- * smoothing, so that a frame decoded at a reserved code that D-STAR's or P25's
- * smoothing voices throughout moves it; rate 33's voices no band), a positive
+ * smoothing, so that a frame decoded at a reserved code that P25's smoothing
+ * voices throughout moves it; D-STAR's and rate 33's voice no band), a positive
  * normal pitch, no
  * tone model (a P25 tone sent as voice frames, MBE_FRAME_MARK_TONE), no
  * silence frame (rate 33's carry MBE_FRAME_MARK_PREVIOUS_HELD, as does a

@@ -17,7 +17,7 @@
  * that computation; the octave step's strict brackets; the first frame's
  * samples against a rendering of the crossfade; and the frames that start
  * fresh, as before: after a lost frame's repeat, a b0 124 frame, speech with
- * no voiced band or voiced by adaptive smoothing alone, a mute, a tone's tail,
+ * no voiced band (under a raised error rate too), a mute, a tone's tail,
  * with aliased states, forged or foreign states; a tone after a tone keeps its
  * phases, a muted tone frame advances them, and a build without tones
  * (NOTONES) leaves them.
@@ -399,7 +399,7 @@ enum lead_end {
     END_LOST,         /* a b0 125 frame: the voiced frame repeated */
     END_NULL,         /* a b0 124 frame */
     END_UNVOICED,     /* a b0 34 frame with no voiced band */
-    END_SMOOTHED,     /* a frame decoded with no voiced band that adaptive smoothing voices */
+    END_SMOOTHED,     /* a frame decoded with no voiced band under a raised error rate */
     END_ERROR_MUTED,  /* a voiced frame the error level mutes */
     END_REPEAT_LIMIT, /* five lost frames: the repeat limit's mute */
     END_TONE_LOST,    /* a single tone, then a lost frame (its tail) */
@@ -411,7 +411,7 @@ static const char* const end_names[END_COUNT] = {
     "lost",
     "b0 124",
     "unvoiced b0 34",
-    "voiced by smoothing alone",
+    "unvoiced under a raised error rate",
     "muted by the error level",
     "repeat limit",
     "tone then a lost frame",
@@ -438,11 +438,14 @@ lead_ending(struct triple* t, enum lead_end end) {
             break;
         case END_SMOOTHED:
             /* A high error rate lowers the smoothing's threshold under every
-             * magnitude; soft decisions keep the error level from muting. */
+             * magnitude, where TIA-102.BABA's smoothing voiced the frame; D-STAR's
+             * voices no band (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive
+             * smoothing voices no band"). Soft decisions keep the error level
+             * from muting. */
             t->prev.errorRate = 0.08f;
             pack_voice(d, 40, 0, 3);
             frame(out, d, 3, MBE_PROCESS_FLAG_SOFT_INPUT, &t->cur, &t->prev, &t->enh, NULL);
-            assert(!oracle_voiced(&t->prev) && oracle_voiced(&t->enh));
+            assert(!oracle_voiced(&t->prev) && !oracle_voiced(&t->enh));
             break;
         case END_ERROR_MUTED: {
             mbe_process_result r;
@@ -474,7 +477,8 @@ lead_ending(struct triple* t, enum lead_end end) {
 /*
  * Which frames a tone continues: the heard, unrepeated voiced frame only. A
  * lost frame's repeat, a b0 124 frame, speech with no voiced band (b0 34, the
- * pitch-absent mark) or voiced by adaptive smoothing alone, a frame the error
+ * pitch-absent mark, or a frame decoded with none under a raised error rate,
+ * which D-STAR's adaptive smoothing does not voice), a frame the error
  * level muted, the repeat limit's mute and a single tone's tail through a lost
  * frame each start the tone fresh, as before. In DVSI's D-STAR vectors a tone
  * follows a frame with no voiced band (745 entries after pitch-absent b0 34
@@ -1021,9 +1025,11 @@ test_rounding_mode_replay(void) {
  * tone continues where it has a voiced band). Code 42, fully voiced, with
  * harmonic 3 cleared in both models (no b1 gives that voicing), and a fully
  * voiced history with the synthesized model of a b1 8 frame (four voiced
- * harmonics), start fresh. A b1 8 frame that adaptive smoothing voices further
- * (a high error rate, soft decisions) continues: smoothing adds voiced
- * harmonics and removes none.
+ * harmonics), start fresh. A b1 8 frame under a high error rate (soft
+ * decisions), which TIA-102.BABA's adaptive smoothing voiced further, keeps
+ * its decoded voicing in the synthesized model (D-STAR's smoothing voices no
+ * band, docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing voices
+ * no band") and continues.
  */
 static void
 test_decoded_voicing(void) {
@@ -1078,12 +1084,15 @@ test_decoded_voicing(void) {
         t.prev.errorRate = 0.08f;
         pack_voice(d, 42, 8, 3);
         frame(out, d, 3, MBE_PROCESS_FLAG_SOFT_INPUT, &t.cur, &t.prev, &t.enh, NULL);
-        int more = 0;
+        int voiced = 0;
+        assert(t.enh.L == t.prev.L);
         for (int l = 1; l <= t.enh.L; ++l) {
-            more += t.enh.Vl[l] == 1 && t.prev.Vl[l] != 1;
+            assert(t.enh.Vl[l] == t.prev.Vl[l]);
+            voiced += t.prev.Vl[l] == 1;
         }
-        assert(more > 0);
-        (void)check_tone_words(&t, 32, 180, 0, 1, "smoothed b1 8 frame");
+        assert(voiced > 0 && voiced < t.prev.L);
+        (void)voiced;
+        (void)check_tone_words(&t, 32, 180, 0, 1, "b1 8 frame under errors");
     }
     printf("tone train: decoded voicing reachable and kept (%d of %d code/b1 leads continue)\n", continued, 124 * 15);
 }

@@ -359,8 +359,8 @@ mbe_ambe2400_code_pitch_is(int b0, float w0) {
  *    column 250 Hz higher, that frame covers (mbe_subframe.c;
  *    docs/dvsi-parity.md, "D-STAR and P25: mid-frame voicing by columns"), and
  *    the pulse train runs on through the frame when a band is held (it starts
- *    afresh when none is, as after a model voiced only at its harmonic 3, which
- *    adaptive smoothing can leave). On a DVMEGA DVstick 30 a frame whose b1
+ *    afresh when none is, as after a caller's model voiced only at its
+ *    harmonic 3). On a DVMEGA DVstick 30 a frame whose b1
  *    alone is set to 0 plays exactly as its voiced neighbour would through
  *    sample 80, at b0 20 and at the pitch code of the frame it was made from,
  *    and departs from the frame's first sample at b0 100 (#157).
@@ -1454,7 +1454,7 @@ ambe2400_voicing_bits(int b0, int l) {
 
 /* Whether a decoded model's voicing (Vl[1..L], each 0 or 1) is one of the 16
  * that b1 gives code b0: the decoded model of a frame, not the synthesized one,
- * to which adaptive smoothing can add voiced harmonics. */
+ * which a caller's state may voice otherwise. */
 static int
 ambe2400_decoded_voicing(const mbe_parms* mp, int b0) {
     unsigned bits[57];
@@ -1492,8 +1492,8 @@ ambe2400_voicing_kept(const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhance
  * three state objects are distinct (with aliased states the old rendering
  * stands), both the decoded model (prev_mp) and the model as synthesized
  * (prev_mp_enhanced) are what a heard, unrepeated D-STAR voice decode stores
- * (ambe2400_voice_model_code(); a model voiced by adaptive smoothing alone has
- * no voicing word 1 in prev_mp), of one pitch by bit pattern, the decoded
+ * (ambe2400_voice_model_code(); a model with no voiced band has no voicing
+ * word 1 in prev_mp), of one pitch by bit pattern, the decoded
  * voicing one that b1 gives the code (ambe2400_decoded_voicing()) and kept in
  * the synthesized model (ambe2400_voicing_kept()), and the synthesized one
  * holds a train as the speech renderer stores it (ambe2400_train_stored()).
@@ -1512,8 +1512,7 @@ ambe2400_voicing_kept(const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhance
  * (745 after pitch-absent b0 34 frames whose phase can be read, 744 fresh, and
  * one more within two frames of a tone, fresh), two frames muted by the error
  * level (dam_e10_hd, present, DVSI's decode silent there, no phase to read);
- * never a lost frame's repeat, a b0 124 frame, a model voiced by smoothing
- * alone or a single tone's tail.
+ * never a lost frame's repeat, a b0 124 frame or a single tone's tail.
  */
 static int
 ambe2400_train_rate(const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced,
@@ -1707,9 +1706,10 @@ ambe2400_play_tone(float* aout_buf, mbe_process_result* result, int index, int v
      * adaptively smoothed with this frame's error state, and that model is
      * committed (with the prediction history's log2Ml). Three states commit
      * cur_mp's: the last frame's model as that frame enhanced and smoothed it
-     * with its own error state. With channel errors enough for the smoothing to voice a band
-     * or scale the amplitudes, the two commit different voicing and
-     * amplitudes, as on main; neither is established against DVSI's decoder. */
+     * with its own error state. With channel errors enough for the smoothing
+     * to scale the amplitudes, the two commit different amplitudes, as on
+     * main; neither is established against DVSI's decoder. (D-STAR's smoothing
+     * voices no band, so the voicing they commit is one.) */
     ambe2400_commit(cur_mp, prev_mp, amp);
 }
 

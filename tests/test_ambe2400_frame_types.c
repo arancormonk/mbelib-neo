@@ -1229,8 +1229,9 @@ assert_same_history(const mbe_parms* a, const mbe_parms* b, const char* seq, siz
  * play there (not silence). And the history committed to prev_mp after
  * each frame (log2Ml, L, w0 and the voicing) is the same with one state as
  * with three, in these sequences, none of which has channel errors: with
- * errors the voicing and amplitudes a tone's first frame commits can differ
- * between the arrangements (the decoder and the D-STAR encoder predict from
+ * errors the amplitudes a tone's first frame commits can differ between the
+ * arrangements (the smoothing's scaling; D-STAR's smoothing voices no band,
+ * so the voicing cannot; the decoder and the D-STAR encoder predict from
  * log2Ml, L and w0).
  */
 static void
@@ -3288,25 +3289,22 @@ has_voiced_band(const mbe_parms* mp) {
 }
 
 /*
- * The cases where the held frame's pulse train is not its twin's
- * (docs/dvsi-parity.md, "D-STAR b0 124"), none of them measured on a unit:
- *  - the last synthesized model is voiced only in a band that covers no
- *    500 Hz column (harmonic 3 alone, which adaptive smoothing can leave):
- *    without the hold the train starts afresh, with it the harmonic sounds on
- *    through the first half and the train runs on;
- *  - adaptive smoothing voices a band of the b0 124 frame's own model (an
- *    error rate above its threshold): the mid-frame model without the hold
- *    lies between the two frames', with it it is the last frame's. After a
- *    voiced frame of another pitch the two run the train at different
- *    pitches, and so they do after the silent model a lost frame leaves
- *    behind a single-frequency tone (that model with its magnitudes cleared:
- *    the first half of the frame is silent either way); after a frame with no
- *    voiced band, on the loud frame of this test, the train starts with the
- *    frame without the hold and at mid-frame with it (other states leave the
- *    two trains alike: a quiet frame voiced in its top bands alone).
- * In each the frame is the held synthesis, the train it leaves is that
- * synthesis's, everything else it leaves is its twin's, and the voiced frame
- * after follows the train.
+ * The case where the held frame's pulse train is not its twin's
+ * (docs/dvsi-parity.md, "D-STAR b0 124"), not measured on a unit: the last
+ * synthesized model is voiced only in a band that covers no 500 Hz column
+ * (harmonic 3 alone, a caller's state: no D-STAR decode leaves it): without
+ * the hold the train starts afresh, with it the harmonic sounds on through
+ * the first half and the train runs on. There the frame is the held
+ * synthesis, the train it leaves is that synthesis's, everything else it
+ * leaves is its twin's, and the voiced frame after follows the train.
+ *
+ * The b0 124 model under an error rate of 0.08, where TIA-102.BABA's adaptive
+ * smoothing voiced its bands (and the train then differed from the twin's),
+ * is not voiced by D-STAR's smoothing (docs/dvsi-parity.md, "Rate 33 and
+ * D-STAR: adaptive smoothing voices no band"): after a voiced frame, after an
+ * unvoiced one and on a quiet frame it is the held synthesis and leaves what
+ * its twin leaves; after a single tone's lost frame it plays its twin's
+ * samples too (the first half silent), and leaves what the twin leaves.
  */
 static void
 test_null_frame_keeps_the_train_it_played(void) {
@@ -3326,50 +3324,43 @@ test_null_frame_keeps_the_train_it_played(void) {
     (void)clean_frame(out, null, &twin);
     assert(!float_is_zero(held.enh.noiseOverlap[0]) && float_is_zero(twin.enh.noiseOverlap[0]));
 
-    lead_in(LEAD_VOICED, &base);
-    base.prev.errorRate = 0.08f;
-    base.enh.localEnergy = 10000.0f;
-    held = base;
-    (void)clean_frame(out, loud, &held);
-    assert(has_voiced_band(&held.enh) && held.enh.L == 14);
-    check_null_frame_held(&base, loud, LEAVES_ITS_TRAIN, "a b0 124 model that smoothing voices");
-
-    lead_in(LEAD_UNVOICED, &base);
-    base.prev.errorRate = 0.08f;
-    base.enh.localEnergy = 10000.0f;
-    held = base;
-    (void)clean_frame(out, loud, &held);
-    assert(has_voiced_band(&held.enh) && !has_voiced_band(&base.enh));
-    twin = base;
-    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
-    (void)clean_frame(out, loud, &twin);
-    /* On this loud frame the train starts with the frame without the hold
-     * and at mid-frame with it: 6 pulses kept against 3. */
-    assert(float_is(held.enh.noiseOverlap[0], 3.0f) && float_is(twin.enh.noiseOverlap[0], 6.0f));
-    check_null_frame_held(&base, loud, LEAVES_ITS_TRAIN, "a b0 124 model that smoothing voices, after an unvoiced one");
-
-    /* A quiet one (the lowest gain index), which smoothing voices in its top
-     * two harmonics alone: there the two trains are one (3 pulses each), and
-     * so is everything the frame leaves. */
+    /* Under an error rate of 0.08 and a low smoothing energy, where
+     * TIA-102.BABA's adaptive smoothing voiced bands of the b0 124 model,
+     * D-STAR's voices none (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive
+     * smoothing voices no band"): after a voiced frame, after one with no
+     * voiced band and on a quiet frame (the lowest gain index), the frame
+     * renders with no voiced band and is the held synthesis, its samples
+     * differing from its twin's, and everything it leaves is its twin's, as
+     * in the streams without the errors. */
     char quiet[49];
     pack_voice(quiet, 124, 0);
     put_b2(quiet, 0);
-    lead_in(LEAD_UNVOICED, &base);
-    base.prev.errorRate = 0.08f;
-    base.enh.localEnergy = 1.0f;
-    held = base;
-    twin = base;
-    twin.prev.Vl[0] |= WORD_FRAME_MUTED;
-    (void)clean_frame(out, quiet, &held);
-    (void)clean_frame(out, quiet, &twin);
-    assert(held.enh.L == 14);
-    for (int l = 1; l <= 14; ++l) {
-        assert(held.enh.Vl[l] == (l >= 13));
-    }
-    assert(float_is(held.enh.noiseOverlap[0], 3.0f) && float_is(twin.enh.noiseOverlap[0], 3.0f));
-    check_null_frame_held(&base, quiet, LEAVES_THE_SAME,
-                          "a quiet b0 124 model that smoothing voices in two harmonics, after an unvoiced one");
 
+    static const struct {
+        enum lead lead;
+        float energy;
+        int quiet;
+        const char* what;
+    } smoothed[3] = {
+        {LEAD_VOICED, 10000.0f, 0, "a b0 124 model under errors, after a voiced one"},
+        {LEAD_UNVOICED, 10000.0f, 0, "a b0 124 model under errors, after an unvoiced one"},
+        {LEAD_UNVOICED, 1.0f, 1, "a quiet b0 124 model under errors, after an unvoiced one"},
+    };
+
+    for (int c = 0; c < 3; ++c) {
+        lead_in(smoothed[c].lead, &base);
+        base.prev.errorRate = 0.08f;
+        base.enh.localEnergy = smoothed[c].energy;
+        held = base;
+        (void)clean_frame(out, smoothed[c].quiet ? quiet : loud, &held);
+        assert(!has_voiced_band(&held.enh) && held.enh.L == 14);
+        check_null_frame_held(&base, smoothed[c].quiet ? quiet : loud, LEAVES_THE_SAME, smoothed[c].what);
+    }
+
+    /* After a single tone and a lost frame (the tone's tail, then the silent
+     * model the lost frame leaves) the frame holds a silent model: its first
+     * half is silent, and, its own model unvoiced under the errors too, it
+     * plays and leaves exactly what its twin does, and so do the frames after. */
     char tone[49], lost[49];
     pack_tone(tone, 126, 32, 180);
     lost_bits(lost);
@@ -3384,14 +3375,29 @@ test_null_frame_keeps_the_train_it_played(void) {
     twin = base;
     twin.prev.Vl[0] |= WORD_FRAME_MUTED;
     float twin_out[160];
-    (void)clean_frame(out, loud, &held);
+    const unsigned flags = clean_frame(out, loud, &held);
     (void)clean_frame(twin_out, loud, &twin);
-    assert(has_voiced_band(&held.enh));
+    assert(
+        (flags & (MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_MUTE))
+        == 0u);
+    assert(!has_voiced_band(&held.enh) && held.enh.L == 14);
     for (int n = 0; n < 80; ++n) {
         assert(float_is_zero(out[n]) && float_is_zero(twin_out[n]));
     }
-    check_null_frame_held(&base, loud, LEAVES_ITS_TRAIN,
-                          "a b0 124 model that smoothing voices, after a tone's lost frame");
+    assert_same_pcm(out, twin_out, 160, "a b0 124 model under errors, after a tone's lost frame");
+    assert(mbe_frame_mark(&held.cur) == MBE_FRAME_MARK_PITCH_ABSENT
+           && mbe_frame_mark(&held.prev) == MBE_FRAME_MARK_PITCH_ABSENT
+           && mbe_frame_mark(&held.enh) == MBE_FRAME_MARK_PITCH_ABSENT);
+    assert_same_triple(&held, &twin, "a b0 124 model under errors, after a tone's lost frame");
+    char voiced[49];
+    pack_voice(voiced, 44, 15);
+    for (int f = 0; f < 3; ++f) {
+        float after[160], twin_after[160];
+        (void)clean_frame(after, voiced, &held);
+        (void)clean_frame(twin_after, voiced, &twin);
+        assert_same_pcm(after, twin_after, 160, "the frames after it");
+        assert_same_triple(&held, &twin, "the frames after it");
+    }
     puts("b0 124: the train of the pulses the held frame played goes on");
 }
 
@@ -4182,27 +4188,54 @@ test_null_frame_after_repeat_limit(void) {
     puts("b0 124 after the repeat limit's mute: no start from the history");
 }
 
+/* The null frame and the three clean voiced frames after it from `start`,
+ * call after call against its twin (off_rules_twin() before the null frame),
+ * each from the state its own stream left. */
+static void
+check_repeat_limit_successors(const struct triple* start, const char null[49], const char voiced[49],
+                              const mbe_process_result* noisy, const char* what) {
+    float out[160], twin_out[160];
+    struct triple s = *start, twin = *start;
+    off_rules_twin(&twin);
+    for (int f = 0; f < 4; ++f) {
+        mbe_process_result r;
+        const char* d = (f == 0) ? null : voiced;
+        if (f == 0) {
+            r = *noisy;
+        } else {
+            make_result(&r, 0);
+        }
+        const unsigned flags = result_frame(out, d, &s, &r);
+        const unsigned twin_flags = result_frame(twin_out, d, &twin, &r);
+        assert(flags == twin_flags && (flags & MBE_PROCESS_FLAG_MUTE) == 0u);
+        assert_same_pcm(out, twin_out, 160, what);
+        assert_same_triple(&s, &twin, what);
+    }
+}
+
 /*
  * Consecutive calls after the repeat limit's mute with channel errors: eight
  * unvoiced frames at b0 3 and b2 52, four lost frames and the null frame, each
  * reporting one corrected C0 error and two others, then clean voiced frames.
- * Adaptive smoothing has left voiced bands in the silent last frame the mute
- * left (asserted) and none in the prediction history, so a null frame that no
- * longer starts from the history carries another pulse train, and the voice
- * frame after it plays otherwise than before the rule (the stream's next
- * frame at 16-bit RMS 16925.5 against 17173.5 before it, measured on the
- * library before and after). Here the stream is compared call after call with
- * its twin, off_rules_twin() before the null frame (neither the rule nor the
- * start from the history): the null frame and the three frames after it play,
- * and leave, what the twin's do, each call from the state its own stream left.
- * Mutation: the state a frame under the rule leaves changed after its
- * synthesis (its noise overlap cleared), which a twin that took the rule too
- * would share.
+ * TIA-102.BABA's adaptive smoothing left voiced bands in the silent last frame
+ * the mute left and none in the prediction history, so a null frame that no
+ * longer starts from the history carried another pulse train; D-STAR's
+ * smoothing voices no band (docs/dvsi-parity.md, "Rate 33 and D-STAR:
+ * adaptive smoothing voices no band"), and the silent last frame has none
+ * (asserted). The stream is compared call after call with its twin,
+ * off_rules_twin() before the null frame (neither the rule nor the start from
+ * the history): the null frame and the three frames after it play, and leave,
+ * what the twin's do, each call from the state its own stream left. So is a
+ * copy of the stream whose silent last frame is given every band voiced by
+ * the test (a caller's state, as the smoothing left it before), against its
+ * own twin. Mutation: the state a frame under the rule leaves changed after
+ * its synthesis (its noise overlap cleared), which a twin that took the rule
+ * too would share.
  */
 static void
 test_null_frame_after_repeat_limit_successors(void) {
     char unvoiced[49], lost[49], null[49], voiced[49];
-    float out[160], twin_out[160];
+    float out[160];
     struct triple s;
     mbe_process_result noisy;
     pack_voice(unvoiced, 3, 0);
@@ -4220,23 +4253,14 @@ test_null_frame_after_repeat_limit_successors(void) {
         (void)result_frame(out, lost, &s, &noisy);
     }
     assert(s.prev.repeatCount >= MBE_MAX_FRAME_REPEATS);
-    assert(has_voiced_band(&s.enh) && !has_voiced_band(&s.prev));
-    struct triple twin = s;
-    off_rules_twin(&twin);
-    for (int f = 0; f < 4; ++f) {
-        mbe_process_result r;
-        const char* d = (f == 0) ? null : voiced;
-        if (f == 0) {
-            r = noisy;
-        } else {
-            make_result(&r, 0);
-        }
-        const unsigned flags = result_frame(out, d, &s, &r);
-        const unsigned twin_flags = result_frame(twin_out, d, &twin, &r);
-        assert(flags == twin_flags && (flags & MBE_PROCESS_FLAG_MUTE) == 0u);
-        assert_same_pcm(out, twin_out, 160, "after the repeat limit, call after call");
-        assert_same_triple(&s, &twin, "after the repeat limit, call after call");
+    assert(!has_voiced_band(&s.enh) && !has_voiced_band(&s.prev));
+    struct triple forged = s;
+    for (int l = 1; l <= forged.enh.L; ++l) {
+        forged.enh.Vl[l] = 1;
     }
+    check_repeat_limit_successors(&s, null, voiced, &noisy, "after the repeat limit, call after call");
+    check_repeat_limit_successors(&forged, null, voiced, &noisy,
+                                  "after the repeat limit, a voiced silent last frame, call after call");
     puts("b0 124 after the repeat limit's mute: the frames after it, call after call");
 }
 
@@ -4276,6 +4300,255 @@ test_no_rate33_silence_mean(void) {
         (void)a;
         (void)b;
     }
+}
+
+/* ---- D-STAR's adaptive smoothing voices no band ---- */
+
+static int
+voiced_count(const mbe_parms* mp) {
+    int n = 0;
+    for (int l = 1; l <= mp->L; ++l) {
+        n += mp->Vl[l] == 1;
+    }
+    return n;
+}
+
+/* Whether two floats have one bit pattern. */
+static int
+same_float_bits(float a, float b) {
+    uint32_t x, y;
+    memcpy(&x, &a, sizeof(x));
+    memcpy(&y, &b, sizeof(y));
+    return x == y;
+}
+
+/* Eq 111 as the smoothing computes it, step by step in float, from the
+ * prior energy of the last synthesized frame and the frame's Rm0: computed
+ * here, not by the smoother, so that a fault inside the smoother is no fault
+ * of the expectation. */
+static float
+expected_energy(float prior, float rm0) {
+    if (prior < MBE_MIN_LOCAL_ENERGY) {
+        prior = MBE_DEFAULT_LOCAL_ENERGY;
+    }
+    const float energy = mbe_round_to_float(mbe_round_to_float(MBE_ENERGY_SMOOTH_ALPHA * prior)
+                                            + mbe_round_to_float(MBE_ENERGY_SMOOTH_BETA * rm0));
+    return (energy < MBE_MIN_LOCAL_ENERGY) ? MBE_MIN_LOCAL_ENERGY : energy;
+}
+
+static double
+magnitude_sum(const mbe_parms* mp) {
+    double sum = 0.0;
+    for (int l = 1; l <= mp->L; ++l) {
+        sum += (double)mp->Ml[l];
+    }
+    return sum;
+}
+
+/* A lead of eight frames at b0 40 and voicing b1 (8: the lower bands; 15:
+ * every band), b2 `b2`, then the error rate the next frame enters with
+ * raised to 0.08 and the smoothing's energy at its floor. */
+static void
+smoothing_lead(struct triple* s, int b1, int b2) {
+    char d[49];
+    float out[160];
+    mbe_setThreadRngSeed(1);
+    mbe_initMbeParms(&s->cur, &s->prev, &s->enh);
+    mbe_ensureAmbeDefaults_common(&s->cur, &s->prev, &s->enh);
+    pack_voice(d, 40, b1);
+    put_b2(d, b2);
+    for (int f = 0; f < 8; ++f) {
+        (void)clean_frame(out, d, s);
+    }
+    s->prev.errorRate = 0.08f;
+    s->enh.localEnergy = MBE_MIN_LOCAL_ENERGY;
+}
+
+enum smoothing_kind {
+    SMOOTHED_VOICE, /* a voice frame (b0 124 and the reserved codes included), heard */
+    SMOOTHED_MUTED, /* the same, muted by the error level and synthesized unheard */
+    SMOOTHED_LOST,  /* a lost frame (b0 125): the repeat of the last voice frame */
+    SMOOTHED_TONE,  /* the first tone frame: the repeated model's speech under the tone */
+};
+
+struct smoothing_case {
+    const char* what;
+    enum smoothing_kind kind;
+    int lead_b1, lead_b2; /* the lead (smoothing_lead()) */
+    int b0, b1, b2;       /* the frame (SMOOTHED_VOICE, SMOOTHED_MUTED) */
+    int unit_scale;       /* the amplitudes under both streams' thresholds: PCM compared */
+};
+
+/*
+ * The model the synthesis of `c` is handed, as the path makes it from the
+ * states before the call (`base`) and after it (`after`): the committed
+ * decode of a voice frame (the history the frame leaves), or the last voice
+ * frame repeated (the history before) with the call's error state, at repeat
+ * count 0 for the speech under a tone (mbe_repeat_load_model()).
+ */
+static mbe_parms
+handed_model(const struct smoothing_case* c, const struct triple* base, const struct triple* after) {
+    if (c->kind == SMOOTHED_VOICE || c->kind == SMOOTHED_MUTED) {
+        return after->prev;
+    }
+    mbe_parms model = base->prev;
+    model.errorRate = after->prev.errorRate;
+    model.errorCountTotal = after->prev.errorCountTotal;
+    model.errorCount4 = after->prev.errorCount4;
+    if (c->kind == SMOOTHED_TONE) {
+        model.repeatCount = 0;
+    }
+    return model;
+}
+
+static unsigned
+smoothing_case_frame(float out[160], const struct smoothing_case* c, struct triple* s) {
+    char d[49];
+    if (c->kind == SMOOTHED_LOST) {
+        lost_bits(d);
+    } else if (c->kind == SMOOTHED_TONE) {
+        pack_tone(d, 126, 32, 180);
+    } else {
+        pack_voice(d, c->b0, c->b1);
+        put_b2(d, c->b2);
+    }
+    if (c->kind == SMOOTHED_MUTED) {
+        /* The error level, forged over the threshold, decays to 396 on a
+         * clean frame: hard decisions mute. */
+        s->prev.PSIl[0] = 400.0f;
+    }
+    mbe_setThreadRngSeed(7);
+    return clean_frame(out, d, s);
+}
+
+/*
+ * D-STAR's adaptive smoothing voices no band (docs/dvsi-parity.md, "Rate 33
+ * and D-STAR: adaptive smoothing voices no band"; issue #240): TIA-102.BABA's
+ * eqs 112-113 voice every band whose magnitude passes a threshold the error
+ * rate sets, and DVSI's D-STAR decoder does not. Each case enters a frame at
+ * an error rate of 0.08 with the smoothing's energy at its floor, where the
+ * smoothing as TIA-102.BABA specifies it (mbe_applyAdaptiveSmoothingWithRm0Limit(),
+ * D-STAR's amplitude limit) voices bands of the model the synthesis is
+ * handed, which the case shows first: a voice frame with no voiced band (b0
+ * 34), one voiced in its lower bands (b1 8), a reserved code with no voiced
+ * band (b0 76), b0 124, a voice frame muted by the error level (synthesized
+ * unheard), a lost frame's repeat of a frame voiced in its lower bands, and
+ * the first tone frame after one (the repeated model's speech under the
+ * tone). The model the call leaves as the last synthesized frame keeps the
+ * voicing it was handed, Vl[1..56], and carries the energy of eq 111
+ * (computed here, and clear of the floor and of the incoming energy), and the
+ * amplitude threshold and the magnitudes of TIA-102.BABA's smoothing with
+ * the voicing kept (mbe_applyAdaptiveSmoothingKeepingVoicing()), by bits. On
+ * the cases whose amplitudes lie under both streams' thresholds (no scaling)
+ * the frame and a voiced frame after it play bit for bit as the same stream
+ * entering at an error rate of 0, whose smoothing voices nothing. One loud
+ * case is scaled by eq 116 (its magnitudes differ from the unscaled ones).
+ * Mutations it fails under: the D-STAR rendering taken out of the condition
+ * that keeps the voicing (voicing); the reporter's rule, keeping it only on
+ * models with no voiced band (the b1 8 frame, its repeat and the tone); the
+ * energy update skipped in the smoother, or another Rm0 handed to it
+ * (energy); the amplitude limit at the D-STAR call (the scaled case's
+ * magnitudes); the speech under the tone not synthesized (the tone case's
+ * energy).
+ */
+static void
+test_dstar_smoothing_voices_no_band(void) {
+    static const struct smoothing_case cases[] = {
+        {"b0 34, no voiced band", SMOOTHED_VOICE, 15, 20, 34, 0, 20, 1},
+        {"b0 40, b1 8", SMOOTHED_VOICE, 15, 20, 40, 8, 20, 1},
+        {"b0 76, no voiced band", SMOOTHED_VOICE, 15, 20, 76, 0, 20, 1},
+        {"b0 124", SMOOTHED_VOICE, 15, 20, 124, 0, 20, 1},
+        {"b0 34, loud, scaled", SMOOTHED_VOICE, 15, 63, 34, 0, 63, 0},
+        {"b0 34, muted by the error level", SMOOTHED_MUTED, 15, 46, 34, 0, 46, 0},
+        {"a lost frame after b1 8", SMOOTHED_LOST, 8, 46, 0, 0, 0, 0},
+        {"a tone after b1 8", SMOOTHED_TONE, 8, 46, 0, 0, 0, 0},
+    };
+    int scaled = 0;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k) {
+        const struct smoothing_case* c = &cases[k];
+        struct triple base, held;
+        float out[160];
+        smoothing_lead(&base, c->lead_b1, c->lead_b2);
+        held = base;
+        const unsigned flags = smoothing_case_frame(out, c, &held);
+        const unsigned want = (c->kind == SMOOTHED_MUTED)  ? MBE_PROCESS_FLAG_MUTE
+                              : (c->kind == SMOOTHED_LOST) ? (MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_ERASURE)
+                              : (c->kind == SMOOTHED_TONE) ? MBE_PROCESS_FLAG_TONE
+                                                           : 0u;
+        const unsigned kinds =
+            MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_MUTE;
+        if ((flags & kinds) != want) {
+            printf("%s: flags 0x%x\n", c->what, flags);
+            assert(0);
+        }
+        assert(held.prev.repeatCount == ((c->kind == SMOOTHED_LOST) ? 1 : 0));
+
+        /* The premise, and the expected model. */
+        mbe_parms handed = handed_model(c, &base, &held);
+        const float rm0 = mbe_spectralAmpEnhanceWithRm0(&handed, MBE_HIGH_BAND_GAIN_AMBE2400);
+        mbe_parms ordinary = handed, keeping = handed;
+        mbe_applyAdaptiveSmoothingWithRm0Limit(&ordinary, &base.enh, rm0, MBE_AMPLITUDE_LIMIT_SPEC);
+        mbe_applyAdaptiveSmoothingKeepingVoicing(&keeping, &base.enh, rm0, MBE_AMPLITUDE_LIMIT_SPEC);
+        if (voiced_count(&ordinary) <= voiced_count(&handed)) {
+            printf("%s: TIA-102.BABA's smoothing voices no band here (%d of %d)\n", c->what, voiced_count(&ordinary),
+                   handed.L);
+            assert(0);
+        }
+        const float energy = expected_energy(base.enh.localEnergy, rm0);
+        assert(energy > MBE_MIN_LOCAL_ENERGY && !same_float_bits(energy, base.enh.localEnergy));
+        assert(!same_float_bits(energy, expected_energy(base.enh.localEnergy, 2.0f * rm0)));
+
+        /* What the call left. */
+        const mbe_parms* left = &held.enh;
+        if (left->L != handed.L || memcmp(&left->Vl[1], &handed.Vl[1], sizeof(int) * 56u) != 0) {
+            printf("%s: the synthesized model's voicing is not the one it was handed (%d of %d voiced, %d handed)\n",
+                   c->what, voiced_count(left), left->L, voiced_count(&handed));
+            assert(0);
+        }
+        assert(same_float_bits(left->localEnergy, energy) && same_float_bits(keeping.localEnergy, energy));
+        assert(left->amplitudeThreshold == keeping.amplitudeThreshold);
+        for (int l = 1; l <= handed.L; ++l) {
+            assert(same_float_bits(left->Ml[l], keeping.Ml[l]));
+        }
+        const double sum = magnitude_sum(&handed);
+        if (sum >= (double)keeping.amplitudeThreshold) {
+            /* Eq 116 scaled the magnitudes. */
+            ++scaled;
+            int moved = 0;
+            for (int l = 1; l <= handed.L; ++l) {
+                moved |= !same_float_bits(keeping.Ml[l], handed.Ml[l]);
+            }
+            assert(moved);
+            (void)moved;
+        }
+        if (!c->unit_scale) {
+            continue;
+        }
+
+        /* The same stream entering at an error rate of 0: the same samples,
+         * no scaling in either, and a voiced frame after each the same. */
+        struct triple twin = base;
+        float twin_out[160];
+        twin.prev.errorRate = 0.0f;
+        const unsigned twin_flags = smoothing_case_frame(twin_out, c, &twin);
+        assert(twin_flags == flags);
+        assert(sum < (double)held.enh.amplitudeThreshold && sum < (double)twin.enh.amplitudeThreshold);
+        assert_same_pcm(out, twin_out, 160, c->what);
+        char next[49];
+        pack_voice(next, 44, 15);
+        put_b2(next, 14);
+        float after[160], twin_after[160];
+        (void)clean_frame(after, next, &held);
+        (void)clean_frame(twin_after, next, &twin);
+        mbe_parms next_model = held.prev;
+        (void)mbe_spectralAmpEnhanceWithRm0(&next_model, MBE_HIGH_BAND_GAIN_AMBE2400);
+        const double next_sum = magnitude_sum(&next_model);
+        assert(next_sum < (double)held.enh.amplitudeThreshold && next_sum < (double)twin.enh.amplitudeThreshold);
+        assert(voiced_count(&held.enh) == voiced_count(&twin.enh));
+        assert_same_pcm(after, twin_after, 160, "the voiced frame after it");
+    }
+    assert(scaled >= 1);
+    puts("D-STAR's adaptive smoothing voices no band");
 }
 
 int
@@ -4333,5 +4606,6 @@ main(void) {
     test_null_frame_after_tone();
     test_null_frame_after_repeat_limit();
     test_null_frame_after_repeat_limit_successors();
+    test_dstar_smoothing_voices_no_band();
     return 0;
 }
