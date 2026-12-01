@@ -2302,6 +2302,63 @@ test_silence_mean_oracle(void) {
 }
 
 /*
+ * The rule's mid-frame model where a band of the silence model is read as
+ * silent (magnitude 0) or at the phase floor (log2Ml NaN), against the
+ * hand-shifted model, whose 0 times 2^s stays 0 and whose NaN plus s stays NaN.
+ * The current frame has the lowest pitch (b0 119, 56 harmonics), so that the
+ * mid-frame model has more bands than the silence model's 15 and reads its
+ * bands between two of them: a silent band then weighs in at a fraction of
+ * its reading, and a shifted silent reading would show. Magnitudes agree
+ * relatively (1e-5 of the oracle's, whatever their size), phases within 1e-4.
+ */
+static void
+test_silence_mean_oracle_silent_bands(void) {
+    const int low[9] = {119, 5, 20, 200, 90, 17, 11, 3, 6};
+    for (int f = 0; f < 2; ++f) {
+        struct stream before;
+        lead_to_silence_case(&before, SILENCE_HEARD, 31);
+        mbe_parms prev = before.prev_enh;
+        mbe_parms cur = before.cur;
+        mbe_parms history = before.prev;
+        char voice[49];
+        pack_b(voice, low);
+        prev.Vl[0] = 0;
+        if (f == 0) {
+            prev.Ml[5] = 0.0f;
+        } else {
+            prev.log2Ml[3] = nanf("");
+        }
+        const int kind = mbe_decodeAmbe2450Parms(voice, &cur, &history);
+        assert(kind == MBE_AMBE2450_FRAME_VOICE);
+        (void)kind;
+        (void)mbe_spectralAmpEnhanceWithRm0(&cur, MBE_HIGH_BAND_GAIN_AMBE2450);
+        const double shift = 3.5 - (double)prev.gamma;
+        mbe_parms shifted = prev;
+        for (int l = 1; l <= prev.L; ++l) {
+            shifted.Ml[l] = (float)((double)prev.Ml[l] * exp2(shift));
+            uint32_t bits;
+            memcpy(&bits, &prev.log2Ml[l], sizeof(bits));
+            if ((bits & UINT32_C(0x7FFFFFFF)) < UINT32_C(0x7F800000)) {
+                shifted.log2Ml[l] = (float)((double)prev.log2Ml[l] + shift);
+            }
+        }
+        struct mbe_subframe_model rule, oracle;
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_AFTER_SILENCE_FRAME, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
+                               &rule);
+        mbe_subframe_mid_model(&shifted, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &oracle);
+        assert(rule.L == oracle.L && rule.L > prev.L);
+        for (int l = 1; l <= rule.L; ++l) {
+            assert(rule.voiced[l] == oracle.voiced[l]);
+            assert(fabs((double)rule.magnitude[l] - (double)oracle.magnitude[l])
+                   <= 1e-5 * fabs((double)oracle.magnitude[l]) + 1e-35);
+            const double turn = remainder((double)rule.phase[l] - (double)oracle.phase[l], 2.0 * M_PI);
+            assert(fabs(turn) <= 1e-4);
+            (void)turn;
+        }
+    }
+}
+
+/*
  * The bounds of the gain mbe_ambe2450_silence_mean_shift() accepts are the
  * ends of what the decoder gives a silence frame: b2 31 over the capped
  * history of 13 (13.374496f) and b2 0 over a history of b2-0 frames at their
@@ -4493,6 +4550,7 @@ main(void) {
     test_frame_after_heard_silence();
     test_frame_after_forged_silence();
     test_silence_mean_oracle();
+    test_silence_mean_oracle_silent_bands();
     test_silence_gain_bounds_are_the_decoders();
     printf("test_ambe2450_frame_types: OK\n");
     return 0;
