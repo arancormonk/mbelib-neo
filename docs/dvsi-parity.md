@@ -742,6 +742,22 @@ unit's (26 dB quieter before); from a fresh start and after a run of 10 it plays
 before; and after uncorrectable C0 words, with the fade from silence, it plays 3.5 dB louder and
 8.3 dB quieter on the two bursts that differ. No other DVSI vector changes, soft decisions included.
 
+Lost frames after a frame with no voiced band whose code pulses its mid-frame subframe repeat it
+with the late pulse in both halves ([#231](https://github.com/arancormonk/mbelib-neo/issues/231);
+[D-STAR and P25: the pulsed state](#d-star-and-p25-the-pulsed-state), clause 11). On an AMBE-3000R
+(a DV3000), after `clean` frame 605 (b0 113) and five lost frames, each repeat plays the same quiet
+start and pulse over samples 40 to 80 as over 120 to 160, and the repeat limit's 4th frame fades the
+first half's pulse out; the library's repeats had the pulse in the second half only, and nothing for
+the 4th to fade. Per 40 samples, the unit's 4th lost frame -52.4, -66.6 dBFS over its first 80
+samples, the library's now -53.4, -68.6 (the mute noise, -95.5 and -95.2, before); on the AMBE-3003
+stream of #218 (`clean` frames 562 to 606, five lost frames), per 20 samples -41.3, -55.6, -53.2
+against the unit's -41.2, -55.1, -52.7. That 4th frame is the 3rd repeat's mid-frame pulse playing on
+(clause 9) under the fade, which is unchanged; a pulse at sample 24 under the fade instead comes out
+about 30 dB too loud over samples 40 to 80. The account fits these levels; it is not shown to be the
+only one. The unit's repeats grow by about 0.7 dB from the first to the third, the library's do not.
+DVSI's channel-error vectors hold two such 4th frames, both at -96 dBFS and neither of a coded model,
+so only the units' streams test the fade.
+
 Right after a tone the lost frame repeats the tone, which ends
 ([#156](https://github.com/arancormonk/mbelib-neo/issues/156)). On the DVstick 30 above, after one or
 five tone frames (index 32, volume 0, 180 or 255) the first lost frame plays the tone's tail fading out
@@ -6983,7 +6999,7 @@ declaration (clauses 2 and 3); the gain was not measured again.
    104) unless the model before it emitted one; voiced models and models without pulsed bands never
    count as having emitted. The pulse plays through the emitting model's pulsed bands under that
    model's falling crossfade and through the next model's pulsed bands under its rising one, over
-   the 80 samples of that interval and no further. The response is the voiced pulse response
+   the 80 samples of that interval; in P25 no further, in D-STAR on into the next interval (clause 9). The response is the voiced pulse response
    ([Synthesis in subframes](#synthesis-in-subframes): the window rising over 16 samples, whole
    until one period of that model after the pulse, falling over 16; phases regenerated from
    `log2Ml`; the low-band gain and phase, since the low-band change DVSI's fixed filter and the cut,
@@ -6991,7 +7007,8 @@ declaration (clauses 2 and 3); the gain was not measured again.
    voiced one (the unvoiced factor `0.2046 / sqrt(w0)` of that model taken out). Measured against:
    a pulsed model before a voiced one emitting nothing, 0.02106 / 0.01484 (with the excitations kept
    apart, clause 4); a voiced model counting as having emitted, 0.02120 / 0.01496; the pulse ringing
-   on past the next model's point, 0.02109 / 0.01491. From the numpy model: the pulse at 24 samples
+   on past the next model's point (through both models at full weight), 0.02109 / 0.01491; the
+   D-STAR form of clause 9 is another one. From the numpy model: the pulse at 24 samples
    (correlation with DVSI's 0.93 there, about 0 at 23 or 25), at the voiced gain (a free fit gives
    0.99 of it; not measured again). Measured since the declaration on the scratch build (its
    variants `pzd22` to `pzd26`, the adopted rule with the pulse's position alone changed, against
@@ -7109,6 +7126,68 @@ declaration (clauses 2 and 3); the gain was not measured again.
    frames of all 106 D-STAR files would go unread, one each in `dam_e10_hd` and `dam_e10_sd`;
    nothing supports that form, and it is not adopted. Whether the chip's D-STAR decoder has a counter
    of another form is not known.
+9. **D-STAR: a pulse plays on past its interval** ([#231](https://github.com/arancormonk/mbelib-neo/issues/231)).
+   In D-STAR's rendering alone, a pulse emitted 24 samples after a model's point plays on into the
+   next interval through the pulsed bands of the model at the point it crosses, under that model's
+   falling crossfade, until its response ends (one period of that model and 16 samples after the
+   pulse) or the interval does. Two cases: the last frame's mid-frame pulse (at sample -56 of this
+   frame) through the last frame's own model, where that model has a pulsed band and the stored slot
+   says, exactly by its bits, that the mid-frame model emitted; and the last frame's own model's
+   pulse (at sample 24) past sample 80 through the mid-frame model. Measured on an AMBE-3000R (a
+   DV3000, `V120.E100.XXXX.C106.G514.R009.B0010411.C0020208`, D-STAR rate, every stream from a fresh
+   reset; it decodes `dstar/clean.bit` to `dstar/clean.pcm` sample for sample), on streams of 30
+   frames of `clean.bit` before frame 605, 1019, 2034 (b0 113) or 2351 (b0 117), that frame with its
+   b0 set to 112, 113 or 117 (b1 0), then b0 34 frames with b1 0 and b2 0: the unit's follower decays
+   by 7 to 11 dB per 20 samples from about -45 dBFS where the library's was digital zero over its
+   first 40 samples. Over the twelve streams' 96 levels per 10 samples of the follower the median
+   distance from the unit goes from 14.3 dB to 3.5 dB with this clause alone and to 0.5 dB with
+   clause 10 too. Ruled out on the same streams or on DVSI's vectors: the rule on the codes whose own
+   pattern pulses every channel only, the continuation at full weight, and the mid-frame model's
+   rising crossfade added (over the 77 frames of DVSI's 25 development and validation vectors that
+   follow a b0 112, 113 or 117 frame with b0 34, samples 0 to 79, the residual over DVSI's energy
+   there 0.0071 against 0.0027). It reaches the other codes whose mid-frame model emits: over the
+   590 frames with a code of their own that follow b0 96, 102, 103, 114 to 116, 118 or 119 in those
+   vectors, samples 0 to 79, 0.0910 → 0.0166 (b0 96, 102 and 103, whose mid-frame models emit
+   nothing, unchanged).
+10. **D-STAR: the follower's mid-frame model.** In D-STAR's rendering alone, a frame with no code of
+   its own after a frame whose own model has a pulsed band, with no voiced band in its mid-frame
+   model or its own and not marked `MBE_FRAME_MARK_PREVIOUS_HELD` or `MBE_FRAME_MARK_TONE`, gives
+   its mid-frame model the channels in pairs of the last frame's own pattern: channel k (0 to 6)
+   where that pattern pulses k and k + 1, channel 7 never (clause 2's reach as for any pattern).
+   Those bands play no noise, and the model emits at sample 104 where it has a pulsed band and the
+   model before it did not; a pattern with no two neighbouring channels (b0 100's, one channel)
+   pulses nothing there. On the unit (the streams above with the follower at the b2 of
+   `clean.bit`'s next frame, less the same at b2 0) the follower's own sound before sample 80 lies
+   at -86 to -69 dBFS at frame 605, where the library's lay at -56 to -30; it now lies at -80 to
+   -64. On DVSI's 25 development and validation vectors, the clause alone changes 586 frames (all
+   b0 34 frames, in 24 files; selected by changed output, so that what it does after other followers
+   with no code of their own was not counted) and their residual goes from 0.494 to 0.039 of DVSI's
+   energy; 13 come out worse, 12 of them after b0 92 (own pattern channels 0 and 1), the 86 frames
+   after b0 92 improving together (0.0144 → 0.0053); after b0 96 (30 frames, samples 0 to 79)
+   1.112 → 0.0020. Holding the last own pattern whole at mid-frame instead (the nearest measured form
+   of the reporter's reading, that the follower holds the frame before through its first half):
+   0.0070 against 0.0027 over the 77 frames of
+   clause 9, 0.0096 against 0.0047 after the eight codes there, 0.0295 against 0.0092 after every
+   other code (3,350 frames; 0.0139 before). `clean` frame 607 against DVSI's decode per 10 samples:
+   -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). That the follower plays nothing of
+   its own before sample 80 behind other followers with no code of their own than b0 34 is an
+   extrapolation.
+11. **D-STAR: repeats of a coded frame.** In D-STAR's rendering alone, a model rendered with a repeat
+   count of 1 to 3 (a lost frame's repeat within the limit; the repeat limit's fade and every other
+   count are no repeat) gives its mid-frame model its code's own pattern in place of its mid-frame
+   pattern, every model of the frame with a pulsed band emits (no alternation), and each emitted
+   pulse plays through the next model's pulsed bands alone, under its rising crossfade; clause 9's
+   continuations play as in any frame, so that a repeat of b0 113 or 117 plays the late pulse in both
+   halves. A repeat of a code whose own pattern alone pulses plays as before: neither the unit nor
+   DVSI's vectors support the rule there (the unit had no such stream; DVSI's channel-error vectors
+   hold five such repeats above -90 dBFS, which go from 1.3114 to 1.3253 under it, and two at lag 0,
+   one each way). On the unit, five lost frames after frame 605: the first repeat per 40 samples
+   -51.7, -34.5, -51.7, -34.5 dBFS against the unit's -51.6, -34.4, -51.5, -34.4 (-62.2, -48.3,
+   -44.0, -30.3 before). Rising alone is the repeats' own: given to every pulse, it takes the 10,161
+   changed ordinary frames of DVSI's vectors (outside the final partition and the DTX vectors, at or
+   above -90 dBFS, lag 0) from 0.02315 to 0.03758 of DVSI's energy. One reading covers both: each
+   model plays at most one pulse, the one before its point if there is one, else the one after;
+   with the alternation, ordinary streams never have two in a row.
 
 **On hardware.** Issue #157's DVMEGA DVstick 30 package (a real AMBE-3000 decoding constructed
 D-STAR streams; full-band rms in 16-sample blocks of the difference between a stepped stream and its
@@ -7139,7 +7218,11 @@ pulsed band; it consults the read state for that pitch (`pulsed_mid_pitch()`, th
 and `last_read_code()`). `pulsed_frame()` reads the same codes for the three models' bands and
 computes the counter's step for the next frame (`next_count()`; a pitch's P25 code, if any, from
 `mbe_imbe4400_pitch_code()`). Rendering and advancing a frame store the emission, the read flag and
-the counter alike.
+the counter alike. D-STAR's clauses 9 to 11 sit in `pulsed_frame()` (the repeat rule,
+`repeat_rule()`; then the pair channels, `pair_bands()`; then the emissions) and in the render loop
+(`render_late_pulses()`, through the same indirect call as rate 33's pulsed rows, so that the
+inlining of `render_pulse()` into the other paths stays as it was); the slot stored is still whether
+the mid-frame model emitted, in a repeat too.
 
 **What is not explained.** P25's first frame with a code after a voiced frame stays further from
 DVSI's decode than D-STAR's when its mid-frame subframe alone is pulsed (0.177 against 0.034, 606 and
@@ -8549,17 +8632,21 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   silence models, which DVSI's vectors do not show, keep the ordinary mean, and so does a caller's
   silence model with a band outside what a decode writes ([Rate 33: the frame after a silence
   frame](#rate-33-the-frame-after-a-silence-frame)).
-- D-STAR after late pulses: DVSI's D-STAR decode has a decaying tail where the library's decode is
-  digital zero (each pulse of the pulsed state ends with its 80-sample interval). The search, over
-  the 28 D-STAR speech vectors (tone, DTX, channel-error and synthetic vectors left out; `irstia`
-  and `mark` among them), took each frame whose library decode is digital zero over its first 40
-  samples while the frame before's last 20 samples lie at -50 dBFS or above, at lag 0. It found 13
-  frames in 8 vectors; DVSI's level over the selected frame's first 80 samples, in four windows of
-  20 from its start, has the medians -45.6, -53.9, -60.7 and -71.2 dBFS. The frames before them
-  all turned out to carry b0 112, 113 or 117, which the selection does not ask for. A 75 Hz high-pass over time run after that cut, on 9 of the 13 frames, came
-  out from 48.8 dB under DVSI's decode to 4.1 dB over it, mostly under; whether rate 33's high-pass
-  over time ([Rate 33: the high-pass over time](#rate-33-the-high-pass-over-time)) explains D-STAR's
-  tails (or P25's, where nothing was measured) is not tested. Open.
+- D-STAR after late pulses ([#231](https://github.com/arancormonk/mbelib-neo/issues/231); [D-STAR and
+  P25: the pulsed state](#d-star-and-p25-the-pulsed-state), clauses 9 to 11), what stays open: the
+  late tail is still short at its end (on the 12 frames outside the final partition that the first
+  search found, the last 20 of the first 80 samples about 5 dB under DVSI's decode at the median,
+  single frames 29.2 dB under at `tambf32b` 2184 and 21.7 at `tia11` 2425), and whether a 75 Hz
+  high-pass over time ([Rate 33: the high-pass over time](#rate-33-the-high-pass-over-time)) plays a
+  part is not tested; an AMBE-3000R's repeats grow by about 0.7 dB from the first to the third, the
+  library's do not; repeats of a code whose own pattern alone pulses play as before the change,
+  unmeasured on a unit; the follower rule is measured after b0 34 followers, and its reach to other
+  followers with no code of their own is an extrapolation; after b0 116 at `clean` frame 605 the
+  library's follower moves by +6.5, +3.7 and about +2.0 dB in three of its 20-sample windows, where
+  the report gives no figure (DVSI's own pairs of b0 116 and b0 34 improve, 18 of them over samples 0
+  to 19 from 0.43 to 0.024 of DVSI's energy); P25's counterparts were not measured and are left as
+  they were; and 11 repeats of `dam_e10_sd`, which DVSI's decode plays at -94.6 to -95.7 dBFS and the
+  library's soft-decision decode plays audibly (the difference below), move by -1 to +4.5 dB.
 - Soft-decision D-STAR streams are not muted on the error level, where DVSI mutes some of them
   (see above).
 - Rate-33 V/UV rows 1 and 3: as measured for 2.6.7, DVSI's decoder plays some of their columns
@@ -14603,6 +14690,43 @@ bits, lag 0 unless stated). These are the results of the combined change, accept
 - **Cost.** Release instructions on `r33/clean`, against `3976e58`: +0.07% with the silence mean,
   +4.73% with the grid and smoothing too, +9.21% with all three; the constructed stream of tones,
   repeats and mutes +9.32%.
+
+### December 2026: D-STAR's late pulses
+
+[D-STAR and P25: the pulsed state](#d-star-and-p25-the-pulsed-state), clauses 9 to 11, and [D-STAR lost
+frames](#d-star-lost-frames) ([#231](https://github.com/arancormonk/mbelib-neo/issues/231)). Two separate
+builds, a clean `ae52647` and the change, each from `git archive` with the same Debug configure, decoding
+every bit file of DVSI's archive (soft decisions for the `_sd` files); residuals against DVSI's decode at lag
+0, over DVSI's energy:
+
+- **What moves.** Every P25 file (105) and rate-33 file (108) decodes byte for byte as before, parameter
+  records too. D-STAR: 3,846 frames change in 48 of 108 files, the parameter records of none (the held-out
+  `irstia` 181 frames and `mark` 46, counted only). Over the changed frames of the development and validation
+  vectors: those after a b0 112, 113 or 117 frame with no voiced band 0.153 → 0.028 (331 frames, 27 worse),
+  the others 0.142 → 0.025 (1,826, 167 worse); the tone vectors 0.067 → 0.046 (959 other frames) and 0.0081
+  → 0.0040 (77 followers). Per file the residual over its changed frames falls in every file but
+  `dam_e10_sd` (5.34 → 9.50 over 35 frames, which holds the near-silent repeats of the known differences).
+  Of the 279 runs of changed frames that come out worse, 11 lie at -60 dBFS or above and rise by more than
+  0.01 (`clean` 1884, `dtmf` 3459, `lvl` 801, `t03` 211 and 273, `t04` 385, `tambf22b` 1436 and 1997,
+  `tambf32e` 593, `tia11` 339, `xfer` 251; the largest `tambf22b` 1436, 0.277 → 0.462).
+- **Repeats** (lost frames the decoder repeats, not muted, DVSI's frame above -90 dBFS): those whose model
+  has a code, per file, `dam_e10_hd` 0.168 → 0.018 (7), `dam_e5_hd` 0.335 → 0.038 (4), `dam_e5_sd` 1.130 →
+  0.832 (4), `dam_e10_sd` 1.158 → 1.159 (12, accepted); all repeats within 0.0001 of before in every file.
+- **Scoreboard** (development, validation, tone and channel vectors in one combined run, both runs at their
+  joint lags, encoder comparisons included, one build of the baseline decoding both runs' encodings): D-STAR's
+  log-spectral distance from DVSI's decode -0.0230 dB on the development vectors and -0.0222 dB on the
+  validation ones, the envelope correlation +0.0015 and +0.0040; mute agreement on the channel vectors
+  unchanged; no P25 or rate-33 decode and no encoder row changes. `dstar-late-pulse-development`,
+  `-validation` and `-channel` pass, and so do `dvsi-parity-development`, `-validation`, `-tones` and
+  `-channel`, `voiced-subframes-tones` and `-channel` and `dstar-c0-uncorrectable-channel`;
+  `dstar-lost-frames` and `dstar-repeat-limit-mute` fail one row each, D-STAR's count of changed speech
+  decodes, which these rules change by construction (declared so before the run), their other rows passing.
+  The held-out partition is scored once, on the reviewed head (`dstar-late-pulse-final`).
+- **The constructed streams.** The four positions of the AMBE-3000R report (sections 1 to 4, every code
+  64..119 on the pulse frame), the AMBE-3003 stream of #218 and `clean` frame 607, per window above
+  -80 dBFS, are the levels the rules gave when they were fitted, to the hundredth of a dB.
+- **Cost.** Release (SIMD, fast-math, LTO) instructions for D-STAR's decode: +0.24% on `clean`, +0.15% on
+  the development, validation and hard-decision channel vectors together; wall time within 0.5%.
 
 ### Untrusted magnitudes
 
