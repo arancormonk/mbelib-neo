@@ -321,8 +321,10 @@ void mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, i
  * own. Read on the previous model only under
  * MBE_SYNTHESIS_AFTER_SILENCE_FRAME in the rate-33 rendering, where the
  * model is caller state: it counts only as the silence decode leaves it (L
- * MBE_AMBE2450_SILENCE_L, the silence pitch by bit pattern, a gain by bit
- * pattern within the decode's bounds); the decoder implements it.
+ * MBE_AMBE2450_SILENCE_L, the silence pitch by bit pattern, a gain and every
+ * band's log2Ml within the decode's bounds and every band's Ml within the
+ * range a shift keeps normal, each by bit pattern); any other model takes no
+ * shift (the ordinary mean). The decoder implements it.
  * @param mp    The previous model.
  * @param shift Receives the shift (finite) when the model counts.
  * @return 1 when @p mp is such a silence model, 0 otherwise (no shift).

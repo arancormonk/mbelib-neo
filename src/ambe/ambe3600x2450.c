@@ -555,12 +555,13 @@ ambe2450_tone_id_usable(const char* ambe_d) {
 /*
  * The lowest V/UV row (b1) a silence frame plays with. Table 4 types a frame
  * by b0 alone (124 and 125 silence), and 4.2 has the encoder send b1 = 0 with
- * a silence frame; DVSI's decoder plays b0 124 as silence only with b1 16 to
- * 23 and as a lost frame with b1 0 to 15 (an AMBE-3003's report on issue #219,
- * all 32 values of b1 after speech; DVSI's channel-error vectors), and b0 125
- * is taken to play as it does. Rows 24 to 31 with b0 124 or 125 set the first
- * six bits of u0, the tone identifier, and are classified as tone frames
- * before b0 is read. docs/dvsi-parity.md, "Rate 33 silence frames".
+ * a silence frame; DVSI's decoder plays b0 124 and 125 as silence only with
+ * b1 16 to 23 and as a lost frame with b1 0 to 15 (an AMBE-3003's reports on
+ * issue #219, all 32 values of b1 after speech for both codes; DVSI's
+ * channel-error vectors). Rows 24 to 31 are a case apart: with b0 124 or 125
+ * they set the first six bits of u0, the tone identifier, and are classified
+ * as tone frames, or erasures by their tone fields, before b0 is read.
+ * docs/dvsi-parity.md, "Rate 33 silence frames".
  */
 #define AMBE2450_SILENCE_FIRST_ROW 16
 
@@ -842,36 +843,84 @@ ambe2450_silence_gain(float dg, uint32_t history_bits) {
  * a few tenths of a dB but cannot tell this form from a cap on the gain or a
  * fixed level. A silence model repeated for a lost frame or kept through a mute
  * or a tone, and a voice frame that is not heard, keep the ordinary mean:
- * DVSI's vectors hold no such case to compare with.
+ * DVSI's vectors hold no such case to compare with. So does a caller's silence
+ * model any band of which lies outside what a decode writes (the bounds below):
+ * the rule fails closed.
  */
 #define AMBE2450_SILENCE_MEAN_GAIN        3.5
 /* The bounds of a silence frame's decoded gain, Dg[b2] + 0.5 gamma(-1) over a
  * history from -4 (the floor 2 Dg[0] that b2-0 frames approach) to 13 (the
- * cap): 13.374496f (Dg[31] + 6.5) and -4.0f, as bit patterns. */
+ * cap): 13.374496f (Dg[31] + 6.5) and -4.0f, as bit patterns. The shift,
+ * 3.5 - gamma, then lies in [-9.874496, 7.5]. */
 #define AMBE2450_SILENCE_GAIN_TOP_BITS    UINT32_C(0x4155FDF0)
 #define AMBE2450_SILENCE_GAIN_BOTTOM_BITS UINT32_C(0x40800000) /* the magnitude of -4.0f */
+/*
+ * The bounds of a silence frame's decoded log2Ml (4.4, eqs 40-45, in
+ * ambe2450_update_spectral_amplitudes()), derived from the quantizer tables in
+ * binary64: a frame's log2Ml has the mean gamma - 0.5 log2 L over its bands
+ * (the prediction's own mean is subtracted), and each band lies within the
+ * frame's range of that mean; the range is at most 2 max|T_l| + 0.65 times the
+ * history's, with max|T_l| <= 18.147724 from the PRBA and HOC tables (|R_i| <=
+ * 6.136766, every cosine at most 1), so at most 2 x 18.147724 / 0.35 =
+ * 103.701278 for every frame decoded from the initial history (range 0). For
+ * a silence frame (L 15, gamma in [-4.0, 13.374496]) that is [-109.654724,
+ * 115.122329], here rounded outward to [-110, 116]; with the shift the
+ * phase source then stays far inside the phase reading's +-1000, which so
+ * reads the shifted value unclamped.
+ */
+#define AMBE2450_SILENCE_LOG2_TOP_BITS    UINT32_C(0x42E80000) /* 116.0f */
+#define AMBE2450_SILENCE_LOG2_BOTTOM_BITS UINT32_C(0x42DC0000) /* the magnitude of -110.0f */
+/*
+ * The magnitudes a shift keeps positive, normal and finite: with the shift in
+ * [-9.874496, 7.5], every Ml in [2^-116, 2^120] moves to within [2^-125.874496,
+ * 2^127.5], inside the normal floats (2^-126 .. FLT_MAX, about 2^128). A
+ * decoded silence model's Ml, the unvoiced factor (about 0.095 at its pitch)
+ * times 2^log2Ml times the enhancement's bounded weights, lies inside it.
+ */
+#define AMBE2450_SILENCE_ML_BOTTOM_BITS   UINT32_C(0x05800000) /* 2^-116 */
+#define AMBE2450_SILENCE_ML_TOP_BITS      UINT32_C(0x7B800000) /* 2^120 */
+
+/* Whether a stored float lies in [-bottom, top], from its bit pattern:
+ * non-negative floats order as their bit patterns do, negative ones by the
+ * bits under the sign; NaNs and infinities lie past both bounds. */
+static int
+ambe2450_bits_within(const float* x, uint32_t bottom_magnitude_bits, uint32_t top_bits) {
+    uint32_t bits;
+    memcpy(&bits, x, sizeof(bits));
+    return (bits <= top_bits)
+           || ((bits >= UINT32_C(0x80000000)) && ((bits & UINT32_C(0x7FFFFFFF)) <= bottom_magnitude_bits));
+}
+
+/* Whether every band of a silence model lies where a decode puts it, so that
+ * the shifted model is one too: log2Ml within [-110, 116] and Ml within
+ * [2^-116, 2^120], both by bit pattern. */
+static int
+ambe2450_silence_bands_decoded(const mbe_parms* mp) {
+    for (int l = 1; l <= MBE_AMBE2450_SILENCE_L; l++) {
+        uint32_t ml;
+        memcpy(&ml, &mp->Ml[l], sizeof(ml));
+        if (!ambe2450_bits_within(&mp->log2Ml[l], AMBE2450_SILENCE_LOG2_BOTTOM_BITS, AMBE2450_SILENCE_LOG2_TOP_BITS)
+            || ml < AMBE2450_SILENCE_ML_BOTTOM_BITS || ml > AMBE2450_SILENCE_ML_TOP_BITS) {
+            return 0;
+        }
+    }
+    return 1;
+}
 
 int
 mbe_ambe2450_silence_mean_shift(const mbe_parms* mp, double* shift) {
     const float silence_w0 = MBE_AMBE_SILENCE_W0;
-    uint32_t w0_bits, silence_bits, gamma_bits;
-    float gamma;
+    uint32_t w0_bits, silence_bits;
     memcpy(&w0_bits, &mp->w0, sizeof(w0_bits));
     memcpy(&silence_bits, &silence_w0, sizeof(silence_bits));
-    memcpy(&gamma_bits, &mp->gamma, sizeof(gamma_bits));
     if (mp->L != MBE_AMBE2450_SILENCE_L || w0_bits != silence_bits) {
         return 0;
     }
-    /* Non-negative floats order as their bit patterns do, negative ones by the
-     * bits under the sign: NaNs and infinities lie past both bounds. */
-    const int within = (gamma_bits <= AMBE2450_SILENCE_GAIN_TOP_BITS)
-                       || ((gamma_bits >= UINT32_C(0x80000000))
-                           && ((gamma_bits & UINT32_C(0x7FFFFFFF)) <= AMBE2450_SILENCE_GAIN_BOTTOM_BITS));
-    if (!within) {
+    if (!ambe2450_bits_within(&mp->gamma, AMBE2450_SILENCE_GAIN_BOTTOM_BITS, AMBE2450_SILENCE_GAIN_TOP_BITS)
+        || !ambe2450_silence_bands_decoded(mp)) {
         return 0;
     }
-    memcpy(&gamma, &gamma_bits, sizeof(gamma));
-    *shift = AMBE2450_SILENCE_MEAN_GAIN - (double)gamma;
+    *shift = AMBE2450_SILENCE_MEAN_GAIN - (double)mp->gamma;
     return 1;
 }
 
