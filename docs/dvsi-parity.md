@@ -14076,7 +14076,9 @@ comparison; the files' own optima and the input speech disagree with it as that 
   the repeat limit's mute then a heard silence frame then voice, and the heard case with the last
   synthesized model forged before the voice frame (its gain NaN, infinite, at both bounds and one float
   past each, 3.5 and 1e30; 14 bands; the pitch one ulp off; a repeat count of 1 or -1; the start-afresh
-  bit; a held tone word; no mark), after ordinary and loud speech. In each of the ten local
+  bit; a held tone word; no mark), after ordinary and loud speech, the voice frame that ends an
+  episode of a V/UV row from 0 to 17 in half of them and of a band-grid row, 18 to 31, in the other
+  (100 of the rule's calls in each data path's stream and 318 in each frame path's). In each of the ten local
   configurations and both directions: every line outside rate 33's stream calls equal (416,838, D-STAR's
   146,142 calls and rate 33's 49,152 parameter decodes among them); of the 176,376 rate-33 stream calls,
   only calls of the rule's class (the last synthesized model a heard silence frame's as the rule reads
@@ -14096,9 +14098,14 @@ comparison; the files' own optima and the input speech disagree with it as that 
   randomization off), the change over the baseline: `clean` +0.042% (about 38 instructions a frame;
   it holds no silence frame), `noisy_dtx` +0.044%, the reply's ordinary return stream repeated +0.027%.
 - **Tests.** The suite passes in the ten local configurations and the consumers' plain Release
-  configure. Each condition of the rule removed, inverted or made exclusive fails a test in Debug and
-  in Release with fast-math and LTO (the start-afresh, mark and repeat-count tests; the band count,
-  pitch and both gain bounds; the rendering test; the gain; either half of the shift); two mutations
+  configure. The voice frame after a heard silence frame is compared whole with a render that knows
+  nothing of the rule (the last synthesized model's two readings moved by hand, its overlap and the
+  frame's own model as they were), after an ordinary and a band-grid row. Each condition of the rule
+  removed, inverted or made exclusive fails a test in Debug and in Release with fast-math and LTO (the
+  start-afresh, mark and repeat-count tests; the band count, pitch and both gain bounds; the rendering
+  test; the gain; either half of the shift), and so do the frame's own model scaled by the shift too,
+  the rule withheld from a band-grid frame, and a zero word required where a word that is no held
+  tone and has no start-afresh bit counts as none; two mutations
   survive, by an invariant a test pins: the processor's voice-frame test (a silence frame after a
   silence frame holds the previous model at mid-frame, so the start cannot move it) and the rule in the
   mute's unheard synthesis (whose samples are discarded, and the start moves no stored value).
