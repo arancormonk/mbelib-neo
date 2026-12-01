@@ -7010,8 +7010,9 @@ declaration (clauses 2 and 3); the gain was not measured again.
    voiced one (the unvoiced factor `0.2046 / sqrt(w0)` of that model taken out). Measured against:
    a pulsed model before a voiced one emitting nothing, 0.02106 / 0.01484 (with the excitations kept
    apart, clause 4); a voiced model counting as having emitted, 0.02120 / 0.01496; the pulse ringing
-   on past the next model's point (through both models at full weight), 0.02109 / 0.01491; the
-   D-STAR form of clause 9 is another one. From the numpy model: the pulse at 24 samples
+   on past the next model's point (the pulse kept in the voiced train, played on by each model of the
+   intervals it reaches under that model's falling or rising crossfade), 0.02109 / 0.01491; clause
+   9's D-STAR form, and its full-weight alternative there, are other candidates. From the numpy model: the pulse at 24 samples
    (correlation with DVSI's 0.93 there, about 0 at 23 or 25), at the voiced gain (a free fit gives
    0.99 of it; not measured again). Measured since the declaration on the scratch build (its
    variants `pzd22` to `pzd26`, the adopted rule with the pulse's position alone changed, against
@@ -7140,8 +7141,9 @@ declaration (clauses 2 and 3); the gain was not measured again.
    DV3000, `V120.E100.XXXX.C106.G514.R009.B0010411.C0020208`, D-STAR rate, every stream from a fresh
    reset; it decodes `dstar/clean.bit` to `dstar/clean.pcm` sample for sample), on streams of 30
    frames of `clean.bit` before frame 605, 1019, 2034 or 2351, that frame with its b0 set to 112, 113
-   or 117 (b1 0), then b0 34 frames with b1 0 and b2 0: the unit's follower decays by 7 to 11 dB per
-   20 samples from about -45 dBFS. The library's follower there was quiet but not silent, and rose
+   or 117 (b1 0), then b0 34 frames with b1 0 and b2 0: the unit's follower starts at about -45 dBFS
+   and decays by 7 to 11 dB per 20 samples (the range of the twelve slopes the report fits over the
+   follower's samples 0 to 60; the drop is steeper after that). The library's follower there was quiet but not silent, and rose
    where the unit's falls (after b0 112, the median of the four positions per 20 samples -72.8,
    -63.7, -59.9, -60.2 dBFS from the library before, in the rebuilt streams, -44.8, -56.8, -63.9, -87.4 now, -44.6, -56.4,
    -63.2, -82.6 on the unit). Over the twelve streams' 96 levels per 10 samples of the follower the
@@ -7149,11 +7151,13 @@ declaration (clauses 2 and 3); the gain was not measured again.
    clause 10 too. (The frames of DVSI's own decodes that first showed the tail are another selection:
    the library's frames that start with 40 samples of digital zero, [Known differences](#known-differences).) Ruled out on the same streams or on DVSI's vectors: the rule on the codes whose own
    pattern pulses every channel only, the continuation at full weight, and the mid-frame model's
-   rising crossfade added (over the 77 frames of DVSI's 25 development and validation vectors that
-   follow a b0 112, 113 or 117 frame with b0 34, samples 0 to 79, the residual over DVSI's energy
-   there 0.0071 against 0.0027). It reaches the other codes whose mid-frame model emits: over the
-   590 frames with a code of their own that follow b0 96, 102, 103, 114 to 116, 118 or 119 in those
-   vectors, samples 0 to 79, 0.0910 → 0.0166 (b0 96, 102 and 103, whose mid-frame models emit
+   rising crossfade added (over the 77 frames of DVSI's 25 development and validation vectors at b0
+   34 with no voiced band as synthesized that follow a frame at b0 112, 113 or 117 with no voiced
+   band as synthesized, samples 0 to 79, the residual over DVSI's energy there 0.0071 against
+   0.0027). It reaches the other codes whose mid-frame model emits: over the 590 frames of those
+   vectors with no voiced band as synthesized at a reserved code (b0 64 to 119) that follow a frame
+   with no voiced band as synthesized at b0 96, 102, 103, 114 to 116, 118 or 119, samples 0 to 79,
+   0.0910 → 0.0166 (b0 96, 102 and 103, whose mid-frame models emit
    nothing, unchanged).
 10. **D-STAR: the follower's mid-frame model.** In D-STAR's rendering alone, a frame with no code of
    its own after a frame whose own model has a pulsed band, with no voiced band in its mid-frame
@@ -7174,10 +7178,11 @@ declaration (clauses 2 and 3); the gain was not measured again.
    after b0 92 improving together (0.0144 → 0.0053); after b0 96 (30 frames, samples 0 to 79)
    1.112 → 0.0020. Holding the last own pattern whole at mid-frame instead (the nearest measured form
    of the reporter's reading, that the follower holds the frame before through its first half), on
-   b0 34 followers, samples 0 to 79, clause 9's continuation on in both: 0.0070 against 0.0027 over
-   the 77 followers of b0 112, 113 and 117, 0.0096 against 0.0047 over the 241 b0 34 followers of
-   the eight codes of clause 9, 0.0295 against 0.0092 over the 3,350 b0 34 followers of every other
-   code (0.0139 before). `clean` frame 607 against DVSI's decode per 10 samples:
+   b0 34 followers with no voiced band as synthesized after a frame with no voiced band as
+   synthesized at a reserved code, samples 0 to 79, clause 9's continuation on in both: 0.0070
+   against 0.0027 over the 77 after b0 112, 113 and 117, 0.0096 against 0.0047 over the 241 after
+   the eight codes of clause 9, 0.0295 against 0.0092 over the 3,350 after every other reserved code
+   (b0 64 to 111 but 96, 102 and 103; 0.0139 before). `clean` frame 607 against DVSI's decode per 10 samples:
    -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). That the follower plays nothing of
    its own before sample 80 behind other followers with no code of their own than b0 34 is an
    extrapolation.
@@ -7197,8 +7202,9 @@ declaration (clauses 2 and 3); the gain was not measured again.
    way. On the unit, five lost frames after frame 605: the first repeat per 40 samples
    -51.7, -34.5, -51.7, -34.5 dBFS against the unit's -51.6, -34.4, -51.5, -34.4 (-62.2, -48.3,
    -44.0, -30.3 before). Rising alone is the repeats' own: given to every pulse, it takes the 10,161
-   changed ordinary frames of DVSI's vectors (outside the final partition and the DTX vectors, at or
-   above -90 dBFS, lag 0) from 0.02315 to 0.03758 of DVSI's energy. One reading covers both: each
+   changed ordinary frames of DVSI's vectors (neither the frame nor the frame before it flagged as a
+   repeat; DVSI's frame at or above -90 dBFS; outside the final partition and the DTX vectors; lag
+   0) from 0.02315 to 0.03758 of DVSI's energy. One reading covers both: each
    model plays at most one pulse, the one before its point if there is one, else the one after;
    with the alternation, ordinary streams never have two in a row.
 
@@ -14737,8 +14743,9 @@ every bit file of DVSI's archive (soft decisions for the `_sd` files); residuals
   joint lags, encoder comparisons included, one build of the baseline decoding both runs' encodings): D-STAR's
   log-spectral distance from DVSI's decode -0.0230 dB on the development vectors and -0.0222 dB on the
   validation ones, the envelope correlation +0.0015 and +0.0040; mute agreement on the channel vectors
-  unchanged; no P25 or rate-33 decode and no encoder row changes. `dstar-late-pulse-development`,
-  `-validation` and `-channel` pass, and so do `dvsi-parity-development`, `-validation`, `-tones` and
+  unchanged, its LSD on common frames lower on every vector; no P25 or rate-33 decode changes (speech,
+  tone or channel vector), and no encoder row of the speech vectors (the tone vectors' encodings are
+  not hashed by row). `dstar-late-pulse-development`, `-validation`, `-channel` and `-tones` pass, and so do `dvsi-parity-development`, `-validation`, `-tones` and
   `-channel`, `voiced-subframes-tones` and `-channel` and `dstar-c0-uncorrectable-channel`;
   `dstar-lost-frames` and `dstar-repeat-limit-mute` fail one row each, D-STAR's count of changed speech
   decodes, which these rules change by construction (declared so before the run), their other rows passing.
