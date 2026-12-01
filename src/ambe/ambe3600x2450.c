@@ -1019,17 +1019,22 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
  * magnitudes), so that the frame decodes as into separate models. The eq
  * 44-45 edge values are written to the copy; element 0 of log2Ml and Ml, which
  * the frame's own model does not write, is copied back to the object, as an
- * in-place decode wrote it before. Not inlined, so that the copy's storage is
+ * in-place decode wrote it before. Both copies are byte copies (memcpy), so
+ * that no float is loaded from the caller's state before the frame is
+ * classified (under x87 a structure assignment can load Ml[0] and log2Ml[0],
+ * and a signalling NaN there raises the invalid-operation flag on a frame that
+ * decodes nothing). Not inlined, so that the copy's storage is
  * on this function's stack alone and a decode into separate models keeps its
  * own frame as it was.
  */
 static MBE_NOINLINE int
 ambe2450_decode_in_place(const char bits[49], mbe_parms* mp) {
-    mbe_parms history = *mp;
+    mbe_parms history;
+    memcpy(&history, mp, sizeof(history));
     const int kind = mbe_decodeAmbe2450ParmsInternal(bits, mp, &history);
     if (kind == MBE_AMBE2450_FRAME_VOICE || kind == MBE_AMBE2450_FRAME_SILENCE) {
-        mp->log2Ml[0] = history.log2Ml[0];
-        mp->Ml[0] = history.Ml[0];
+        memcpy(&mp->log2Ml[0], &history.log2Ml[0], sizeof(mp->log2Ml[0]));
+        memcpy(&mp->Ml[0], &history.Ml[0], sizeof(mp->Ml[0]));
     }
     return kind;
 }
