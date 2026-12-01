@@ -1971,6 +1971,9 @@ test_ambe2450_grid_prediction(void) {
     static const int next[9] = {60, 3, 18, 200, 90, 17, 11, 3, 6};
     mbe_parms reference;
     int have_reference = 0;
+    /* Set before the first grid frame fills it, so that no compiler sees a
+     * read of an unset model (GCC 9's -Wmaybe-uninitialized, MSVC's C4701). */
+    memset(&reference, 0, sizeof(reference));
     for (int b0 = 40; b0 <= 100; b0 += 60) {
         for (int k = 18; k <= 32; ++k) {
             const int b1 = (k == 32) ? 16 : k; /* row 16 last */
