@@ -37,8 +37,8 @@
  * docs/dvsi-parity.md, "Rate 33: rows 13, 15 and 17"). Rows 1 and 3, which
  * DVSI's decoders were measured to play partly between voiced and unvoiced,
  * are not resolved, and the table keeps Annex B's rows there (same section).
- * Rows 18-31 decode on a band grid of their own pitch (MBE_AMBE2450_GRID_SPAN
- * in ambe3600x2450.c).
+ * Rows 18-31 decode on the band grid, 56 bands whatever the pitch code
+ * (MBE_AMBE2450_GRID_BANDS and MBE_AMBE2450_GRID_W0_BITS in ambe3600x2450.c).
  * The encoder searches rows 0-16 only (clause 4.2), so it reads none of rows
  * 17-31.
  */

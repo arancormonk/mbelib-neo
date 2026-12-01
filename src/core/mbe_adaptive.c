@@ -7,8 +7,8 @@
 #include <float.h>
 #include <limits.h>
 #include <math.h>
-#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #define MBE_COMFORT_MULTIPLIER UINT64_C(0x5deece66d)
 #define MBE_COMFORT_MASK       UINT64_C(0xffffffffffff)
@@ -119,6 +119,15 @@ mbe_applyAdaptiveSmoothingWithRm0Limit(mbe_parms* cur_mp, const mbe_parms* prev_
     for (int l = 1; l <= cur_mp->L; ++l) {
         cur_mp->Ml[l] *= scale;
     }
+}
+
+void
+mbe_applyAdaptiveSmoothingKeepingVoicing(mbe_parms* cur_mp, const mbe_parms* prev_mp, float rm0,
+                                         enum mbe_amplitude_limit limit) {
+    int voicing[57];
+    memcpy(voicing, cur_mp->Vl, sizeof(voicing));
+    mbe_applyAdaptiveSmoothingWithRm0Limit(cur_mp, prev_mp, rm0, limit);
+    memcpy(cur_mp->Vl, voicing, sizeof(voicing));
 }
 
 /* The smoothing proper (mbe_adaptive.h): the body as it was before the

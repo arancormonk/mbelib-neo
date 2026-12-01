@@ -1943,6 +1943,9 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
         memcpy(cur_mp->log2Ml, amp.played, sizeof(cur_mp->log2Ml));
     }
     ambe2400_synthesize_frame(aout_buf, result, bits, bad, &amp, cur_mp, prev_mp, prev_mp_enhanced);
+    /* After the frame's last copy into the last synthesized frame: a rate-33
+     * filter tuple left there is no part of this stream. */
+    mbe_ambe2450_highpass_forget(prev_mp_enhanced);
     return result->total_errors;
 }
 

@@ -55,7 +55,9 @@
  * samples that lie within 3e-4 of a half fall on different sides of it in the
  * scalar and SIMD builds, so its scalar int16 hash differs from the SIMD one.
  * The band grid of rate-33 V/UV rows 18-31 (w0 = 2.81 / L), on 9 of the
- * AMBE+2 sequence's 24 frames, moved its float and int16 hashes.
+ * AMBE+2 sequence's 24 frames, moved its float and int16 hashes, and so did
+ * its 56 bands for every code (w0 2.81f / 56.0f; frame 1, the first of those 9,
+ * is the first frame whose output changed, every later one after it).
  * Voiced phases regenerated from the decoded log2 amplitudes (log2Ml) moved
  * every AMBE hash; D-STAR's scalar int16 hash now differs from the SIMD one
  * too. The public mbe_synthesizeSpeechf() hashes below did not move.
@@ -193,8 +195,8 @@ golden_ambe_expected(int isa, int method) {
     memset(&e, 0, sizeof(e));
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
-        e.ambe2450_f32 = 0x835A58CBu;
-        e.ambe2450_s16 = 0x93807CBCu;
+        e.ambe2450_f32 = 0x07EEEA77u;
+        e.ambe2450_s16 = 0xAF5EA7A8u;
         e.ambe2400_f32 = 0xCE4BA534u;
         e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0x0AEBE54Fu;
@@ -211,8 +213,8 @@ golden_ambe_expected(int isa, int method) {
         e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0xA4A535BEu;
         e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xD1457B7Bu;
     } else {
-        e.ambe2450_f32 = 0xC5E039D5u;
-        e.ambe2450_s16 = 0x93807CBCu;
+        e.ambe2450_f32 = 0x9FCD25E2u;
+        e.ambe2450_s16 = 0xAF5EA7A8u;
         e.ambe2400_f32 = 0x759D85DFu;
         e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0x5CCDC192u;

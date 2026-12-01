@@ -4240,6 +4240,44 @@ test_null_frame_after_repeat_limit_successors(void) {
     puts("b0 124 after the repeat limit's mute: the frames after it, call after call");
 }
 
+/*
+ * Rate 33's voice frame after a heard silence frame reads the silence model at
+ * a fixed gain in its mid-frame mean (MBE_SYNTHESIS_AFTER_SILENCE_FRAME,
+ * test_ambe2450_frame_types.c); D-STAR's processor never asks for it. A D-STAR
+ * voice frame after a b0 124 frame, whose last synthesized model is forged into
+ * what rate 33's rule accepts (15 bands at the silence pitch, a gain of 13, the
+ * held mark, no repeat), plays as the same state with a NaN gain, bit for bit.
+ */
+static void
+test_no_rate33_silence_mean(void) {
+    char null[49], voice[49];
+    float out[160], twin_out[160];
+    null_bits(null);
+    pack_voice(voice, 40, 15);
+    struct triple s;
+    lead_in(LEAD_VOICED, &s);
+    (void)clean_frame(out, null, &s);
+    s.enh.L = MBE_AMBE2450_SILENCE_L;
+    s.enh.w0 = MBE_AMBE_SILENCE_W0;
+    s.enh.gamma = 13.0f;
+    s.enh.repeatCount = 0;
+    mbe_set_frame_mark(&s.enh, MBE_FRAME_MARK_PREVIOUS_HELD);
+    struct triple twin = s;
+    twin.enh.gamma = nanf("");
+    mbe_setThreadRngSeed(1);
+    (void)clean_frame(out, voice, &s);
+    mbe_setThreadRngSeed(1);
+    (void)clean_frame(twin_out, voice, &twin);
+    for (int n = 0; n < 160; ++n) {
+        uint32_t a, b;
+        memcpy(&a, &out[n], sizeof(a));
+        memcpy(&b, &twin_out[n], sizeof(b));
+        assert(a == b);
+        (void)a;
+        (void)b;
+    }
+}
+
 int
 main(void) {
     test_voicing_bands();
@@ -4287,6 +4325,7 @@ main(void) {
     test_null_frame_is_the_held_synthesis();
     test_null_frame_keeps_the_train_it_played();
     test_null_frame_unheld_cases();
+    test_no_rate33_silence_mean();
     test_null_frame_held_cases();
     test_null_frame_hold_by_decision();
     test_null_frame_bits_in_the_state();

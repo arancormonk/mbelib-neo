@@ -2154,6 +2154,9 @@ mbe_processImbe4400Dataf_internal(float* aout_buf, mbe_process_result* result, c
 
     imbe4400_apply_repeat_decision(repeat_required, result, cur_mp, prev_mp);
     imbe4400_synthesize_frame(aout_buf, result, imbe4400_mute_noise(result), cur_mp, prev_mp, prev_mp_enhanced);
+    /* After the frame's last copy into the last synthesized frame: a rate-33
+     * filter tuple left there is no part of this stream. */
+    mbe_ambe2450_highpass_forget(prev_mp_enhanced);
     return result ? result->total_errors : total_errors;
 }
 

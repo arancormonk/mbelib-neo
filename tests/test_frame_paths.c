@@ -1234,6 +1234,8 @@ struct muted_short_path {
     int (*data)(short*, mbe_process_result*, const char[49], mbe_parms*, mbe_parms*, mbe_parms*);
     int errors;            /* corrected bits per frame, enough for the error rate to mute */
     float noise_amplitude; /* of the mute noise, on the 16-bit scale */
+    float output_gain;     /* the most the path's output filter can raise a sample of it (the sum of the magnitudes
+                              of its impulse response; 1 for none) */
 };
 
 #define MUTED_SHORT_FRAMES 200
@@ -1278,7 +1280,10 @@ muted_short_pass(const struct muted_short_path* path, float (*pcm_f)[160], short
  * amplitude (under one 16-bit step), and the short entry point rounds it to 0
  * on about two thirds of the samples and +-1 on the rest, as DVSI's muted
  * output is. The first muted frame of a run may carry the last frame fading
- * out over its first 80 samples (rate 33), so only its second half counts. The
+ * out over its first 80 samples, so only its second half counts; rate 33 runs
+ * its output through DVSI's fixed high-pass over time, which rings that fade
+ * out past them, so there the whole first muted frame is left out, and the
+ * noise is bounded by its amplitude times that filter's gain over time. The
  * short pass, run separately on the same stream, flags every frame as the
  * float pass does and returns the rounding of its samples.
  */
@@ -1302,8 +1307,9 @@ test_muted_short_noise(const struct muted_short_path* path) {
         }
         ++muted;
         const int onset = (n == 0) || (flags_f[n - 1] & MBE_PROCESS_FLAG_MUTE) == 0u;
-        for (int i = onset ? 80 : 0; i < 160; ++i) {
-            assert(fabsf(pcm_f[n][i]) * 7.0f <= path->noise_amplitude * 1.0001f);
+        const int filtered = path->output_gain > 1.0f;
+        for (int i = onset ? (filtered ? 160 : 80) : 0; i < 160; ++i) {
+            assert(fabsf(pcm_f[n][i]) * 7.0f <= path->noise_amplitude * path->output_gain * 1.0001f);
             assert(pcm_s[n][i] >= -1 && pcm_s[n][i] <= 1);
             ++counts[pcm_s[n][i] + 1];
             ++total;
@@ -1430,11 +1436,11 @@ main(void) {
     test_imbe7200_short_on_repeats_and_mutes();
     test_ambe2400_accepted_tones();
     static const struct muted_short_path dstar = {
-        "ambe2400", AMBE2400, mbe_processAmbe2400Dataf, mbe_processAmbe2400Data, 7, 0.75f,
+        "ambe2400", AMBE2400, mbe_processAmbe2400Dataf, mbe_processAmbe2400Data, 7, 0.75f, 1.0f,
     };
     test_muted_short_noise(&dstar);
     static const struct muted_short_path rate33 = {
-        "ambe2450", AMBE2450, mbe_processAmbe2450Dataf, mbe_processAmbe2450Data, 7, 0.75f,
+        "ambe2450", AMBE2450, mbe_processAmbe2450Dataf, mbe_processAmbe2450Data, 7, 0.75f, 2.7327f,
     };
     test_muted_short_noise(&rate33);
     return 0;

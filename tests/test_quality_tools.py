@@ -242,7 +242,8 @@ def verify_soft_decode(evaluator, reframer, root):
 
 def verify_int16_entry_points(evaluator, reframer, root):
     """The decoded PCM is what the codec's own int16 entry points return: the AMBE
-    paths' mute noise, under one 16-bit step in the float output, rounds to 0 on
+    paths' mute noise, under one 16-bit step in the float output (rate 33's
+    noise through its high-pass over time can pass it, 1.2 to 1.3 steps measured), rounds to 0 on
     about two thirds of the samples and +-1 on the rest (truncating the float
     output would leave the muted frames silent)."""
     for codec in ("ambe2400", "ambe2450"):
@@ -278,8 +279,13 @@ def verify_int16_entry_points(evaluator, reframer, root):
         muted = [record["f"] for record in records if record["flags"] & 0x80]
         assert len(muted) > 30, (codec, len(muted))
         # The first muted frame of a run may fade the last frame out over its
-        # first 80 samples; its second half is the noise alone.
-        noise = [samples[160 * f + i] for f in muted for i in range(0 if f - 1 in muted else 80, 160)]
+        # first 80 samples; D-STAR's second half is the noise alone, where rate
+        # 33's high-pass over time rings the fade on, so rate 33's first muted
+        # frame is left out whole.
+        def kept(f):
+            return range(0, 160) if f - 1 in muted else (range(80, 160) if codec == "ambe2400" else range(0))
+
+        noise = [samples[160 * f + i] for f in muted for i in kept(f)]
         assert set(noise) <= {-1, 0, 1}, (codec, sorted(set(noise)))
         nonzero = sum(1 for v in noise if v) / len(noise)
         assert 0.27 < nonzero < 0.40, (codec, nonzero)

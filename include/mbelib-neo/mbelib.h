@@ -53,10 +53,13 @@
  *       `short` output of the D-STAR, AMBE 3600x2450 and P25 paths is not
  *       mbe_floattoshort() of their float twins' output. DVSI's output
  *       separates rounding to nearest from truncation, not one tie rule from
- *       another; halves away from zero is this library's choice. The mute
- *       noise of both AMBE paths is under one 16-bit step in the float output
- *       (at most 0.75 / 7), so a caller who truncates it gets silence wherever
- *       a muted frame plays the noise alone.
+ *       another; halves away from zero is this library's choice. Both AMBE
+ *       paths draw their mute noise at most 0.75 / 7 in magnitude. D-STAR
+ *       plays it so, under one 16-bit step in the float output, and a caller
+ *       who truncates gets silence wherever a muted D-STAR frame plays the
+ *       noise alone. AMBE 3600x2450 plays it through its output high-pass,
+ *       which can take a sample past one 16-bit step (at most 2.05 / 7 from
+ *       rest), so its truncated float output is not always silent.
  *
  * @note Process and decode APIs validate public hard and soft bit arrays
  *       strictly. Hard bits must be exactly 0 or 1, and soft bit `bit` fields
@@ -667,11 +670,12 @@ MBE_API int mbe_eccAmbe3600x2450Data(char ambe_fr[4][24], char* ambe_d);
  * A tone frame is recognised by the first six bits of u0 equal to 63
  * (TIA-102.BABA-1 7), before b0 is read; otherwise b0 gives the type (4.1),
  * but for b0 124 and 125, a silence frame only with V/UV row b1 16..23 and an
- * erasure under it (b1 24..31 with those codes set the tone identifier).
- * For b0 124 that boundary is measured: DVSI's decoder (an AMBE-3003) plays
- * b1 0..15 as lost frames and 16..23 as silence. b0 125 was not measured on
- * the unit and takes the same rule by analogy (one channel-error frame of
- * DVSI's vectors, b1 8, lies nearer DVSI's decode played so).
+ * erasure under it. That boundary is measured for both codes: DVSI's decoder
+ * (an AMBE-3003, every b1 after speech) plays b1 0..15 as lost frames and
+ * 16..23 as silence, b0 125 as b0 124. Rows 24..31 with those codes are
+ * another case: they set the first six bits of u0, the tone identifier, so
+ * such a frame is classified as a tone frame first, and plays as a tone or
+ * as an erasure by its tone fields.
  *
  * @param ambe_d Demodulated parameter bits (49).
  * @return An `MBE_AMBE2450_FRAME_*` value, or a negative `MBE_STATUS_*` code.
@@ -692,17 +696,23 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * plays it, but for a silence frame from a gain history of at most 13 (any a
  * decode leaves), which keeps the sum (at most 13.3745). A
  * voice frame of V/UV row (b1) 18 to 31, every band unvoiced, decodes as DVSI's
- * decoder plays it, on a band grid: `w0 = 2.81 / L` radians per sample with
- * the L of its pitch code b0 (the coded pitch itself is not returned), and the
- * unvoiced amplitudes scaled by `0.2046 / sqrt(w0)` of that `w0`. A voice
- * frame of row 17 decodes with no voiced band, as Annex B lists the row, at
- * its coded pitch (since 2.6.13; 2.6.7 to 2.6.12 voiced its 500 Hz column 0);
- * the adaptive smoothing of the synthesis, which channel errors bring, can
- * voice harmonics of any decoded frame afterwards, a row-17 frame's included.
- * DVSI's decoder voices that column in the first half of the frame, and
- * gives rows 13 and 15 first halves of their own (columns 0 and 1; no band);
- * `cur_mp` carries that as a frame mark in `PHIl[0]`, which the AMBE
- * 3600x2450 process functions read and mbe_synthesizeSpeechf() does not. A
+ * decoder plays it, on a band grid of 56 bands whatever its pitch code b0:
+ * `L` 56 and `w0` 2.81f / 56.0f radians per sample (the float of bit pattern
+ * 0x3D4D880B; the coded pitch itself is not returned), its magnitudes decoded,
+ * predicted and stored on those 56 bands and its unvoiced amplitudes scaled by
+ * `0.2046 / sqrt(w0)` of that `w0` (before issue #219's third reply it took
+ * the L of its pitch code, `w0 = 2.81 / L`); a caller keeping its own history
+ * copies all 56. A voice frame of row 17 decodes with no voiced band, as
+ * Annex B lists the row, at its coded pitch (since 2.6.13; 2.6.7 to 2.6.12
+ * voiced its 500 Hz column 0). DVSI's decoder voices that column in the first
+ * half of the frame, and gives rows 13 and 15 first halves of their own
+ * (columns 0 and 1; no band); `cur_mp` carries that as a frame mark in
+ * `PHIl[0]`, which the AMBE 3600x2450 process functions read and
+ * mbe_synthesizeSpeechf() does not. The process functions' adaptive smoothing
+ * voices no band (TIA-102.BABA eqs 112-113 do, DVSI's decoder does not), so
+ * the model at a frame's end, a row-17 frame's included, keeps the voicing it
+ * decodes to; the process functions still apply the row's mid-frame mark (a
+ * row-17 frame voices column 0 in its first half). A
  * voice frame of rows 18 to 31 carries in `PHIl[0]` instead a word of its row
  * and pitch code, the float 1024 + 128 (b1 - 18) + b0 (1024 to 2807): the
  * AMBE 3600x2450 process functions play such a frame in a pulsed state fitted
@@ -710,12 +720,13 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * each half of the frame that sound one pulse each instead of noise, the pitch
  * code the pulse's time; a lost frame that repeats one carries the word with 2048 added
  * (rows 18 to 25) or none (rows 26 to 31). They read the word only on the
- * band-grid model of its code (w0 2.81 / L at the code's L, by bit pattern),
- * where a caller's word is the history of such a frame (a lost frame's repeat
- * gives it the held form or clears it whatever the model's voicing, while a
- * model with a voiced band plays no pulse), a word of another code of the same
- * L included (codes 40 and 41 share a grid model); on any other model it is no
- * word.
+ * band-grid model (L 56 and w0 of bit pattern 0x3D4D880B), which every code
+ * shares, where a caller's word of any code is the history of such a frame (a
+ * lost frame's repeat gives it the held form or clears it whatever the model's
+ * voicing, while a model with a voiced band plays no pulse); on any other
+ * model it is no word, a grid an earlier release stored with fewer than 56
+ * bands (codes 0 to 117) included, and one it stored at codes 118 and 119
+ * (56 bands) with the pitch 0x3D4D880C, as an x87 build did.
  * mbe_synthesizeSpeechf() and the other codecs' functions treat the word as no
  * mark. Tone
  * ID 255 returns `MBE_AMBE2450_FRAME_ERASURE`, as any unusable tone index
@@ -723,7 +734,17 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * only when `mbe_classifyAmbe2450Frame()` reports `MBE_AMBE2450_FRAME_VOICE`;
  * silence, erasure, tone and repeated frames must not replace the prediction
  * history. The decode writes the eq 44-45 edge values (index 0 and above
- * `prev_mp->L`) into `prev_mp`, which does not change its history.
+ * `prev_mp->L`) into `prev_mp`, which does not change its history. `cur_mp`
+ * and `prev_mp` may be one object: the prediction then reads the history as it
+ * came in (its harmonic count and log2 magnitudes), and the model's L, w0,
+ * gamma, `PHIl[0]` and its bands 1..L decode as into a separate `cur_mp`,
+ * while element 0 of `Ml` and `log2Ml` holds the history's edge values, as
+ * `prev_mp` would. The call replaces the history with the decoded model,
+ * though: a silence frame decoded in place (which returns
+ * `MBE_AMBE2450_FRAME_VOICE`) leaves the next voice frame to predict from the
+ * silence model, not from the last voice frame. A caller keeping a prediction
+ * history classifies the frame first (mbe_classifyAmbe2450Frame()) and decodes
+ * in place only a voice frame, or keeps the history in a separate object.
  *
  * @param ambe_d  Demodulated parameter bits (49).
  * @param cur_mp  Output: current frame parameters (voice and silence frames).
@@ -770,8 +791,10 @@ MBE_API int mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], 
  * error rate above 0.096 or a 4th consecutive invalid frame mutes
  * (`MBE_PROCESS_FLAG_MUTE`). As DVSI's decoder plays them, and where
  * TIA-102.BABA-1 differs or is silent: a muted frame plays DVSI's mute noise
- * (uniform in +-0.75 on the 16-bit scale, where 5.7 gives +-5), the first one
- * after a heard frame with that frame fading out over its first 80 samples;
+ * (drawn uniform in +-0.75 on the 16-bit scale, where 5.7 gives +-5, then
+ * played through the output high-pass, which can take a sample past one
+ * 16-bit step), the first one after a heard frame with that frame fading out
+ * over its first 80 samples;
  * the decoder's model goes on through a mute, and the first frame heard after
  * a mute or a tone rises from silence. The three parameter sets must be
  * distinct objects; aliased sets return `MBE_STATUS_INVALID_ARGUMENT`.

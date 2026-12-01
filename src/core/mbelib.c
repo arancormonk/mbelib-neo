@@ -758,6 +758,55 @@ mbe_low_band_dvsi_phase(float hz) {
     return (float)(atan(1.0 / x) + atan2(x, (x * x) - 1.0));
 }
 
+/* D(x) = (1 + jx)(1 - x^2 + jx) = (1 - 2 x^2) + j (2x - x^3), the analog
+ * high-pass's denominator at s = jx (its numerator is (jx)^3). */
+static void
+dvsi_filter_denominator(double x, double* re, double* im) {
+    *re = 1.0 - (2.0 * x * x);
+    *im = x * (2.0 - (x * x));
+}
+
+void
+mbe_low_band_dvsi_ratio(float hz, float* gain, float* phase) {
+    const enum dvsi_filter_class kind = dvsi_filter_class(hz);
+    if (kind == DVSI_FILTER_NONE) {
+        *gain = 0.0f;
+        *phase = 0.0f;
+        return;
+    }
+    if (kind == DVSI_FILTER_INFINITE || !(hz < 4000.0f)) {
+        *gain = mbe_low_band_dvsi_gain(hz);
+        *phase = mbe_low_band_dvsi_phase(hz);
+        return;
+    }
+    const double x = (double)hz / MBE_LOW_BAND_DVSI_CORNER_HZ;
+    const double warped = MBE_HIGHPASS_C * tan(M_PI * (double)hz / 8000.0);
+    const double q = x / warped;
+    double wr, wi, xr, xi;
+    dvsi_filter_denominator(warped, &wr, &wi);
+    dvsi_filter_denominator(x, &xr, &xi);
+    /* D(x_w) conj D(x), whose argument is arg R and whose magnitude over
+     * |D(x)|^2 is |D(x_w)| / |D(x)|. */
+    const double re = (wr * xr) + (wi * xi);
+    const double im = (wi * xr) - (wr * xi);
+    const double magnitude = sqrt(((wr * wr) + (wi * wi)) / ((xr * xr) + (xi * xi)));
+    *gain = (float)(q * q * q * magnitude);
+    *phase = (float)atan2(im, re);
+}
+
+void
+mbe_highpass_inverse(float hz, float* real, float* imag) {
+    if (dvsi_filter_class(hz) != DVSI_FILTER_FINITE || !(hz < 4000.0f)) {
+        *real = 1.0f;
+        *imag = 0.0f;
+        return;
+    }
+    const double warped = MBE_HIGHPASS_C * tan(M_PI * (double)hz / 8000.0);
+    const double square = warped * warped;
+    *real = (float)(1.0 - (2.0 / square));
+    *imag = (float)((1.0 - (2.0 * square)) / (square * warped));
+}
+
 float
 mbe_low_cut_gain(float hz, float corner) {
     if (!(hz < corner)) {
@@ -1817,7 +1866,7 @@ static void
 mbe_render_muted_frame(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_mute_noise mute_noise,
                        enum mbe_voiced_synthesis voiced, enum mbe_synthesis_start start) {
     if (voiced != MBE_VOICED_SYNTHESIS_SPEC) {
-        mbe_advance_subframes(cur_mp, prev_mp, start == MBE_SYNTHESIS_FROM_SILENCE, voiced);
+        mbe_advance_subframes(cur_mp, prev_mp, start, voiced);
     }
     if (mute_noise == MBE_MUTE_NOISE_SPEC) {
         mbe_synthesizeUniformNoisef(aout_buf, MBE_SPEC_MUTE_NOISE_AMPLITUDE * MBE_SPEECH_OUTPUT_GAIN);
@@ -1914,8 +1963,12 @@ mbe_synthesizeSpeechCore(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp,
     }
 
     /* TIA-102.BABA equations 111-116: advance smoothing state before the
-     * mute decision so a muted frame retains its parameter progression. */
-    if (smoothing == MBE_SMOOTHING_PRE_ENH_RM0) {
+     * mute decision so a muted frame retains its parameter progression. Rate
+     * 33's rendering keeps the decoded voicing (docs/dvsi-parity.md, "Rate 33:
+     * adaptive smoothing voices no band"). */
+    if (smoothing == MBE_SMOOTHING_PRE_ENH_RM0 && options->voiced == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) {
+        mbe_applyAdaptiveSmoothingKeepingVoicing(cur_mp, prev_mp, pre_enh_rm0, options->limit);
+    } else if (smoothing == MBE_SMOOTHING_PRE_ENH_RM0) {
         mbe_applyAdaptiveSmoothingWithRm0Limit(cur_mp, prev_mp, pre_enh_rm0, options->limit);
     } else if (smoothing == MBE_SMOOTHING_FROM_MODEL) {
         mbe_applyAdaptiveSmoothing(cur_mp, prev_mp);
@@ -1937,7 +1990,7 @@ mbe_synthesizeSpeechCore(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp,
     if (options->voiced != MBE_VOICED_SYNTHESIS_SPEC) {
         /* The codec paths render the frame in DVSI's subframes, each its codec's way. */
         mbe_synthesize_subframes(aout_buf, cur_mp, prev_mp, mbe_get_fft_plan(), MBE_RENDER_VOICED_GAIN_DVSI,
-                                 options->start == MBE_SYNTHESIS_FROM_SILENCE, options->voiced);
+                                 options->start, options->voiced);
     } else {
         mbe_render_spec_frame(aout_buf, cur_mp, prev_mp, N);
     }

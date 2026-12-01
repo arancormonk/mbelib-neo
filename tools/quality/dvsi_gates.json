@@ -14297,5 +14297,201 @@
         "value": 0
       }
     ]
+  },
+  "r33-silence-mean-development": {
+    "description": "Rate 33's voice frame right after a heard silence frame (issue #219): its mid-frame mean reads the silence model as if decoded at gain 3.5, in its magnitudes and its phase source, in the rate-33 rendering only (docs/dvsi-parity.md, \"Rate 33: the frame after a silence frame\"). A silence model repeated for a lost frame, kept through a mute or under a tone, and every other frame render as before; D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering and the encoders are to stay as they are (no encoder sends silence frames). Measured before these sets were declared, on a scratch build of the rule (an environment switch, outside the repository; switch off, every decode of the 106 non-final rate-33 files equal to the baseline's): the frames after a heard silence frame in DVSI's rate-33 files are 57, in clean_dtx, dam_dtx and noisy_dtx (the DTX files, which the scoreboard does not score; the full-file comparison outside these sets covers them) and one each in dam_e10_hd and dam_e10_sd of the channel partition; no speech, tone or held-out file holds one. Both channel frames move away from DVSI's decode (one at about -78 dBFS, one where DVSI's decode of the frame before lies about 10 dB over the library's silence model). The baseline is origin/main (3976e58). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Development: every decode and every encoder row of the three modes the baseline's, and every expected speech encoding hashed in both reports (encoder.rows_unhashed_vectors 0).",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-silence-mean-validation": {
+    "description": "Rate 33's voice frame right after a heard silence frame (issue #219): its mid-frame mean reads the silence model as if decoded at gain 3.5, in its magnitudes and its phase source, in the rate-33 rendering only (docs/dvsi-parity.md, \"Rate 33: the frame after a silence frame\"). A silence model repeated for a lost frame, kept through a mute or under a tone, and every other frame render as before; D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering and the encoders are to stay as they are (no encoder sends silence frames). Measured before these sets were declared, on a scratch build of the rule (an environment switch, outside the repository; switch off, every decode of the 106 non-final rate-33 files equal to the baseline's): the frames after a heard silence frame in DVSI's rate-33 files are 57, in clean_dtx, dam_dtx and noisy_dtx (the DTX files, which the scoreboard does not score; the full-file comparison outside these sets covers them) and one each in dam_e10_hd and dam_e10_sd of the channel partition; no speech, tone or held-out file holds one. Both channel frames move away from DVSI's decode (one at about -78 dBFS, one where DVSI's decode of the frame before lies about 10 dB over the library's silence model). The baseline is origin/main (3976e58). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Validation: every decode and every encoder row of the three modes the baseline's, and every expected speech encoding hashed in both reports.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-silence-mean-tones": {
+    "description": "Rate 33's voice frame right after a heard silence frame (issue #219): its mid-frame mean reads the silence model as if decoded at gain 3.5, in its magnitudes and its phase source, in the rate-33 rendering only (docs/dvsi-parity.md, \"Rate 33: the frame after a silence frame\"). A silence model repeated for a lost frame, kept through a mute or under a tone, and every other frame render as before; D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering and the encoders are to stay as they are (no encoder sends silence frames). Measured before these sets were declared, on a scratch build of the rule (an environment switch, outside the repository; switch off, every decode of the 106 non-final rate-33 files equal to the baseline's): the frames after a heard silence frame in DVSI's rate-33 files are 57, in clean_dtx, dam_dtx and noisy_dtx (the DTX files, which the scoreboard does not score; the full-file comparison outside these sets covers them) and one each in dam_e10_hd and dam_e10_sd of the channel partition; no speech, tone or held-out file holds one. Both channel frames move away from DVSI's decode (one at about -78 dBFS, one where DVSI's decode of the frame before lies about 10 dB over the library's silence model). The baseline is origin/main (3976e58). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Tones: every tone decode of the three modes the baseline's.",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "r33-silence-mean-channel": {
+    "description": "Rate 33's voice frame right after a heard silence frame (issue #219): its mid-frame mean reads the silence model as if decoded at gain 3.5, in its magnitudes and its phase source, in the rate-33 rendering only (docs/dvsi-parity.md, \"Rate 33: the frame after a silence frame\"). A silence model repeated for a lost frame, kept through a mute or under a tone, and every other frame render as before; D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering and the encoders are to stay as they are (no encoder sends silence frames). Measured before these sets were declared, on a scratch build of the rule (an environment switch, outside the repository; switch off, every decode of the 106 non-final rate-33 files equal to the baseline's): the frames after a heard silence frame in DVSI's rate-33 files are 57, in clean_dtx, dam_dtx and noisy_dtx (the DTX files, which the scoreboard does not score; the full-file comparison outside these sets covers them) and one each in dam_e10_hd and dam_e10_sd of the channel partition; no speech, tone or held-out file holds one. Both channel frames move away from DVSI's decode (one at about -78 dBFS, one where DVSI's decode of the frame before lies about 10 dB over the library's silence model). The baseline is origin/main (3976e58). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Channel errors (hard and soft decisions): D-STAR's and P25's decodes the baseline's; rate 33's changed on dam_e10_hd and dam_e10_sd and on no other vector, by name (changed_names), its mute agreement with DVSI's on no vector lower, and its log-spectral distance from DVSI's decode on the loud frames both runs measure no higher on average, with both kinds of decision, each paired check naming the four vectors of its kind it must measure in both runs (require_vectors).",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": [
+          "dam_e10_hd",
+          "dam_e10_sd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.mute_agreement",
+        "rule": "all_no_decrease",
+        "require_vectors": [
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd",
+          "dam_e10_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.sd.mute_agreement",
+        "rule": "all_no_decrease",
+        "require_vectors": [
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd",
+          "dam_e10_sd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd",
+          "dam_e10_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd",
+          "dam_e10_sd"
+        ]
+      }
+    ]
+  },
+  "r33-silence-mean-final": {
+    "description": "Rate 33's voice frame right after a heard silence frame (issue #219): its mid-frame mean reads the silence model as if decoded at gain 3.5, in its magnitudes and its phase source, in the rate-33 rendering only (docs/dvsi-parity.md, \"Rate 33: the frame after a silence frame\"). A silence model repeated for a lost frame, kept through a mute or under a tone, and every other frame render as before; D-STAR, P25, ProVoice, TETRA, the TIA-102.BABA rendering and the encoders are to stay as they are (no encoder sends silence frames). Measured before these sets were declared, on a scratch build of the rule (an environment switch, outside the repository; switch off, every decode of the 106 non-final rate-33 files equal to the baseline's): the frames after a heard silence frame in DVSI's rate-33 files are 57, in clean_dtx, dam_dtx and noisy_dtx (the DTX files, which the scoreboard does not score; the full-file comparison outside these sets covers them) and one each in dam_e10_hd and dam_e10_sd of the channel partition; no speech, tone or held-out file holds one. Both channel frames move away from DVSI's decode (one at about -78 dBFS, one where DVSI's decode of the frame before lies about 10 dB over the library's silence model). The baseline is origin/main (3976e58). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), the final set on a run of its own, once, on the head the review passed. The counters count the whole run, whichever partition a set judges. Final (irstia and mark), scored once on a run of its own: a prediction of no change (neither recording holds a silence frame), which asks no gain and can show none: every decode and every encoder row of the three modes the baseline's, every expected speech encoding hashed in both reports.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
   }
 }

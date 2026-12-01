@@ -1464,7 +1464,8 @@ fill_mid_bands(const mbe_parms* prev_mp, const mbe_parms* cur_mp, const mbe_parm
  * outlined the band states' functions and moved P25's and ProVoice's samples,
  * which this change set leaves byte for byte. */
 static MBE_NOINLINE void
-read_mid_bands_by_position(const mbe_parms* prev_mp, const mbe_parms* cur_mp, struct mbe_subframe_model* model) {
+read_mid_bands_by_position(const mbe_parms* prev_mp, const mbe_parms* cur_mp, const double* previous_shift,
+                           struct mbe_subframe_model* model) {
     const double unvoiced = log2((double)MBE_UNVOICED_MAGNITUDE_FACTOR / sqrt((double)model->w0));
     double prev_log2[57], cur_log2[57], prev_phase_log2[57], cur_phase_log2[57];
     float envelope[57] = {0};
@@ -1473,6 +1474,20 @@ read_mid_bands_by_position(const mbe_parms* prev_mp, const mbe_parms* cur_mp, st
     common_log2_magnitudes(cur_mp, cur_log2);
     phase_log2_amplitudes(prev_mp, prev_phase_log2);
     phase_log2_amplitudes(cur_mp, cur_phase_log2);
+    if (previous_shift != NULL) {
+        /* The previous model read at another gain (silence_mean_shift()): both
+         * of its readings, over its own harmonics, which every position of the
+         * mid-frame model reads, as the model's magnitudes times 2^shift and its
+         * log2Ml plus shift would read. The shift comes only with a model every
+         * band of which lies where a decode puts it, its magnitudes positive and
+         * normal before and after the shift and its log2Ml far inside the phase
+         * reading's bounds (mbe_ambe2450_silence_mean_shift()), so no band is
+         * read as silent, at the phase floor or clamped, before or after. */
+        for (int l = 1; l <= prev_mp->L; l++) {
+            prev_log2[l] += *previous_shift;
+            prev_phase_log2[l] += *previous_shift;
+        }
+    }
     for (int l = 1; l <= model->L; l++) {
         const double mean = 0.5
                             * (log2_magnitude_by_position(prev_mp, prev_log2, l, model->L)
@@ -1540,13 +1555,31 @@ p25_fill_mid_bands(const mbe_parms* prev_mp, const mbe_parms* cur_mp, const mbe_
     mbe_regenerate_phases_log2(envelope, model->L, model->phase);
 }
 
+/*
+ * The shift of the previous model's two log2 readings in the mid-frame mean of
+ * the frame after a heard rate-33 silence frame (MBE_SYNTHESIS_AFTER_SILENCE_FRAME):
+ * the silence model enters it as if decoded at the gain
+ * mbe_ambe2450_silence_mean_shift() names (docs/dvsi-parity.md, "Rate 33: the
+ * frame after a silence frame"). Only in the rate-33 rendering, and only for a
+ * previous model that is the silence model as the decode leaves it, checked
+ * there, where its gain is read; NULL (no shift) otherwise.
+ */
+static const double*
+silence_mean_shift(const mbe_parms* prev_mp, enum mbe_synthesis_start start, enum mbe_voiced_synthesis rendering,
+                   double* shift) {
+    if (start != MBE_SYNTHESIS_AFTER_SILENCE_FRAME || rendering != MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) {
+        return NULL;
+    }
+    return mbe_ambe2450_silence_mean_shift(prev_mp, shift) ? shift : NULL;
+}
+
 /* The mid-frame model's bands (fill_mid_bands()), its pitch and harmonic count
  * being set: by the columns where they apply (column_rule()), else by the
  * voicing of the frame that stands at mid-frame, this frame's but in the
  * rate-33 rendering's hold (rate33_voicing_holds()). */
 static void
-voice_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int late_onset, enum mbe_voiced_synthesis rendering,
-                struct mbe_subframe_model* model) {
+voice_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int late_onset, enum mbe_synthesis_start start,
+                enum mbe_voiced_synthesis rendering, struct mbe_subframe_model* model) {
     struct column_rule columns;
     memset(&columns, 0, sizeof(columns));
     const int by_columns = column_rule(prev_mp, cur_mp, rendering, &columns);
@@ -1559,13 +1592,15 @@ voice_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int late_onse
                        mid_row(cur_mp, rendering), imbe_rendering(rendering), model);
     }
     if (!imbe_rendering(rendering)) {
-        read_mid_bands_by_position(prev_mp, cur_mp, model);
+        double shift;
+        read_mid_bands_by_position(prev_mp, cur_mp, silence_mean_shift(prev_mp, start, rendering, &shift), model);
     }
 }
 
 void
 mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int late_onset,
-                       enum mbe_voiced_synthesis rendering, struct mbe_subframe_model* model) {
+                       enum mbe_synthesis_start start, enum mbe_voiced_synthesis rendering,
+                       struct mbe_subframe_model* model) {
     memset(model, 0, sizeof(*model));
     if (!mbe_harmonic_count_is_valid(prev_mp->L) || !mbe_harmonic_count_is_valid(cur_mp->L)) {
         return;
@@ -1618,7 +1653,7 @@ mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, int la
     const float harmonics = floorf((0.9254f * (float)M_PI) / w0);
     model->w0 = w0;
     model->L = (harmonics < (float)shorter) ? shorter : ((harmonics > (float)longer) ? longer : (int)harmonics);
-    voice_mid_model(prev_mp, cur_mp, late_onset, rendering, model);
+    voice_mid_model(prev_mp, cur_mp, late_onset, start, rendering, model);
 }
 
 /* ---- the pulse train ---- */
@@ -1639,8 +1674,10 @@ struct pulse_train {
  * train ran through its first half and out of the mid-frame model over its
  * second (advance_interval()). That is the train store_pulse_train() left.
  * The new case is a row-17 frame rendered with no voiced band: one whose end
- * the adaptive smoothing of channel errors voices carried the train before
- * the row-17 train change as after. Whether the carried pulses sound depends
+ * has a voiced band (a caller's model: rate 33's adaptive smoothing, which
+ * voiced such frames under channel errors, voices no band since "Rate 33:
+ * adaptive smoothing voices no band") carried the train before the row-17
+ * train change as after. Whether the carried pulses sound depends
  * on the frame after: they do when its mid-frame model is voiced (a frame with
  * a voiced band of its own there, or another row-17 frame), and a frame whose
  * first subframe has no voiced band at either end starts afresh. From the
@@ -1995,7 +2032,9 @@ train_interval(struct pulse_train* train, float start, const struct mbe_subframe
  * plays at one corner on both sides of it.
  */
 struct low_band {
-    int dvsi;        /* DVSI's fixed filter and the cut */
+    int dvsi;        /* DVSI's fixed filter and the cut: MBE_LOW_BAND_DVSI, or MBE_LOW_BAND_DVSI_RATIO in the rate-33
+                        rendering, whose bands take the filter's ratio to the filter over time that runs on its output
+                        (mbe_unvoiced_fft.h); 0 for neither */
     float corner[3]; /* the cut's corner for each model, Hz; 0 for none */
     float track;     /* the tracker this frame leaves, Hz (0 where there is none) */
     float applied;   /* the corner this frame applies to its own model, Hz (0 where there is none) */
@@ -2057,8 +2096,9 @@ ambe_silence_model(const mbe_parms* mp, enum mbe_voiced_synthesis rendering) {
 
 /* Whether a rendered model moves the tracker: speech with every band 1..L
  * voiced (a state of exactly 1: as the synthesis renders it, after adaptive
- * smoothing, so that a frame decoded as a pulsed row or at a reserved code
- * that smoothing voices throughout moves it), a positive normal pitch, no
+ * smoothing, so that a frame decoded at a reserved code that D-STAR's or P25's
+ * smoothing voices throughout moves it; rate 33's voices no band), a positive
+ * normal pitch, no
  * tone model (a P25 tone sent as voice frames, MBE_FRAME_MARK_TONE), no
  * silence frame (rate 33's carry MBE_FRAME_MARK_PREVIOUS_HELD, as does a
  * D-STAR b0 124 frame through a synthesis that holds the frame before; the
@@ -2122,7 +2162,7 @@ prepare_low_band(const mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_voi
     if (!stored_within(prev_mp, MBE_LOW_CUT_CORNER_SLOT, MBE_LOW_CUT_TRACK_MIN_HZ, MBE_LOW_CUT_CEILING_HZ, &last)) {
         last = corner;
     }
-    low->dvsi = 1;
+    low->dvsi = (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) ? MBE_LOW_BAND_DVSI_RATIO : MBE_LOW_BAND_DVSI;
     low->corner[0] = last;
     low->corner[1] = corner;
     low->corner[2] = corner;
@@ -2286,11 +2326,49 @@ prepare_render_dvsi(const struct mbe_subframe_model* model, float voiced_gain, i
     }
 }
 
+/* prepare_render_dvsi() in the rate-33 rendering, whose output runs through
+ * DVSI's filter over time (ambe3600x2450.c): each band takes the analog
+ * filter's response over that filter's (mbe_low_band_dvsi_ratio(): magnitude
+ * and phase, at the one frequency low_band_hz() gives) in place of the analog
+ * response, so that the two in cascade give the analog response, and the cut
+ * as there. Kept apart from prepare_render_dvsi(), the body as it was, as that
+ * one is from prepare_render(). */
+static void
+prepare_render_ratio(const struct mbe_subframe_model* model, float voiced_gain, int state, float corner,
+                     struct rendered_model* render) {
+    const int any = (state == BAND_PULSED) ? model->any_pulsed : model->any_voiced;
+
+    render->count = 0;
+    render->w0 = model->w0;
+    render->period = any ? (2.0f * (float)M_PI) / model->w0 : 0.0f;
+    for (int l = 1; l <= model->L && any; l++) {
+        const float w = model->w0 * (float)l;
+        /* A harmonic at or above Nyquist would alias back into the band. */
+        if (model->voiced[l] != state || !(w < (float)M_PI)) {
+            continue;
+        }
+        const float hz = low_band_hz(model->w0, l);
+        const float cut = (corner > 0.0f) ? mbe_low_cut_gain(hz, corner) : 1.0f;
+        float ratio_gain, ratio_phase;
+        mbe_low_band_dvsi_ratio(hz, &ratio_gain, &ratio_phase);
+        const float amplitude = 2.0f * model->magnitude[l] * voiced_gain * ratio_gain * cut;
+        const int k = render->count++;
+        float s, c;
+        mbe_sincosf(model->phase[l] + ratio_phase, &s, &c);
+        render->real[k] = amplitude * c;
+        render->imag[k] = amplitude * s;
+        mbe_sincosf(w, &render->step_s[k], &render->step_c[k]);
+        render->harmonic[k] = (short)l;
+    }
+}
+
 /* A model's bands in `state` under the frame's low band (`low`). */
 static void
 prepare_band_render(const struct mbe_subframe_model* model, float voiced_gain, int state, const struct low_band* low,
                     float corner, struct rendered_model* render) {
-    if (low->dvsi) {
+    if (low->dvsi == MBE_LOW_BAND_DVSI_RATIO) {
+        prepare_render_ratio(model, voiced_gain, state, corner, render);
+    } else if (low->dvsi) {
         prepare_render_dvsi(model, voiced_gain, state, corner, render);
     } else {
         prepare_render(model, voiced_gain, state, render);
@@ -2570,12 +2648,13 @@ row_mask(const struct mbe_pulsed_row* word, int pattern) {
 }
 
 /* Whether a model is a frame of `word`'s row and code: no voiced band (as the
- * synthesis renders it, after adaptive smoothing, which can voice a harmonic:
- * then it is not), a pitch that is positive and normal, and the band-grid
+ * synthesis renders it: a caller's model can have one, and then it is not;
+ * rate 33's adaptive smoothing voices no band), a pitch that is positive and normal, and the band-grid
  * model of the word's code by the decoder's own grid function
  * (mbe_ambe2450_pulsed_row_model(), mbe_pulsed.h): the harmonic count equal
- * and the pitch equal by bit pattern. A word on any other model (another code's
- * L, a voiced model, a pitch a unit in the last place off) plays as no word. */
+ * and the pitch equal by bit pattern (56 bands, one model for every code). A
+ * word on any other model (an earlier release's grid of fewer than 56 bands,
+ * a voiced model, a pitch a unit in the last place off) plays as no word. */
 static int
 row_model(const mbe_parms* mp, const struct mbe_pulsed_row* word) {
     return !model_has_voiced_band(mp) && positive_normal(&mp->w0)
@@ -2708,13 +2787,15 @@ pulsed_rows(const mbe_parms* cur_mp, const mbe_parms* prev_mp, int from_silence,
  * plays no speech from before them. Returns 0 when a harmonic count is not
  * 1..56. */
 static int
-prepare_frame(const mbe_parms* cur_mp, const mbe_parms* prev_mp, int from_silence, enum mbe_voiced_synthesis rendering,
-              struct mbe_subframe_model models[3], struct pulse_train* train, struct pulsed_reading* pulsed) {
+prepare_frame(const mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_synthesis_start start,
+              enum mbe_voiced_synthesis rendering, struct mbe_subframe_model models[3], struct pulse_train* train,
+              struct pulsed_reading* pulsed) {
+    const int from_silence = (start == MBE_SYNTHESIS_FROM_SILENCE);
     if (!frame_accepted(cur_mp, prev_mp)) {
         return 0;
     }
     mbe_subframe_rendered_own_model(prev_mp, rendering, &models[0]);
-    mbe_subframe_mid_model(prev_mp, cur_mp, starts_late(cur_mp, prev_mp, rendering), rendering, &models[1]);
+    mbe_subframe_mid_model(prev_mp, cur_mp, starts_late(cur_mp, prev_mp, rendering), start, rendering, &models[1]);
     mbe_subframe_rendered_own_model(cur_mp, rendering, &models[2]);
     if (from_silence) {
         silence_model(&models[0]);
@@ -2763,7 +2844,7 @@ mark_rendered_model(mbe_parms* cur_mp, enum mbe_voiced_synthesis rendering) {
 
 void
 mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* prev_mp, mbe_fft_plan* plan,
-                         float voiced_gain, int from_silence, enum mbe_voiced_synthesis rendering) {
+                         float voiced_gain, enum mbe_synthesis_start how, enum mbe_voiced_synthesis rendering) {
     struct mbe_subframe_model models[3]; /* the last frame's own, mid-frame, this frame's own */
     struct rendered_model renders[3], pulsed[3];
     struct mbe_unvoiced_subframe noise[2];
@@ -2775,7 +2856,7 @@ mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* pr
         return;
     }
     mark_rendered_model(cur_mp, rendering);
-    if (!prepare_frame(cur_mp, prev_mp, from_silence, rendering, models, &train, &reading)) {
+    if (!prepare_frame(cur_mp, prev_mp, how, rendering, models, &train, &reading)) {
         return;
     }
     prepare_low_band(cur_mp, prev_mp, rendering, &low);
@@ -2796,8 +2877,8 @@ mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* pr
     unvoiced_subframe(&models[2], &low, low.corner[2], &noise[1]);
     /* Reads prev_mp's overlap and noise state before cur_mp's are written. */
     if (plan != NULL) {
-        mbe_synthesizeUnvoicedSubframes(aout_buf, cur_mp, from_silence ? &no_overlap : prev_mp, plan, &noise[0],
-                                        &noise[1]);
+        mbe_synthesizeUnvoicedSubframes(aout_buf, cur_mp, (how == MBE_SYNTHESIS_FROM_SILENCE) ? &no_overlap : prev_mp,
+                                        plan, &noise[0], &noise[1]);
     } else {
         mbe_dvsi_noise_skip_frame(cur_mp);
     }
@@ -2805,7 +2886,7 @@ mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* pr
 }
 
 void
-mbe_advance_subframes(mbe_parms* cur_mp, const mbe_parms* prev_mp, int from_silence,
+mbe_advance_subframes(mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_synthesis_start start,
                       enum mbe_voiced_synthesis rendering) {
     struct mbe_subframe_model models[3];
     struct pulse_train train;
@@ -2816,7 +2897,7 @@ mbe_advance_subframes(mbe_parms* cur_mp, const mbe_parms* prev_mp, int from_sile
         return;
     }
     mark_rendered_model(cur_mp, rendering);
-    if (!prepare_frame(cur_mp, prev_mp, from_silence, rendering, models, &train, &reading)) {
+    if (!prepare_frame(cur_mp, prev_mp, start, rendering, models, &train, &reading)) {
         return;
     }
     prepare_low_band(cur_mp, prev_mp, rendering, &low);

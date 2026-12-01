@@ -89,6 +89,18 @@ void mbe_applyAdaptiveSmoothingWithRm0Limit(mbe_parms* cur_mp, const mbe_parms* 
                                             enum mbe_amplitude_limit limit);
 
 /**
+ * @brief mbe_applyAdaptiveSmoothingWithRm0Limit() without the voicing of eqs
+ *        111-113: the smoothed energy, the amplitude threshold and the scaling
+ *        as there, the model's Vl[0..56] left as they were.
+ *
+ * Rate 33's rendering (docs/dvsi-parity.md, "Rate 33: adaptive smoothing
+ * voices no band"): under channel errors TIA-102.BABA voices every band whose
+ * magnitude passes the threshold; DVSI's rate-33 decoder does not.
+ */
+void mbe_applyAdaptiveSmoothingKeepingVoicing(mbe_parms* cur_mp, const mbe_parms* prev_mp, float rm0,
+                                              enum mbe_amplitude_limit limit);
+
+/**
  * @brief Apply spectral amplitude enhancement and return pre-enhancement RM0.
  * @param cur_mp In/out parameter set to enhance.
  * @param high_band_gain Height of the high-band shelf applied afterwards (1 for none).
@@ -215,6 +227,14 @@ enum mbe_synthesis_start {
      * MBE_FRAME_MARK_PREVIOUS_HELD (a rate-33 silence frame) does not hold a
      * previous model that was not heard: it rises from silence to its own. */
     MBE_SYNTHESIS_FROM_SILENCE,
+    /** As MBE_SYNTHESIS_CONTINUES, from a rate-33 silence frame that was heard,
+     * in the rate-33 rendering (any other takes it as
+     * MBE_SYNTHESIS_CONTINUES): the silence model enters the mid-frame mean
+     * as if decoded at a fixed gain (mbe_ambe2450_silence_mean_shift();
+     * docs/dvsi-parity.md, "Rate 33: the frame after a silence frame"). The
+     * rate-33 processor passes it to the audible synthesis of a decoded voice
+     * frame alone. */
+    MBE_SYNTHESIS_AFTER_SILENCE_FRAME,
 };
 
 /** Whether the synthesis core (or a tone renderer) limits the frame it

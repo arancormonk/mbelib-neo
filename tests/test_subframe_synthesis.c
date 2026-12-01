@@ -203,7 +203,8 @@ next_frame_as(float out[160], mbe_parms* last, const mbe_parms* model, int from_
     copy_amplitudes(&cur, model);
     mbe_set_frame_mark(&cur, mbe_frame_mark(model));
     memset(out, 0, 160 * sizeof(float));
-    mbe_synthesize_subframes(out, &cur, last, NULL, 1.0f, from_silence, rendering);
+    mbe_synthesize_subframes(out, &cur, last, NULL, 1.0f,
+                             from_silence ? MBE_SYNTHESIS_FROM_SILENCE : MBE_SYNTHESIS_CONTINUES, rendering);
     *last = cur;
 }
 
@@ -219,7 +220,8 @@ next_frame_with_word(float out[160], mbe_parms* last, const mbe_parms* model, in
     copy_amplitudes(&cur, model);
     cur.PHIl[0] = model->PHIl[0];
     memset(out, 0, 160 * sizeof(float));
-    mbe_synthesize_subframes(out, &cur, last, NULL, 1.0f, from_silence, rendering);
+    mbe_synthesize_subframes(out, &cur, last, NULL, 1.0f,
+                             from_silence ? MBE_SYNTHESIS_FROM_SILENCE : MBE_SYNTHESIS_CONTINUES, rendering);
     *last = cur;
 }
 
@@ -335,20 +337,26 @@ same_bits(const float* a, const float* b, int n) {
 
 /* The low band every subframe rendering plays, from its statement
  * (mbe_low_band.h, mbe_adaptive.h; docs/dvsi-parity.md, "DVSI's low band"), in
- * double. D-STAR's, P25's and rate 33's renderings: a third-order Butterworth
- * high-pass at 75 Hz, H(s) = s^3 / ((s + 1)(s^2 + s + 1)) at s = j hz / 75, and
- * the adaptive cut, (f / corner)^2 on a band under the corner; ProVoice's
- * (and every other value's): a second-order Butterworth high-pass at 100 Hz,
- * H(s) = s^2 / (s^2 + sqrt2 s + 1) at s = j hz / 100, and no cut. */
+ * double. D-STAR's and P25's renderings: a third-order Butterworth high-pass
+ * at 75 Hz, H(s) = s^3 / ((s + 1)(s^2 + s + 1)) at s = j hz / 75, and the
+ * adaptive cut, (f / corner)^2 on a band under the corner; rate 33's: the same
+ * cut, and in place of H its ratio to the filter over time that runs on the
+ * rate-33 output (H through the bilinear transform at 8 kHz prewarped at 75
+ * Hz: H at the warped frequency 75 tan(pi hz / 8000) / tan(pi 75 / 8000)), so
+ * H(hz) / H(warped), each factor as below (not the library's closed form);
+ * ProVoice's (and every other value's): a second-order Butterworth high-pass
+ * at 100 Hz, H(s) = s^2 / (s^2 + sqrt2 s + 1) at s = j hz / 100, and no cut. */
 struct reference_band {
-    int dvsi;      /* DVSI's filter and the cut */
+    int dvsi;      /* DVSI's filter and the cut: 1, or 2 for rate 33's ratio */
     double corner; /* the cut's corner, Hz; 0 for none */
 };
 
 static int
 reference_dvsi_band(enum mbe_voiced_synthesis rendering) {
-    return rendering == MBE_VOICED_SYNTHESIS_DVSI || rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE
-           || rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450;
+    if (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) {
+        return 2;
+    }
+    return rendering == MBE_VOICED_SYNTHESIS_DVSI || rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE;
 }
 
 /* A rendering's low band with no cut (a stream whose corner lies under every
@@ -428,13 +436,25 @@ reference_band_hz(const struct reference_band* band, float w0, int l) {
     return band->dvsi ? (double)reference_knee_hz(w0, l) : (double)w0 * l * 8000.0 / (2.0 * M_PI);
 }
 
+/* The frequency at which the filter over time responds as H does at hz. */
+static double
+reference_warped_hz(double hz) {
+    return 75.0 * tan(M_PI * hz / 8000.0) / tan(M_PI * 75.0 / 8000.0);
+}
+
 static double
 reference_band_gain(const struct reference_band* band, double hz) {
+    if (band->dvsi == 2) {
+        return reference_third_order_gain(hz) / reference_third_order_gain(reference_warped_hz(hz));
+    }
     return band->dvsi ? reference_third_order_gain(hz) : reference_second_order_gain(hz);
 }
 
 static double
 reference_band_phase(const struct reference_band* band, double hz) {
+    if (band->dvsi == 2) {
+        return reference_third_order_phase(hz) - reference_third_order_phase(reference_warped_hz(hz));
+    }
     return band->dvsi ? reference_third_order_phase(hz) : reference_second_order_phase(hz);
 }
 
@@ -713,8 +733,8 @@ test_steady_model_is_its_harmonics(void) {
     mbe_parms a = last, b = last, a_prev = last, b_prev = last;
     memset(unit, 0, sizeof(unit));
     memset(scaled, 0, sizeof(scaled));
-    mbe_synthesize_subframes(unit, &a, &a_prev, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI);
-    mbe_synthesize_subframes(scaled, &b, &b_prev, NULL, 1.25f, 0, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(unit, &a, &a_prev, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(scaled, &b, &b_prev, NULL, 1.25f, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
     for (int n = 0; n < 160; ++n) {
         assert(fabs((double)scaled[n] - 1.25 * (double)unit[n]) <= 1e-4 * (1.0 + fabs((double)unit[n])));
     }
@@ -786,7 +806,15 @@ test_late_onset(void) {
     float other_out[160];
     next_frame_as(out, &last, &voiced, 0, rate33);
     next_frame(other_out, &other, &voiced);
-    assert(same_bits(out, other_out, 160) && same_bits(last.noiseOverlap, other.noiseOverlap, 96));
+    /* The train and the state as D-STAR's rendering leaves them, and both
+     * silent over the first subframe; the samples differ by the band response
+     * (rate 33 renders its filter's ratio to the filter over time, which runs
+     * on its output, in place of the analog filter's phase and gain). */
+    assert(same_bits(last.noiseOverlap, other.noiseOverlap, 96));
+    for (int n = 0; n < 80; ++n) {
+        assert(other_out[n] == 0.0f);
+    }
+    assert(other_out[100] != 0.0f);
     assert(fabs(cycles_apart(pulse_phase(&last), cycles_of(230.0, 80.0))) < 1e-5);
     assert(last.noiseOverlap[0] == 3.0f);
     assert(last.noiseOverlap[3] == -80.0f);
@@ -804,7 +832,7 @@ test_late_onset(void) {
     next_frame_as(out, &marked, &voiced, 0, rate33);
     assert(fabs(cycles_apart(pulse_phase(&marked), phase + cycles_of(200.0, 80.0) + cycles_of(230.0, 80.0))) < 1e-5);
     struct mbe_subframe_model mid;
-    mbe_subframe_mid_model(&last, &voiced, 1, rate33, &mid);
+    mbe_subframe_mid_model(&last, &voiced, 1, MBE_SYNTHESIS_CONTINUES, rate33, &mid);
     assert(!mid.any_voiced);
     next_frame(other_out, &other_marked, &voiced);
     mbe_set_frame_mark(&voiced, MBE_FRAME_MARK_NONE);
@@ -2953,7 +2981,7 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
          * in the others after a frame with no voiced band. */
         const int late = mark == MBE_FRAME_MARK_LATE_ONSET
                          && (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450 || !reference_voiced(&last));
-        mbe_subframe_mid_model(&last, &cur, late, rendering, &models[1]);
+        mbe_subframe_mid_model(&last, &cur, late, MBE_SYNTHESIS_CONTINUES, rendering, &models[1]);
         reference_own_model(&cur, &models[2]);
         reference_own_voicing(&cur, rendering, &models[2]);
         check_own_model(&cur, rendering, &models[2]);
@@ -3114,7 +3142,9 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         assert(fabs(cycles_apart(pulse_phase(&last), train.phase)) < 1e-4);
         assert(stored_as(&last, &stream, rendering));
         assert(stored_row_as(&last, &rows));
-        assert(reference_tracker_next(&tracker, &last, &cur, rendering));
+        const int tracked = reference_tracker_next(&tracker, &last, &cur, rendering);
+        assert(tracked);
+        (void)tracked;
     }
     assert(worst < 0.05);
     const struct waveform_levels levels = {sqrt(energy / (160.0 * (double)frame_count)),
@@ -3201,7 +3231,7 @@ test_octave_steps(void) {
         mbe_parms step;
         set_model(&step, to, (int)(3800.0 / to) < 56 ? (int)(3800.0 / to) : 56, 9, 16.0f);
         mbe_parms advanced = with_model(&last, &step);
-        mbe_advance_subframes(&advanced, &last, 0, MBE_VOICED_SYNTHESIS_DVSI);
+        mbe_advance_subframes(&advanced, &last, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
         next_frame(out, &last, &step);
         const double want = cases[i].octave ? rule : glide;
         assert(fabs(cycles_apart(pulse_phase(&last), want)) < 1e-5);
@@ -3239,7 +3269,7 @@ test_stored_phase_range(void) {
     mbe_set_frame_mark(&step, MBE_FRAME_MARK_TONE);
     mbe_parms advanced = with_model(&last, &step);
     mbe_set_frame_mark(&advanced, MBE_FRAME_MARK_TONE);
-    mbe_advance_subframes(&advanced, &last, 0, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_advance_subframes(&advanced, &last, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
     next_frame(out, &last, &step);
     assert(fabs(cycles_apart(pulse_phase(&last), 0.0)) < 1e-6);
     assert(stored_phase_in_range(&last));
@@ -3278,7 +3308,7 @@ same_model(const struct mbe_subframe_model* a, const struct mbe_subframe_model* 
 static int
 mid_is_voiced_as(const mbe_parms* before, const mbe_parms* frame, enum mbe_voiced_synthesis rendering) {
     struct mbe_subframe_model mid;
-    mbe_subframe_mid_model(before, frame, 0, rendering, &mid);
+    mbe_subframe_mid_model(before, frame, 0, MBE_SYNTHESIS_CONTINUES, rendering, &mid);
     return mid.any_voiced;
 }
 
@@ -3312,7 +3342,7 @@ test_voicing_held_by_columns_without_a_pitch(void) {
     assert(mid_is_voiced(&last, &unvoiced));
 
     struct mbe_subframe_model mid;
-    mbe_subframe_mid_model(&last, &unvoiced, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&last, &unvoiced, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     assert(same_bits(&mid.w0, &voiced.w0, 1));
     for (int l = 1; l <= mid.L; ++l) {
         assert(mid.voiced[l] == ((l <= 9) ? 1 : 0));
@@ -3357,7 +3387,7 @@ test_voicing_held_by_columns_without_a_pitch(void) {
     const enum mbe_voiced_synthesis p25 = MBE_VOICED_SYNTHESIS_DVSI_IMBE;
     mbe_set_frame_mark(&unvoiced, MBE_FRAME_MARK_PITCH_ABSENT);
     set_model(&last, 8000.0 / 47.25, 21, 3, 16.0f);
-    mbe_subframe_mid_model(&last, &unvoiced, 0, p25, &mid);
+    mbe_subframe_mid_model(&last, &unvoiced, 0, MBE_SYNTHESIS_CONTINUES, p25, &mid);
     for (int l = 1; l <= mid.L; ++l) {
         assert(mid.voiced[l] == ((l <= 2) ? 1 : 0));
     }
@@ -3368,7 +3398,7 @@ test_voicing_held_by_columns_without_a_pitch(void) {
     for (int l = 7; l <= 12; ++l) {
         last.Vl[l] = 1;
     }
-    mbe_subframe_mid_model(&last, &unvoiced, 0, p25, &mid);
+    mbe_subframe_mid_model(&last, &unvoiced, 0, MBE_SYNTHESIS_CONTINUES, p25, &mid);
     for (int l = 1; l <= mid.L; ++l) {
         assert(mid.voiced[l] == ((l >= 8 && l <= 11) ? 1 : 0));
     }
@@ -3377,9 +3407,9 @@ test_voicing_held_by_columns_without_a_pitch(void) {
     struct mbe_subframe_model plain;
     set_model(&last, 157.0, 23, 12, 16.0f);
     unvoiced.Vl[2] = 1;
-    mbe_subframe_mid_model(&last, &unvoiced, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&last, &unvoiced, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     mbe_set_frame_mark(&unvoiced, MBE_FRAME_MARK_NONE);
-    mbe_subframe_mid_model(&last, &unvoiced, 0, MBE_VOICED_SYNTHESIS_DVSI, &plain);
+    mbe_subframe_mid_model(&last, &unvoiced, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &plain);
     assert(mid.any_voiced && same_model(&mid, &plain));
 }
 
@@ -3396,7 +3426,7 @@ test_mid_model(void) {
      * geometric mean of the two frames'. */
     set_model(&prev, 151.0, 24, 24, 10.0f);
     set_model(&cur, 181.0, 20, 10, 20.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     const double w0 = sqrt((double)prev.w0 * (double)cur.w0);
     assert(fabs((double)mid.w0 - (double)reference_dstar_mid_pitch(prev.w0, cur.w0)) < 1e-6);
     assert(mid.L == 22 && mid.any_voiced);
@@ -3430,7 +3460,7 @@ test_mid_model(void) {
     }
     for (int r = 0; r < 2; ++r) {
         const enum mbe_voiced_synthesis rendering = r ? MBE_VOICED_SYNTHESIS_DVSI_IMBE : MBE_VOICED_SYNTHESIS_DVSI;
-        mbe_subframe_mid_model(&prev, &cur, 0, rendering, &mid);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &mid);
         assert(mid.L == 22 && mid.voiced[3] == 1);
         const double position = r ? 3.0 * (double)mid.w0 / (double)prev.w0 : 3.0 * 24.0 / 22.0;
         const int below = (int)position;
@@ -3441,26 +3471,26 @@ test_mid_model(void) {
 
     /* Only one frame with a voiced band: its pitch. Neither: between them. */
     set_model(&prev, 151.0, 24, 0, 10.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     assert(same_bits(&mid.w0, &cur.w0, 1) && mid.any_voiced);
     set_model(&prev, 151.0, 24, 24, 10.0f);
     set_model(&cur, 181.0, 20, 0, 20.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     assert(same_bits(&mid.w0, &prev.w0, 1) && !mid.any_voiced);
     set_model(&prev, 151.0, 24, 0, 10.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     assert(fabs((double)mid.w0 - w0) < 1e-6 && !mid.any_voiced);
     assert(fabs((double)mid.magnitude[5] / sqrt(200.0) - 1.0) < 1e-4);
 
     /* A late onset has no voiced band at mid-frame; its bands are noise. */
     set_model(&cur, 181.0, 20, 20, 20.0f);
-    mbe_subframe_mid_model(&prev, &cur, 1, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 1, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     assert(!mid.any_voiced && mid.voiced[1] == 0 && mid.magnitude[1] > 0.0f);
 
     /* A band silent in either frame is silent at mid-frame. */
     prev.Ml[4] = 0.0f;
     prev.Ml[5] = 0.0f;
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     int silent = 0;
     for (int l = 1; l <= mid.L; ++l) {
         silent += mid.magnitude[l] == 0.0f;
@@ -3569,14 +3599,14 @@ test_mid_model_phases(void) {
             MBE_VOICED_SYNTHESIS_DVSI, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_VOICED_SYNTHESIS_DVSI_IMBE,
             MBE_VOICED_SYNTHESIS_DVSI_PROVOICE};
 
-        mbe_subframe_mid_model(&prev, &cur, 0, renderings[r], &mid);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, renderings[r], &mid);
         assert(mid.L == 22 && fabs((double)mid.w0 - sqrt((double)prev.w0 * (double)cur.w0)) < 2.0e-3 * (double)mid.w0);
         reference_mid_phases(&prev, &cur, (double)mid.w0, mid.L, renderings[r], want);
         for (int l = 1; l <= 56; ++l) {
             assert(fabs((double)mid.phase[l] - want[l]) < 1e-4);
         }
     }
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     /* Harmonic 1 lies below the current frame's first and harmonic 22 above
      * its last: its end harmonics' values hold there. */
     assert(mid.w0 < cur.w0 && 22.0f * mid.w0 > 20.0f * cur.w0);
@@ -3586,7 +3616,7 @@ test_mid_model_phases(void) {
         prev.Ml[l] *= 3.0f;
         cur.Ml[l] *= 3.0f;
     }
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &shelved);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &shelved);
     assert(same_bits(mid.phase, shelved.phase, 57) && !same_bits(mid.magnitude, shelved.magnitude, 57));
 }
 
@@ -3803,7 +3833,7 @@ test_mid_model_reads_by_position(int inexact) {
         const mbe_parms* frames[2] = {&prev, &cur};
         for (int r = 0; r < 4; ++r) {
             struct mbe_subframe_model model;
-            mbe_subframe_mid_model(&prev, &cur, 0, renderings[r], &model);
+            mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, renderings[r], &model);
             assert(model.L >= 1 && model.L <= 56 && positive_normal_bits(model.w0));
             float by_position[2][57] = {{0.0f}}, by_frequency[2][57] = {{0.0f}};
             for (int l = 1; l <= model.L; ++l) {
@@ -3849,7 +3879,7 @@ frame_is_finite(const float* out, const mbe_parms* cur, const mbe_parms* prev) {
     struct mbe_subframe_model model;
     mbe_subframe_own_model(cur, &model);
     int finite = all_finite(&model.phase[1], 56);
-    mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &model);
+    mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &model);
     finite &= all_finite(&model.phase[1], 56);
     return finite && all_finite(out, 160) && all_finite(&cur->PSIl[1], 56) && all_finite(&cur->PHIl[1], 56)
            && all_finite(cur->noiseOverlap, 96) && all_finite(cur->previousUw, 256);
@@ -3889,13 +3919,16 @@ test_untrusted_log2_amplitudes(void) {
                 cur = last;
                 copy_amplitudes(&cur, (which != 0) ? &bad : &good);
                 memset(out, 0, sizeof(out));
-                mbe_synthesize_subframes(out, &cur, &last, plan, 1.0f, from_silence, MBE_VOICED_SYNTHESIS_DVSI);
+                mbe_synthesize_subframes(out, &cur, &last, plan, 1.0f,
+                                         from_silence ? MBE_SYNTHESIS_FROM_SILENCE : MBE_SYNTHESIS_CONTINUES,
+                                         MBE_VOICED_SYNTHESIS_DVSI);
                 assert(frame_is_finite(out, &cur, &last));
                 last = cur;
                 cur = last;
                 copy_amplitudes(&cur, &good);
                 memset(out, 0, sizeof(out));
-                mbe_synthesize_subframes(out, &cur, &last, plan, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI);
+                mbe_synthesize_subframes(out, &cur, &last, plan, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                                         MBE_VOICED_SYNTHESIS_DVSI);
                 assert(frame_is_finite(out, &cur, &last));
             }
         }
@@ -3956,7 +3989,7 @@ test_previous_model_held(void) {
             set_model(&cur, 250.0, 15, cur_voiced, 1.6f);
             mbe_set_frame_mark(&cur, MBE_FRAME_MARK_PREVIOUS_HELD);
             for (int late = 0; late < 2; ++late) {
-                mbe_subframe_mid_model(&prev, &cur, late, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+                mbe_subframe_mid_model(&prev, &cur, late, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
                 assert(same_model(&mid, &own));
             }
         }
@@ -3964,7 +3997,7 @@ test_previous_model_held(void) {
          * no voiced band and no pitch meets the two frames' magnitudes. */
         set_model(&cur, 250.0, 15, 0, 1.6f);
         mbe_set_frame_mark(&cur, MBE_FRAME_MARK_PITCH_ABSENT);
-        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
         assert(!same_model(&mid, &own));
     }
 
@@ -3989,8 +4022,8 @@ test_previous_model_held(void) {
     mbe_set_frame_mark(&rendered, MBE_FRAME_MARK_PREVIOUS_HELD);
     mbe_set_frame_mark(&advanced, MBE_FRAME_MARK_PREVIOUS_HELD);
     memset(out, 0, sizeof(out));
-    mbe_synthesize_subframes(out, &rendered, &last, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI);
-    mbe_advance_subframes(&advanced, &last, 0, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(out, &rendered, &last, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_advance_subframes(&advanced, &last, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
     assert(same_bits(rendered.PSIl, advanced.PSIl, 57));
     assert(same_bits(rendered.PHIl, advanced.PHIl, 57));
     assert(same_bits(rendered.noiseOverlap, advanced.noiseOverlap, 96));
@@ -4065,8 +4098,8 @@ test_muted_frame_advances(enum mbe_voiced_synthesis rendering) {
     copy_amplitudes(&rendered, &model);
     copy_amplitudes(&advanced, &model);
     memset(out, 0, sizeof(out));
-    mbe_synthesize_subframes(out, &rendered, &last, NULL, 1.0f, 0, rendering);
-    mbe_advance_subframes(&advanced, &last, 0, rendering);
+    mbe_synthesize_subframes(out, &rendered, &last, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, rendering);
+    mbe_advance_subframes(&advanced, &last, MBE_SYNTHESIS_CONTINUES, rendering);
     assert(same_bits(rendered.PSIl, advanced.PSIl, 57));
     assert(same_bits(rendered.PHIl, advanced.PHIl, 57));
     assert(same_bits(rendered.noiseOverlap, advanced.noiseOverlap, 96));
@@ -4078,7 +4111,7 @@ test_muted_frame_advances(enum mbe_voiced_synthesis rendering) {
     assert(plan != NULL);
     mbe_parms whole = with_model(&last, &model);
     memset(out, 0, sizeof(out));
-    mbe_synthesize_subframes(out, &whole, &last, plan, 1.0f, 0, rendering);
+    mbe_synthesize_subframes(out, &whole, &last, plan, 1.0f, MBE_SYNTHESIS_CONTINUES, rendering);
     mbe_fft_plan_free(plan);
     assert(same_bits(whole.PSIl, advanced.PSIl, 57) && same_bits(whole.PHIl, advanced.PHIl, 57));
     assert(same_bits(whole.noiseOverlap, advanced.noiseOverlap, 96));
@@ -4119,7 +4152,7 @@ test_muted_frame_advances(enum mbe_voiced_synthesis rendering) {
     const enum mbe_voiced_synthesis others = (rendering == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450)
                                                  ? MBE_VOICED_SYNTHESIS_DVSI
                                                  : MBE_VOICED_SYNTHESIS_DVSI_AMBE2450;
-    mbe_advance_subframes(&other, &last, 0, others);
+    mbe_advance_subframes(&other, &last, MBE_SYNTHESIS_CONTINUES, others);
     const double mine = (double)reference_voiced_mid_pitch(rendering, last.w0, model.w0);
     const double theirs = (double)reference_voiced_mid_pitch(others, last.w0, model.w0);
     const double offset = 80.0 * (mine - theirs) / (2.0 * M_PI);
@@ -4163,7 +4196,7 @@ test_advance_follows_the_marks(enum mbe_voiced_synthesis rendering) {
         mbe_set_frame_mark(&model, frames[f].mark);
         mbe_parms advanced = with_model(&last, &model);
         mbe_set_frame_mark(&advanced, frames[f].mark);
-        mbe_advance_subframes(&advanced, &last, 0, rendering);
+        mbe_advance_subframes(&advanced, &last, MBE_SYNTHESIS_CONTINUES, rendering);
         next_frame_as(out, &last, &model, 0, rendering);
         assert(same_bits(last.PSIl, advanced.PSIl, 57));
         assert(same_bits(last.PHIl, advanced.PHIl, 57));
@@ -4236,7 +4269,7 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
         }
         prev = cur;
         prev.Vl[20] = 0;
-        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
         assert(same_bits(&model.w0, &cur.w0, 1));
     }
     /* Pitches off the grid, the pitch stepping either way, and the smallest step. */
@@ -4246,32 +4279,32 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
         if (order == 2) {
             cur.w0 = nextafterf(prev.w0, 1.0f);
         }
-        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
         const double steps = away_from_floor_edge(reference_r33_mid_steps((double)prev.w0, (double)cur.w0));
         assert(pitch_is(model.w0, reference_r33_mid_pitch(prev.w0, cur.w0), inexact));
         /* On the grid: a whole number of steps (within the float's rounding). */
         const double on_grid = (double)model.w0 * 524288.0 / (2.0 * M_PI);
         assert(fabs(on_grid - floor(steps)) < 1.0e-6 * on_grid);
         (void)on_grid;
-        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
         assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
-        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
         assert(pitch_is(model.w0, (float)reference_p25_mid_pitch((double)prev.w0, (double)cur.w0), inexact));
     }
     /* One frame without a voiced band: the voiced frame's pitch. */
     blank_model(&prev, 150.0, 24, 0, 10.0f);
     blank_model(&cur, 180.0, 20, 10, 20.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
     assert(same_bits(&model.w0, &cur.w0, 1));
     blank_model(&prev, 150.0, 24, 20, 10.0f);
     blank_model(&cur, 180.0, 20, 0, 20.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
     assert(same_bits(&model.w0, &prev.w0, 1));
     /* An unvoiced frame carrying its pitch, and two unvoiced frames: sqrtf. */
     blank_model(&prev, 150.0, 24, 0, 10.0f);
     mbe_set_frame_mark(&prev, MBE_FRAME_MARK_PITCH_CARRIES);
     blank_model(&cur, 180.0, 20, 10, 20.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
     assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
     /* The mark on a voiced frame before a voiced one changes nothing: the
      * floored parabola applies. */
@@ -4282,19 +4315,19 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
         voiced_prev.w0 = 0.14f;
         voiced_cur.w0 = 0.08f;
         mbe_set_frame_mark(&voiced_prev, MBE_FRAME_MARK_PITCH_CARRIES);
-        mbe_subframe_mid_model(&voiced_prev, &voiced_cur, 0, r33, &model);
+        mbe_subframe_mid_model(&voiced_prev, &voiced_cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
         assert(pitch_is(model.w0, reference_r33_mid_pitch(voiced_prev.w0, voiced_cur.w0), inexact));
         assert(!pitch_is(model.w0, sqrtf(voiced_prev.w0 * voiced_cur.w0), 0));
     }
     blank_model(&cur, 180.0, 20, 0, 20.0f);
     mbe_set_frame_mark(&prev, MBE_FRAME_MARK_NONE);
-    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
     assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
     /* A silence frame holds the model before. */
     blank_model(&prev, 150.0, 24, 20, 10.0f);
     blank_model(&cur, 250.0, 15, 0, 1.6f);
     mbe_set_frame_mark(&cur, MBE_FRAME_MARK_PREVIOUS_HELD);
-    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
     assert(same_bits(&model.w0, &prev.w0, 1));
 
     /* Caller pitches of every float class, in either frame (+-0, positive and
@@ -4313,7 +4346,7 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
             blank_model(&prev, 150.0, 24, 20, 10.0f);
             blank_model(&cur, 180.0, 20, 10, 20.0f);
             memcpy(which ? &cur.w0 : &prev.w0, &classes[i], sizeof(float));
-            mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+            mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
             uint32_t bits;
             memcpy(&bits, &model.w0, sizeof(bits));
             assert(bits == 0u && !model.any_voiced);
@@ -4327,7 +4360,7 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
         blank_model(&cur, 180.0, 20, 10, 20.0f);
         prev.w0 = big * scale[i][0];
         cur.w0 = big * scale[i][1];
-        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
         const float want = reference_r33_mid_pitch(prev.w0, cur.w0);
         uint32_t bits, want_bits;
         memcpy(&bits, &model.w0, sizeof(bits));
@@ -4350,7 +4383,7 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
         blank_model(&cur, 180.0, 20, 10, 20.0f);
         memcpy(&prev.w0, &top[i][0], sizeof(prev.w0));
         memcpy(&cur.w0, &top[i][1], sizeof(cur.w0));
-        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
         const double product = (double)prev.w0 * (double)cur.w0 / (4.0 * M_PI * M_PI);
         if (i < 2) {
             assert(product < 18446744073709551616.0 * (1.0 - 1.0e-8));
@@ -4367,14 +4400,14 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
         }
         (void)product;
         float out[160] = {0};
-        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, r33);
+        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, r33);
         assert(all_finite(out, 160));
     }
     blank_model(&prev, 150.0, 24, 20, 10.0f);
     blank_model(&cur, 180.0, 20, 10, 20.0f);
     prev.w0 = 1.0e-6f;
     cur.w0 = 2.0e-6f;
-    mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
     assert(is_plus_zero(model.w0) && !model.any_voiced);
     assert(none == (2 * 14) + 2 + 2);
     (void)none;
@@ -4388,12 +4421,12 @@ test_ambe2450_mid_pitch(int tolerant, int inexact) {
         blank_model(&cur, 180.0, 20, 10, 20.0f);
         memcpy(&prev.w0, &ends[i][0], sizeof(prev.w0));
         memcpy(&cur.w0, &ends[i][1], sizeof(cur.w0));
-        mbe_subframe_mid_model(&prev, &cur, 0, r33, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &model);
         uint32_t bits;
         memcpy(&bits, &model.w0, sizeof(bits));
         assert(bits == 0u || (bits >= UINT32_C(0x00800000) && bits <= UINT32_C(0x7F7FFFFF)));
         float out[160] = {0};
-        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, r33);
+        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, r33);
         assert(all_finite(out, 160));
     }
 }
@@ -4429,7 +4462,7 @@ test_ambe2450_mid_pitch_codes(int tolerant, int inexact) {
             const mbe_parms* cur = &code[b];
             const int shorter = (prev->L < cur->L) ? prev->L : cur->L;
             const int longer = (prev->L < cur->L) ? cur->L : prev->L;
-            mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &model);
+            mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &model);
             const double steps = reference_r33_mid_steps((double)prev->w0, (double)cur->w0);
             const double apart = fmin(steps - floor(steps), floor(steps) + 1.0 - steps);
             if (apart < least) {
@@ -4440,11 +4473,11 @@ test_ambe2450_mid_pitch_codes(int tolerant, int inexact) {
             const float want = reference_r33_mid_pitch(prev->w0, cur->w0);
             assert(same_bits(&model.w0, &want, 1));
             assert(model.L == reference_mid_count(want, shorter, longer));
-            mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
+            mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
             assert(same_or_an_ulp(model.w0, sqrtf(prev->w0 * cur->w0), tolerant));
             /* P25's: its floored parabola with the excess, bit for bit (the
              * floor lies far from these pitches' edges). */
-            mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
+            mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
             const float p25 = (float)reference_p25_mid_pitch((double)prev->w0, (double)cur->w0);
             assert(same_bits(&model.w0, &p25, 1));
         }
@@ -4551,7 +4584,7 @@ test_dstar_mid_pitch(int inexact) {
     for (int a = 0; a < 124; ++a) {
         for (int b = 0; b < 124; ++b) {
             struct mbe_subframe_model model;
-            mbe_subframe_mid_model(&code[a], &code[b], 0, dstar, &model);
+            mbe_subframe_mid_model(&code[a], &code[b], 0, MBE_SYNTHESIS_CONTINUES, dstar, &model);
             if (a == b) {
                 assert(same_bits(&model.w0, &code[a].w0, 1));
                 continue;
@@ -4574,7 +4607,7 @@ test_dstar_mid_pitch(int inexact) {
     blank_model(&prev, 150.0, 24, 0, 10.0f);
     mbe_set_frame_mark(&prev, MBE_FRAME_MARK_PITCH_CARRIES);
     blank_model(&cur, 180.0, 20, 10, 20.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, dstar, &model);
     assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
     /* The mark on a voiced frame before a voiced one changes nothing: the
      * excess applies (0.14 and 0.08 rad a sample, the caller's mark ignored). */
@@ -4583,19 +4616,19 @@ test_dstar_mid_pitch(int inexact) {
     prev.w0 = 0.14f;
     cur.w0 = 0.08f;
     mbe_set_frame_mark(&prev, MBE_FRAME_MARK_PITCH_CARRIES);
-    mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, dstar, &model);
     assert(pitch_is(model.w0, reference_dstar_mid_pitch(prev.w0, cur.w0), inexact));
     assert(!pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), 0));
     blank_model(&prev, 150.0, 24, 0, 10.0f);
     blank_model(&cur, 180.0, 20, 0, 20.0f);
     mbe_set_frame_mark(&prev, MBE_FRAME_MARK_NONE);
-    mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, dstar, &model);
     assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
     blank_model(&prev, 150.0, 24, 20, 10.0f);
     blank_model(&cur, 180.0, 20, 10, 20.0f);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &model);
     assert(pitch_is(model.w0, sqrtf(prev.w0 * cur.w0), inexact));
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &model);
     assert(pitch_is(model.w0, (float)reference_p25_mid_pitch((double)prev.w0, (double)cur.w0), inexact));
     /* Caller pitches of every float class, and the top of the range. */
     static const uint32_t classes[] = {0x00000000u, 0x80000000u, 0x00000001u, 0x007FFFFFu, 0x80000001u,
@@ -4606,7 +4639,7 @@ test_dstar_mid_pitch(int inexact) {
             blank_model(&prev, 150.0, 24, 20, 10.0f);
             blank_model(&cur, 180.0, 20, 10, 20.0f);
             memcpy(which ? &cur.w0 : &prev.w0, &classes[i], sizeof(float));
-            mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+            mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, dstar, &model);
             uint32_t bits;
             memcpy(&bits, &model.w0, sizeof(bits));
             assert(bits == 0u && !model.any_voiced);
@@ -4625,7 +4658,7 @@ test_dstar_mid_pitch(int inexact) {
         blank_model(&cur, 180.0, 20, 10, 20.0f);
         memcpy(&prev.w0, &top[i][0], sizeof(prev.w0));
         memcpy(&cur.w0, &top[i][1], sizeof(cur.w0));
-        mbe_subframe_mid_model(&prev, &cur, 0, dstar, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, dstar, &model);
         const double mean = sqrt((double)prev.w0 * (double)cur.w0) * (1.0 + TEST_DSTAR_MID_PITCH_EXCESS);
         if (i < 2) {
             assert(mean < (double)FLT_MAX * (1.0 - 3.0e-8));
@@ -4637,7 +4670,7 @@ test_dstar_mid_pitch(int inexact) {
         }
         (void)mean;
         float out[160] = {0};
-        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, 0, dstar);
+        mbe_synthesize_subframes(out, &cur, &prev, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, dstar);
         assert(all_finite(out, 160));
     }
 }
@@ -4681,7 +4714,7 @@ check_whole_positions(const float* w0s, const int* Ls, int codes, enum mbe_voice
                 struct mbe_subframe_model model;
                 whole_position_model(&prev, w0s[a], Ls[a], shaped == 0);
                 whole_position_model(&cur, w0s[b], Ls[b], shaped == 1);
-                mbe_subframe_mid_model(&prev, &cur, 0, rendering, &model);
+                mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &model);
                 const int frame_L = shaped ? Ls[b] : Ls[a];
                 for (int l = 1; l <= model.L; ++l) {
                     if (((l * frame_L) % model.L) != 0) {
@@ -4741,7 +4774,7 @@ test_mid_whole_positions(void) {
         whole_position_model(&cur, w0s[review[i].b0[1]], Ls[review[i].b0[1]], 0);
         prev.Ml[29] = 0.0f;
         assert(prev.L == 30 && cur.L == 56);
-        mbe_subframe_mid_model(&prev, &cur, 0, review[i].rendering, &model);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, review[i].rendering, &model);
         assert(model.L == 41);
         const float one = 1.0f;
         assert(same_bits(&model.magnitude[41], &one, 1));
@@ -4780,7 +4813,7 @@ test_mid_floor_before_factor(void) {
     prev.Ml[2] = 0.0f;
     cur.Ml[2] = ldexpf(1.0f, 15);
     struct mbe_subframe_model model;
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &model);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &model);
     assert(model.L == 3 && model.voiced[2] == 0);
     assert(is_plus_zero(model.magnitude[2]));
     /* The order matters here: the mean (in the test's reading) lies under the
@@ -4861,7 +4894,7 @@ held_from_silence(const mbe_parms* loud, double loud_peak) {
     held.noiseSeed = 4321.0f;
     take_model(&held, &silence, MBE_FRAME_MARK_PREVIOUS_HELD);
     memset(held_out, 0, sizeof(held_out));
-    mbe_synthesize_subframes(held_out, &held, loud, plan, 1.0f, 1, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(held_out, &held, loud, plan, 1.0f, MBE_SYNTHESIS_FROM_SILENCE, MBE_VOICED_SYNTHESIS_DVSI);
 
     /* The same frame unmarked, from silence, after its own model. */
     own = *loud;
@@ -4870,20 +4903,23 @@ held_from_silence(const mbe_parms* loud, double loud_peak) {
     plain.noiseSeed = 4321.0f;
     take_model(&plain, &silence, MBE_FRAME_MARK_NONE);
     memset(plain_out, 0, sizeof(plain_out));
-    mbe_synthesize_subframes(plain_out, &plain, &own, plan, 1.0f, 1, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(plain_out, &plain, &own, plan, 1.0f, MBE_SYNTHESIS_FROM_SILENCE,
+                             MBE_VOICED_SYNTHESIS_DVSI);
 
     /* A steady silence frame: after its own model, continuing. */
     steady = plain;
     steady.noiseSeed = 4321.0f;
     memset(steady_out, 0, sizeof(steady_out));
-    mbe_synthesize_subframes(steady_out, &steady, &plain, plan, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(steady_out, &steady, &plain, plan, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                             MBE_VOICED_SYNTHESIS_DVSI);
 
     /* Continuing (no option) the mark holds the loud model to mid-frame. */
     continued = *loud;
     continued.noiseSeed = 4321.0f;
     take_model(&continued, &silence, MBE_FRAME_MARK_PREVIOUS_HELD);
     memset(continued_out, 0, sizeof(continued_out));
-    mbe_synthesize_subframes(continued_out, &continued, loud, plan, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(continued_out, &continued, loud, plan, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                             MBE_VOICED_SYNTHESIS_DVSI);
     mbe_fft_plan_free(plan);
 
     const double silence_peak = (double)peak_of(steady_out);
@@ -4977,15 +5013,17 @@ test_from_silence(void) {
     mbe_parms a = unvoiced, b = unvoiced;
     memset(rising, 0, sizeof(rising));
     memset(other, 0, sizeof(other));
-    mbe_synthesize_subframes(rising, &a, &with_overlap, plan, 1.0f, 1, MBE_VOICED_SYNTHESIS_DVSI);
-    mbe_synthesize_subframes(other, &b, &without_overlap, plan, 1.0f, 1, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(rising, &a, &with_overlap, plan, 1.0f, MBE_SYNTHESIS_FROM_SILENCE,
+                             MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(other, &b, &without_overlap, plan, 1.0f, MBE_SYNTHESIS_FROM_SILENCE,
+                             MBE_VOICED_SYNTHESIS_DVSI);
     assert(same_bits(rising, other, 160));
     assert(same_bits(&a.noiseSeed, &b.noiseSeed, 1) && !same_bits(&a.noiseSeed, &unvoiced.noiseSeed, 1));
     assert(same_bits(a.previousUw, b.previousUw, 256));
     /* Continuing, the same overlap plays. */
     a = unvoiced;
     memset(other, 0, sizeof(other));
-    mbe_synthesize_subframes(other, &a, &with_overlap, plan, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(other, &a, &with_overlap, plan, 1.0f, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
     assert(!same_bits(rising, other, 160));
     mbe_fft_plan_free(plan);
 
@@ -5009,9 +5047,10 @@ test_from_silence(void) {
     copy_amplitudes(&advanced, &model);
     mbe_parms continued = advanced;
     memset(out_scratch, 0, sizeof(out_scratch));
-    mbe_synthesize_subframes(out_scratch, &rendered, &carried, NULL, 1.0f, 1, MBE_VOICED_SYNTHESIS_DVSI);
-    mbe_advance_subframes(&advanced, &carried, 1, MBE_VOICED_SYNTHESIS_DVSI);
-    mbe_advance_subframes(&continued, &carried, 0, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(out_scratch, &rendered, &carried, NULL, 1.0f, MBE_SYNTHESIS_FROM_SILENCE,
+                             MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_advance_subframes(&advanced, &carried, MBE_SYNTHESIS_FROM_SILENCE, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_advance_subframes(&continued, &carried, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
     assert(same_bits(rendered.PSIl, advanced.PSIl, 57));
     assert(same_bits(rendered.PHIl, advanced.PHIl, 57));
     assert(same_bits(rendered.noiseOverlap, advanced.noiseOverlap, 96));
@@ -5142,7 +5181,7 @@ static void
 next_whole_frame(float out[160], mbe_parms* last, const mbe_parms* model, mbe_fft_plan* plan) {
     mbe_parms cur = with_model(last, model);
     memset(out, 0, 160 * sizeof(float));
-    mbe_synthesize_subframes(out, &cur, last, plan, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(out, &cur, last, plan, 1.0f, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
     *last = cur;
 }
 
@@ -5465,7 +5504,8 @@ test_invalid_models(void) {
             memcpy(cur.Vl, next->Vl, sizeof(cur.Vl));
             copy_amplitudes(&cur, next);
             memset(guarded + 16, 0, 160 * sizeof(float));
-            mbe_synthesize_subframes(guarded + 16, &cur, &last, NULL, 1.0f, 0, MBE_VOICED_SYNTHESIS_DVSI);
+            mbe_synthesize_subframes(guarded + 16, &cur, &last, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES,
+                                     MBE_VOICED_SYNTHESIS_DVSI);
             for (int n = 0; n < 16; ++n) {
                 assert(guarded[n] == 1234.5f && guarded[176 + n] == -1234.5f);
             }
@@ -5509,12 +5549,12 @@ test_invalid_models(void) {
 #if MID_MODEL_OVERFLOW_IS_VISIBLE
             /* Limited before it narrows to float, not after: no conversion overflows on the way. */
             feclearexcept(FE_ALL_EXCEPT);
-            mbe_subframe_mid_model(order ? &after : &before, order ? &before : &after, 0, MBE_VOICED_SYNTHESIS_DVSI,
-                                   &model);
+            mbe_subframe_mid_model(order ? &after : &before, order ? &before : &after, 0, MBE_SYNTHESIS_CONTINUES,
+                                   MBE_VOICED_SYNTHESIS_DVSI, &model);
             assert(fetestexcept(FE_OVERFLOW) == 0);
 #endif
-            mbe_subframe_mid_model(order ? &after : &before, order ? &before : &after, 0, MBE_VOICED_SYNTHESIS_DVSI,
-                                   &model);
+            mbe_subframe_mid_model(order ? &after : &before, order ? &before : &after, 0, MBE_SYNTHESIS_CONTINUES,
+                                   MBE_VOICED_SYNTHESIS_DVSI, &model);
             assert(all_finite(&model.magnitude[1], 56));
             for (int l = 1; l <= model.L; ++l) {
                 assert(model.magnitude[l] >= 0.0f && model.magnitude[l] <= 1.0e30f);
@@ -5549,16 +5589,16 @@ test_invalid_models(void) {
             for (int n = 0; n < 192; ++n) {
                 guarded[n] = 7.0f;
             }
-            mbe_synthesize_subframes(guarded + 16, &cur, &prev, NULL, 1.0f, 0, rendering);
+            mbe_synthesize_subframes(guarded + 16, &cur, &prev, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, rendering);
             for (int n = 0; n < 192; ++n) {
                 assert(guarded[n] == 7.0f);
             }
             memcpy(after, &cur, sizeof(after));
             assert(memcmp(after, before, sizeof(after)) == 0);
-            mbe_advance_subframes(&cur, &prev, 0, rendering);
+            mbe_advance_subframes(&cur, &prev, MBE_SYNTHESIS_CONTINUES, rendering);
             memcpy(after, &cur, sizeof(after));
             assert(memcmp(after, before, sizeof(after)) == 0);
-            mbe_subframe_mid_model(&prev, &cur, 0, rendering, &model);
+            mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &model);
             assert(model.L == 0 && !model.any_voiced);
             mbe_subframe_own_model(which ? &prev : &cur, &model);
             assert(model.L == 0 && !model.any_voiced);
@@ -5621,7 +5661,7 @@ test_subnormal_pitch_is_no_pitch(void) {
             const mbe_parms* after = order ? &voiced : &unvoiced;
             for (int flushed = 0; flushed < 2; ++flushed) {
                 const unsigned saved = flushed ? flush_denormals() : 0u;
-                mbe_subframe_mid_model(before, after, 0, MBE_VOICED_SYNTHESIS_DVSI, &model);
+                mbe_subframe_mid_model(before, after, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &model);
                 assert(!model.any_voiced && model.w0 == 0.0f);
                 for (int l = 1; l <= model.L; ++l) {
                     assert(model.voiced[l] == 2 && model.magnitude[l] == 0.0f);
@@ -5743,11 +5783,11 @@ check_p25_onset(const char imbe_d[88], const int* sounds, int* provoice) {
     (void)kind;
     (void)kind2;
     assert(mbe_frame_mark(&cur) == MBE_FRAME_MARK_ONSET_COLUMNS);
-    mbe_subframe_mid_model(&unvoiced, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+    mbe_subframe_mid_model(&unvoiced, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
     assert(same_bits(&mid.w0, &cur.w0, 1));
     int listed = 0, any = 0;
     struct mbe_subframe_model pv;
-    mbe_subframe_mid_model(&unvoiced, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &pv);
+    mbe_subframe_mid_model(&unvoiced, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_PROVOICE, &pv);
     *provoice = 0;
     for (int l = 1; l <= mid.L; ++l) {
         const int want = sounds[listed] == l;
@@ -5851,8 +5891,8 @@ test_p25_onset_columns_only_at_onsets(void) {
     (void)kind2;
     mbe_parms unmarked = cur;
     mbe_set_frame_mark(&unmarked, MBE_FRAME_MARK_NONE);
-    mbe_subframe_mid_model(&voiced, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &marked);
-    mbe_subframe_mid_model(&voiced, &unmarked, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &plain);
+    mbe_subframe_mid_model(&voiced, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &marked);
+    mbe_subframe_mid_model(&voiced, &unmarked, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &plain);
     assert(same_model(&marked, &plain));
     /* Band 1, which no covered column holds, sounds at mid-frame. */
     assert(marked.voiced[1] == 1);
@@ -5865,7 +5905,7 @@ test_p25_onset_columns_only_at_onsets(void) {
     assert(kind3 == 0);
     (void)kind3;
     mbe_set_frame_mark(&cur, MBE_FRAME_MARK_TONE);
-    mbe_subframe_mid_model(&unvoiced, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &marked);
+    mbe_subframe_mid_model(&unvoiced, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &marked);
     mbe_subframe_rendered_own_model(&cur, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &own);
     assert(same_model(&marked, &own));
 }
@@ -6023,8 +6063,9 @@ test_dstar_mid_columns_by_words(void) {
                 dstar_frame(&cur, k_dstar_pairs[i][1], now);
                 const int pitch_absent = now == 0;
                 assert((mbe_frame_mark(&cur) == MBE_FRAME_MARK_PITCH_ABSENT) == pitch_absent);
-                mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
-                mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &r33);
+                mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+                mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
+                                       &r33);
                 for (int l = 1; l <= mid.L; ++l) {
                     assert(mid.voiced[l] == dstar_rule_state(&prev, before, &cur, now, 1, (double)mid.w0, l));
                 }
@@ -6060,7 +6101,7 @@ dstar_mid(struct mbe_subframe_model* mid, int b0, int before, int now) {
     mbe_parms prev, cur;
     dstar_frame(&prev, b0, before);
     dstar_frame(&cur, b0, now);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, mid);
 }
 
 /* The cases of the table that the rule turns on, at b0 45 (212 Hz), each
@@ -6094,7 +6135,7 @@ test_dstar_mid_columns_table(void) {
     mbe_parms prev, cur;
     dstar_frame(&prev, 45, 0xF);
     dstar_frame(&cur, 100, 0x0);
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     assert(!mid.any_voiced && mid.L >= 1);
 }
 
@@ -6246,13 +6287,13 @@ test_p25_mid_columns_by_words(void) {
         int want[57];
         p25_frame(&prev, k_p25_pairs[i].b0[0], k_p25_pairs[i].word[0]);
         p25_frame(&cur, k_p25_pairs[i].b0[1], k_p25_pairs[i].word[1]);
-        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
         p25_rule_states(&prev, k_p25_pairs[i].word[0], &cur, k_p25_pairs[i].word[1], (double)mid.w0, mid.L, 1, want);
         for (int l = 1; l <= mid.L; ++l) {
             assert(mid.voiced[l] == want[l]);
         }
         assert(mid.any_voiced == k_p25_pairs[i].any);
-        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &r33);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &r33);
         const int held = !reference_voiced(&cur) && mbe_frame_mark(&cur) == MBE_FRAME_MARK_PITCH_ABSENT
                          && reference_holds_505(&prev);
         const mbe_parms* source = held ? &prev : &cur;
@@ -6283,13 +6324,13 @@ test_p25_mid_columns_cases(void) {
     struct mbe_subframe_model mid, own;
     p25_frame(&prev, 150, "");
     p25_frame(&cur, 120, "111111111101");
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
     assert(cur.L == 37 && mid.voiced[29] == 1 && mid.voiced[30] == 0 && mid.voiced[34] == 0);
     p25_frame(&cur, 120, "111111111111");
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
     assert(mid.voiced[30] == 1 && mid.voiced[34] == 1);
     p25_frame(&cur, 116, "111111111101");
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
     assert(cur.L == 36 && mid.voiced[30] == 1);
 
     /* The frame before marked as a tone model is read in the columns as any
@@ -6308,8 +6349,8 @@ test_p25_mid_columns_cases(void) {
     for (int i = 0; i < 3; ++i) {
         int want[57];
         p25_frame(&cur, after[i].b0, after[i].word);
-        mbe_subframe_mid_model(&tone, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
-        mbe_subframe_mid_model(&plain, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &own);
+        mbe_subframe_mid_model(&tone, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+        mbe_subframe_mid_model(&plain, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &own);
         assert(same_model(&mid, &own));
         p25_rule_states(&plain, "1111110000", &cur, after[i].word, (double)mid.w0, mid.L, 1, want);
         const int by_columns = i < 2; /* b0 150 is a code kept for frames with no voiced band */
@@ -6384,7 +6425,7 @@ render_and_advance(const mbe_parms* frames, int count, enum mbe_voiced_synthesis
     for (int f = 0; f < count; ++f) {
         mbe_parms next = with_model(&advanced, &frames[f]);
         mbe_set_frame_mark(&next, mbe_frame_mark(&frames[f]));
-        mbe_advance_subframes(&next, &advanced, 0, rendering);
+        mbe_advance_subframes(&next, &advanced, MBE_SYNTHESIS_CONTINUES, rendering);
         advanced = next;
         next_frame_as(out, &rendered, &frames[f], 0, rendering);
         assert(all_finite(out, 160));
@@ -6452,7 +6493,7 @@ test_train_through_held_columns(void) {
 static int
 mid_band(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced_synthesis rendering, int l) {
     struct mbe_subframe_model mid;
-    mbe_subframe_mid_model(prev, cur, 0, rendering, &mid);
+    mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &mid);
     assert(mid.L == cur->L);
     return mid.voiced[l];
 }
@@ -6504,7 +6545,7 @@ test_mid_columns_bands_with_no_state(void) {
                 set_model(&frames[0], 151.0, 24, 24, 16.0f);
                 set_model(&frames[1], 183.0, 20, 6, 16.0f);
                 memcpy(&frames[which].w0, &w0_bits[i], sizeof(float));
-                mbe_subframe_mid_model(&frames[0], &frames[1], 0, all[r], &mid);
+                mbe_subframe_mid_model(&frames[0], &frames[1], 0, MBE_SYNTHESIS_CONTINUES, all[r], &mid);
                 assert(!mid.any_voiced);
             }
             for (size_t i = 0; i < sizeof(counts) / sizeof(counts[0]); ++i) {
@@ -6513,7 +6554,7 @@ test_mid_columns_bands_with_no_state(void) {
                 set_model(&frames[0], 151.0, 24, 24, 16.0f);
                 set_model(&frames[1], 183.0, 20, 6, 16.0f);
                 frames[which].L = counts[i];
-                mbe_subframe_mid_model(&frames[0], &frames[1], 0, all[r], &mid);
+                mbe_subframe_mid_model(&frames[0], &frames[1], 0, MBE_SYNTHESIS_CONTINUES, all[r], &mid);
                 assert(!mid.any_voiced && mid.L == 0);
             }
         }
@@ -6576,7 +6617,7 @@ test_marks_with_columns(void) {
                     const int late =
                         mark == MBE_FRAME_MARK_LATE_ONSET
                         && (renderings[r] == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450 || !reference_voiced(&last));
-                    mbe_subframe_mid_model(&last, &cur, late, renderings[r], &mid);
+                    mbe_subframe_mid_model(&last, &cur, late, MBE_SYNTHESIS_CONTINUES, renderings[r], &mid);
                     if (mark == MBE_FRAME_MARK_TONE || mark == MBE_FRAME_MARK_PREVIOUS_HELD) {
                         mbe_subframe_rendered_own_model((mark == MBE_FRAME_MARK_TONE) ? &cur : &last, renderings[r],
                                                         &own);
@@ -6589,10 +6630,10 @@ test_marks_with_columns(void) {
                         }
                     }
                     mbe_parms advanced = cur;
-                    mbe_advance_subframes(&advanced, &last, 0, renderings[r]);
+                    mbe_advance_subframes(&advanced, &last, MBE_SYNTHESIS_CONTINUES, renderings[r]);
                     mbe_parms rendered = cur;
                     memset(out, 0, sizeof(out));
-                    mbe_synthesize_subframes(out, &rendered, &last, NULL, 1.0f, 0, renderings[r]);
+                    mbe_synthesize_subframes(out, &rendered, &last, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, renderings[r]);
                     assert(all_finite(out, 160) && all_finite(rendered.noiseOverlap, 96));
                     assert(same_bits(rendered.noiseOverlap, advanced.noiseOverlap, 96));
                     assert(same_bits(&rendered.PHIl[0], &advanced.PHIl[0], 1));
@@ -6706,7 +6747,7 @@ test_p25_nearest_harmonic_across_a_step(void) {
     int want[57];
     p25_frame(&prev, 109, "100000000000");
     p25_frame(&cur, 163, "100000000000");
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
     const double grid_position = (double)mid.w0 * 3.0 / (double)cur.w0;
     assert(grid_position > 3.4999 && grid_position < 3.5);
     assert(cur.Vl[3] == 1 && cur.Vl[4] == 0);
@@ -6721,7 +6762,7 @@ test_p25_nearest_harmonic_across_a_step(void) {
     p25_frame(&cur, 161, "111111111101");
     set_pitch_bits(&prev, UINT32_C(0x3D9441C4));
     set_pitch_bits(&cur, UINT32_C(0x3D806171));
-    mbe_subframe_mid_model(&prev, &cur, 0, provoice, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, provoice, &mid);
     const double position = (double)mid.w0 * 36.0 / (double)prev.w0;
     assert(position > 33.4999 && position < 33.5);
     assert(prev.Vl[33] == 1 && prev.Vl[34] == 0 && cur.Vl[39] == 1);
@@ -6743,7 +6784,7 @@ p25_voiced_code(mbe_parms* mp, int b0) {
 static float
 mid_pitch_of(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced_synthesis rendering) {
     struct mbe_subframe_model mid;
-    mbe_subframe_mid_model(prev, cur, 0, rendering, &mid);
+    mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &mid);
     return mid.w0;
 }
 
@@ -6755,7 +6796,7 @@ mid_pitch_of(const mbe_parms* prev, const mbe_parms* cur, enum mbe_voiced_synthe
 static int
 mid_pitch_gives(const mbe_parms* prev, const mbe_parms* cur, double want) {
     struct mbe_subframe_model mid;
-    mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+    mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
     assert(mid.L >= 1 && mid.L <= 56);
     const float none = 0.0f;
     if (same_bits(&mid.w0, &none, 1)) {
@@ -6940,7 +6981,7 @@ train_frame(mbe_parms* last, const mbe_parms* model, enum mbe_voiced_synthesis r
     memcpy(cur.Vl, model->Vl, sizeof(cur.Vl));
     copy_amplitudes(&cur, model);
     mbe_set_frame_mark(&cur, mbe_frame_mark(model));
-    mbe_advance_subframes(&cur, last, 0, rendering);
+    mbe_advance_subframes(&cur, last, MBE_SYNTHESIS_CONTINUES, rendering);
     *last = cur;
 }
 
@@ -7052,7 +7093,7 @@ static int
 check_floored_frame(mbe_parms* last, const mbe_parms* model) {
     const enum mbe_voiced_synthesis p25 = MBE_VOICED_SYNTHESIS_DVSI_IMBE;
     struct mbe_subframe_model mid;
-    mbe_subframe_mid_model(last, model, 0, p25, &mid);
+    mbe_subframe_mid_model(last, model, 0, MBE_SYNTHESIS_CONTINUES, p25, &mid);
     long ends[3];
     const float pitches[3] = {last->w0, mid.w0, model->w0};
     for (int i = 0; i < 3; ++i) {
@@ -7223,7 +7264,7 @@ test_p25_train_ownership(void) {
                 last.noiseOverlap[PHASE_SLOT] = 0.25f;
                 struct mbe_subframe_model ends[3];
                 mbe_subframe_own_model(&last, &ends[0]);
-                mbe_subframe_mid_model(&last, &b, 0, p25, &ends[1]);
+                mbe_subframe_mid_model(&last, &b, 0, MBE_SYNTHESIS_CONTINUES, p25, &ends[1]);
                 mbe_subframe_own_model(&b, &ends[2]);
                 struct reference_train train;
                 memset(&train, 0, sizeof(train));
@@ -7350,7 +7391,7 @@ test_p25_train_by_steps(void) {
         train_at_zero(&last, sequences[i][0], p25);
         struct mbe_subframe_model models[3];
         mbe_subframe_own_model(&last, &models[0]);
-        mbe_subframe_mid_model(&last, sequences[i][1], 0, p25, &models[1]);
+        mbe_subframe_mid_model(&last, sequences[i][1], 0, MBE_SYNTHESIS_CONTINUES, p25, &models[1]);
         mbe_subframe_own_model(sequences[i][1], &models[2]);
         struct reference_train train;
         memset(&train, 0, sizeof(train));
@@ -7386,7 +7427,7 @@ test_p25_train_by_steps(void) {
             train_at_zero(&last, &models[0], others[r]);
             struct mbe_subframe_model ends[3];
             mbe_subframe_own_model(&last, &ends[0]);
-            mbe_subframe_mid_model(&last, &models[1], 0, others[r], &ends[1]);
+            mbe_subframe_mid_model(&last, &models[1], 0, MBE_SYNTHESIS_CONTINUES, others[r], &ends[1]);
             mbe_subframe_own_model(&models[1], &ends[2]);
             const double fa = (double)ends[0].w0 / (2.0 * M_PI), fm = (double)ends[1].w0 / (2.0 * M_PI),
                          fb = (double)ends[2].w0 / (2.0 * M_PI);
@@ -7576,7 +7617,7 @@ test_p25_phase_source(int tolerant) {
     }
     struct mbe_subframe_model mid;
     double reference[57], unshifted[57];
-    mbe_subframe_mid_model(&before, &frame, 0, p25, &mid);
+    mbe_subframe_mid_model(&before, &frame, 0, MBE_SYNTHESIS_CONTINUES, p25, &mid);
     reference_mid_phases(&before, &frame, (double)mid.w0, mid.L, p25, reference);
     reference_mid_phases(&before, &frame, (double)mid.w0, mid.L, MBE_VOICED_SYNTHESIS_DVSI, unshifted);
     double apart = 0.0;
@@ -7760,7 +7801,7 @@ test_p25_own_columns(void) {
     int c2[57], c0[57];
     p25_frame(&a, 20, "11011");
     p25_frame(&b, 41, "110110");
-    mbe_subframe_mid_model(&a, &b, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+    mbe_subframe_mid_model(&a, &b, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
     p25_rule_states(&a, "11011", &b, "110110", (double)mid.w0, mid.L, 1, c2);
     p25_rule_states(&a, "11011", &b, "110110", (double)mid.w0, mid.L, 0, c0);
     for (int l = 1; l <= mid.L; ++l) {
@@ -7852,7 +7893,7 @@ test_p25_mid_columns_across_steps(void) {
                     int want[57];
                     const mbe_parms* prev = &frames[a][wa];
                     const mbe_parms* cur = &frames[b][wb];
-                    mbe_subframe_mid_model(prev, cur, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
+                    mbe_subframe_mid_model(prev, cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid);
                     p25_rule_states(prev, words[a][wa], cur, words[b][wb], (double)mid.w0, mid.L, 1, want);
                     for (int l = 1; l <= mid.L; ++l) {
                         assert(mid.voiced[l] == want[l]);
@@ -8496,8 +8537,10 @@ test_p25_tone_model_forgeries(void) {
                  * state is a tone model, and otherwise the one it builds after
                  * the same state without the forgery's mark and word. */
                 struct mbe_subframe_model mid_forged, mid_plain, own;
-                mbe_subframe_mid_model(&forged[2], &forged_after[2], 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid_forged);
-                mbe_subframe_mid_model(&plain[2], &forged_after[2], 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid_plain);
+                mbe_subframe_mid_model(&forged[2], &forged_after[2], 0, MBE_SYNTHESIS_CONTINUES,
+                                       MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid_forged);
+                mbe_subframe_mid_model(&plain[2], &forged_after[2], 0, MBE_SYNTHESIS_CONTINUES,
+                                       MBE_VOICED_SYNTHESIS_DVSI_IMBE, &mid_plain);
                 mbe_subframe_rendered_own_model(&forged_after[2], MBE_VOICED_SYNTHESIS_DVSI_IMBE, &own);
                 assert(same_model(&mid_forged, accepted ? &own : &mid_plain));
                 assert(!same_model(&mid_plain, &own));
@@ -8549,7 +8592,7 @@ test_dstar_exact_column_edge(void) {
     set_model(&cur, 250.0, 14, 3, 16.0f);
     prev.w0 = (2.0f * (float)M_PI) / 32.0f;
     cur.w0 = prev.w0;
-    mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+    mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
     const float f0 = cur.w0 / (2.0f * (float)M_PI);
     const float position = 2.0f * 16.0f * f0;
     assert(same_bits(&position, &(const float){1.0f}, 1));
@@ -8592,7 +8635,7 @@ test_rate33_hold_past_l(void) {
         set_model(&cur, 100.0, 10, 0, 16.0f);
         mbe_set_frame_mark(&cur, MBE_FRAME_MARK_PITCH_ABSENT);
         assert(reference_holds_505(&prev) == cases[i].held);
-        mbe_subframe_mid_model(&prev, &cur, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &mid);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &mid);
         /* Where float is evaluated in excess precision (x87), the library's
          * quotient is not rounded to float before ceilf(): on a whole number
          * there it can read the next harmonic, as this hold always has. */
@@ -8701,7 +8744,8 @@ test_untrusted_mid_voicing_marks(void) {
                             next_frame_as(out, &rendered, &model, start, kind);
                             assert(all_finite(out, 160) && all_finite(rendered.noiseOverlap, 96));
                             assert(all_finite(&rendered.PSIl[1], 56) && all_finite(&rendered.PHIl[1], 56));
-                            mbe_advance_subframes(&advanced, &last, start, kind);
+                            mbe_advance_subframes(&advanced, &last,
+                                                  start ? MBE_SYNTHESIS_FROM_SILENCE : MBE_SYNTHESIS_CONTINUES, kind);
                             assert(same_bits(rendered.noiseOverlap, advanced.noiseOverlap, 96));
                             /* And a frame on from it, the marked frame now the one before. */
                             set_model(&model, 150.0, 24, 12, 16.0f);
@@ -9032,8 +9076,9 @@ test_p25_rendering_marks_the_model_it_renders(void) {
         render_marked(other, &other_state, &last, &model, MBE_FRAME_MARK_NONE, MBE_VOICED_SYNTHESIS_DVSI);
         assert(!same_rendering(other, &other_state, onset, &onset_state));
         struct mbe_subframe_model dstar_mid_model, p25_mid;
-        mbe_subframe_mid_model(&last, &onset_model, 0, MBE_VOICED_SYNTHESIS_DVSI, &dstar_mid_model);
-        mbe_subframe_mid_model(&last, &onset_model, 0, p25, &p25_mid);
+        mbe_subframe_mid_model(&last, &onset_model, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI,
+                               &dstar_mid_model);
+        mbe_subframe_mid_model(&last, &onset_model, 0, MBE_SYNTHESIS_CONTINUES, p25, &p25_mid);
         if (voiced_before) {
             assert(dstar_mid_model.voiced[22] == 1 && p25_mid.voiced[22] == 0);
         } else {
@@ -9355,7 +9400,7 @@ reference_path_frame(const mbe_parms* last, const mbe_parms* cur, float seed, en
 
     assert(!reference_voiced(last) && !reference_voiced(cur));
     mbe_subframe_rendered_own_model(last, rendering, &models[0]);
-    mbe_subframe_mid_model(last, cur, 0, rendering, &models[1]);
+    mbe_subframe_mid_model(last, cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &models[1]);
     mbe_subframe_rendered_own_model(cur, rendering, &models[2]);
     reference_read_codes(last, cur, rendering, stream, codes);
     const float mid_pitch = reference_mid_pitch(last, cur, rendering, codes);
@@ -9714,32 +9759,46 @@ test_p25_counter_through_a_mute(void) {
     mbe_parms s[3];
     path_stream(PATH_P25, &rng, s);
     for (int f = 0; f < 3; ++f) {
-        assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+        const int muted1 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+        assert(!muted1);
+        (void)muted1;
         assert(stored_count_of(&s[2]) == f + 1 && stored_read(&s[2]));
     }
     p25_lost_run(s, 3, 1);
-    assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+    const int muted2 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+    assert(!muted2);
+    (void)muted2;
     assert(stored_count_of(&s[2]) == 3 && stored_read(&s[2]));
 
     path_stream(PATH_P25, &rng, s);
     for (int f = 0; f < 12; ++f) {
-        assert(!muted_flags(p25_frame_at_rate(127, 0.0f, s)));
+        const int muted3 = muted_flags(p25_frame_at_rate(127, 0.0f, s));
+        assert(!muted3);
+        (void)muted3;
         assert(stored_count_of(&s[2]) == ((f < 10) ? -(f + 1) : -10));
     }
     p25_lost_run(s, -10, 0);
-    assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+    const int muted4 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+    assert(!muted4);
+    (void)muted4;
     assert(stored_count_of(&s[2]) == -9 && !stored_read(&s[2]));
 
     path_stream(PATH_P25, &rng, s);
-    assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+    const int muted5 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+    assert(!muted5);
+    (void)muted5;
     assert(stored_count_of(&s[2]) == 1);
     for (int f = 0; f < 3; ++f) {
-        assert(muted_flags(p25_frame_at_rate(127, 1.0f, s)));
+        const int muted6 = muted_flags(p25_frame_at_rate(127, 1.0f, s));
+        assert(muted6);
+        (void)muted6;
         assert(!reference_voiced(&s[2]));
         assert(stored_count_of(&s[2]) == -f && !stored_read(&s[2]));
     }
     for (int f = 0; f < 3; ++f) {
-        assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+        const int muted7 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+        assert(!muted7);
+        (void)muted7;
         assert(stored_count_of(&s[2]) == -1 + f && stored_read(&s[2]) == (f == 2));
     }
 }
@@ -10108,7 +10167,7 @@ test_pulsed_count_steps(void) {
             next_frame_as(out, &rendered, &model, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
             mbe_parms advanced = with_model(&out_state, &model);
             mbe_set_frame_mark(&advanced, mbe_frame_mark(&model));
-            mbe_advance_subframes(&advanced, &out_state, 0, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
+            mbe_advance_subframes(&advanced, &out_state, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_IMBE);
             int want = count + expected_step[kind];
             want = (want > 3) ? 3 : ((want < -10) ? -10 : want);
             assert(stored_count_of(&rendered) == want && stored_count_of(&advanced) == want);
@@ -10184,9 +10243,9 @@ test_pulsed_read_flag(void) {
         prev.noiseOverlap[TEST_COUNT_SLOT] = -1.0f;
         pulsed_model(&model, rendering, 8, 8.0f);
         cur = with_model(&prev, &model);
-        mbe_subframe_mid_model(&prev, &cur, 0, rendering, &mid_read);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &mid_read);
         prev.noiseOverlap[TEST_READ_SLOT] = 0.0f;
-        mbe_subframe_mid_model(&prev, &cur, 0, rendering, &mid_unread);
+        mbe_subframe_mid_model(&prev, &cur, 0, MBE_SYNTHESIS_CONTINUES, rendering, &mid_unread);
         const float mean = sqrtf(prev.w0 * cur.w0);
         if (dstar) {
             /* Code 8's own pattern pulses nothing: the frame before's pitch, flag or not. */
@@ -10224,7 +10283,8 @@ test_pulsed_renderings(void) {
             for (int from_silence = 0; from_silence <= 1; ++from_silence) {
                 fresh_stream(&last);
                 mbe_parms advanced = with_model(&last, &model), prev = last;
-                mbe_advance_subframes(&advanced, &prev, from_silence, none[r]);
+                mbe_advance_subframes(&advanced, &prev,
+                                      from_silence ? MBE_SYNTHESIS_FROM_SILENCE : MBE_SYNTHESIS_CONTINUES, none[r]);
                 assert(same_bits(&advanced.noiseOverlap[TEST_EMITTED_SLOT], zero, 3));
                 for (int f = 0; f < 2; ++f) {
                     next_frame_as(out, &last, &model, from_silence, none[r]);
@@ -10407,7 +10467,7 @@ test_pulsed_state_is_the_models(enum mbe_voiced_synthesis rendering) {
             copy_amplitudes(&cur, &marked);
             cur.PHIl[0] = marks[j];
             memset(out, 0, sizeof(out));
-            mbe_synthesize_subframes(out, &cur, &last, NULL, 1.0f, 0, rendering);
+            mbe_synthesize_subframes(out, &cur, &last, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, rendering);
             assert(same_bits(out, reference, 160));
         }
     }
@@ -10420,7 +10480,7 @@ test_pulsed_state_is_the_models(enum mbe_voiced_synthesis rendering) {
         mbe_set_frame_mark(&cur, (k == 0) ? MBE_FRAME_MARK_PREVIOUS_HELD : MBE_FRAME_MARK_TONE);
         last = first;
         memset(out, 0, sizeof(out));
-        mbe_synthesize_subframes(out, &cur, &last, NULL, 1.0f, 0, rendering);
+        mbe_synthesize_subframes(out, &cur, &last, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, rendering);
         assert(!frame_sounds(out));
     }
 }
@@ -10489,7 +10549,7 @@ test_pulsed_advance_stores_the_emission(enum mbe_voiced_synthesis rendering) {
     next_frame_as(out, &rendered, &frame, 0, rendering);
     mbe_parms cur = with_model(&advanced, &frame);
     cur.noiseOverlap[TEST_EMITTED_SLOT] = 0.25f;
-    mbe_advance_subframes(&cur, &advanced, 0, rendering);
+    mbe_advance_subframes(&cur, &advanced, MBE_SYNTHESIS_CONTINUES, rendering);
     advanced = cur;
     const uint32_t one_bits = TEST_ONE_BITS;
     float one;
@@ -10990,9 +11050,14 @@ test_r33_rows_repeat(void) {
  * difference between the repeat with the held word and the repeat without it
  * (each rendered here as the tone frame renders its outgoing speech, with the
  * library's mbe_repeat_load_model() and mbe_synthesizeRepeatedSpeechStartf(),
- * unlimited: what the test takes from the library); with the held word written
- * there by the caller it is the same bit for bit (the load gives the held form
- * either way). After a frame of row 27 (no own pulse) the three are the same.
+ * unlimited: what the test takes from the library), and that through the
+ * rate-33 filter over time from rest (the tone frame's speech part runs
+ * through it from the state the two streams share, the tone after it, so the
+ * difference rings on past sample 80 as that filter's response; the library's
+ * filter, mbe_ambe2450_highpass_run(), whose own tests are in
+ * test_r33_highpass.c); with the held word written there by the caller it is
+ * the same bit for bit (the load gives the held form either way). After a frame
+ * of row 27 (no own pulse) the three are the same.
  */
 static void
 test_r33_rows_under_tone(void) {
@@ -11024,15 +11089,18 @@ test_r33_rows_under_tone(void) {
         (void)r33_frame(tone, none_out, none, 0);
         (void)r33_frame(tone, held_out, held, 0);
         assert(same_bits(out, held_out, 160));
-        assert(same_bits(out + 80, none_out + 80, 80));
-        assert(same_bits(out, none_out, 80) == (rows[r] != 20));
+        assert(same_bits(out, none_out, 160) == (rows[r] != 20));
         double scale = 0.0;
-        for (int n = 0; n < 80; ++n) {
+        float diff[160];
+        for (int n = 0; n < 160; ++n) {
             scale = fmax(scale, fmax(fabs((double)speech[0][n]), fabs((double)out[n])));
+            diff[n] =
+                (n < 80) ? (float)((1.0 - ((double)n / 80.0)) * ((double)speech[0][n] - (double)speech[1][n])) : 0.0f;
         }
-        for (int n = 0; n < 80; ++n) {
-            const double want = (1.0 - ((double)n / 80.0)) * ((double)speech[0][n] - (double)speech[1][n]);
-            assert(fabs(((double)out[n] - (double)none_out[n]) - want) <= 1.0e-5 * scale + 1.0e-6);
+        struct mbe_ambe2450_highpass rest = {0.0, 0.0, 0.0};
+        mbe_ambe2450_highpass_run(diff, 160, &rest);
+        for (int n = 0; n < 160; ++n) {
+            assert(fabs(((double)out[n] - (double)none_out[n]) - (double)diff[n]) <= 1.0e-5 * scale + 1.0e-6);
         }
         assert(rows[r] != 20 || scale > 1.0e-3);
     }
@@ -11066,7 +11134,7 @@ test_r33_rows_advance(void) {
     mbe_parms cur = with_model(&advanced, &frame);
     cur.PHIl[0] = frame.PHIl[0];
     cur.noiseOverlap[TEST_ROW_SLOT] = (float)test_row_word(19, 7, 0);
-    mbe_advance_subframes(&cur, &advanced, 0, r33);
+    mbe_advance_subframes(&cur, &advanced, MBE_SYNTHESIS_CONTINUES, r33);
     advanced = cur;
     assert(stored_row_bits(&rendered) == test_row_word_bits(test_row_word(23, 60, 0)));
     assert(same_bits(rendered.noiseOverlap, advanced.noiseOverlap, 96));
@@ -11076,13 +11144,18 @@ test_r33_rows_advance(void) {
 }
 
 /*
- * Adaptive smoothing can voice a band of a frame decoded with none; such a
- * frame is no pulsed-row frame. A grid model of row 20 (code 40) carrying its
- * word, with one loud band and the error count that makes the smoothing voice
- * it, through the synthesis core: the frame it renders has a voiced band and
- * plays, and stores, exactly what the same frame without the word does, the
- * slot 0; muted (an error rate over the threshold) the core advances it voiced
- * all the same and stores 0 there.
+ * A voiced model is no pulsed-row frame, and rate 33's adaptive smoothing
+ * voices no band (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no
+ * band"). A grid model of row 20 (code 40) carrying its word, with one loud
+ * band and the error count under which TIA-102.BABA's smoothing voices it
+ * (D-STAR's rendering, which keeps that smoothing, voices it), through the
+ * rate-33 synthesis core: it stays unvoiced, keeps its pulse, plays and stores
+ * exactly what the same frame without the error count does (its word in the
+ * slot and, by its bits, in the returned model's PHIl[0]), and differs from the same model without the word; muted (an error
+ * rate over the threshold) the core advances it unvoiced and stores its word
+ * too. The same grid model with that band voiced by the caller has a voiced
+ * band: it plays and stores exactly what the same model without the word does,
+ * the slot 0.
  */
 static void
 test_r33_rows_smoothing(void) {
@@ -11101,6 +11174,11 @@ test_r33_rows_smoothing(void) {
     frame.mutingThreshold = MBE_MUTING_THRESHOLD_AMBE;
     plain = frame;
     frame.PHIl[0] = (float)test_row_word(20, 40, 0);
+    /* D-STAR's rendering keeps TIA-102.BABA's smoothing, which voices the band. */
+    mbe_parms dstar = frame, prev_s = prev;
+    mbe_synthesizeSpeechWithPreEnhRm0f(out, &dstar, &prev_s, 1.0f, MBE_MUTE_NOISE_SPEC, MBE_VOICED_SYNTHESIS_DVSI,
+                                       MBE_AMPLITUDE_LIMIT_NONE);
+    assert(reference_voiced(&dstar));
     first = frame;
     second = plain;
     mbe_parms prev_a = prev, prev_b = prev;
@@ -11108,25 +11186,40 @@ test_r33_rows_smoothing(void) {
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
     mbe_synthesizeSpeechWithPreEnhRm0f(plain_out, &second, &prev_b, 1.0f, MBE_MUTE_NOISE_SPEC,
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
-    assert(reference_voiced(&first) && frame_sounds(out));
-    assert(same_bits(out, plain_out, 160) && same_state_but_mark(&first, &second));
-    assert(stored_row_bits(&first) == 0u);
-    /* Without the error count the same frame is pulsed and sounds otherwise. */
-    mbe_parms clean = frame, clean_plain = plain, prev_c = prev, prev_d = prev;
+    assert(!reference_voiced(&first) && frame_sounds(out));
+    assert(!same_bits(out, plain_out, 160));
+    assert(stored_row_bits(&first) == test_row_word_bits(test_row_word(20, 40, 0)));
+    /* Without the error count: the same samples and state, the error count aside. */
+    mbe_parms clean = frame, prev_c = prev;
+    float clean_out[160];
     clean.errorCountTotal = 0;
-    clean_plain.errorCountTotal = 0;
-    mbe_synthesizeSpeechWithPreEnhRm0f(out, &clean, &prev_c, 1.0f, MBE_MUTE_NOISE_SPEC,
+    mbe_synthesizeSpeechWithPreEnhRm0f(clean_out, &clean, &prev_c, 1.0f, MBE_MUTE_NOISE_SPEC,
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
-    mbe_synthesizeSpeechWithPreEnhRm0f(plain_out, &clean_plain, &prev_d, 1.0f, MBE_MUTE_NOISE_SPEC,
-                                       MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
-    assert(!reference_voiced(&clean) && !same_bits(out, plain_out, 160));
-    assert(stored_row_bits(&clean) == test_row_word_bits(test_row_word(20, 40, 0)));
+    clean.errorCountTotal = first.errorCountTotal;
+    clean.amplitudeThreshold = first.amplitudeThreshold;
+    assert(same_bits(out, clean_out, 160) && same_state_but_mark(&first, &clean));
+    /* Both returned models keep the frame's word, by its bits (the repeat
+     * loader of a lost frame after it reads it there). */
+    const float word20 = (float)test_row_word(20, 40, 0);
+    assert(same_bits(&first.PHIl[0], &word20, 1) && same_bits(&clean.PHIl[0], &word20, 1));
     mbe_parms muted = frame, prev_e = prev;
     muted.errorRate = 0.2f;
     mbe_synthesizeSpeechWithPreEnhRm0f(out, &muted, &prev_e, 1.0f, MBE_MUTE_NOISE_SPEC,
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
-    assert(reference_voiced(&muted) && mbe_subframe_state_is_marked(&muted));
-    assert(stored_row_bits(&muted) == 0u);
+    assert(!reference_voiced(&muted) && mbe_subframe_state_is_marked(&muted));
+    assert(stored_row_bits(&muted) == test_row_word_bits(test_row_word(20, 40, 0)));
+    assert(same_bits(&muted.PHIl[0], &word20, 1));
+    /* Voiced by the caller: no pulsed-row frame. */
+    mbe_parms voiced = frame, voiced_plain = plain, prev_f = prev, prev_g = prev;
+    voiced.Vl[5] = 1;
+    voiced_plain.Vl[5] = 1;
+    mbe_synthesizeSpeechWithPreEnhRm0f(out, &voiced, &prev_f, 1.0f, MBE_MUTE_NOISE_SPEC,
+                                       MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
+    mbe_synthesizeSpeechWithPreEnhRm0f(plain_out, &voiced_plain, &prev_g, 1.0f, MBE_MUTE_NOISE_SPEC,
+                                       MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
+    assert(reference_voiced(&voiced) && frame_sounds(out));
+    assert(same_bits(out, plain_out, 160) && same_state_but_mark(&voiced, &voiced_plain));
+    assert(stored_row_bits(&voiced) == 0u);
 }
 
 /*
@@ -11161,8 +11254,8 @@ test_r33_pulsed_bands_play_no_noise(void) {
         cur_b.PHIl[0] = model.PHIl[0];
         memset(a, 0, sizeof(a));
         memset(b, 0, sizeof(b));
-        mbe_synthesize_subframes(a, &cur_a, &with_plan, plan, 1.0f, 0, r33);
-        mbe_synthesize_subframes(b, &cur_b, &without, NULL, 1.0f, 0, r33);
+        mbe_synthesize_subframes(a, &cur_a, &with_plan, plan, 1.0f, MBE_SYNTHESIS_CONTINUES, r33);
+        mbe_synthesize_subframes(b, &cur_b, &without, NULL, 1.0f, MBE_SYNTHESIS_CONTINUES, r33);
         assert(same_bits(a, b, 160) == (f == 2));
         with_plan = cur_a;
     }
@@ -11208,21 +11301,24 @@ static const uint32_t k_row_values[] = {
  * 18..31 at codes 0..119 not held, the decoder's 1,680; rows 18..25 held, the
  * repeat's 960) with their fields, and neither neighbour of any of them, nor a
  * held form of rows 26..31, nor any of k_slot_values and k_row_values that is
- * not one of them. On a grid model of row 21's code 40 after a plain frame,
- * each of those values in PHIl[0] plays and stores exactly what the frame with
- * no word does, or, a word of a code with the model's L (whose grid model is
- * the same: the model cannot tell the codes apart), plays otherwise than the
- * frame with no word and stores the word of its row (that each pair plays as
- * the rule says is the waveform test's); a word whose code has another L, a
- * word on the model with a voiced band, on a pitch an ulp off the grid's or on
- * the grid pitch with another harmonic count, a held word of rows 26..31 play
- * as no word. In slot 37 of the last frame's state, after a frame of row 21 at
- * code 40 (which stores its word), each value plays the next frame (row 16) as
- * with 0 there, but for a word as a frame stores it of a code with that
- * model's L, whose pulse sounds where its response reaches the frame; the
- * state each leaves is the one with 0. A held word, a word of rows 26..31, a
- * word of another L, the stored word with the last model an ulp off its grid
- * pitch and a state without the subframe mark are all as 0.
+ * not one of them. On the grid model (56 bands, every code's since the
+ * 56-band grid) after a plain frame, each value in PHIl[0] that is no word
+ * plays and stores exactly what the frame with no word does, and every word,
+ * of any code (the model cannot tell the codes apart), stores the word of its
+ * row and plays otherwise than the frame with no word when one of its pulses
+ * sounds in the frame: always for rows 24..31 and held words (which pulse the
+ * mid-frame subframe), for rows 18..23 while the own pulse's first sample lies
+ * inside the frame (that each pair plays as the rule says is the waveform
+ * test's); a word on the model with a voiced band, on a pitch an ulp off the
+ * grid's, on the grid with 55 bands, on an earlier release's grid of the
+ * code's own harmonic count (L bands at 2.81 / L), and a held
+ * word of rows 26..31 play as no word. In slot 37 of the last frame's state,
+ * after a frame of row 21 at code 40 (which stores its word), each value plays
+ * the next frame (row 16) as with 0 there, but for a word as a frame stores
+ * it, whose pulse sounds where its response reaches the frame; the state each
+ * leaves is the one with 0. A held word, a word of rows 26..31, the stored
+ * word with the last model an ulp off its grid pitch or on an earlier
+ * release's grid, and a state without the subframe mark are all as 0.
  */
 static void
 test_untrusted_row_words(void) {
@@ -11303,26 +11399,32 @@ test_untrusted_row_words(void) {
         model.PHIl[0] = value;
         r33_after(&last, &model, out, &state);
         if (same_L) {
-            /* The word of a code of the model's L is taken (the grid model is the
-             * same) and plays its pulses, so the frame differs from the one with no
-             * word, and the frame stores the word of a row with an own mask; that
-             * each pair plays as the rule says, its times included, is checked
-             * against the independent rendering in test_waveform_through_pulsed_rows(). */
+            /* Every code's word is taken (the grid model is one for every code)
+             * and the frame stores the word of a row with an own mask. A row
+             * that pulses the mid-frame subframe (24..31) plays its pulse there,
+             * so the frame differs from the one with no word; one that pulses
+             * its own subframe alone (18..23) plays its pulse in this frame when
+             * the pulse's first sample, the whole sample at or after its time
+             * 160 + 1.016 b0 - 80.89, lies inside it (b0 up to 78), and else in
+             * the next one. That each pair plays as the rule says, its times
+             * included, is checked against the independent rendering in
+             * test_waveform_through_pulsed_rows(). */
             const uint32_t stored_want =
                 (word.row <= 25) ? test_row_word_bits(test_row_word(word.row, word.b0, 0)) : 0u;
-            assert(!same_bits(out, plain_out, 160) && stored_row_bits(&state) == stored_want);
+            const double own_time = 160.0 + (1.016 * (double)word.b0) - 80.89;
+            const int sounds = word.row >= 24 || word.held || ceil(own_time) < 160.0;
+            assert(same_bits(out, plain_out, 160) != sounds && stored_row_bits(&state) == stored_want);
             (void)stored_want;
+            (void)sounds;
         } else {
             assert(same_bits(out, plain_out, 160) && same_state_but_mark(&state, &plain_state));
         }
     }
     /* A word on a model it is not the word of (with a voiced band; a pitch an
-     * ulp off the grid's; a code whose L differs), and a held word of a row
-     * whose own mask pulses nothing. */
-    float other_w0;
-    int other_L;
-    r33_grid(0, &other_w0, &other_L);
-    assert(other_L != L);
+     * ulp off the grid's; the grid an earlier release stored, code 40's own
+     * harmonic count at 2.81 / L), and a held word of a row whose own mask
+     * pulses nothing. */
+    assert(L == 56);
     mbe_parms checks[5][2];
     for (int c = 0; c < 4; ++c) {
         checks[c][0] = model;
@@ -11330,10 +11432,17 @@ test_untrusted_row_words(void) {
     }
     checks[0][0].Vl[3] = 1;
     checks[1][0].w0 = nextafterf(w0, 1.0f);
-    checks[2][0].PHIl[0] = (float)test_row_word(21, 0, 0);
+    {
+        const int legacy_L = mbe_ambe2450_harmonic_count(40);
+        const volatile float span = 2.81f;
+        assert(legacy_L >= 9 && legacy_L < 56);
+        blank_model(&checks[2][0], 125.0, legacy_L, 0, 8.0f);
+        checks[2][0].w0 = span / (float)legacy_L;
+        checks[2][0].PHIl[0] = own_word;
+    }
     checks[3][0].PHIl[0] = (float)test_row_word(28, 40, 1);
-    /* The grid pitch of code 40 with a harmonic count one above its own. */
-    blank_model(&checks[4][0], 125.0, L + 1, 0, 8.0f);
+    /* The grid pitch with a harmonic count one below the grid's. */
+    blank_model(&checks[4][0], 125.0, L - 1, 0, 8.0f);
     checks[4][0].w0 = w0;
     checks[4][0].PHIl[0] = own_word;
     for (int c = 0; c < 5; ++c) {
@@ -11366,7 +11475,8 @@ test_untrusted_row_words(void) {
     top_plain = top;
     top.PHIl[0] = (float)test_row_word(28, b40, 0);
     struct mbe_subframe_model mid_of_top;
-    mbe_subframe_mid_model(&high_state, &top, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, &mid_of_top);
+    mbe_subframe_mid_model(&high_state, &top, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
+                           &mid_of_top);
     assert(!mid_of_top.any_voiced && mid_of_top.L >= 10);
     r33_after(&high_state, &top, top_out, &top_state);
     r33_after(&high_state, &top_plain, top_plain_out, &top_plain_state);
@@ -11419,6 +11529,19 @@ test_untrusted_row_words(void) {
     r33_after(&off, &model, out, &state);
     r33_after(&off_zero, &model, canonical, &canonical_state);
     assert(same_bits(out, canonical, 160) && same_stream_state(&state, &canonical_state));
+    /* The same with the last frame's model on an earlier release's grid (code
+     * 40's own harmonic count at 2.81 / L): no slot is read. */
+    {
+        const volatile float span = 2.81f;
+        mbe_parms legacy = stored, legacy_zero = zero;
+        legacy.L = mbe_ambe2450_harmonic_count(40);
+        legacy.w0 = span / (float)legacy.L;
+        legacy_zero.L = legacy.L;
+        legacy_zero.w0 = legacy.w0;
+        r33_after(&legacy, &model, out, &state);
+        r33_after(&legacy_zero, &model, canonical, &canonical_state);
+        assert(same_bits(out, canonical, 160) && same_stream_state(&state, &canonical_state));
+    }
     /* Without the subframe mark: no slot is read. */
     mbe_parms unmarked = stored, unmarked_zero = zero;
     unmarked.noiseOverlap[MBE_SUBFRAME_STATE_SLOT] = 0.0f;
@@ -11546,29 +11669,34 @@ test_row_words_in_codec_states(void) {
  * band-grid model of its code. Through mbe_processAmbe2450Dataf(): a frame of
  * row 16 at b0 40 (a coded pitch, no grid model), a caller's value in the
  * enhanced model's PHIl[0], then an erasure (b0 121). For each of a word of
- * row 20 (1320.0f), one of row 28, a held word of row 20, and a word of code
- * 40 on the grid model of another harmonic count (code 0's, L 9), the three
- * returned PHIl[0] are the branch point's values, the value itself in cur_mp
- * and prev_mp_enhanced and 0 in prev_mp ([1320, 0, 1320] for the first), and
- * the samples and the states but for that word are those of the same stream
+ * row 20 (1320.0f), one of row 28, a held word of row 20, and, on the grid
+ * model an earlier release stored for code 0 (its own 9 bands at 2.81 / 9; the
+ * 56-band grid is every code's), a word of code 40 and the matching word of
+ * code 0 (the word such a release's decode of row 20 at code 0 left, which a
+ * repeat must not take for this grid's word), the three returned PHIl[0]
+ * are the branch point's values, the value itself in cur_mp and
+ * prev_mp_enhanced and 0 in prev_mp ([1320, 0, 1320] for the first), and the
+ * samples and the states but for that word are those of the same stream
  * without the forged value.
  */
 static void
 test_r33_repeat_leaves_foreign_words(void) {
-    const float values[4] = {(float)test_row_word(20, 40, 0), (float)test_row_word(28, 40, 0),
-                             (float)test_row_word(20, 40, 1), (float)test_row_word(20, 40, 0)};
+    const float values[5] = {(float)test_row_word(20, 40, 0), (float)test_row_word(28, 40, 0),
+                             (float)test_row_word(20, 40, 1), (float)test_row_word(20, 40, 0),
+                             (float)test_row_word(20, 0, 0)};
     char frame[49], lost[49];
     set_ambe2450(frame, 40, 16);
     set_ambe2450(lost, 121, 0);
-    float grid0_w0;
-    int grid0_L;
-    r33_grid(0, &grid0_w0, &grid0_L);
-    for (int c = 0; c < 4; ++c) {
+    const int grid0_L = mbe_ambe2450_harmonic_count(0);
+    const volatile float span = 2.81f;
+    const float grid0_w0 = span / (float)grid0_L;
+    assert(grid0_L == 9);
+    for (int c = 0; c < 5; ++c) {
         mbe_parms s[3], plain[3];
         float out[2][160];
         mbe_initMbeParms(&s[0], &s[1], &s[2]);
         (void)r33_frame(frame, out[0], s, 0);
-        if (c == 3) {
+        if (c >= 3) {
             s[2].w0 = grid0_w0;
             s[2].L = grid0_L;
         }
@@ -11587,6 +11715,48 @@ test_r33_repeat_leaves_foreign_words(void) {
         assert(same_bits(out[0], out[1], 160));
         for (int i = 0; i < 3; ++i) {
             assert(same_state_but_mark(&s[i], &plain[i]));
+        }
+    }
+}
+
+/*
+ * The repeat loader reads a word of any code on the grid model, which is
+ * every code's since the 56-band grid. Through mbe_processAmbe2450Dataf(): a
+ * frame of row 16 at b0 40, the enhanced model given the grid model (56 bands
+ * at the grid's pitch, no voiced band), a word of row 20 or of row 28 at code
+ * 0, 40 or 119 in its PHIl[0], then an erasure: a word of row 20 comes back in
+ * its held form (that code's) in cur_mp and prev_mp_enhanced, a word of row 28
+ * cleared, and 0 in prev_mp, as the repeat loader's rule gives them.
+ */
+static void
+test_r33_repeat_word_of_any_code(void) {
+    static const int codes[3] = {0, 40, 119};
+    char frame[49], lost[49];
+    set_ambe2450(frame, 40, 16);
+    set_ambe2450(lost, 121, 0);
+    float w0;
+    int L;
+    r33_grid(40, &w0, &L);
+    assert(L == 56);
+    for (int c = 0; c < 3; ++c) {
+        for (int r = 0; r < 2; ++r) {
+            const int row = r ? 28 : 20;
+            const float value = (float)test_row_word(row, codes[c], 0);
+            const float want = r ? 0.0f : (float)test_row_word(row, codes[c], 1);
+            mbe_parms s[3];
+            float out[160];
+            mbe_initMbeParms(&s[0], &s[1], &s[2]);
+            (void)r33_frame(frame, out, s, 0);
+            s[2].w0 = w0;
+            s[2].L = L;
+            s[2].PHIl[0] = value;
+            const unsigned flags = r33_frame(lost, out, s, -1);
+            assert((flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
+            (void)flags;
+            assert(same_bits(&s[0].PHIl[0], &want, 1) && same_bits(&s[2].PHIl[0], &want, 1));
+            uint32_t history;
+            memcpy(&history, &s[1].PHIl[0], sizeof(history));
+            assert(history == 0u);
         }
     }
 }
@@ -11652,8 +11822,8 @@ test_r33_repeat_on_a_voiced_grid_model(void) {
  * What is not promised: a caller's state that holds a word on the band-grid
  * model of its code, or the word in slot 37 with such a last model, is to the
  * library the history of a frame of that row, which its bits never held. The
- * representation cannot tell the two apart (and two codes of one harmonic count
- * share a grid model). After a frame of row 16 at b0 40, the enhanced model set
+ * representation cannot tell the two apart (and every code shares the one grid
+ * model of 56 bands). After a frame of row 16 at b0 40, the enhanced model set
  * to the grid model of code 40 with the word of row 20 at code 40: the erasure
  * after it repeats a pulsed-row frame (the held word in the returned states,
  * its samples other than the same stream's without the word: 159 of 160 in
@@ -11731,8 +11901,9 @@ test_r33_pulsed_magnitude_cap(void) {
     (void)any_pulsed;
     double phase[57], want[160] = {0.0};
     reference_own_phases(&cur, MBE_VOICED_SYNTHESIS_DVSI, phase);
-    /* A fresh stream's corner, 110 Hz, and rate 33's filter. */
-    const struct reference_band band = {1, 110.0};
+    /* A fresh stream's corner, 110 Hz, and rate 33's band response (its
+     * filter's ratio to the filter over time). */
+    const struct reference_band band = {2, 110.0};
     reference_row_render(want, &own, &band, pulsed, phase, 2, reference_row_time(24, 30, 0, 2));
     next_frame_with_word(out, &last, &model, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450);
     double peak = 0.0;
@@ -11772,7 +11943,8 @@ struct exact_render {
     short harmonic[56];
 };
 
-/* prepare_render_dvsi() op for op, at the corner `corner`. */
+/* prepare_render_ratio() (the rate-33 rendering's) op for op, at the corner
+ * `corner`. */
 static void
 exact_prepare(const struct mbe_subframe_model* model, const int pulsed[57], float corner, struct exact_render* r) {
     const float hz_per_harmonic = mbe_round_to_float(model->w0 * (8000.0f / (2.0f * (float)M_PI)));
@@ -11789,10 +11961,12 @@ exact_prepare(const struct mbe_subframe_model* model, const int pulsed[57], floa
         const float m = (magnitude < (double)1.0e30f) ? (float)magnitude : 1.0e30f;
         const float hz = mbe_round_to_float(hz_per_harmonic * (float)l);
         const float cut = mbe_low_cut_gain(hz, corner);
-        const float amplitude = 2.0f * m * 1.0f * mbe_low_band_dvsi_gain(hz) * cut;
+        float ratio_gain, ratio_phase;
+        mbe_low_band_dvsi_ratio(hz, &ratio_gain, &ratio_phase);
+        const float amplitude = 2.0f * m * 1.0f * ratio_gain * cut;
         const int k = r->count++;
         float sn, cs;
-        mbe_sincosf(model->phase[l] + mbe_low_band_dvsi_phase(hz), &sn, &cs);
+        mbe_sincosf(model->phase[l] + ratio_phase, &sn, &cs);
         r->real[k] = amplitude * cs;
         r->imag[k] = amplitude * sn;
         mbe_sincosf(w, &r->step_s[k], &r->step_c[k]);
@@ -11870,7 +12044,7 @@ test_r33_pulse_times_by_bits(void) {
             mbe_parms cur = with_model(&last, &model);
             cur.PHIl[0] = model.PHIl[0];
             struct mbe_subframe_model models[3];
-            mbe_subframe_mid_model(&last, &cur, 0, r33, &models[1]);
+            mbe_subframe_mid_model(&last, &cur, 0, MBE_SYNTHESIS_CONTINUES, r33, &models[1]);
             mbe_subframe_own_model(&cur, &models[2]);
             int pulsed[3][57];
             const int any_mid = reference_row_bands(&models[1], row, 1, pulsed[1]);
@@ -12052,7 +12226,7 @@ test_low_cut_tracker(enum mbe_voiced_synthesis rendering) {
         /* Advanced from the same state, it stores what rendering stores. */
         mbe_parms advanced = with_model(&last, &model);
         mbe_set_frame_mark(&advanced, mbe_frame_mark(&model));
-        mbe_advance_subframes(&advanced, &last, 0, rendering);
+        mbe_advance_subframes(&advanced, &last, MBE_SYNTHESIS_CONTINUES, rendering);
         low_frame(out, &last, &model, rendering);
         assert(
             same_bits(&advanced.noiseOverlap[MBE_LOW_CUT_TRACK_SLOT], &last.noiseOverlap[MBE_LOW_CUT_TRACK_SLOT], 2));
@@ -12315,10 +12489,10 @@ test_low_cut_unvoiced_frame(enum mbe_voiced_synthesis rendering) {
     mbe_parms cur = with_model(&last, &model);
     mbe_parms expected = cur, before = last;
     float out[160] = {0.0f}, want[160] = {0.0f};
-    mbe_synthesize_subframes(out, &cur, &last, plan, 1.0f, 0, rendering);
+    mbe_synthesize_subframes(out, &cur, &last, plan, 1.0f, MBE_SYNTHESIS_CONTINUES, rendering);
 
     struct mbe_subframe_model models[3];
-    mbe_subframe_mid_model(&before, &expected, 0, rendering, &models[1]);
+    mbe_subframe_mid_model(&before, &expected, 0, MBE_SYNTHESIS_CONTINUES, rendering, &models[1]);
     mbe_subframe_rendered_own_model(&expected, rendering, &models[2]);
     struct mbe_unvoiced_subframe sub[2];
     memset(sub, 0, sizeof(sub));
@@ -12936,17 +13110,22 @@ test_low_cut_r33_mutes(void) {
 }
 
 /*
- * Rate 33's silence frames and pulsed rows that adaptive smoothing voices
- * throughout (the review's reproductions): after three voiced frames at b0
- * 40, a prediction history of gain and log2 amplitudes 21, an error rate of
- * 0.08 and the smoothing's energy at its floor, a silence frame (b0 124) comes
- * out with all 15 bands voiced and leaves the tracker (its mark,
- * MBE_FRAME_MARK_PREVIOUS_HELD, and the silence model); at 0.2, muted, it is
- * synthesized unheard and leaves it too; a lost frame repeating it (the mark
- * kept) leaves it, and so does an invalid frame muted right after it, whose
- * fade renders its silent copy (the silence model with no mark). A voice frame
- * of V/UV row 18 at b0 37 under a history of 17 so voiced is a fully voiced
- * model and moves it, by the rule on the model rendered. A caller's
+ * Rate 33's silence frames and pulsed rows under the conditions in which
+ * TIA-102.BABA's adaptive smoothing voices them throughout (the review's
+ * reproductions): after three voiced frames at b0 40, a prediction history of
+ * gain and log2 amplitudes 21, an error rate of 0.08 and the smoothing's energy
+ * at its floor, that smoothing (mbe_applyAdaptiveSmoothingWithRm0Limit()) of a
+ * silence frame's (b0 124) decoded, enhanced model at the error rate the path
+ * computes voices all 15 bands, and of a voice frame of V/UV row 18 at b0 37
+ * under a history of 17 47 of its 56 bands (every band of its code's own count
+ * before the 56-band grid). Rate 33's smoothing voices no band
+ * (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no band"), so the
+ * path renders each as decoded, with no voiced band: the silence frame leaves
+ * the tracker (its mark, MBE_FRAME_MARK_PREVIOUS_HELD, and the silence model),
+ * at 0.2, muted, synthesized unheard, it leaves it too; a lost frame repeating
+ * it (the mark kept) leaves it, and so does an invalid frame muted right after
+ * it, whose fade renders its silent copy (the silence model with no mark); the
+ * row-18 frame, no voiced band, leaves it and keeps its word. A caller's
  * PREVIOUS_HELD on a fully voiced last model holds it through the lost frame
  * that repeats that model, where the same model without the mark moves it.
  */
@@ -12955,10 +13134,10 @@ test_low_cut_r33_smoothed(void) {
     char voiced[49], silence[49], row18[49], invalid[49];
     set_ambe2450(voiced, 40, 0);
     {
-        /* A silence frame whose spectrum smoothing voices throughout: since
-         * rate 33's gain cap holds its gain at 13 (the history of 21 gave
-         * 14.42 before), the frame's vector indices are chosen so that its
-         * weakest band still passes the voicing threshold. */
+        /* A silence frame whose spectrum the smoothing would voice throughout:
+         * since rate 33's gain cap holds its gain at 13 (the history of 21
+         * gave 14.42 before), the frame's vector indices are chosen so that
+         * its weakest band still passes the voicing threshold. */
         const int fields[9] = {124, 16, 20, 76, 0, 10, 5, 5, 3};
         mbe_ambe2450_pack(fields, silence);
     }
@@ -12976,15 +13155,32 @@ test_low_cut_r33_smoothed(void) {
             s[1].log2Ml[l] = level;
         }
         low_errors(s, (kind == 1) ? 0.2f : 0.08f);
-        const unsigned flags =
-            low_path_frame(LOW_R33, (kind == 4) ? row18 : silence, s, (kind == 4) ? LOW_MOVES : LOW_HOLDS, NULL, 0);
-        assert(fully_voiced(&s[2]));
+        const char* bits = (kind == 4) ? row18 : silence;
+        {
+            mbe_parms dcur = s[0], dprev = s[1];
+            const int decoded = mbe_decodeAmbe2450Parms(bits, &dcur, &dprev);
+            assert(decoded >= 0 && !low_any_voiced(&dcur));
+            (void)decoded;
+            dcur.errorRate = 0.95f * s[1].errorRate;
+            dcur.errorCountTotal = 0;
+            dcur.errorCount4 = 0;
+            const float rm0 = mbe_spectralAmpEnhanceWithRm0(&dcur, MBE_HIGH_BAND_GAIN_AMBE2450);
+            mbe_applyAdaptiveSmoothingWithRm0Limit(&dcur, &s[2], rm0, MBE_AMPLITUDE_LIMIT_NONE);
+            int voiced_bands = 0;
+            for (int l = 1; l <= dcur.L; ++l) {
+                voiced_bands += dcur.Vl[l] == 1;
+            }
+            assert((kind == 4) ? (dcur.L == 56 && voiced_bands == 47) : fully_voiced(&dcur));
+            (void)voiced_bands;
+        }
+        const unsigned flags = low_path_frame(LOW_R33, bits, s, LOW_HOLDS, NULL, 0);
+        assert(!low_any_voiced(&s[2]));
         assert(((flags & MBE_PROCESS_FLAG_SILENCE) != 0u) == (kind != 4));
         assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (kind == 1));
         if (kind == 2) {
-            /* A lost frame repeats the voiced silence frame, its mark kept. */
+            /* A lost frame repeats the silence frame, its mark kept. */
             (void)low_path_frame(LOW_R33, invalid, s, LOW_HOLDS, NULL, 4);
-            assert(fully_voiced(&s[2]) && mbe_frame_mark(&s[2]) == MBE_FRAME_MARK_PREVIOUS_HELD);
+            assert(!low_any_voiced(&s[2]) && mbe_frame_mark(&s[2]) == MBE_FRAME_MARK_PREVIOUS_HELD);
         } else if (kind == 3) {
             /* A mute right after it fades it out: the silent copy holds it. */
             s[1].errorRate = 0.2f;
@@ -13298,6 +13494,7 @@ main(void) {
     test_row_slot_between_renderings();
     test_row_words_in_codec_states();
     test_r33_repeat_leaves_foreign_words();
+    test_r33_repeat_word_of_any_code();
     test_r33_repeat_on_a_voiced_grid_model();
     test_r33_forged_history_plays();
     test_r33_pulsed_magnitude_cap();
