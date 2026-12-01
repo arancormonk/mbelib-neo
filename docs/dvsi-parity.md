@@ -14780,7 +14780,12 @@ every bit file of DVSI's archive (soft decisions for the `_sd` files); residuals
   `-channel`, `voiced-subframes-tones` and `-channel` and `dstar-c0-uncorrectable-channel`;
   `dstar-lost-frames` and `dstar-repeat-limit-mute` fail one row each, D-STAR's count of changed speech
   decodes, which these rules change by construction (declared so before the run), their other rows passing.
-  The held-out partition is scored once, on the reviewed head (`dstar-late-pulse-final`).
+  The held-out partition (`irstia`, `mark`), scored once on the reviewed code with
+  `dstar-late-pulse-final`, declared before it was opened: D-STAR's LSD against DVSI -0.0354 dB,
+  envelope correlation +0.0027, no P25 or rate-33 decode and no encoder row changed; the set passes.
+  It is not independent in full: one of its frames was among the 13 the first search found and was
+  looked at, whole-record correlations and per-pair levels of both recordings were computed before
+  their rows were filtered out, and the full-length comparisons counted their changed frames.
 - **The constructed streams.** The four positions of the AMBE-3000R report (sections 1 to 4, every code
   64..119 on the pulse frame), the AMBE-3003 stream of #218 and `clean` frame 607, per window above
   -80 dBFS, are the levels the rules gave when they were fitted, to the hundredth of a dB.
