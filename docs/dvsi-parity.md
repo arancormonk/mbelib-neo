@@ -2120,8 +2120,10 @@ P25, ProVoice and the public `mbe_synthesizeSpeechf()` keep the voicing of eqs 1
 The departure was found while moving rows 18 to 31 to 56 bands (issue #219, [Rate 33: V/UV
 vectors](#rate-33-vuv-vectors)): a grid frame that the smoothing voiced drove the pulse train at the
 grid's pitch, and the train carried the shift through the voiced run after it. Taking the voicing out
-brought every such window nearer DVSI's decode, and it does so for every rate-33 frame the smoothing
-voiced before the grid change too. On DVSI's `r33/` vectors at the branch point, the smoothing voiced
+brought each of the five files' pool of such windows (each smoothed grid frame and the 12 frames after
+it, pooled per file) nearer DVSI's decode, though not every window (`dam_e10_sd`'s of frames 726 to 748
+goes from 1.8334 to 2.9574; [Rate 33: V/UV vectors](#rate-33-vuv-vectors)), and it changes every
+rate-33 frame the smoothing voiced before the grid change too. On DVSI's `r33/` vectors at the branch point, the smoothing voiced
 at least one band of the decoded model on 110 frames of 9 files, all with channel errors or the DTX
 recordings' protected all-ones frames (which decode as erasures and raise the error rate). Without
 it, against the branch point, full length, 16-bit output, residual against DVSI's decode at lag 0 over
@@ -2216,36 +2218,43 @@ Paired against 2.81 frame for frame, 2.78 is -0.002 ± 0.010 dB (standard error)
 value stands.
 
 **56 bands for every code.** A voice frame of rows 18 to 31 decodes its magnitudes on L = 56 bands,
-`w0 = 2.81 / 56` (rounded to float once), whatever its pitch code: the 56 bands are the L of the
+`w0` 2.81f / 56.0f (the float 2.81f divided by 56 in single precision: binary32 0x3D4D880B, a constant
+of that bit pattern in every build, since x87 arithmetic would round the quotient to 0x3D4D880C),
+whatever its pitch code: the 56 bands are the L of the
 block lengths, the reconstruction and the prediction (4.4), the unvoiced factor is taken from that w0,
 and the frame enters the history with them, so the next frame of any row predicts from 56 bands. The
 pitch code gives only the pulse time of the pulsed rows ([Rate 33: the pulsed
 rows](#rate-33-the-pulsed-rows)), and one grid model now serves every code: a pulsed-row word of any
-code 0..119 is read on it. A state saved by an earlier release, a grid frame of the code's own L, is no
-grid model now, and its word plays as no word. Rows 0 to 17, silence and tone frames decode as before;
+code 0..119 is read on it. A state saved by an earlier release with a grid frame of fewer than 56 bands
+(the code's own L at codes 0 to 117) is no grid model now, and its word plays as no word; at codes 118
+and 119, whose own L was 56 already, such a saved model is the grid model, and its word is read. Rows 0 to 17, silence and tone frames decode as before;
 the encoder never sends rows 18 to 31, so its bits and the model it returns do not change.
 
 The evidence. An AMBE-3003 (issue #219, the reporter's third reply, rate 33; the input recipe:
 `r33/clean.bit` frame 2360 copied 31 times, b0 set to one code in every copy, b1 set to the row in
 copy 10 and 16 elsewhere): on the decode with the code's own L, the row's output against row 16's is
-the band grid's doing, the pulses moving it by at most 4 LSB; L(b0) plus or minus one to four, the
+the band grid's doing, the pulses moving it by at most 4 LSB (row 18); L(b0) plus or minus one to four, the
 coded pitch on L(b0), and a prediction read by frequency all stay far from the unit. The unit's level
 of the row-18 family over copies 10 and 11 at b0 20, 21, 22 and 60 is -27.1, -27.1, -27.1 and -24.8
 dBFS; the code's own L gave -26.2, -26.2, -26.4 and -23.7, 56 bands give -27.3, -27.3, -27.2 and
 -24.7. Over rows 18, 20, 23, 24 and 28 at b0 20, 21, 22, 60, 100 and 105 (30 cells): the mean
 absolute level error over the two copies 0.52 -> 0.27 dB; the mean absolute error of the whole-copy
-correlation with the earlier decode (the library's against the unit's) 0.110 -> 0.036; the mean over
-the cells of the rms over the 20-sample steps of the same correlation, step by step, 0.255 -> 0.120.
-The step where the row adds the most energy over row 16, at b0 20, 21, 22, 60, 100 and 105: unit 8,
-8, 8, 6, 6, 6; the code's own L 10, 11, 11, 10, 10, 9; 56 bands 8, 8, 12, 6, 5, 9 (nearer at five
-codes, farther at b0 22). What the unit plays after copy 11 was not measured.
+correlation with the earlier decode (the library's against the unit's) 0.110 -> 0.036; and, step by
+step over the 16 steps of 20 samples, the difference between the library's correlation with the
+earlier decode and the unit's (the earlier decode against itself correlates 1), its rms over the steps
+where both correlations are defined (a step of no energy has none: row 24 at b0 100 has such steps),
+averaged over the 30 cells, 0.255 -> 0.120. The step where row 18 adds the most energy over row 16,
+at b0 20, 21, 22, 60, 100 and 105: unit 8, 8, 8, 6, 6, 6; the code's own L 10, 11, 11, 10, 10, 9; 56
+bands 8, 8, 12, 6, 5, 9: nearer at four codes, the same at b0 105, farther at b0 22. What the unit plays after copy 11 was not measured.
 
-DVSI's vectors, 22 of the 25 development and validation speech vectors (three low-level ones left
-out), the frames of rows 18 to 31 with no synthesized voiced band and the frame after each (a frame
-inside a run can count twice). Scanned over fixed lengths L' = 9 to 56 on isolated such frames (an
-unvoiced row-16 voice frame on each side, decoded rms 300 or more, file edges left out), the code's
-own L ranks a median 45.5 of the 48 lengths over the 40 codes below b0 40 that the 189 frames cover
-(each code's lengths ranked by pooled correlation over two-frame windows). Over every context and
+DVSI's vectors, the 22 of the 25 development and validation speech vectors whose DVSI decode has an
+rms of 300 or more over the file (`dam20`, `dam40` and `dam80` left out), the frames of rows 18 to 31
+with no synthesized voiced band and the frame after each (a frame inside a run can count twice), the
+contexts read on the decode with the code's own L. Scanned over fixed lengths L' = 9 to 56 on isolated
+such frames (an unvoiced row-16 voice frame on each side, file edges left out; 196 below b0 40, of
+which the 189 whose two-frame window holds DVSI energy enter), the code's own L ranks a median 45.5 of
+the 48 lengths over the 40 codes below b0 40 that those frames cover (each code's lengths ranked by
+pooled correlation over two-frame windows). Over every context and
 L' = 30 to 56, 56 bands at a span of 2.81 are the best pooled choice among the lengths and spans
 tried: residual against DVSI's decode over its energy on those frames -7.8 -> -11.1 dB
 (development), -6.5 -> -14.1 dB (validation); by context, isolated 0.0789 -> 0.0368, in runs of two
@@ -2264,7 +2273,10 @@ the smoothing change). Without the smoothing change, the 56 bands moved the chan
 files' frames that the smoothing voiced farther from DVSI (`noisy_dtx` 0.0289 -> 1.6823 over the
 smoothed grid frames and the 12 frames after each): a grid frame the smoothing voiced drove the pulse
 train at the grid's pitch, and the train carried the shift through the voiced run after it; with
-the smoothing change every such window comes nearer DVSI than at the branch point. On the scoreboard,
+the smoothing change each of the five files' pool of such windows comes nearer DVSI than at the branch
+point (`clean_dtx` 1.0694 -> 0.0027, `dam_e10_hd` 3.0857 -> 1.3253, `dam_e10_sd` 1.8883 -> 1.7762,
+`dam_e5_hd` 0.4940 -> 0.4593, `noisy_dtx` 0.0289 -> 0.0031), though not every window: `dam_e10_sd`'s
+window of frames 726 to 748 goes from 1.8334 to 2.9574. On the scoreboard,
 against the smoothing change alone (both runs at their joint lags): the log-spectral distance from
 DVSI's decode 0.107 dB lower on the development vectors and 0.159 dB lower on the validation vectors,
 every vector lower; the unshifted waveform correlation 0.00073 and 0.00155 higher, every vector
@@ -7267,16 +7279,16 @@ fields' ranges): any value no frame carries, a neighbouring float included, is n
 `mbe_decodeAmbe2450Parms()` returns the word; the library's encoder never sends these rows. One
 function in `src/core/mbe_subframe.c` (`current_row()`) decides whether the current model is a
 pulsed-row frame: the rate-33 rendering, a word, no voiced band, a positive normal pitch, and the
-band-grid model of the word's code (`L` equal to the code's harmonic count and the pitch equal by
-bit pattern to the grid pitch the decoder computes, through `mbe_ambe2450_pulsed_row_model()` in
-`src/internal/mbe_pulsed.h`, implemented in `ambe3600x2450.c` on the non-inlined function the
-decode itself stores the grid model with). A word that fails plays as no word. The word is read in
+band-grid model (`L` 56 and the pitch of bit pattern 0x3D4D880B, 2.81f / 56.0f, through
+`mbe_ambe2450_pulsed_row_model()` in `src/internal/mbe_pulsed.h`, implemented in `ambe3600x2450.c` on
+the non-inlined function the decode itself stores the grid model with; until the 56-band grid it was
+the code's own L at `w0 = 2.81 / L`). A word that fails plays as no word: a model of a grid saved by an
+earlier release with fewer than 56 bands (codes 0 to 117) among them. The word is read in
 one other place, the repeat loader (clause 7), which applies the same grid test (pitch and harmonic
 count, not voicing) before it writes the held form, so that a caller's word on a model off the grid
 is copied as the branch point copied it, and one on the grid model is given the held form or
-cleared whatever the model's voicing. The grid pitch
-depends on L alone, so two codes of one L have the same model and the test cannot tell them apart: a
-word of another code of the model's L is taken (with that code's times). The last frame's own model
+cleared whatever the model's voicing. Every code has the one grid model of 56 bands, so the test
+cannot tell the codes apart: a word of any code is taken (with that code's times). The last frame's own model
 takes its row from the new slot of the subframe state (`noiseOverlap[37]`, `MBE_PULSED_ROW_SLOT`:
 the word, not held, of a frame whose own model had a pulsed band, 0 otherwise; every other subframe
 rendering, D-STAR's, P25's and ProVoice's, writes 0 there and reads it not, while the public

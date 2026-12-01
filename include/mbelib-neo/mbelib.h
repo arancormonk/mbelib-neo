@@ -693,17 +693,22 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * plays it, but for a silence frame from a gain history of at most 13 (any a
  * decode leaves), which keeps the sum (at most 13.3745). A
  * voice frame of V/UV row (b1) 18 to 31, every band unvoiced, decodes as DVSI's
- * decoder plays it, on a band grid: `w0 = 2.81 / L` radians per sample with
- * the L of its pitch code b0 (the coded pitch itself is not returned), and the
- * unvoiced amplitudes scaled by `0.2046 / sqrt(w0)` of that `w0`. A voice
- * frame of row 17 decodes with no voiced band, as Annex B lists the row, at
- * its coded pitch (since 2.6.13; 2.6.7 to 2.6.12 voiced its 500 Hz column 0);
- * the adaptive smoothing of the synthesis, which channel errors bring, can
- * voice harmonics of any decoded frame afterwards, a row-17 frame's included.
- * DVSI's decoder voices that column in the first half of the frame, and
- * gives rows 13 and 15 first halves of their own (columns 0 and 1; no band);
- * `cur_mp` carries that as a frame mark in `PHIl[0]`, which the AMBE
- * 3600x2450 process functions read and mbe_synthesizeSpeechf() does not. A
+ * decoder plays it, on a band grid of 56 bands whatever its pitch code b0:
+ * `L` 56 and `w0` 2.81f / 56.0f radians per sample (the float of bit pattern
+ * 0x3D4D880B; the coded pitch itself is not returned), its magnitudes decoded,
+ * predicted and stored on those 56 bands and its unvoiced amplitudes scaled by
+ * `0.2046 / sqrt(w0)` of that `w0` (before issue #219's third reply it took
+ * the L of its pitch code, `w0 = 2.81 / L`); a caller keeping its own history
+ * copies all 56. A voice frame of row 17 decodes with no voiced band, as
+ * Annex B lists the row, at its coded pitch (since 2.6.13; 2.6.7 to 2.6.12
+ * voiced its 500 Hz column 0). DVSI's decoder voices that column in the first
+ * half of the frame, and gives rows 13 and 15 first halves of their own
+ * (columns 0 and 1; no band); `cur_mp` carries that as a frame mark in
+ * `PHIl[0]`, which the AMBE 3600x2450 process functions read and
+ * mbe_synthesizeSpeechf() does not. The process functions' adaptive smoothing
+ * voices no band (TIA-102.BABA eqs 112-113 do, DVSI's decoder does not), so a
+ * decoded frame, a row-17 frame's included, is synthesized with the voicing
+ * it decodes to. A
  * voice frame of rows 18 to 31 carries in `PHIl[0]` instead a word of its row
  * and pitch code, the float 1024 + 128 (b1 - 18) + b0 (1024 to 2807): the
  * AMBE 3600x2450 process functions play such a frame in a pulsed state fitted
@@ -711,12 +716,12 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * each half of the frame that sound one pulse each instead of noise, the pitch
  * code the pulse's time; a lost frame that repeats one carries the word with 2048 added
  * (rows 18 to 25) or none (rows 26 to 31). They read the word only on the
- * band-grid model of its code (w0 2.81 / L at the code's L, by bit pattern),
- * where a caller's word is the history of such a frame (a lost frame's repeat
- * gives it the held form or clears it whatever the model's voicing, while a
- * model with a voiced band plays no pulse), a word of another code of the same
- * L included (codes 40 and 41 share a grid model); on any other model it is no
- * word.
+ * band-grid model (L 56 and w0 of bit pattern 0x3D4D880B), which every code
+ * shares, where a caller's word of any code is the history of such a frame (a
+ * lost frame's repeat gives it the held form or clears it whatever the model's
+ * voicing, while a model with a voiced band plays no pulse); on any other
+ * model it is no word, a grid an earlier release stored with fewer than 56
+ * bands (codes 0 to 117) included.
  * mbe_synthesizeSpeechf() and the other codecs' functions treat the word as no
  * mark. Tone
  * ID 255 returns `MBE_AMBE2450_FRAME_ERASURE`, as any unusable tone index

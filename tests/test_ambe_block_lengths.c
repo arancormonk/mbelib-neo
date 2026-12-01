@@ -349,7 +349,7 @@ code_of(int dstar, int L, int k) {
 }
 
 /* The V/UV fields the frames are built at: D-STAR's b1 (four 1 kHz bands), rate 33's rows, the band-grid rows 18
- * to 31 among them: those decode on 56 bands whatever the code (w0 = 2.81 / 56), so a frame of such a row is a
+ * to 31 among them: those decode on 56 bands whatever the code (w0 2.81f / 56.0f), so a frame of such a row is a
  * frame of 56 harmonics here (before the 56-band grid it took the code's 19, 20 or 21), and the frame after it
  * predicts from 56 bands. */
 static const int dstar_vuv[4] = {15, 0, 9, 3};

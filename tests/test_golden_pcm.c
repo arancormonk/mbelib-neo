@@ -56,7 +56,7 @@
  * scalar and SIMD builds, so its scalar int16 hash differs from the SIMD one.
  * The band grid of rate-33 V/UV rows 18-31 (w0 = 2.81 / L), on 9 of the
  * AMBE+2 sequence's 24 frames, moved its float and int16 hashes, and so did
- * its 56 bands for every code (w0 = 2.81 / 56; frame 1, the first of those 9,
+ * its 56 bands for every code (w0 2.81f / 56.0f; frame 1, the first of those 9,
  * is the first frame whose output changed, every later one after it).
  * Voiced phases regenerated from the decoded log2 amplitudes (log2Ml) moved
  * every AMBE hash; D-STAR's scalar int16 hash now differs from the SIMD one

@@ -1900,8 +1900,9 @@ relative_close(double a, double b, double tol) {
  * code, every band unvoiced, the unvoiced factor 0.2046 / sqrt(w0) taken from
  * that w0. The pitch code does not enter their magnitudes: every row 18..31 at
  * every code listed decodes the same log2Ml and Ml, bit for bit, from a fresh
- * state (the decode at b0 0, row 18). Rows 0-17 keep the code's played pitch
- * and harmonic count, as row 16 decodes them (test_ambe2450_played_pitches()).
+ * state (the decode at b0 0, row 18). Rows 0-17 keep the code's played pitch,
+ * harmonic count and log2 magnitudes, as row 16 decodes them, band for band
+ * (test_ambe2450_played_pitches()).
  * (Before the 56-band grid, rows 18-31 took the code's harmonic count and
  * decoded row 16's log2Ml.) */
 static void
@@ -1931,10 +1932,14 @@ test_ambe2450_unvoiced_row_grid(void) {
             assert(type == MBE_AMBE2450_FRAME_VOICE);
             (void)type;
             if (b1 < 18) {
-                /* The played pitch, bit for bit as row 16 decodes it. */
+                /* The played pitch, bit for bit as row 16 decodes it, and row
+                 * 16's log2 magnitudes band for band. */
                 assert(cur.L == row16.L);
                 assert(float_bits_equal(cur.w0, row16.w0));
                 assert(relative_close((double)cur.w0, coded_w0, 2e-6));
+                for (int l = 1; l <= cur.L; ++l) {
+                    assert(float_bits_equal(cur.log2Ml[l], row16.log2Ml[l]));
+                }
                 continue;
             }
             assert(cur.L == 56 && float_bits_equal(cur.w0, grid_ref.w0));
@@ -2089,8 +2094,11 @@ test_ambe2450_grid_56_bands(void) {
                 }
                 pc = zero;
                 mbe_ambe2450_pack(next, ambe_d);
-                assert(mbe_decodeAmbe2450Parms(ambe_d, &a, &pa) == MBE_AMBE2450_FRAME_VOICE);
-                assert(mbe_decodeAmbe2450Parms(ambe_d, &c, &pc) == MBE_AMBE2450_FRAME_VOICE);
+                const int a_type = mbe_decodeAmbe2450Parms(ambe_d, &a, &pa);
+                const int c_type = mbe_decodeAmbe2450Parms(ambe_d, &c, &pc);
+                assert(a_type == MBE_AMBE2450_FRAME_VOICE && c_type == MBE_AMBE2450_FRAME_VOICE);
+                (void)a_type;
+                (void)c_type;
                 assert(a.L == c.L && a.L == (next_kind ? R33_GRID_BANDS : mbe_ambe2450_harmonic_count(60)));
                 double want[57];
                 r33_grid_prediction(history.log2Ml, a.L, want);

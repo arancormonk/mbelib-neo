@@ -4584,7 +4584,8 @@ alike_but_error_fields(const mbe_parms* a, const mbe_parms* b) {
  * error rate of 0, under which the threshold is never passed: the samples bit
  * for bit and all three states alike but for the error rate and the amplitude
  * threshold the error counts move; the model it synthesized keeps the decoded
- * voicing. The frames: a voice frame of V/UV row 16 (no voiced band), one of
+ * voicing, band for band, and carries the smoothed energy, the amplitude
+ * threshold and the magnitudes TIA-102.BABA's smoothing gives, by bits. The frames: a voice frame of V/UV row 16 (no voiced band), one of
  * row 8 (voiced in its lower bands), one of row 18 (a pulsed row) and a silence
  * frame (b0 124, b1 16). At 0.2 the frame is muted and synthesized unheard,
  * its model keeping the decoded voicing too.
@@ -4628,9 +4629,15 @@ test_smoothing_voices_no_band(void) {
                && alike_but_error_fields(&a.prev_enh, &b.prev_enh));
         if (f < 3) {
             assert(a.prev_enh.L == dcur.L && voiced_count(&a.prev_enh) == voiced_count(&dcur));
+            assert(memcmp(&a.prev_enh.Vl[1], &dcur.Vl[1], sizeof(int) * (size_t)dcur.L) == 0);
         } else {
             assert(voiced_count(&a.prev_enh) == 0);
         }
+        /* The rest of the smoothing as TIA-102.BABA's: the smoothed energy,
+         * the amplitude threshold and the magnitudes it leaves, by bits. */
+        assert(float_bits_equal(a.prev_enh.localEnergy, smoothed.localEnergy));
+        assert(a.prev_enh.amplitudeThreshold == smoothed.amplitudeThreshold);
+        assert(a.prev_enh.L == smoothed.L && float_array_bits_equal(&a.prev_enh.Ml[1], &smoothed.Ml[1], smoothed.L));
         stream_frame(&a, next, 0, 0);
         stream_frame(&b, next, 0, 0);
         assert(float_array_bits_equal(a.out, b.out, 160));
@@ -4641,6 +4648,52 @@ test_smoothing_voices_no_band(void) {
         stream_frame(&m, bits, 0, 0);
         assert(has_flag(&m, MBE_PROCESS_FLAG_MUTE));
         assert(voiced_count(&m.prev_enh) == ((f < 3) ? voiced_count(&dcur) : 0));
+    }
+}
+
+/*
+ * mbe_applyAdaptiveSmoothingKeepingVoicing() is TIA-102.BABA's smoothing
+ * (mbe_applyAdaptiveSmoothingWithRm0Limit()) but for the voicing: on a model
+ * of 20 bands with every third voiced, a sentinel in Vl[0] and magnitudes
+ * that pass the threshold an error rate of 0.08 sets, the smoothed energy, the
+ * amplitude threshold and every magnitude equal the ordinary smoothing's by
+ * bits, which voices bands, while Vl[0..56] stay as they were. Three cases:
+ * no scaling (the rate-33 limit, MBE_AMPLITUDE_LIMIT_NONE), eq 116's scaling
+ * (MBE_AMPLITUDE_LIMIT_SPEC, amplitudes summing past 20480) and the rate-33
+ * limit's numeric guard (amplitudes summing past 10^9), the last two scaling
+ * every magnitude.
+ */
+static void
+test_keeping_voicing_smoothing(void) {
+    static const float levels[3] = {300.0f, 3000.0f, 1.0e8f};
+
+    static const enum mbe_amplitude_limit limits[3] = {MBE_AMPLITUDE_LIMIT_NONE, MBE_AMPLITUDE_LIMIT_SPEC,
+                                                       MBE_AMPLITUDE_LIMIT_NONE};
+
+    for (int c = 0; c < 3; ++c) {
+        mbe_parms model, prev, unused;
+        mbe_initMbeParms(&model, &prev, &unused);
+        model.L = 20;
+        model.w0 = 0.15f;
+        model.errorRate = 0.08f;
+        model.errorCountTotal = 6;
+        model.Vl[0] = 0x5A5A5A;
+        for (int l = 1; l <= model.L; ++l) {
+            model.Vl[l] = (l % 3) == 0;
+            model.Ml[l] = levels[c] * (1.0f + (0.05f * (float)l));
+        }
+        prev.localEnergy = 10000.0f;
+        const float rm0 = 1.0e6f;
+        mbe_parms ordinary = model, keeping = model;
+        mbe_applyAdaptiveSmoothingWithRm0Limit(&ordinary, &prev, rm0, limits[c]);
+        mbe_applyAdaptiveSmoothingKeepingVoicing(&keeping, &prev, rm0, limits[c]);
+        assert(voiced_count(&ordinary) > voiced_count(&model));
+        assert(float_bits_equal(keeping.localEnergy, ordinary.localEnergy)
+               && !float_bits_equal(keeping.localEnergy, model.localEnergy));
+        assert(keeping.amplitudeThreshold == ordinary.amplitudeThreshold);
+        assert(float_array_bits_equal(keeping.Ml, ordinary.Ml, 57));
+        assert(memcmp(keeping.Vl, model.Vl, sizeof(model.Vl)) == 0);
+        assert((c == 0) == float_bits_equal(keeping.Ml[1], model.Ml[1]));
     }
 }
 
@@ -4708,6 +4761,7 @@ main(void) {
     test_silence_mean_oracle_silent_bands();
     test_silence_gain_bounds_are_the_decoders();
     test_smoothing_voices_no_band();
+    test_keeping_voicing_smoothing();
     printf("test_ambe2450_frame_types: OK\n");
     return 0;
 }
