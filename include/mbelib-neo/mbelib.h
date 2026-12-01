@@ -724,7 +724,10 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * only when `mbe_classifyAmbe2450Frame()` reports `MBE_AMBE2450_FRAME_VOICE`;
  * silence, erasure, tone and repeated frames must not replace the prediction
  * history. The decode writes the eq 44-45 edge values (index 0 and above
- * `prev_mp->L`) into `prev_mp`, which does not change its history.
+ * `prev_mp->L`) into `prev_mp`, which does not change its history. `cur_mp`
+ * and `prev_mp` may be one object: the prediction then reads the history as it
+ * came in (its harmonic count and log2 magnitudes), and the model decodes as
+ * into a separate `cur_mp`.
  *
  * @param ambe_d  Demodulated parameter bits (49).
  * @param cur_mp  Output: current frame parameters (voice and silence frames).

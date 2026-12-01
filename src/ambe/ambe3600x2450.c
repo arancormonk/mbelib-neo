@@ -962,6 +962,19 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
      * of a signalling NaN raises the invalid-operation flag). */
     uint32_t history_bits;
     memcpy(&history_bits, &prev_mp->gamma, sizeof(history_bits));
+    /* One object as both models (the public wrapper accepts cur_mp ==
+     * prev_mp): the prediction reads the history as it came in, from a copy
+     * taken before cur_mp is written (its harmonic count, its log2
+     * magnitudes), and so decodes as into separate models. The eq 44-45 edge
+     * values are written to the copy; element 0 of each array, which the
+     * frame's own model does not write, is copied back to the object, as an
+     * in-place decode wrote it before. */
+    mbe_parms history_copy;
+    const int in_place = prev_mp == cur_mp;
+    if (in_place) {
+        history_copy = *prev_mp;
+        prev_mp = &history_copy;
+    }
 
 #ifdef AMBE_DEBUG
     fprintf(stderr, "\n");
@@ -1003,6 +1016,10 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
 
     // determine log2Ml by applying ci,j to previous log2Ml
     ambe2450_update_spectral_amplitudes(cur_mp, prev_mp, Tl, unvc);
+    if (in_place) {
+        cur_mp->log2Ml[0] = history_copy.log2Ml[0];
+        cur_mp->Ml[0] = history_copy.Ml[0];
+    }
 
     return kind;
 }

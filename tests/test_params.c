@@ -2091,6 +2091,65 @@ test_ambe2450_grid_56_bands(void) {
     }
 }
 
+/* Two decoded models alike where the parameter decoder writes the model:
+ * L, w0, gamma, the mark or word in PHIl[0], and Vl, log2Ml and Ml over
+ * 1..L, floats by bits. */
+static int
+decoded_alike(const mbe_parms* a, const mbe_parms* b) {
+    if (a->L != b->L || !float_bits_equal(a->w0, b->w0) || !float_bits_equal(a->gamma, b->gamma)
+        || !float_bits_equal(a->PHIl[0], b->PHIl[0])) {
+        return 0;
+    }
+    for (int l = 1; l <= a->L && l <= 56; ++l) {
+        if (a->Vl[l] != b->Vl[l] || !float_bits_equal(a->log2Ml[l], b->log2Ml[l])
+            || !float_bits_equal(a->Ml[l], b->Ml[l])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * mbe_decodeAmbe2450Parms() with one state object as both models (cur_mp ==
+ * prev_mp) decodes as with two: the prediction reads the history as it came
+ * in, its harmonic count and log2 magnitudes, not the frame being written over
+ * it. From a history decoded from a first frame, a second frame decoded in
+ * place and decoded into a separate copy (both starting from that history)
+ * give the same model by bits (and element 0 of log2Ml and Ml the edge value
+ * the separate history holds), for transitions into the band grid (row 16 to
+ * row 18 at b0 40: 17 bands to 56), out of it (row 18 to row 16), from grid
+ * to grid, between ordinary rows of different harmonic counts (row 3 at b0 40
+ * to row 3 at b0 60 and back) and at one count (b0 119, 56 bands, to row 18).
+ */
+static void
+test_ambe2450_in_place_decode(void) {
+    static const int pairs[][2][2] = {
+        {{40, 16}, {40, 18}}, {{40, 18}, {40, 16}},   {{40, 18}, {100, 24}}, {{40, 3}, {60, 3}},
+        {{60, 3}, {40, 3}},   {{119, 16}, {119, 18}}, {{20, 0}, {90, 27}},   {{90, 27}, {20, 0}},
+    };
+    for (size_t i = 0; i < sizeof(pairs) / sizeof(pairs[0]); ++i) {
+        const int first[9] = {pairs[i][0][0], pairs[i][0][1], 25, 150, 70, 12, 9, 4, 1};
+        const int second[9] = {pairs[i][1][0], pairs[i][1][1], 18, 200, 90, 17, 11, 3, 6};
+        mbe_parms history, prev;
+        const int first_type = ambe2450_decode_fresh(first, &history, &prev);
+        assert(first_type == MBE_AMBE2450_FRAME_VOICE);
+        (void)first_type;
+        char ambe_d[49];
+        mbe_ambe2450_pack(second, ambe_d);
+        mbe_parms separate_cur = history, separate_prev = history, in_place = history;
+        const int separate_type = mbe_decodeAmbe2450Parms(ambe_d, &separate_cur, &separate_prev);
+        const int in_place_type = mbe_decodeAmbe2450Parms(ambe_d, &in_place, &in_place);
+        assert(separate_type == MBE_AMBE2450_FRAME_VOICE && in_place_type == separate_type);
+        (void)separate_type;
+        (void)in_place_type;
+        assert(decoded_alike(&in_place, &separate_cur));
+        /* Element 0 of each array holds the eq 44-45 edge value, as the
+         * separate history does. */
+        assert(float_bits_equal(in_place.log2Ml[0], separate_prev.log2Ml[0])
+               && float_bits_equal(in_place.Ml[0], separate_prev.Ml[0]));
+    }
+}
+
 /* Eq 116 scales an error-free frame whose amplitudes sum past 20480 down to
  * it; the IMBE and rate-33 paths, as DVSI's decoders, leave it unscaled. */
 static void
@@ -2278,6 +2337,7 @@ main(void) {
     test_ambe2450_unvoiced_row_grid();
     test_ambe2450_grid_prediction();
     test_ambe2450_grid_56_bands();
+    test_ambe2450_in_place_decode();
     test_amplitude_limit();
     test_dvsi_muted_onset();
     test_ambe2450_muted_onset();
