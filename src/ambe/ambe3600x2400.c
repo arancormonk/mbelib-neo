@@ -325,6 +325,24 @@ mbe_ambe2400_pulsed_code(float w0) {
 }
 
 /*
+ * Whether w0 is voice code b0's pitch, as mbe_pulsed.h asks: the pitch
+ * mbe_ambe2400_code_pitch() gives that code, the function the decode stores it
+ * with, compared by bit pattern, whatever the build.
+ */
+int
+mbe_ambe2400_code_pitch_is(int b0, float w0) {
+    if (b0 < 0 || b0 > 123) {
+        return 0;
+    }
+    float f0, pitch;
+    mbe_ambe2400_code_pitch(b0, &f0, &pitch);
+    uint32_t want, have;
+    memcpy(&want, &pitch, sizeof(want));
+    memcpy(&have, &w0, sizeof(have));
+    return want == have;
+}
+
+/*
  * What the pitch code of a frame with no voiced band tells DVSI's decoder
  * (docs/dvsi-parity.md, "Voiced onsets and offsets"):
  *  - b0 64..119, which DVSI's encoder sends only with such frames: the voicing

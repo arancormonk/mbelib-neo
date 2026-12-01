@@ -132,6 +132,13 @@
  * they do not reach (with tones built out, NOTONES, the tone sequence's own
  * hashes, also 71dfaeb's); every build also compares each sequence's
  * transition window with 71dfaeb's level per 20 samples (check_dstar_window()).
+ * The late-pulse sequences (#231): the D-STAR one exact where the AMBE
+ * sequences are, its hashes the library's with the rules of the late pulses
+ * (ae52647's differ: f32 0x03DA382B scalar, 0xE26ED8CF SSE2 and AVX2, s16
+ * 0x20D82D67), its scalar int16 hash apart from the SIMD one; the two P25 ones
+ * exact where the P25 sequences are, their hashes ae52647's (the rules act in
+ * D-STAR's rendering alone), the int16 hashes the same for every kernel ISA,
+ * and under x87 (method 2) their own, as the loud sequence's.
  */
 #if defined(MBE_ARCH_X86_64) && defined(GOLDEN_FLOAT_EXACT) && defined(MBELIB_TEST_STRICT_INT16) && defined(__GLIBC__)
 #define GOLDEN_AMBE_STRICT 1
@@ -187,6 +194,7 @@ struct golden_ambe_expect {
     uint32_t imbe_loud_f32, imbe_loud_s16, imbe_quiet_f32, imbe_quiet_s16, provoice_quiet_f32, provoice_quiet_s16;
     uint32_t imbe_tone_f32, imbe_tone_s16;
     uint32_t dstar_f32[GOLDEN_DSTAR_TRANSITIONS], dstar_s16[GOLDEN_DSTAR_TRANSITIONS];
+    uint32_t dstar_late_f32, dstar_late_s16, imbe_late_f32[2], imbe_late_s16[2];
 };
 
 static struct golden_ambe_expect
@@ -212,6 +220,10 @@ golden_ambe_expected(int isa, int method) {
         e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x65ACA9C3u;
         e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0xA4A535BEu;
         e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xD1457B7Bu;
+        e.dstar_late_f32 = 0x58F4DC45u;
+        e.dstar_late_s16 = 0x2F1ED5C9u;
+        e.imbe_late_f32[0] = 0x249A7AA2u;
+        e.imbe_late_f32[1] = 0x3535C943u;
     } else {
         e.ambe2450_f32 = 0x9FCD25E2u;
         e.ambe2450_s16 = 0xAF5EA7A8u;
@@ -230,6 +242,10 @@ golden_ambe_expected(int isa, int method) {
         e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x684AE12Du;
         e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x4A35C87Bu;
         e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xDD3EF1B4u;
+        e.dstar_late_f32 = 0xAE510E39u;
+        e.dstar_late_s16 = 0xA661DCCCu;
+        e.imbe_late_f32[0] = 0x843191CDu;
+        e.imbe_late_f32[1] = 0xF22FD7FEu;
     }
 #ifdef MBELIB_TEST_NOTONES
     /* Built without tones (NOTONES): the tone frames play silence, the first under the speech fading out. */
@@ -238,6 +254,8 @@ golden_ambe_expected(int isa, int method) {
     e.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x90DE53D3u;
 #endif
     e.imbe_loud_s16 = 0xA081D020u;
+    e.imbe_late_s16[0] = 0x17541C4Fu;
+    e.imbe_late_s16[1] = 0x70FE9CACu;
     if (method == 2) {
         /* x87 (the measured method 2: the 32-bit builds without SSE arithmetic): the four rules of DVSI's P25
          * decoder round some of the loud sequence's intermediates otherwise in extended precision, which moves
@@ -245,6 +263,9 @@ golden_ambe_expected(int isa, int method) {
          * arithmetic (method 0) computes the 64-bit builds' hash. The quiet, ProVoice and tone sequences' int16
          * hashes are the 64-bit builds' under x87 too. */
         e.imbe_loud_s16 = 0xA705BBCBu;
+        /* The late-pulse sequences' amplitudes are quantized under x87 too, which moves their bits. */
+        e.imbe_late_s16[0] = 0xC1EC7194u;
+        e.imbe_late_s16[1] = 0x4E5EE2F3u;
     }
     e.imbe_quiet_s16 = 0x6D04AF5Du;
     e.provoice_quiet_s16 = 0xDBC888BCu;
@@ -442,6 +463,47 @@ check_imbe_sequence(const char* name, uint32_t seed, int quiet, int provoice, ui
     return 0;
 }
 
+/**
+ * @brief Check the late-pulse sequences (golden_sequences.h, #231): determinism, energy, and exact hashes, the D-STAR
+ *        one where the AMBE sequences are exact (its hashes the library's with the rules of the late pulses), the
+ *        P25 ones where the P25 sequences are (their hashes ae52647's: the rules act in D-STAR's rendering alone).
+ * @return 0 on success, 1 on failure.
+ */
+static int
+check_late_pulse_sequences(const struct golden_ambe_expect* e, const struct golden_imbe_strict* strict) {
+    for (int k = 0; k < 3; ++k) {
+        const char* name = (k == 0) ? "dstar-late-pulse" : ((k == 1) ? "imbe-late-follower" : "imbe-late-lost");
+        struct golden_hashes first = {0};
+        struct golden_hashes second = {0};
+        const int failed =
+            (k == 0)
+                ? (golden_hash_dstar_late_pulse(&first) != 0 || golden_hash_dstar_late_pulse(&second) != 0)
+                : (golden_hash_imbe_late_pulse(k - 1, &first) != 0 || golden_hash_imbe_late_pulse(k - 1, &second) != 0);
+        if (failed) {
+            fprintf(stderr, "%s: sequence decode failed\n", name);
+            return 1;
+        }
+        if (first.f32 != second.f32 || first.s16 != second.s16) {
+            fprintf(stderr, "%s: determinism failure across runs\n", name);
+            return 1;
+        }
+        if (!(first.sumsq > 1e-3 && first.sumsq < 1e12)) {
+            fprintf(stderr, "%s: sanity: energy out of range: %g\n", name, first.sumsq);
+            return 1;
+        }
+        const uint32_t exp_f32 = (k == 0) ? e->dstar_late_f32 : e->imbe_late_f32[k - 1];
+        const uint32_t exp_s16 = (k == 0) ? e->dstar_late_s16 : e->imbe_late_s16[k - 1];
+        const int f32_exact = (k == 0) ? strict->f32 : (strict->f32 && strict->p25_libm_exact);
+        const int s16_exact = (k == 0) ? strict->f32 : (strict->s16 && strict->p25_libm_exact);
+        if ((f32_exact && first.f32 != exp_f32) || (s16_exact && first.s16 != exp_s16)) {
+            fprintf(stderr, "%s: hash mismatch: f32 got=0x%08X exp=0x%08X, s16 got=0x%08X exp=0x%08X\n", name,
+                    (unsigned)first.f32, (unsigned)exp_f32, (unsigned)first.s16, (unsigned)exp_s16);
+            return 1;
+        }
+    }
+    return 0;
+}
+
 /** Exit status of a test whose ISA this build or CPU cannot run (CTest SKIP_RETURN_CODE). */
 #define GOLDEN_SKIP 77
 
@@ -509,7 +571,8 @@ main(int argc, char** argv) {
                                   ambe.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH])
         || check_dstar_transition(GOLDEN_DSTAR_VOICE_AFTER_TONE, "dstar-voice-after-tone",
                                   ambe.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE],
-                                  ambe.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE])) {
+                                  ambe.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE])
+        || check_late_pulse_sequences(&ambe, &imbe_strict)) {
         return 1;
     }
 

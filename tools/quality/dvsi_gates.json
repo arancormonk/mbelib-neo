@@ -14493,5 +14493,232 @@
         "value": 0
       }
     ]
+  },
+  "dstar-late-pulse-development": {
+    "description": "D-STAR's late pulses (issue #231; docs/dvsi-parity.md, \"D-STAR and P25: the pulsed state\", clauses 9 to 11, and \"D-STAR lost frames\"), in D-STAR's rendering alone: a pulse of the pulsed state plays on past its interval through the pulsed bands of the model at the point it crosses, under that model's falling crossfade (the last frame's mid-frame pulse through the last frame's own model where the stored slot says it emitted, the last frame's own model's pulse past sample 80 through the mid-frame model); a frame with no code of its own at the pitch of b0 34 or b0 120 (by bit pattern; a follower at any other pitch keeps its mid-frame model as before) after a frame whose own model has a pulsed band, with no voiced band at mid-frame or in its own model and no mark that puts another model at mid-frame, gives its mid-frame model the channel pairs of the last own pattern (channel k where k and k + 1 are pulsed, channel 7 never); and a lost frame's repeat (repeat count 1 to 3) of a code that is not one whose own pattern alone pulses gives its mid-frame model the code's own pattern, every pulsed model emitting, each pulse through the next model alone, rising. The evidence is an AMBE-3000R's decodes of constructed streams and DVSI's vectors; these sets judge DVSI's vectors. Measured before they were declared: a scratch build of the same rules, but with the follower's pair channels at every pitch (environment switches, outside the repository) against the baseline, scored in one combined run of the development, validation, tones and channel partitions at joint lags: D-STAR's distance from DVSI's decode -0.023 dB on the development vectors and -0.022 dB on the validation ones (24 of the 25 lower, dam10 unchanged), envelope correlation up; P25's and rate 33's decodes unchanged. The held-out partition (irstia and mark) is not unseen: before these sets were declared, the studies behind the change decoded both files and computed whole-record correlations and per-pair levels and residuals on them before their rows were filtered out (the correlations were printed), counted their changed frames, and the search that found the tails selected one of its frames, whose levels and residual one aggregate figure of a reproduction disclosed. Its scoreboard has not been run: dstar-late-pulse-final is scored once, on the reviewed head, and can show no more than that prior exposure allows. The baseline is origin/main (ae52647). How the sets are scored: the development, validation, tones and channel partitions in one combined run (both runs aligning freely first, then at their joint lags), the baseline's tools and the candidate's separate builds, one build of the baseline decoding both runs' encodings; the final set on a run of its own, once. The counters count the whole run, whichever partition a set judges. Development: D-STAR's distance from DVSI's decode no higher and its envelope correlation no lower on average, both measured on every vector in both runs; no P25 or rate-33 decode and no encoder row of the three modes changes, every encoding hashed in both runs.",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "dstar-late-pulse-validation": {
+    "description": "D-STAR's late pulses (issue #231; docs/dvsi-parity.md, \"D-STAR and P25: the pulsed state\", clauses 9 to 11, and \"D-STAR lost frames\"), in D-STAR's rendering alone: a pulse of the pulsed state plays on past its interval through the pulsed bands of the model at the point it crosses, under that model's falling crossfade (the last frame's mid-frame pulse through the last frame's own model where the stored slot says it emitted, the last frame's own model's pulse past sample 80 through the mid-frame model); a frame with no code of its own at the pitch of b0 34 or b0 120 (by bit pattern; a follower at any other pitch keeps its mid-frame model as before) after a frame whose own model has a pulsed band, with no voiced band at mid-frame or in its own model and no mark that puts another model at mid-frame, gives its mid-frame model the channel pairs of the last own pattern (channel k where k and k + 1 are pulsed, channel 7 never); and a lost frame's repeat (repeat count 1 to 3) of a code that is not one whose own pattern alone pulses gives its mid-frame model the code's own pattern, every pulsed model emitting, each pulse through the next model alone, rising. The evidence is an AMBE-3000R's decodes of constructed streams and DVSI's vectors; these sets judge DVSI's vectors. Measured before they were declared: a scratch build of the same rules, but with the follower's pair channels at every pitch (environment switches, outside the repository) against the baseline, scored in one combined run of the development, validation, tones and channel partitions at joint lags: D-STAR's distance from DVSI's decode -0.023 dB on the development vectors and -0.022 dB on the validation ones (24 of the 25 lower, dam10 unchanged), envelope correlation up; P25's and rate 33's decodes unchanged. The held-out partition (irstia and mark) is not unseen: before these sets were declared, the studies behind the change decoded both files and computed whole-record correlations and per-pair levels and residuals on them before their rows were filtered out (the correlations were printed), counted their changed frames, and the search that found the tails selected one of its frames, whose levels and residual one aggregate figure of a reproduction disclosed. Its scoreboard has not been run: dstar-late-pulse-final is scored once, on the reviewed head, and can show no more than that prior exposure allows. The baseline is origin/main (ae52647). How the sets are scored: the development, validation, tones and channel partitions in one combined run (both runs aligning freely first, then at their joint lags), the baseline's tools and the candidate's separate builds, one build of the baseline decoding both runs' encodings; the final set on a run of its own, once. The counters count the whole run, whichever partition a set judges. Validation: as the development set.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "dstar-late-pulse-channel": {
+    "description": "D-STAR's late pulses (issue #231; docs/dvsi-parity.md, \"D-STAR and P25: the pulsed state\", clauses 9 to 11, and \"D-STAR lost frames\"), in D-STAR's rendering alone: a pulse of the pulsed state plays on past its interval through the pulsed bands of the model at the point it crosses, under that model's falling crossfade (the last frame's mid-frame pulse through the last frame's own model where the stored slot says it emitted, the last frame's own model's pulse past sample 80 through the mid-frame model); a frame with no code of its own at the pitch of b0 34 or b0 120 (by bit pattern; a follower at any other pitch keeps its mid-frame model as before) after a frame whose own model has a pulsed band, with no voiced band at mid-frame or in its own model and no mark that puts another model at mid-frame, gives its mid-frame model the channel pairs of the last own pattern (channel k where k and k + 1 are pulsed, channel 7 never); and a lost frame's repeat (repeat count 1 to 3) of a code that is not one whose own pattern alone pulses gives its mid-frame model the code's own pattern, every pulsed model emitting, each pulse through the next model alone, rising. The evidence is an AMBE-3000R's decodes of constructed streams and DVSI's vectors; these sets judge DVSI's vectors. Measured before they were declared: a scratch build of the same rules, but with the follower's pair channels at every pitch (environment switches, outside the repository) against the baseline, scored in one combined run of the development, validation, tones and channel partitions at joint lags: D-STAR's distance from DVSI's decode -0.023 dB on the development vectors and -0.022 dB on the validation ones (24 of the 25 lower, dam10 unchanged), envelope correlation up; P25's and rate 33's decodes unchanged. The held-out partition (irstia and mark) is not unseen: before these sets were declared, the studies behind the change decoded both files and computed whole-record correlations and per-pair levels and residuals on them before their rows were filtered out (the correlations were printed), counted their changed frames, and the search that found the tails selected one of its frames, whose levels and residual one aggregate figure of a reproduction disclosed. Its scoreboard has not been run: dstar-late-pulse-final is scored once, on the reviewed head, and can show no more than that prior exposure allows. The baseline is origin/main (ae52647). How the sets are scored: the development, validation, tones and channel partitions in one combined run (both runs aligning freely first, then at their joint lags), the baseline's tools and the candidate's separate builds, one build of the baseline decoding both runs' encodings; the final set on a run of its own, once. The counters count the whole run, whichever partition a set judges. Channel errors (hard and soft decisions): D-STAR's mute agreement no lower, measured on each of the four vectors of each decision type in both runs. Mute agreement reads the library's own mute decisions (the frame flags), not its PCM, so it cannot see a repeat that plays louder; the PCM level is judged by D-STAR's log-spectral distance on common frames (lsd_common_db, frames loud in DVSI's clean decode that neither DVSI nor a run mutes, nor their neighbours), no higher on any of the eight vectors. That measure leaves out the frames DVSI's decode plays near silence. Outside the scoreboard, recorded with the change: a paired waveform check bounds the repeats the channel vectors play with DVSI's frame above -90 dBFS (not muted, residual against DVSI's decode per vector); the repeats DVSI plays near silence (-94.6 to -95.7 dBFS), which that check leaves out and where the rules raise some that the soft-decision decode plays audibly, are bounded apart: dam_e10_sd frames 441, 442, 490, 491, 522, 593, 849, 876, 1094, 1242 and 1274 (0-based) must equal this change's own decode of the file (revision 6a1dd96: the 16-bit output of the library's Debug build of the quality tools, mbe_quality_eval with soft decisions, on DVSI's bits as mbe_quality_reframe --from-dvsi gives them) sample for sample: the SHA-256 of the eleven 160-sample slices, little-endian, in frame order, is b377ef783f6b9f8b5b76e503169515a2c57068707aa1b93d200276af9ff2d02a, the level each moves by listed with the change. No P25 or rate-33 channel decode changes, every one hashed in both runs.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": "dstar",
+        "metric": "channel.hd.mute_agreement",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "require_vectors": [
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd",
+          "dam_e10_hd"
+        ]
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.sd.mute_agreement",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "require_vectors": [
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd",
+          "dam_e10_sd"
+        ]
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd",
+          "dam_e10_hd"
+        ]
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd",
+          "dam_e10_sd"
+        ]
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      }
+    ]
+  },
+  "dstar-late-pulse-tones": {
+    "description": "D-STAR's late pulses (issue #231; docs/dvsi-parity.md, \"D-STAR and P25: the pulsed state\", clauses 9 to 11, and \"D-STAR lost frames\"), in D-STAR's rendering alone: a pulse of the pulsed state plays on past its interval through the pulsed bands of the model at the point it crosses, under that model's falling crossfade (the last frame's mid-frame pulse through the last frame's own model where the stored slot says it emitted, the last frame's own model's pulse past sample 80 through the mid-frame model); a frame with no code of its own at the pitch of b0 34 or b0 120 (by bit pattern; a follower at any other pitch keeps its mid-frame model as before) after a frame whose own model has a pulsed band, with no voiced band at mid-frame or in its own model and no mark that puts another model at mid-frame, gives its mid-frame model the channel pairs of the last own pattern (channel k where k and k + 1 are pulsed, channel 7 never); and a lost frame's repeat (repeat count 1 to 3) of a code that is not one whose own pattern alone pulses gives its mid-frame model the code's own pattern, every pulsed model emitting, each pulse through the next model alone, rising. The evidence is an AMBE-3000R's decodes of constructed streams and DVSI's vectors; these sets judge DVSI's vectors. Measured before they were declared: a scratch build of the same rules, but with the follower's pair channels at every pitch (environment switches, outside the repository) against the baseline, scored in one combined run of the development, validation, tones and channel partitions at joint lags: D-STAR's distance from DVSI's decode -0.023 dB on the development vectors and -0.022 dB on the validation ones (24 of the 25 lower, dam10 unchanged), envelope correlation up; P25's and rate 33's decodes unchanged. The held-out partition (irstia and mark) is not unseen: before these sets were declared, the studies behind the change decoded both files and computed whole-record correlations and per-pair levels and residuals on them before their rows were filtered out (the correlations were printed), counted their changed frames, and the search that found the tails selected one of its frames, whose levels and residual one aggregate figure of a reproduction disclosed. Its scoreboard has not been run: dstar-late-pulse-final is scored once, on the reviewed head, and can show no more than that prior exposure allows. The baseline is origin/main (ae52647). How the sets are scored: the development, validation, tones and channel partitions in one combined run (both runs aligning freely first, then at their joint lags), the baseline's tools and the candidate's separate builds, one build of the baseline decoding both runs' encodings; the final set on a run of its own, once. The counters count the whole run, whichever partition a set judges. Tones: no P25 or rate-33 tone vector's decode changes, every one hashed in both runs (the speech counters do not count the tone vectors).",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      }
+    ]
+  },
+  "dstar-late-pulse-final": {
+    "description": "D-STAR's late pulses (issue #231; docs/dvsi-parity.md, \"D-STAR and P25: the pulsed state\", clauses 9 to 11, and \"D-STAR lost frames\"), in D-STAR's rendering alone: a pulse of the pulsed state plays on past its interval through the pulsed bands of the model at the point it crosses, under that model's falling crossfade (the last frame's mid-frame pulse through the last frame's own model where the stored slot says it emitted, the last frame's own model's pulse past sample 80 through the mid-frame model); a frame with no code of its own at the pitch of b0 34 or b0 120 (by bit pattern; a follower at any other pitch keeps its mid-frame model as before) after a frame whose own model has a pulsed band, with no voiced band at mid-frame or in its own model and no mark that puts another model at mid-frame, gives its mid-frame model the channel pairs of the last own pattern (channel k where k and k + 1 are pulsed, channel 7 never); and a lost frame's repeat (repeat count 1 to 3) of a code that is not one whose own pattern alone pulses gives its mid-frame model the code's own pattern, every pulsed model emitting, each pulse through the next model alone, rising. The evidence is an AMBE-3000R's decodes of constructed streams and DVSI's vectors; these sets judge DVSI's vectors. Measured before they were declared: a scratch build of the same rules, but with the follower's pair channels at every pitch (environment switches, outside the repository) against the baseline, scored in one combined run of the development, validation, tones and channel partitions at joint lags: D-STAR's distance from DVSI's decode -0.023 dB on the development vectors and -0.022 dB on the validation ones (24 of the 25 lower, dam10 unchanged), envelope correlation up; P25's and rate 33's decodes unchanged. The held-out partition (irstia and mark) is not unseen: before these sets were declared, the studies behind the change decoded both files and computed whole-record correlations and per-pair levels and residuals on them before their rows were filtered out (the correlations were printed), counted their changed frames, and the search that found the tails selected one of its frames, whose levels and residual one aggregate figure of a reproduction disclosed. Its scoreboard has not been run: dstar-late-pulse-final is scored once, on the reviewed head, and can show no more than that prior exposure allows. The baseline is origin/main (ae52647). How the sets are scored: the development, validation, tones and channel partitions in one combined run (both runs aligning freely first, then at their joint lags), the baseline's tools and the candidate's separate builds, one build of the baseline decoding both runs' encodings; the final set on a run of its own, once. The counters count the whole run, whichever partition a set judges. Final (irstia and mark), scored once on a run of its own on the reviewed head, its checks those of the development set.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.lsd_db",
+        "rule": "no_increase",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": "dstar",
+        "metric": "vs_dvsi.env_corr",
+        "rule": "no_decrease",
+        "value": 0.0,
+        "every_vector": true
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
   }
 }

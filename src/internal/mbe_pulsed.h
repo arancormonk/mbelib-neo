@@ -29,12 +29,19 @@
 #define MBEINT_MBE_PULSED_H
 
 /* The reserved codes, and the index of a code among them (0..55). */
-#define MBE_PULSED_CODES       56
-#define MBE_PULSED_P25_FIRST   128
-#define MBE_PULSED_DSTAR_FIRST 64
+#define MBE_PULSED_CODES         56
+#define MBE_PULSED_P25_FIRST     128
+#define MBE_PULSED_DSTAR_FIRST   64
 /* P25's default code for a frame with no voiced band, which the validity
  * counter counts as a code of the table (mbe_subframe.c). */
-#define MBE_PULSED_P25_DEFAULT 25
+#define MBE_PULSED_P25_DEFAULT   25
+/* The two D-STAR codes of a frame with no voiced band that the follower's pair
+ * channels (mbe_subframe.c) apply to, the followers they were measured on:
+ * b0 34, the default code DVSI's encoder gives such a frame (the AMBE-3000R's
+ * streams and DVSI's development and validation vectors), and b0 120 (DVSI's
+ * DTX vectors). */
+#define MBE_PULSED_DSTAR_DEFAULT 34
+#define MBE_PULSED_DSTAR_B0_120  120
 
 /**
  * @brief The reserved P25 pitch code whose pitch @p w0 is, as an index.
@@ -70,6 +77,22 @@ int mbe_imbe4400_pitch_code(float w0);
  * @return b0 - MBE_PULSED_DSTAR_FIRST (0..55), or -1 for any other pitch.
  */
 int mbe_ambe2400_pulsed_code(float w0);
+
+/**
+ * @brief Whether @p w0 is the pitch D-STAR's decoder stores for voice code
+ *        @p b0.
+ *
+ * The pitch mbe_ambe2400_code_pitch() gives @p b0 (the table's fundamental of
+ * the code where it has one, formed in double and rounded to float once),
+ * compared by bit pattern; any other pitch, a float one unit in the last place
+ * off included, is not it. The follower's pair channels of D-STAR's rendering
+ * (mbe_subframe.c) ask it for MBE_PULSED_DSTAR_DEFAULT and
+ * MBE_PULSED_DSTAR_B0_120.
+ * @param b0 A voice pitch code, 0..123; any other value matches no pitch.
+ * @param w0 A pitch, positive, finite and normal (the caller checks).
+ * @return 1 for @p b0's pitch, 0 otherwise.
+ */
+int mbe_ambe2400_code_pitch_is(int b0, float w0);
 
 /**
  * @brief Whether a model is the rate-33 band-grid model of pitch code @p b0.

@@ -18,10 +18,12 @@
 #include <math.h>
 #include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 
 #include "ambe3600x2400_internal.h"
 #include "imbe4400_internal.h"
 #include "mbe_adaptive.h"
+#include "mbe_subframe.h"
 #include "mbe_tone.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -556,6 +558,177 @@ golden_dstar_window_rms(enum golden_dstar_transition which, double rms[GOLDEN_DS
             sum += window[b * GOLDEN_DSTAR_BLOCK + i] * window[b * GOLDEN_DSTAR_BLOCK + i];
         }
         rms[b] = sqrt(sum / (double)GOLDEN_DSTAR_BLOCK);
+    }
+    return 0;
+}
+
+/*
+ * Constructed streams around the late pulses of the pulsed state (#231).
+ *
+ * D-STAR (golden_hash_dstar_late_pulse(), GOLDEN_LATE_PULSE_FRAMES frames,
+ * every frame hashed): frames 0-5 voiced (b0 40 and 44 alternating, b1 15, b2
+ * 46), 6 a b0 117 frame with no voiced band (b1 0, b2 46), 7 a b0 34 frame with
+ * none (b2 30), 8 b0 117 again (b2 50), 9-13 five lost frames (b0 125): the
+ * pulse playing on past its interval, the follower's pair channels, the
+ * repeats of a coded frame and the repeat limit's fade after them. Its hashes
+ * are the library's with those rules.
+ *
+ * P25 (golden_hash_imbe_late_pulse()): P25's counterparts of the D-STAR codes
+ * the rules act on, b0 176, 177 and 181 (both patterns pulsed), 133 (own
+ * pattern alone) and 139 (mid-frame pattern alone), each a frame with no voiced
+ * band after two default-code frames (b0 25) for the first, its code read by
+ * the validity counter (checked: the read flag the frame stores), then a b0 25
+ * frame (`lost` 0) or two lost frames (b0 220, no usable pitch code; `lost` 1).
+ * Amplitudes drawn from the seed and quantized against the decoder's own
+ * history. The rules act in D-STAR's rendering alone, so these hashes are the
+ * library's before them (ae52647).
+ */
+#define GOLDEN_LATE_PULSE_FRAMES 14
+#define GOLDEN_IMBE_LATE_SEED    0x4400B1B1u
+
+/** Frame @p f of the D-STAR late-pulse stream. */
+static inline void
+golden_dstar_late_pulse_frame(int f, char ambe_d[49]) {
+    if (f < 6) {
+        golden_dstar_voice(ambe_d, (f % 2 == 0) ? 40 : 44, 15, 46);
+    } else if (f == 6 || f == 8) {
+        golden_dstar_voice(ambe_d, 117, 0, (f == 6) ? 46 : 50);
+    } else if (f == 7) {
+        golden_dstar_voice(ambe_d, 34, 0, 30);
+    } else {
+        golden_dstar_voice(ambe_d, 125, 0, 0);
+    }
+}
+
+/**
+ * @brief Decode the D-STAR late-pulse stream (float, then int16 entry point,
+ *        each from a fresh, seeded state) and hash every sample.
+ * @return 0 on success, or the negative status an entry point returned.
+ */
+static inline int
+golden_hash_dstar_late_pulse(struct golden_hashes* out) {
+    mbe_parms cur;
+    mbe_parms prev;
+    mbe_parms prev_enh;
+    float pcm_f[160];
+    short pcm_s[160];
+    char ambe_d[49];
+
+    out->f32 = GOLDEN_FNV1A_OFFSET;
+    out->s16 = GOLDEN_FNV1A_OFFSET;
+    out->sumsq = 0.0;
+    for (int pass = 0; pass < 2; ++pass) {
+        mbe_setThreadRngSeed(GOLDEN_SYNTH_RNG_SEED);
+        mbe_initMbeParms(&cur, &prev, &prev_enh);
+        for (int f = 0; f < GOLDEN_LATE_PULSE_FRAMES; ++f) {
+            golden_dstar_late_pulse_frame(f, ambe_d);
+            int rc = (pass == 0) ? mbe_processAmbe2400Dataf(pcm_f, NULL, ambe_d, &cur, &prev, &prev_enh)
+                                 : mbe_processAmbe2400Data(pcm_s, NULL, ambe_d, &cur, &prev, &prev_enh);
+            if (rc < 0) {
+                return rc;
+            }
+            if (pass == 0) {
+                for (int i = 0; i < 160; ++i) {
+                    out->sumsq += (double)pcm_f[i] * (double)pcm_f[i];
+                }
+                out->f32 = golden_fnv1a32_update(out->f32, pcm_f, sizeof(pcm_f));
+            } else {
+                out->s16 = golden_fnv1a32_update(out->s16, pcm_s, sizeof(pcm_s));
+            }
+        }
+    }
+    return 0;
+}
+
+/** P25 parameter bits of pitch code b0 with no voiced band, log2 amplitudes drawn in [3.5, 6.5] from @p state,
+ *  quantized against @p history; or, for b0 220, a lost frame (no usable pitch code). The history then takes the
+ *  frame's decode (a lost frame leaves it). */
+static inline void
+golden_fill_imbe_late_frame(char imbe_d[88], int b0, uint32_t* state, mbe_parms* history) {
+    static const int b0_bits[8] = {0, 1, 2, 3, 4, 5, 85, 86};
+    if (b0 == 220) {
+        for (int i = 0; i < 88; ++i) {
+            imbe_d[i] = 0;
+        }
+        for (int i = 0; i < 8; ++i) {
+            imbe_d[b0_bits[i]] = (char)((b0 >> (7 - i)) & 1);
+        }
+        return;
+    }
+    const unsigned char bands[12] = {0};
+    float logm[57] = {0.0f};
+    for (int l = 1; l < 57; ++l) {
+        logm[l] = 3.5f + (3.0f * (float)(golden_xorshift32(state) % 1024u) / 1023.0f);
+    }
+    mbe_imbe4400_quantize_amplitudes(b0, bands, logm, history, 0, imbe_d);
+    mbe_parms cur = *history, prev = *history;
+    if (mbe_decodeImbe4400Parms(imbe_d, &cur, &prev) == 0) {
+        *history = cur;
+    }
+}
+
+/**
+ * @brief Decode a P25 late-pulse stream (float, then int16 entry point, each
+ *        from a fresh, seeded state) and hash every sample.
+ * @return 0 on success, -1 if a code frame's code was not read, or the
+ *         negative status an entry point returned.
+ */
+static inline int
+golden_hash_imbe_late_pulse(int lost, struct golden_hashes* out) {
+    static const int codes[5] = {176, 177, 181, 133, 139};
+    mbe_parms cur;
+    mbe_parms prev;
+    mbe_parms prev_enh;
+    float pcm_f[160];
+    short pcm_s[160];
+    char imbe_d[88];
+    int sequence[2 + 5 * 3];
+    int frames = 0;
+
+    sequence[frames++] = 25;
+    sequence[frames++] = 25;
+    for (int c = 0; c < 5; ++c) {
+        sequence[frames++] = codes[c];
+        sequence[frames++] = lost ? 220 : 25;
+        if (lost) {
+            sequence[frames++] = 220;
+        }
+    }
+    out->f32 = GOLDEN_FNV1A_OFFSET;
+    out->s16 = GOLDEN_FNV1A_OFFSET;
+    out->sumsq = 0.0;
+    for (int pass = 0; pass < 2; ++pass) {
+        uint32_t state = GOLDEN_IMBE_LATE_SEED + (uint32_t)lost;
+        mbe_parms history, scratch;
+        mbe_initMbeParms(&scratch, &history, &prev_enh);
+        mbe_setThreadRngSeed(GOLDEN_SYNTH_RNG_SEED);
+        mbe_initMbeParms(&cur, &prev, &prev_enh);
+        for (int f = 0; f < frames; ++f) {
+            golden_fill_imbe_late_frame(imbe_d, sequence[f], &state, &history);
+            mbe_process_result result;
+            mbe_initProcessResult(&result);
+            int rc = (pass == 0) ? mbe_processImbe4400Dataf(pcm_f, &result, imbe_d, &cur, &prev, &prev_enh)
+                                 : mbe_processImbe4400Data(pcm_s, &result, imbe_d, &cur, &prev, &prev_enh);
+            if (rc < 0) {
+                return rc;
+            }
+            if (sequence[f] >= 128 && sequence[f] <= 183) {
+                /* The read flag the frame stores: exactly 1.0f, by its bits. */
+                uint32_t read_bits;
+                memcpy(&read_bits, &prev_enh.noiseOverlap[MBE_PULSED_READ_SLOT], sizeof(read_bits));
+                if (read_bits != UINT32_C(0x3F800000)) {
+                    return -1;
+                }
+            }
+            if (pass == 0) {
+                for (int i = 0; i < 160; ++i) {
+                    out->sumsq += (double)pcm_f[i] * (double)pcm_f[i];
+                }
+                out->f32 = golden_fnv1a32_update(out->f32, pcm_f, sizeof(pcm_f));
+            } else {
+                out->s16 = golden_fnv1a32_update(out->s16, pcm_s, sizeof(pcm_s));
+            }
+        }
     }
     return 0;
 }

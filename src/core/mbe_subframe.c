@@ -2170,14 +2170,19 @@ prepare_low_band(const mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_voi
     low->track = low_cut_step(track, cur_mp, rendering);
 }
 
-/* What a frame's pulsed state leaves the next (pulsed_frame()): which of the
- * first two models emit, whether this frame's code was read, and P25's
+/* What a frame's pulsed state plays and leaves the next (pulsed_frame()):
+ * which of the first two models emit, and in D-STAR's rendering alone whether
+ * the frame is a repeat whose emitted pulses play through the next model
+ * alone (`repeat`) and in which of its two intervals a pulse from before the
+ * interval plays on (`tails`); whether this frame's code was read, and P25's
  * validity counter (0 in the other renderings); and, in the rate-33 rendering
  * alone (pulsed_rows()), which of the three models emit a pulse of rate 33's
  * pulsed rows, when (in samples from the frame's start), and the word the
  * frame leaves the next (MBE_PULSED_ROW_SLOT; 0 for none). */
 struct pulsed_reading {
     int emits[2];
+    int repeat;
+    int tails[2];
     int read;
     int count;
     int row_emits[3];
@@ -2455,9 +2460,10 @@ render_interval(float* out, float start, const struct pulse_train* train, const 
 /* The pulse a model of the pulsed state emits, MBE_PULSED_DELAY samples into
  * the interval it starts (pulsed_frame()): through its own pulsed bands under
  * its falling crossfade and through the next model's pulsed bands under its
- * rising one, the voiced pulse response (render_pulse()), over this interval
- * only: it does not ring on past the next model's point. The voiced train's
- * pulses play no pulsed band and this pulse no voiced band. */
+ * rising one, the voiced pulse response (render_pulse()), over this interval.
+ * In P25's rendering it does not ring on past the next model's point; in
+ * D-STAR's it does (render_late_pulses()). The voiced train's pulses play no
+ * pulsed band and this pulse no voiced band. */
 static void
 render_emitted_pulse(float* out, const struct rendered_model* from, const struct rendered_model* to) {
     render_pulse(out, from, (float)MBE_PULSED_DELAY, 0);
@@ -2473,7 +2479,8 @@ render_emitted_pulse(float* out, const struct rendered_model* from, const struct
  * response or the interval ends. So a pulse sounds within its model's window and
  * no further, and no pulse plays through a neighbouring model or a voiced band. */
 /* render_pulse() reached through a pointer the compiler must load (a const
- * volatile object): the rows' two calls are then no direct calls, and GCC's
+ * volatile object): the rows' two calls, and D-STAR's late pulses
+ * (render_late_pulses()), are then no direct calls, and GCC's
  * inlining and cloning of render_pulse() into the voiced train and the pulsed
  * state's pulse stay as they were before the rows. With direct calls GCC
  * stopped inlining it into the train (cloning it instead), and in the 32-bit
@@ -2491,16 +2498,36 @@ render_emitted_pulse(float* out, const struct rendered_model* from, const struct
  * in ten configurations of one x86-64 host with GCC and Clang (nothing moved in
  * Debug, the 32-bit Debug build included, or with Clang); MSVC and macOS were
  * not, and nothing here binds a compiler. */
-static void (*const volatile row_render_pulse)(float*, const struct rendered_model*, float, int) = render_pulse;
+static void (*const volatile indirect_render_pulse)(float*, const struct rendered_model*, float, int) = render_pulse;
 
 static void
 render_row_pulses(float* out, int k, const struct pulsed_reading* reading, const struct rendered_model pulsed[3]) {
     const float start = (float)(k * SUBFRAME);
     if (reading->row_emits[k]) {
-        row_render_pulse(out, &pulsed[k], reading->row_time[k] - start, 0);
+        indirect_render_pulse(out, &pulsed[k], reading->row_time[k] - start, 0);
     }
     if (reading->row_emits[k + 1]) {
-        row_render_pulse(out, &pulsed[k + 1], reading->row_time[k + 1] - start, 1);
+        indirect_render_pulse(out, &pulsed[k + 1], reading->row_time[k + 1] - start, 1);
+    }
+}
+
+/* D-STAR's pulses of the pulsed state in interval k beyond the emitted pulse
+ * render_emitted_pulse() plays (pulsed_frame(); docs/dvsi-parity.md, "D-STAR
+ * and P25: the pulsed state", clauses 9 and 11): in a repeat, the pulse model
+ * k emits, MBE_PULSED_DELAY samples into the interval, through model k + 1's
+ * pulsed bands alone under its rising crossfade; and a pulse emitted
+ * MBE_PULSED_DELAY samples after the point of the model before model k (the
+ * last frame's mid-frame model for k = 0, the last frame's own model for k =
+ * 1), which plays on into this interval through model k's pulsed bands under
+ * its falling crossfade, within render_pulse()'s bound. Through
+ * indirect_render_pulse(), as the rows' pulses. */
+static void
+render_late_pulses(float* out, int k, const struct pulsed_reading* reading, const struct rendered_model pulsed[3]) {
+    if (reading->emits[k] && reading->repeat) {
+        indirect_render_pulse(out, &pulsed[k + 1], (float)MBE_PULSED_DELAY, 1);
+    }
+    if (reading->tails[k]) {
+        indirect_render_pulse(out, &pulsed[k], (float)(MBE_PULSED_DELAY - SUBFRAME), 0);
     }
 }
 
@@ -2568,6 +2595,57 @@ mid_model_emitted(const mbe_parms* prev_mp) {
 }
 
 /*
+ * Whether D-STAR's repeat rule plays a frame (issue #231; docs/dvsi-parity.md,
+ * "D-STAR and P25: the pulsed state", clause 11): D-STAR's rendering alone, a
+ * model rendered with a repeat count of 1 to MBE_MAX_FRAME_REPEATS - 1 (a
+ * repeat within the limit; every other value, the repeat limit's silent copy
+ * at 0 and a caller's negative or oversized count included, is no repeat),
+ * whose code (`code`, read_code(); none, -1, included) is not one whose own
+ * pattern alone pulses. Measured on hardware for codes whose mid-frame
+ * pattern pulses and on DVSI's channel-error vectors; a repeat of a code whose
+ * own pattern alone pulses, which neither supports, plays as before.
+ */
+static int
+repeat_rule(const mbe_parms* cur_mp, int code, enum mbe_voiced_synthesis rendering) {
+    const int own_only = pattern_pulses(code, PULSED_OWN) && !pattern_pulses(code, PULSED_MID);
+    return rendering == MBE_VOICED_SYNTHESIS_DVSI && cur_mp->repeatCount >= 1
+           && cur_mp->repeatCount < MBE_MAX_FRAME_REPEATS && !own_only;
+}
+
+/*
+ * The follower's mid-frame model in D-STAR's rendering (issue #231;
+ * docs/dvsi-parity.md, "D-STAR and P25: the pulsed state", clause 10), for a
+ * frame with no code of its own and no mark that puts another model at
+ * mid-frame (pulsed_frame() asks both): where the last frame's own model
+ * (models[0]) has a pulsed band, neither the mid-frame model nor this frame's
+ * own has a voiced band, and this frame's model is at the pitch of b0 34 or
+ * b0 120 (mbe_ambe2400_code_pitch_is(), the decoder's own pitch function, by
+ * bit pattern: the two followers the rule was measured on, b0 34 on the
+ * AMBE-3000R's streams and DVSI's speech vectors, b0 120 on DVSI's DTX
+ * vectors; a follower at any other pitch keeps its mid-frame model as before),
+ * the mid-frame model takes the pair channels
+ * of the last frame's code's own pattern, channel k (0..6) where that pattern
+ * pulses channels k and k + 1, channel 7 never, through pulse_bands() (the
+ * 250 Hz reach as for any pattern). Those bands play no noise; the model emits
+ * where it then has a pulsed band and the model before it did not.
+ */
+static void
+pair_bands(const mbe_parms* cur_mp, struct mbe_subframe_model models[3], int last_code) {
+    const char* own = code_mask(last_code, PULSED_OWN);
+    char pair[9] = "UUUUUUUU";
+    if (own == NULL || !models[0].any_pulsed || models[1].any_voiced || models[2].any_voiced
+        || !positive_normal(&cur_mp->w0)
+        || !(mbe_ambe2400_code_pitch_is(MBE_PULSED_DSTAR_DEFAULT, cur_mp->w0)
+             || mbe_ambe2400_code_pitch_is(MBE_PULSED_DSTAR_B0_120, cur_mp->w0))) {
+        return;
+    }
+    for (int k = 0; k < 7; k++) {
+        pair[k] = (own[k] == 'P' && own[k + 1] == 'P') ? 'P' : 'U';
+    }
+    pulse_bands(&models[1], pair);
+}
+
+/*
  * The pulsed state of a frame's three models (docs/dvsi-parity.md, "D-STAR and
  * P25: the pulsed state"), in D-STAR's and P25's renderings: the last frame's
  * own model under its code's own-subframe pattern, the mid-frame model under
@@ -2597,19 +2675,43 @@ mid_model_emitted(const mbe_parms* prev_mp) {
  * model of P25 frames deep inside runs with no voiced band (against 23 and 25)
  * and measured again, on DVSI's decodes, by scratch builds of the library
  * after the gate sets were declared (against 22, 23, 25 and 26).
+ *
+ * D-STAR's rendering alone (MBE_VOICED_SYNTHESIS_DVSI, by equality: not P25's,
+ * where nothing was measured) adds three rules (issue #231; docs/dvsi-parity.md,
+ * clauses 9 to 11), in this order: a repeat the repeat rule plays
+ * (repeat_rule()) gives its mid-frame model the code's own pattern in place of
+ * its mid-frame pattern; then the follower's pair channels (pair_bands()); then
+ * the emissions, in such a repeat every model with a pulsed band emitting (no
+ * alternation), each pulse through the next model alone (render_late_pulses()).
+ * A pulse plays on past its interval (`tails`): the last frame's mid-frame
+ * pulse through the last frame's own model where that model has a pulsed band
+ * and the stored slot says the mid-frame model emitted (mid_model_emitted(),
+ * by its bit pattern), and the last frame's own model's pulse, where it
+ * emitted, through the mid-frame model. The slot stored is still whether the
+ * mid-frame model emitted, in a repeat too.
  */
 static void
 pulsed_frame(const mbe_parms* cur_mp, const mbe_parms* prev_mp, enum mbe_voiced_synthesis rendering,
              struct mbe_subframe_model models[3], struct pulsed_reading* pulsed) {
     const int code = read_code(cur_mp, prev_mp, rendering);
+    const int last_code = last_read_code(prev_mp, rendering);
     const enum mbe_frame_mark mark = mbe_frame_mark(cur_mp);
-    pulse_bands(&models[0], code_mask(last_read_code(prev_mp, rendering), PULSED_OWN));
-    if (mark != MBE_FRAME_MARK_PREVIOUS_HELD && mark != MBE_FRAME_MARK_TONE) {
-        pulse_bands(&models[1], code_mask(code, PULSED_MID));
+    const int replaced = mark == MBE_FRAME_MARK_PREVIOUS_HELD || mark == MBE_FRAME_MARK_TONE;
+    const int emitted = mid_model_emitted(prev_mp);
+    const int dstar = rendering == MBE_VOICED_SYNTHESIS_DVSI;
+    pulsed->repeat = repeat_rule(cur_mp, code, rendering);
+    pulse_bands(&models[0], code_mask(last_code, PULSED_OWN));
+    if (!replaced) {
+        pulse_bands(&models[1], code_mask(code, pulsed->repeat ? PULSED_OWN : PULSED_MID));
     }
     pulse_bands(&models[2], code_mask(code, PULSED_OWN));
-    pulsed->emits[0] = models[0].any_pulsed && !mid_model_emitted(prev_mp);
-    pulsed->emits[1] = models[1].any_pulsed && !pulsed->emits[0];
+    if (dstar && code < 0 && !replaced) {
+        pair_bands(cur_mp, models, last_code);
+    }
+    pulsed->emits[0] = models[0].any_pulsed && (pulsed->repeat || !emitted);
+    pulsed->emits[1] = models[1].any_pulsed && (pulsed->repeat || !pulsed->emits[0]);
+    pulsed->tails[0] = dstar && models[0].any_pulsed && emitted;
+    pulsed->tails[1] = dstar && pulsed->emits[0];
     pulsed->read = (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE) && code >= 0;
     pulsed->count = next_count(cur_mp, prev_mp, rendering);
 }
@@ -2868,9 +2970,10 @@ mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* pr
         const float start = (float)(k * SUBFRAME);
         train_interval(&train, start, &models[k], &models[k + 1], rendering);
         render_interval(&aout_buf[(size_t)k * SUBFRAME], start, &train, &renders[k], &renders[k + 1]);
-        if (reading.emits[k]) {
+        if (reading.emits[k] && !reading.repeat) {
             render_emitted_pulse(&aout_buf[(size_t)k * SUBFRAME], &pulsed[k], &pulsed[k + 1]);
         }
+        render_late_pulses(&aout_buf[(size_t)k * SUBFRAME], k, &reading, pulsed);
         render_row_pulses(&aout_buf[(size_t)k * SUBFRAME], k, &reading, pulsed);
     }
     unvoiced_subframe(&models[1], &low, low.corner[1], &noise[0]);

@@ -25,6 +25,7 @@
 #include "mbe_low_band.h"
 #include "mbe_math.h"
 #include "mbe_p25_tone_model.h"
+#include "mbe_pcm_convert.h"
 #include "mbe_pulsed.h"
 #include "mbe_repeat.h"
 #include "mbe_subframe.h"
@@ -1489,10 +1490,13 @@ reference_next_count(const mbe_parms* cur, int count) {
  * lies in the channel below, where the product in float would round it onto
  * the edge. */
 static int
-reference_pulse_bands(const struct mbe_subframe_model* model, int code, int mid, int pulsed[57]) {
-    int any = 0;
+reference_channel_bands(const struct mbe_subframe_model* model, const int channels[8], int pulsed[57]) {
+    int any = 0, some = 0;
     memset(pulsed, 0, 57 * sizeof(int));
-    if (code < 0 || model->any_voiced) {
+    for (int k = 0; k < 8; ++k) {
+        some |= channels[k];
+    }
+    if (!some || model->any_voiced) {
         return 0;
     }
     for (int l = 1; l <= model->L; ++l) {
@@ -1502,12 +1506,33 @@ reference_pulse_bands(const struct mbe_subframe_model* model, int code, int mid,
         }
         const int own = (int)fmin(floor(hz / 500.0), 7.0);
         const int reach = (int)fmin(floor((hz + 250.0) / 500.0), 7.0);
-        if (reference_pattern(code, mid, own) || reference_pattern(code, mid, reach)) {
+        if (channels[own] || channels[reach]) {
             pulsed[l] = 1;
             any = 1;
         }
     }
     return any;
+}
+
+static int
+reference_pulse_bands(const struct mbe_subframe_model* model, int code, int mid, int pulsed[57]) {
+    int channels[8] = {0};
+    for (int k = 0; k < 8 && code >= 0; ++k) {
+        channels[k] = reference_pattern(code, mid, k);
+    }
+    return reference_channel_bands(model, channels, pulsed);
+}
+
+/* The follower's pair of channels (#231): channel k (0..6) pulsed where the
+ * last frame's code pulses channels k and k + 1 of its own pattern, channel 7
+ * never. */
+static int
+reference_pair_bands(const struct mbe_subframe_model* model, int code, int pulsed[57]) {
+    int channels[8] = {0};
+    for (int k = 0; k < 7 && code >= 0; ++k) {
+        channels[k] = reference_pattern(code, 0, k) && reference_pattern(code, 0, k + 1);
+    }
+    return reference_channel_bands(model, channels, pulsed);
 }
 
 /* A pulsed band's magnitude, in the library's arithmetic (pulse_bands()): the
@@ -1556,6 +1581,59 @@ reference_pulsed_render(double* out, const struct mbe_subframe_model* a, const s
         const double t = (double)n - 24.0;
         out[n] += ((1.0 - fade) * reference_pulsed_response(a, a_band, a_pulsed, a_phase, t))
                   + (fade * reference_pulsed_response(b, b_band, b_pulsed, b_phase, t));
+    }
+}
+
+/* One pulse `pulse` samples after an interval's start (negative: before it)
+ * played through one model's pulsed bands over that interval's 80 samples,
+ * under that model's rising crossfade (n / 80) or its falling one. */
+static void
+reference_pulse_through(double* out, const struct mbe_subframe_model* model, const struct reference_band* band,
+                        const int pulsed[57], const double phase[57], double pulse, int rising) {
+    for (int n = 0; n < 80; ++n) {
+        const double fade = (double)n / 80.0;
+        out[n] +=
+            (rising ? fade : 1.0 - fade) * reference_pulsed_response(model, band, pulsed, phase, (double)n - pulse);
+    }
+}
+
+/*
+ * What a frame's pulsed state plays, from the rule (reference_pulsed_frame()):
+ * the bands each model pulses, which of the first two models emit, and the
+ * three rules of D-STAR's rendering for #231 (docs/dvsi-parity.md, "D-STAR and
+ * P25: the pulsed state", clauses 9 to 11): a pulse from before an interval
+ * plays on through the model at that interval's start (`tails`), and in a
+ * repeat of a coded model (`repeat`) each emitted pulse plays through the next
+ * model alone, rising.
+ */
+struct reference_pulses {
+    int pulsed[3][57];
+    int emits[2];
+    int tails[2];
+    int repeat;
+};
+
+/* The frame's pulses (reference_pulses) over its 160 samples, from each model's
+ * band (low band) and phases: in interval k an emitted pulse 24 samples into
+ * it, through model k falling and model k + 1 rising (in a repeat through
+ * model k + 1 alone, rising), and a pulse 56 samples before it (the one model k
+ * - 1 emitted, or the last frame's mid-frame model) through model k alone,
+ * falling. */
+static void
+reference_pulses_render(double pulses[160], const struct mbe_subframe_model models[3],
+                        const struct reference_band band[3], const struct reference_pulses* p,
+                        const double phases[3][57]) {
+    for (int k = 0; k < 2; ++k) {
+        double* out = pulses + ((size_t)k * 80u);
+        if (p->emits[k] && p->repeat) {
+            reference_pulse_through(out, &models[k + 1], &band[k + 1], p->pulsed[k + 1], phases[k + 1], 24.0, 1);
+        } else if (p->emits[k]) {
+            reference_pulsed_render(out, &models[k], &band[k], p->pulsed[k], phases[k], &models[k + 1], &band[k + 1],
+                                    p->pulsed[k + 1], phases[k + 1]);
+        }
+        if (p->tails[k]) {
+            reference_pulse_through(out, &models[k], &band[k], p->pulsed[k], phases[k], -56.0, 0);
+        }
     }
 }
 
@@ -2828,19 +2906,42 @@ test_pulsed_channel_edges(int inexact) {
  * models and the mid-frame pattern for the mid-frame model, which takes none
  * where the frame's mark puts another model there (the model before held, a
  * tone's own); a model with a pulsed band emits unless the model before it
- * did. `stream` carries what the frame leaves the next. */
+ * did. In D-STAR's rendering alone (#231): a repeat (a repeat count of 1 to 3
+ * on the model rendered) of a model whose code is not one whose own pattern
+ * alone pulses gives its mid-frame model the code's own pattern and every
+ * model with a pulsed band emits; a frame with no code of its own, no voiced
+ * band at mid-frame or in its own model and no mark that puts another model
+ * at mid-frame, at the pitch the public decoder gives b0 34 or b0 120 (bit
+ * for bit),
+ * after a frame whose own model has a pulsed band, gives its mid-frame model
+ * the pair channels of that frame's own pattern
+ * (reference_pair_bands()); the last frame's mid-frame pulse plays on through
+ * its own model where that model has a pulsed band, and the last frame's own
+ * model's pulse through the mid-frame model. `stream` carries what the frame
+ * leaves the next. */
 static void
 reference_pulsed_frame(const mbe_parms* cur, const struct mbe_subframe_model models[3],
-                       enum mbe_voiced_synthesis rendering, const int codes[2], int pulsed[3][57], int emits[2],
+                       enum mbe_voiced_synthesis rendering, const int codes[2], struct reference_pulses* p,
                        struct reference_stream* stream) {
     const enum mbe_frame_mark mark = mbe_frame_mark(cur);
     const int replaced = mark == MBE_FRAME_MARK_PREVIOUS_HELD || mark == MBE_FRAME_MARK_TONE;
-    const int any0 = reference_pulse_bands(&models[0], codes[0], 0, pulsed[0]);
-    const int any1 = reference_pulse_bands(&models[1], replaced ? -1 : codes[1], 1, pulsed[1]);
-    (void)reference_pulse_bands(&models[2], codes[1], 0, pulsed[2]);
-    emits[0] = any0 && !stream->emitted;
-    emits[1] = any1 && !emits[0];
-    stream->emitted = emits[1];
+    const int dstar = rendering == MBE_VOICED_SYNTHESIS_DVSI;
+    const int own_only = reference_pattern_pulses(codes[1], 0) && !reference_pattern_pulses(codes[1], 1);
+    p->repeat = dstar && cur->repeatCount >= 1 && cur->repeatCount <= 3 && !own_only;
+    const int any0 = reference_pulse_bands(&models[0], codes[0], 0, p->pulsed[0]);
+    int any1 = reference_pulse_bands(&models[1], replaced ? -1 : codes[1], p->repeat ? 0 : 1, p->pulsed[1]);
+    (void)reference_pulse_bands(&models[2], codes[1], 0, p->pulsed[2]);
+    /* b0 34's and b0 120's pitches, as the public decoder gives them. */
+    const float pitch34 = decoded_pitch(1, 34), pitch120 = decoded_pitch(1, 120);
+    if (dstar && any0 && codes[1] < 0 && !replaced && !models[1].any_voiced && !models[2].any_voiced
+        && (same_bits(&cur->w0, &pitch34, 1) || same_bits(&cur->w0, &pitch120, 1))) {
+        any1 = reference_pair_bands(&models[1], codes[0], p->pulsed[1]);
+    }
+    p->emits[0] = any0 && (p->repeat || !stream->emitted);
+    p->emits[1] = any1 && (p->repeat || !p->emits[0]);
+    p->tails[0] = dstar && any0 && stream->emitted;
+    p->tails[1] = dstar && p->emits[0];
+    stream->emitted = p->emits[1];
     if (rendering == MBE_VOICED_SYNTHESIS_DVSI_IMBE) {
         stream->read = codes[1] >= 0;
         stream->count = reference_next_count(cur, stream->count);
@@ -3085,8 +3186,8 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         /* The pulsed state: its own pulses, in pulsed bands only, beside the
          * voiced train, which models with pulsed bands and no voiced band leave
          * as models with no voiced band leave it. */
-        int pulsed[3][57], emits[2];
-        reference_pulsed_frame(&cur, models, rendering, codes, pulsed, emits, &stream);
+        struct reference_pulses p;
+        reference_pulsed_frame(&cur, models, rendering, codes, &p, &stream);
         int row_pulsed[3][57], row_emits[3];
         double row_time[3];
         reference_row_frame(&cur, word, models, rendering, frames[f].from_silence, &rows, row_pulsed, row_emits,
@@ -3110,14 +3211,7 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         reference_render(want + 80, start + 80.0, &train, &models[1], &band[1], phases[1], &models[2], &band[2],
                          phases[2]);
         double pulses[160] = {0.0};
-        if (emits[0]) {
-            reference_pulsed_render(pulses, &models[0], &band[0], pulsed[0], phases[0], &models[1], &band[1], pulsed[1],
-                                    phases[1]);
-        }
-        if (emits[1]) {
-            reference_pulsed_render(pulses + 80, &models[1], &band[1], pulsed[1], phases[1], &models[2], &band[2],
-                                    pulsed[2], phases[2]);
-        }
+        reference_pulses_render(pulses, models, band, &p, (const double (*)[57])phases);
         for (int i = 0; i < 3; ++i) {
             if (row_emits[i]) {
                 reference_row_render(pulses, &models[i], &band[i], row_pulsed[i], phases[i], i, row_time[i]);
@@ -9395,7 +9489,8 @@ static double
 reference_path_frame(const mbe_parms* last, const mbe_parms* cur, float seed, enum mbe_voiced_synthesis rendering,
                      struct reference_stream* stream, mbe_fft_plan* plan, double want[160]) {
     struct mbe_subframe_model models[3];
-    int pulsed[3][57], emits[2], codes[2];
+    struct reference_pulses p;
+    int codes[2];
     double phase[3][57], pulses[160] = {0.0}, energy = 0.0;
 
     assert(!reference_voiced(last) && !reference_voiced(cur));
@@ -9407,7 +9502,7 @@ reference_path_frame(const mbe_parms* last, const mbe_parms* cur, float seed, en
     assert(same_bits(&models[1].w0, &mid_pitch, 1) || (MID_PITCH_INEXACT && within_an_ulp(models[1].w0, mid_pitch)));
     const int shorter = (last->L < cur->L) ? last->L : cur->L, longer = (last->L < cur->L) ? cur->L : last->L;
     assert(count_is(models[1].L, mid_pitch, shorter, longer, MID_PITCH_INEXACT));
-    reference_pulsed_frame(cur, models, rendering, codes, pulsed, emits, stream);
+    reference_pulsed_frame(cur, models, rendering, codes, &p, stream);
     for (int i = 0; i < 3; ++i) {
         for (int l = 0; l < 57; ++l) {
             phase[i][l] = (double)models[i].phase[l];
@@ -9423,13 +9518,8 @@ reference_path_frame(const mbe_parms* last, const mbe_parms* cur, float seed, en
             mbe_subframe_state_is_marked(last) ? (double)last->noiseOverlap[MBE_LOW_CUT_TRACK_SLOT] : 0.0;
         band.corner = fmin((track >= 50.0 && track <= 500.0) ? track : 110.0, 200.0);
     }
-    if (emits[0]) {
-        reference_pulsed_render(pulses, &models[0], &band, pulsed[0], phase[0], &models[1], &band, pulsed[1], phase[1]);
-    }
-    if (emits[1]) {
-        reference_pulsed_render(pulses + 80, &models[1], &band, pulsed[1], phase[1], &models[2], &band, pulsed[2],
-                                phase[2]);
-    }
+    const struct reference_band bands[3] = {band, band, band};
+    reference_pulses_render(pulses, models, bands, &p, (const double (*)[57])phase);
     struct mbe_unvoiced_subframe sub[2];
     memset(sub, 0, sizeof(sub));
     for (int k = 0; k < 2; ++k) {
@@ -9439,7 +9529,7 @@ reference_path_frame(const mbe_parms* last, const mbe_parms* cur, float seed, en
         sub[k].dvsi_low_band = band.dvsi;
         sub[k].cut_hz = (float)band.corner;
         for (int l = 1; l <= model->L; ++l) {
-            if (model->voiced[l] == 0 && !pulsed[k + 1][l]) {
+            if (model->voiced[l] == 0 && !p.pulsed[k + 1][l]) {
                 sub[k].amplitude[l] = MBE_UNVOICED_SUBFRAME_SCALE * model->magnitude[l];
             }
         }
@@ -10675,21 +10765,29 @@ dstar_resumed_state(const struct path_step* step, mbe_parms* resumed) {
     resumed->w0 = enhanced.w0;
 }
 
-/* The tone D-STAR index 130 at volume 0x40 plays from fresh phases (a tone's
- * first frame), or from the phases a state holds (the tail after it), by the
- * library's tone renderer. */
+/* The tone of D-STAR index `index` at volume 0x40 plays from fresh phases (a
+ * tone's first frame), or from the phases a state holds (the tail after it, a
+ * tone that goes on), by the library's tone renderer. */
+static void dstar_tone_samples_of(float out[160], const mbe_parms* phases, int index);
+
+/* The DTMF tone of D-STAR index 130 (dstar_tone_samples_of()). */
 static void
 dstar_tone_samples(float out[160], const mbe_parms* phases) {
+    dstar_tone_samples_of(out, phases, 130);
+}
+
+static void
+dstar_tone_samples_of(float out[160], const mbe_parms* phases, int index) {
     mbe_parms tone;
     memset(&tone, 0, sizeof(tone));
     memset(out, 0, 160 * sizeof(float));
     if (phases == NULL) {
-        mbe_startToneDstar(&tone, 130);
+        mbe_startToneDstar(&tone, index);
     } else {
         tone.swn = phases->swn;
         tone.tonePhase = phases->tonePhase;
     }
-    mbe_renderToneDstarf(out, &tone, 130, 0x40, MBE_OUTPUT_LIMITED_FULL_SCALE);
+    mbe_renderToneDstarf(out, &tone, index, 0x40, MBE_OUTPUT_LIMITED_FULL_SCALE);
 }
 
 /*
@@ -10781,6 +10879,942 @@ test_pulsed_repeats_mutes_and_tones(void) {
         }
         path_unvoiced_frame(PATH_P25, codes[c], &rng, s, &step);
         (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI_IMBE, &stream, plan, 0.0);
+    }
+    mbe_fft_plan_free(plan);
+}
+
+/* ---- #231: D-STAR's pulse past its interval, the follower's mid-frame model and repeats ---- */
+
+/* D-STAR's reserved code (0..55) of pitch code b0 (64..119). */
+#define LATE_CODE(b0) ((b0) - 64)
+
+/* A D-STAR model of the late-pulse cases: no voiced band, at the pitch of
+ * reserved code `code` (-1: the default code, b0 34) as the public decoder
+ * gives it, with L harmonics (0: as many as fit under 0.9254 of Nyquist), its
+ * amplitudes shaped (shape_model(), `shape`) so that every model of a case
+ * differs from the others in every band. */
+static void
+late_model(mbe_parms* mp, int code, int L, size_t shape) {
+    const float w0 =
+        (code >= 0) ? reserved_pitch(MBE_VOICED_SYNTHESIS_DVSI, code) : edge_pitch(MBE_VOICED_SYNTHESIS_DVSI, -3);
+    const int fit = (int)floor(0.9254 * M_PI / (double)w0);
+    blank_model(mp, 100.0, (L > 0) ? L : ((fit > 56) ? 56 : fit), 0, 8.0f);
+    mp->w0 = w0;
+    shape_model(mp, shape);
+}
+
+/*
+ * One frame through the subframe synthesis in `rendering` (D-STAR's for
+ * late_frame()) (mbe_synthesize_subframes(),
+ * the codec paths' voiced gain, a transform plan) from `last` (the frame
+ * before as synthesized) to `model` (its pitch, harmonics, voicing, amplitudes
+ * and mark) at repeat count `repeats`, checked sample for sample against the
+ * rule (reference_path_frame(), on the output scale: `out` is left there);
+ * advancing the same frame (mbe_advance_subframes()) stores the same pulsed
+ * state, by bits. Leaves the frame as synthesized in `last` and returns the
+ * energy of the reference's pulses.
+ */
+static double
+late_frame_in(enum mbe_voiced_synthesis rendering, mbe_parms* last, const mbe_parms* model, int repeats,
+              struct reference_stream* stream, mbe_fft_plan* plan, float out[160]) {
+    mbe_parms cur = with_model(last, model);
+    mbe_set_frame_mark(&cur, mbe_frame_mark(model));
+    cur.repeatCount = repeats;
+    mbe_parms advanced = cur;
+    const float seed = cur.noiseSeed;
+    double want[160];
+    memset(out, 0, 160 * sizeof(float));
+    mbe_synthesize_subframes(out, &cur, last, plan, MBE_RENDER_VOICED_GAIN_DVSI, MBE_SYNTHESIS_CONTINUES, rendering);
+    mbe_advance_subframes(&advanced, last, MBE_SYNTHESIS_CONTINUES, rendering);
+    assert(same_bits(&advanced.noiseOverlap[TEST_EMITTED_SLOT], &cur.noiseOverlap[TEST_EMITTED_SLOT], 3));
+    const double energy = reference_path_frame(last, &cur, seed, rendering, stream, plan, want);
+    for (int n = 0; n < 160; ++n) {
+        out[n] *= MBE_SPEECH_OUTPUT_GAIN;
+        assert_path_sample(out[n], want[n], 0.0);
+    }
+    *last = cur;
+    return energy;
+}
+
+/* late_frame_in() in D-STAR's rendering. */
+static double
+late_frame(mbe_parms* last, const mbe_parms* model, int repeats, struct reference_stream* stream, mbe_fft_plan* plan,
+           float out[160]) {
+    return late_frame_in(MBE_VOICED_SYNTHESIS_DVSI, last, model, repeats, stream, plan, out);
+}
+
+/* The energy of a - b over samples n0..n1 - 1. */
+static double
+late_difference(const float* a, const float* b, int n0, int n1) {
+    double sum = 0.0;
+    for (int n = n0; n < n1; ++n) {
+        const double d = (double)a[n] - (double)b[n];
+        sum += d * d;
+    }
+    return sum;
+}
+
+/* The energy of samples n0..n1 - 1. */
+static double
+late_energy(const float* x, int n0, int n1) {
+    double sum = 0.0;
+    for (int n = n0; n < n1; ++n) {
+        sum += (double)x[n] * (double)x[n];
+    }
+    return sum;
+}
+
+/*
+ * The pulse plays on past its interval in D-STAR's rendering (#231,
+ * docs/dvsi-parity.md "D-STAR and P25: the pulsed state", clause 9), each frame
+ * against the rule (late_frame()). After a b0 113 frame, whose mid-frame model
+ * emits at its sample 104, a b0 34 frame plays that pulse on over its first
+ * interval through its first model (the 113 frame's own, every channel pulsed)
+ * under that model's falling crossfade: before sample 24, where nothing else
+ * of the pulsed state sounds, it differs from the same frame after a stored
+ * slot that reads "not emitted". The slot is read exactly: of a marked 1.0f,
+ * an unmarked 1.0f, the floats on either side of 1 and a NaN, only the first
+ * plays the pulse on. A marked 1.0f after a frame whose own model has no
+ * pulsed band (b0 104, its mid-frame pattern alone pulsed) plays nothing on.
+ * Where a frame's first model emits at sample 24 (after a b0 96 frame, whose
+ * mid-frame model has no pulsed band), that pulse plays on past sample 80
+ * through the mid-frame model (a b0 113 frame's, under its mid-frame
+ * pattern), under its falling crossfade.
+ */
+static void
+test_late_pulse_plays_on(void) {
+    static const uint32_t slots[5] = {0x3F800000u, 0x3F800000u, 0x3F7FFFFFu, 0x3F800001u, 0x7FC00000u};
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    mbe_parms plain, p113, p96, p104, follower, last, before;
+    struct reference_stream stream = {0, 0, 0}, at;
+    float out[160], other[160];
+    assert(plan != NULL);
+    late_model(&plain, -1, 0, 1);
+    late_model(&p113, LATE_CODE(113), 0, 2);
+    late_model(&p96, LATE_CODE(96), 0, 3);
+    late_model(&p104, LATE_CODE(104), 0, 5);
+    late_model(&follower, -1, 0, 4);
+
+    fresh_stream(&last);
+    (void)late_frame(&last, &plain, 0, &stream, plan, out);
+    (void)late_frame(&last, &p113, 0, &stream, plan, out);
+    assert(stream.emitted);
+    before = last;
+    at = stream;
+    for (int i = 0; i < 5; ++i) {
+        last = before;
+        stream = at;
+        memcpy(&last.noiseOverlap[TEST_EMITTED_SLOT], &slots[i], sizeof(float));
+        if (i == 1) {
+            last.noiseOverlap[MBE_SUBFRAME_STATE_SLOT] = 0.0f;
+        }
+        stream.emitted = (i == 0);
+        (void)late_frame(&last, &follower, 0, &stream, plan, (i == 0) ? out : other);
+        if (i == 2) {
+            /* Before sample 24 only the incoming pulse tells the two apart. */
+            assert(late_difference(out, other, 0, 24) > 1.0e-3 * late_energy(out, 0, 80));
+        }
+    }
+
+    stream = (struct reference_stream){0, 0, 0};
+    fresh_stream(&last);
+    (void)late_frame(&last, &plain, 0, &stream, plan, out);
+    (void)late_frame(&last, &p104, 0, &stream, plan, out);
+    assert(stream.emitted);
+    (void)late_frame(&last, &follower, 0, &stream, plan, out);
+
+    stream = (struct reference_stream){0, 0, 0};
+    fresh_stream(&last);
+    (void)late_frame(&last, &plain, 0, &stream, plan, out);
+    (void)late_frame(&last, &p96, 0, &stream, plan, out);
+    assert(!stream.emitted);
+    before = last;
+    {
+        const double pulses_energy = late_frame(&last, &p113, 0, &stream, plan, out);
+        assert(pulses_energy > 0.0);
+        (void)pulses_energy;
+    }
+    /* The same frame after a b0 113 frame emits at 104 and plays nothing on
+     * past 80 from a pulse at 24: what lies past 80 differs. */
+    last = before;
+    last.noiseOverlap[TEST_EMITTED_SLOT] = 1.0f;
+    stream.emitted = 1;
+    (void)late_frame(&last, &p113, 0, &stream, plan, other);
+    assert(late_difference(out, other, 80, 104) > 1.0e-3 * late_energy(out, 80, 104));
+    mbe_fft_plan_free(plan);
+}
+
+/*
+ * The follower's mid-frame model in D-STAR's rendering (#231, clause 10), each
+ * frame against the rule (late_frame()). A frame with no code of its own after
+ * a frame whose own model has a pulsed band, no voiced band at mid-frame or in
+ * its own model, and no mark that puts another model at mid-frame, gives its
+ * mid-frame model the pair channels of the last frame's own pattern (channel
+ * k where that pattern pulses k and k + 1, channel 7 never), and that model
+ * emits at 104 where it has a pulsed band and the first model did not emit:
+ * after b0 113 (the incoming pulse playing on too) it emits; after b0 96 the
+ * first model emits at 24 and plays on through the pair channels past 80;
+ * after b0 100 (one channel alone) the pair is empty, nothing is emitted at
+ * mid-frame and the slot stores 0; after b0 102 (channels 1 to 7) channel 7
+ * stays unpulsed. Only a follower at b0 34's or b0 120's pitch (bit for bit)
+ * takes them: not one at b0 40's or one unit in the last place off b0 34's (the incoming
+ * pulse still plays on, nothing is emitted at mid-frame). Not on a frame
+ * marked MBE_FRAME_MARK_PREVIOUS_HELD (the incoming pulse still plays on) or
+ * MBE_FRAME_MARK_TONE, nor on one with a code (b0 96), nor after a frame whose own pattern pulses channels 4 to 7
+ * but whose own model has no harmonic there or within 250 Hz under them (b0
+ * 69 at 8 harmonics, up to 1181 Hz): its mid-frame model then has harmonics
+ * in the pair channels and plays them as noise. Where the pair channels hold
+ * no band of the mid-frame model that can be pulsed (bands with no state),
+ * nothing is emitted at mid-frame and the slot stores 0. Nor after b0 113
+ * on a frame at b0 34's pitch with a voiced band in its own model and none
+ * at mid-frame (one voiced below 500 Hz alone, one whose voicing starts
+ * late), through the
+ * voiced-capable independent rendering (run_waveform()). P25's rendering
+ * takes no pair channels: after a read b0 177 frame, a caller's model at D-STAR
+ * b0 34's exact pitch keeps its mid-frame model, and the slot stores 0.
+ */
+static void
+test_late_pulse_follower(void) {
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    mbe_parms plain, follower, held, tone, p96, last, before;
+    struct reference_stream stream, at;
+    float out[160];
+    static const int codes[4] = {113, 96, 100, 102};
+    assert(plan != NULL);
+    late_model(&plain, -1, 0, 11);
+    late_model(&follower, -1, 0, 12);
+    late_model(&p96, LATE_CODE(96), 0, 13);
+    held = follower;
+    mbe_set_frame_mark(&held, MBE_FRAME_MARK_PREVIOUS_HELD);
+    tone = follower;
+    mbe_set_frame_mark(&tone, MBE_FRAME_MARK_TONE);
+    for (int c = 0; c < 4; ++c) {
+        mbe_parms coded;
+        late_model(&coded, LATE_CODE(codes[c]), 0, 14 + (size_t)c);
+        stream = (struct reference_stream){0, 0, 0};
+        fresh_stream(&last);
+        (void)late_frame(&last, &plain, 0, &stream, plan, out);
+        (void)late_frame(&last, &coded, 0, &stream, plan, out);
+        before = last;
+        at = stream;
+        if (codes[c] == 100 || codes[c] == 102) {
+            /* As after a frame whose mid-frame model emitted, so that the
+             * first model does not emit and the mid-frame model may. */
+            last.noiseOverlap[TEST_EMITTED_SLOT] = 1.0f;
+            stream.emitted = 1;
+        }
+        {
+            const double pulses_energy = late_frame(&last, &follower, 0, &stream, plan, out);
+            assert(pulses_energy > 0.0);
+        }
+        /* b0 113 and 102: the mid-frame model emits; b0 96: the first model
+         * did; b0 100: nothing at mid-frame, and the slot stores 0. */
+        const float zero = 0.0f;
+        assert(stream.emitted == (codes[c] == 113 || codes[c] == 102));
+        assert(stream.emitted || same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
+        if (codes[c] == 113) {
+            const mbe_parms* vetoes[3] = {&held, &tone, &p96};
+            for (int v = 0; v < 3; ++v) {
+                last = before;
+                stream = at;
+                (void)late_frame(&last, vetoes[v], 0, &stream, plan, out);
+            }
+            /* A follower at b0 120's pitch takes the pair channels (its
+             * mid-frame model emits); followers with no code of their own at
+             * another pitch: b0 40's, and a float one unit in the last place
+             * above b0 34's. No pair channels (the mid-frame model emits
+             * nothing, the slot stores 0), the incoming pulse still playing on. */
+            mbe_parms b120 = follower;
+            b120.w0 = decoded_pitch(1, 120);
+            b120.L = (int)floor(0.9254 * M_PI / (double)b120.w0);
+            last = before;
+            stream = at;
+            {
+                const double pulses_energy = late_frame(&last, &b120, 0, &stream, plan, out);
+                assert(pulses_energy > 0.0 && stream.emitted);
+            }
+            mbe_parms other = follower, off = follower;
+            other.w0 = decoded_pitch(1, 40);
+            other.L = (int)floor(0.9254 * M_PI / (double)other.w0);
+            off.w0 = nextafterf(follower.w0, 1.0f);
+            const mbe_parms* pitches[2] = {&other, &off};
+            for (int v = 0; v < 2; ++v) {
+                last = before;
+                stream = at;
+                const double pulses_energy = late_frame(&last, pitches[v], 0, &stream, plan, out);
+                assert(pulses_energy > 0.0 && !stream.emitted);
+                (void)pulses_energy;
+                assert(same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
+            }
+        }
+    }
+    /* b0 69 (code 5, channels 4 to 7) on 8 harmonics: no harmonic of its own
+     * model reaches 1750 Hz, the follower's mid-frame model has some there. */
+    mbe_parms low;
+    late_model(&low, LATE_CODE(69), 8, 20);
+    stream = (struct reference_stream){0, 0, 0};
+    fresh_stream(&last);
+    (void)late_frame(&last, &plain, 0, &stream, plan, out);
+    (void)late_frame(&last, &low, 0, &stream, plan, out);
+    {
+        struct mbe_subframe_model own, mid;
+        mbe_parms cur = with_model(&last, &follower);
+        mbe_subframe_rendered_own_model(&last, MBE_VOICED_SYNTHESIS_DVSI, &own);
+        mbe_subframe_mid_model(&last, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+        assert((double)own.L * (double)own.w0 * (4000.0 / M_PI) < 1750.0);
+        assert((double)mid.L * (double)mid.w0 * (4000.0 / M_PI) >= 1800.0);
+    }
+    (void)late_frame(&last, &follower, 0, &stream, plan, out);
+    assert(!stream.emitted);
+    /* b0 66 (code 2: channels 6 and 7, the pair channel 6) on 40 harmonics,
+     * harmonics 16 to 22 (2471 to 3397 Hz) with no state, after a stored
+     * emission, then a b0 34 frame whose harmonics 10 to 14 (2503 to 3504 Hz)
+     * have none: the pair channel holds no band of the mid-frame model that
+     * can be pulsed, so it emits nothing and the slot stores 0. */
+    mbe_parms gap, gap_follower;
+    late_model(&gap, LATE_CODE(66), 40, 23);
+    late_model(&gap_follower, -1, 14, 24);
+    for (int l = 16; l <= 22; ++l) {
+        gap.Vl[l] = 2;
+    }
+    for (int l = 10; l <= 14; ++l) {
+        gap_follower.Vl[l] = 2;
+    }
+    stream = (struct reference_stream){0, 0, 0};
+    fresh_stream(&last);
+    (void)late_frame(&last, &plain, 0, &stream, plan, out);
+    (void)late_frame(&last, &gap, 0, &stream, plan, out);
+    last.noiseOverlap[TEST_EMITTED_SLOT] = 1.0f;
+    stream.emitted = 1;
+    {
+        struct mbe_subframe_model own, mid;
+        mbe_parms cur = with_model(&last, &gap_follower);
+        int pulsable = 0;
+        mbe_subframe_rendered_own_model(&last, MBE_VOICED_SYNTHESIS_DVSI, &own);
+        mbe_subframe_mid_model(&last, &cur, 0, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI, &mid);
+        assert(!mid.any_voiced && (double)own.L * (double)own.w0 * (4000.0 / M_PI) > 3500.0);
+        for (int l = 1; l <= mid.L; ++l) {
+            const double hz = (double)l * (double)mid.w0 * (4000.0 / M_PI);
+            pulsable |= mid.voiced[l] == 0 && hz >= 2750.0 && hz < 3500.0;
+        }
+        assert(!pulsable);
+    }
+    (void)late_frame(&last, &gap_follower, 0, &stream, plan, out);
+    const float zero = 0.0f;
+    assert(!stream.emitted && same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
+    (void)zero;
+    /* The voiced vetoes, through the independent rendering (run_waveform()):
+     * after b0 113 a frame at b0 34's pitch voiced below 500 Hz alone (its
+     * first harmonic: no two neighbouring voiced columns, so none at
+     * mid-frame) and one at that pitch whose voicing starts late
+     * (MBE_FRAME_MARK_LATE_ONSET): each has a voiced band in its own model and
+     * none at mid-frame, and its mid-frame model takes no pair channels. */
+    struct wave_frame frames[6];
+    frames[0] = (struct wave_frame){125.0, 30, 0, 8.0f, MBE_FRAME_MARK_NONE, 0, -3};
+    frames[1] = code_frame(MBE_VOICED_SYNTHESIS_DVSI, LATE_CODE(113), 0);
+    frames[2] = (struct wave_frame){125.0, 14, 1, 16.0f, MBE_FRAME_MARK_NONE, 0, -3};
+    frames[3] = frames[1];
+    frames[4] = (struct wave_frame){125.0, 14, 8, 16.0f, MBE_FRAME_MARK_LATE_ONSET, 0, -3};
+    frames[5] = frames[0];
+    const struct waveform_levels levels = run_waveform(MBE_VOICED_SYNTHESIS_DVSI, MID_PITCH_INEXACT, frames, 6);
+    assert(levels.pulsed_rms > 1.0);
+    (void)levels;
+    /* P25's rendering keeps none of it: after a P25 b0 177 frame (code 49, both
+     * patterns pulsed, its code read) a caller's model with no voiced band at
+     * D-STAR b0 34's exact pitch (no P25 code) takes no pair channels and
+     * nothing plays on; the slot stores 0. */
+    {
+        mbe_parms p25_plain, p177, p25_follower;
+        pulsed_model(&p25_plain, MBE_VOICED_SYNTHESIS_DVSI_IMBE, 0, 8.0f);
+        p25_plain.w0 = p25_default_pitch();
+        p25_plain.L = (int)floor(0.9254 * M_PI / (double)p25_plain.w0);
+        shape_model(&p25_plain, 70);
+        pulsed_model(&p177, MBE_VOICED_SYNTHESIS_DVSI_IMBE, 177 - 128, 8.0f);
+        shape_model(&p177, 71);
+        late_model(&p25_follower, -1, 0, 72);
+        stream = (struct reference_stream){0, 0, 0};
+        fresh_stream(&last);
+        (void)late_frame_in(MBE_VOICED_SYNTHESIS_DVSI_IMBE, &last, &p25_plain, 0, &stream, plan, out);
+        (void)late_frame_in(MBE_VOICED_SYNTHESIS_DVSI_IMBE, &last, &p177, 0, &stream, plan, out);
+        assert(stream.read && stream.emitted);
+        (void)late_frame_in(MBE_VOICED_SYNTHESIS_DVSI_IMBE, &last, &p25_follower, 0, &stream, plan, out);
+        assert(!stream.emitted && same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
+    }
+    mbe_fft_plan_free(plan);
+}
+
+/*
+ * Repeats of a pulsed frame in D-STAR's rendering (#231, clause 11), each frame
+ * against the rule (late_frame()): a frame rendered with a repeat count of 1
+ * to 3 whose code is not one whose own pattern alone pulses gives its
+ * mid-frame model the code's own pattern, every model with a pulsed band
+ * emits, and each emitted pulse plays through the next model alone, rising;
+ * the pulses that play on do so as anywhere (through the model at the point
+ * they cross, falling). A repeat count of -1, 0, 4 or INT_MAX is no repeat and
+ * plays as 0 does, bit for bit; 1 and 3 alike. Cases, the repeated model
+ * differing from the one before: b0 117 (own pattern every channel, mid-frame
+ * pattern three), b0 112 (every channel in both), b0 104 (mid-frame pattern
+ * alone: the repeat plays no pulse), b0 96 (own pattern alone: as without the
+ * rule), b0 117 marked MBE_FRAME_MARK_PREVIOUS_HELD (its mid-frame model takes
+ * no pattern), and a b0 34 repeat after a b0 113 frame (the follower's pair
+ * channels, then the repeat's emissions). Two repeats of b0 117 on three
+ * distinct models: in each interval the fresh pulse through the next model,
+ * rising, and the earlier one through the model at the interval's start,
+ * falling.
+ */
+static void
+test_late_pulse_repeats(void) {
+    static const int counts[6] = {0, 1, -1, 3, 4, INT_MAX};
+    static const int codes[5] = {117, 112, 104, 96, 117};
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    mbe_parms plain, last, before;
+    struct reference_stream stream, at;
+    float out[160], none[160], once[160];
+    assert(plan != NULL);
+    late_model(&plain, -1, 0, 21);
+    for (int c = 0; c < 5; ++c) {
+        mbe_parms coded, again;
+        late_model(&coded, LATE_CODE(codes[c]), 0, 22 + (size_t)c);
+        late_model(&again, LATE_CODE(codes[c]), 0, 32 + (size_t)c);
+        if (c == 4) {
+            mbe_set_frame_mark(&again, MBE_FRAME_MARK_PREVIOUS_HELD);
+        }
+        stream = (struct reference_stream){0, 0, 0};
+        fresh_stream(&last);
+        (void)late_frame(&last, &plain, 0, &stream, plan, out);
+        (void)late_frame(&last, &coded, 0, &stream, plan, out);
+        before = last;
+        at = stream;
+        for (int r = 0; r < 6; ++r) {
+            last = before;
+            stream = at;
+            (void)late_frame(&last, &again, counts[r], &stream, plan, out);
+            if (counts[r] == 0) {
+                memcpy(none, out, sizeof(none));
+            } else if (counts[r] == 1) {
+                memcpy(once, out, sizeof(once));
+            }
+            const int repeat = counts[r] >= 1 && counts[r] <= 3;
+            assert(same_bits(out, repeat ? once : none, 160));
+        }
+        /* A repeat plays apart from the same frame unrepeated but for a code
+         * whose own pattern alone pulses, and under the held mark, where the
+         * mid-frame model has no pulsed band for the first model's pulse to
+         * rise into. */
+        assert(same_bits(once, none, 160) == (codes[c] == 96 || c == 4));
+    }
+    /* A b0 34 repeat after b0 113. */
+    {
+        mbe_parms p113, follower;
+        late_model(&p113, LATE_CODE(113), 0, 40);
+        late_model(&follower, -1, 0, 41);
+        stream = (struct reference_stream){0, 0, 0};
+        fresh_stream(&last);
+        (void)late_frame(&last, &plain, 0, &stream, plan, out);
+        (void)late_frame(&last, &p113, 0, &stream, plan, out);
+        {
+            const double pulses_energy = late_frame(&last, &follower, 1, &stream, plan, out);
+            assert(pulses_energy > 0.0);
+        }
+        assert(stream.emitted);
+    }
+    /* Two repeats of b0 117 on distinct models. */
+    {
+        mbe_parms a, b, c2;
+        late_model(&a, LATE_CODE(117), 0, 50);
+        late_model(&b, LATE_CODE(117), 0, 51);
+        late_model(&c2, LATE_CODE(117), 0, 52);
+        stream = (struct reference_stream){0, 0, 0};
+        fresh_stream(&last);
+        (void)late_frame(&last, &plain, 0, &stream, plan, out);
+        (void)late_frame(&last, &a, 0, &stream, plan, out);
+        {
+            const double pulses_energy = late_frame(&last, &b, 1, &stream, plan, out);
+            assert(pulses_energy > 0.0);
+        }
+        {
+            const double pulses_energy = late_frame(&last, &c2, 2, &stream, plan, out);
+            assert(pulses_energy > 0.0);
+            (void)pulses_energy;
+        }
+    }
+    mbe_fft_plan_free(plan);
+}
+
+/* One D-STAR frame as received (`fr`) through the hard-decision frame entry
+ * point, mbe_processAmbe3600x2400Framef(), on the stream `s`; the result and
+ * the parameter bits it recovered are returned. */
+static void
+dstar_frame_step(const char fr[4][24], mbe_parms s[3], struct path_step* step, mbe_process_result* r, char d[49]) {
+    step->before = s[2];
+    step->history = s[1];
+    step->seed = s[0].noiseSeed;
+    const int status = mbe_processAmbe3600x2400Framef(step->out, r, fr, d, &s[0], &s[1], &s[2]);
+    assert(status >= 0);
+    (void)status;
+    step->after = s[2];
+}
+
+/* Parameter bits as received with three corrected errors in C0 and three in
+ * C1 (`f` places them): six corrections a frame, which the hard decoder
+ * reports, and enough to raise the error level to the mute within 100
+ * frames. */
+static void
+dstar_noisy_frame(const char bits[49], int f, char fr[4][24]) {
+    const int encoded = mbe_encodeAmbe3600x2400Frame(bits, fr);
+    assert(encoded == 0);
+    (void)encoded;
+    for (int i = 0; i < 3; ++i) {
+        fr[0][((5 * i) + f) % 24] ^= 1;
+        fr[1][((7 * i) + f) % 23] ^= 1;
+    }
+}
+
+/*
+ * A b0 117 frame then five lost frames (b0 125) through D-STAR's data path
+ * (#231): the three repeats play the repeat rule (two pulses each, clause 11)
+ * against the rule frame by frame; the repeat limit's 4th frame fades the 3rd
+ * repeat out under the mute noise, its first samples carrying the 3rd repeat's
+ * mid-frame pulse playing on through that repeat's own model (clause 9): the
+ * frame, less the noise the thread's generator gives on the same seed (the
+ * control, mbe_setThreadRngSeed() before each), is the rule's within the
+ * path's tolerance, its last 80 samples the control alone; the 5th is the
+ * control. The same stream as received, through the hard-decision frame entry
+ * point, every frame with three corrected errors in C0 and three in C1, which
+ * raise the error level to the mute, the 117 frame at gain index 0 so that the
+ * error level's adaptive smoothing voices none of its bands: the 117 frame and
+ * its repeats stay pulsed (no voiced band; the 3rd repeat's mid-frame model
+ * emitted, its slot exactly 1.0f), every muted frame plays the reseeded
+ * control alone, and the 4th advances the state as the fade synthesizes it
+ * (the noise seed and the pulse state the same, by bits, as the 3rd repeat's
+ * state advanced independently to its silent copy, mbe_advance_subframes()).
+ */
+static void
+test_late_pulse_lost_frames(void) {
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    const float mute = MBE_AMBE_MUTE_NOISE_AMPLITUDE * MBE_SPEECH_OUTPUT_GAIN;
+    assert(plan != NULL);
+    for (int muted = 0; muted < 2; ++muted) {
+        uint32_t rng = 0xA117u;
+        mbe_parms s[3];
+        struct path_step step;
+        struct reference_stream stream = {0, 0, 0};
+        mbe_process_result result;
+        char bits[88];
+        float control[160];
+        double want[160];
+        path_stream(PATH_DSTAR, &rng, s);
+        if (muted) {
+            char fr[4][24], d[49];
+            for (int f = 0; f < 106; ++f) {
+                if (f < 100) {
+                    dstar_unvoiced_bits(bits, 34, &rng);
+                } else if (f == 100) {
+                    /* At gain index 0, so that the error level's adaptive
+                     * smoothing leaves the model with no voiced band: the
+                     * repeats are of a pulsed model. */
+                    static const int gain_bits[6] = {6, 7, 8, 9, 42, 43};
+                    dstar_unvoiced_bits(bits, 117, &rng);
+                    for (int i = 0; i < 6; ++i) {
+                        bits[gain_bits[i]] = 0;
+                    }
+                } else {
+                    dstar_special_bits(bits, 125, 0);
+                }
+                dstar_noisy_frame(bits, f, fr);
+                mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
+                dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
+                assert(result.c0_errors == 3 && result.protected_errors == 3);
+                assert(f < 100 || (result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+                if (f >= 100 && f <= 103) {
+                    /* The 117 frame and its three repeats: no voiced band as
+                     * synthesized, and the 3rd repeat's mid-frame model emitted
+                     * (its slot exactly 1.0f). */
+                    const uint32_t one = TEST_ONE_BITS;
+                    uint32_t slot;
+                    memcpy(&slot, &s[2].noiseOverlap[TEST_EMITTED_SLOT], sizeof(slot));
+                    assert(!reference_voiced(&s[2]) && reference_code(&s[2], MBE_VOICED_SYNTHESIS_DVSI) == 53);
+                    assert(f != 103 || slot == one);
+                }
+                if (f == 104) {
+                    /* The 4th lost frame: the repeat limit's fade, silent, the
+                     * state advanced as the 3rd repeat's state advanced
+                     * independently to its silent copy. */
+                    mbe_parms advanced = step.before;
+                    memset(advanced.Ml, 0, sizeof(advanced.Ml));
+                    advanced.repeatCount = 0;
+                    mbe_advance_subframes(&advanced, &step.before, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
+                    assert(same_bits(&s[2].noiseSeed, &advanced.noiseSeed, 1));
+                    assert(same_bits(s[2].noiseOverlap, advanced.noiseOverlap, MBE_PULSED_COUNT_SLOT + 1));
+                }
+                if (f >= 100) {
+                    /* Muted: the noise the reseeded generator gives, alone. */
+                    mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
+                    mbe_synthesizeUniformNoisef(control, mute);
+                    for (int n = 0; n < 160; ++n) {
+                        assert_path_sample(step.out[n], (double)control[n], 0.0);
+                    }
+                }
+            }
+            assert((result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+            continue;
+        }
+        path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+        (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        path_unvoiced_b0(PATH_DSTAR, 117, &rng, s, &step, NULL);
+        (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        for (int lost = 1; lost <= 5; ++lost) {
+            dstar_special_bits(bits, 125, 0);
+            mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)lost);
+            path_frame(PATH_DSTAR, bits, s, &step);
+            mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)lost);
+            mbe_synthesizeUniformNoisef(control, mute);
+            if (lost <= 3) {
+                assert(step.after.repeatCount == lost);
+                {
+                    const double pulses_energy =
+                        check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+                    assert(pulses_energy > 0.0);
+                    (void)pulses_energy;
+                }
+                assert(stream.emitted);
+            } else if (lost == 4) {
+                const double energy = reference_path_frame(&step.before, &step.after, step.seed,
+                                                           MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, want);
+                assert(energy > 0.0);
+                (void)energy;
+                for (int n = 0; n < 160; ++n) {
+                    assert_path_sample(step.out[n] - control[n], want[n], 0.0);
+                    assert(n < 80 || fabs(want[n]) <= 0.0);
+                }
+            } else {
+                for (int n = 0; n < 160; ++n) {
+                    assert_path_sample(step.out[n], (double)control[n], 0.0);
+                }
+            }
+        }
+    }
+    mbe_fft_plan_free(plan);
+}
+
+/*
+ * A frame whose C0 word is uncorrectable after a b0 117 frame (#231), as
+ * received: a b0 34 voice frame with four of its C0 bits flipped (bits 0 to 3,
+ * which the decoder detects and cannot correct; the payload it recovers is a
+ * voice frame, its b0 the frame's own), through the hard-decision frame entry
+ * point. It plays as a lost
+ * frame, the repeat of the 117 frame's model (clause 11, against the rule),
+ * and commits its own decoded history (held: the log2 amplitudes and harmonic
+ * count of the recovered frame decoded against the history before it, the
+ * repeat's pitch); the b0 34 voice frame after it plays against the rule from
+ * that repeat.
+ */
+static void
+test_late_pulse_uncorrectable_c0(void) {
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    uint32_t rng = 0xC0C0u;
+    mbe_parms s[3];
+    struct path_step step;
+    struct reference_stream stream = {0, 0, 0};
+    mbe_process_result result;
+    char bits[49], fr[4][24], d[49];
+    assert(plan != NULL);
+    path_stream(PATH_DSTAR, &rng, s);
+    path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+    (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+    path_unvoiced_b0(PATH_DSTAR, 117, &rng, s, &step, NULL);
+    (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+    dstar_unvoiced_bits(bits, 34, &rng);
+    const int encoded = mbe_encodeAmbe3600x2400Frame(bits, fr);
+    assert(encoded == 0);
+    (void)encoded;
+    for (int i = 0; i < 4; ++i) {
+        fr[0][i] ^= 1;
+    }
+    dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
+    assert((result.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u && (result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
+    /* The recovered payload is a voice frame at b0 34 (its b0 bits are the frame's own). */
+    unsigned recovered_b0 = (unsigned char)d[48];
+    for (int i = 0; i < 6; ++i) {
+        recovered_b0 |= (unsigned)(unsigned char)d[i] << (6 - i);
+    }
+    assert(result.c0_errors == 4 && recovered_b0 == 34u);
+    assert(step.after.repeatCount == 1);
+    const float pitch117 = decoded_pitch(1, 117);
+    assert(mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
+    assert(same_bits(&step.after.w0, &pitch117, 1));
+    (void)pitch117;
+    /* The history committed is the recovered frame's own decode against the
+     * history before it: its log2 amplitudes by bits and its harmonic count
+     * as the held history encodes it. */
+    {
+        mbe_parms recovered = step.history, before = step.history;
+        const int decoded = mbe_decodeAmbe2400Parms(d, &recovered, &before);
+        assert(decoded == 0);
+        (void)decoded;
+        assert(same_bits(s[1].log2Ml, recovered.log2Ml, 57));
+        assert(((s[1].Vl[0] >> MBE_AMBE2400_HISTORY_L_SHIFT) & 0x3F) == recovered.L);
+        assert(!same_bits(recovered.log2Ml, step.history.log2Ml, 57));
+    }
+    {
+        const double pulses_energy = check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        assert(pulses_energy > 0.0);
+    }
+    path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+    {
+        const double pulses_energy = check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        assert(pulses_energy > 0.0);
+        (void)pulses_energy;
+    }
+    mbe_fft_plan_free(plan);
+}
+
+/*
+ * The staged decode carries the rules as the one-call paths do (#231): a
+ * stream of b0 34, 117, a b0 34 voice payload whose C0 word arrives with four
+ * flipped bits (a repeat only by the decoder's result, which says it is
+ * uncorrectable before the handoff), 34, 117, two lost frames (b0 125) and 34,
+ * its frames built as received (mbe_encodeAmbe3600x2400Frame()), decoded by
+ * mbe_decodeAmbe3600x2400Frame() and by mbe_decodeAmbe3600x2400SoftFrame()
+ * (every bit at full reliability), the bits and the populated result handed
+ * to mbe_processAmbe2400Dataf() and to mbe_processAmbe2400Data(): each staged
+ * float frame equals the one-call path's (mbe_processAmbe3600x2400Framef(),
+ * ...SoftFramef()) bit for bit, with the same returned flags and the same
+ * three states after it, the int16
+ * path gives the float path's samples rounded to nearest, and each frame plays
+ * as the rule says (reference_path_frame()).
+ */
+static void
+test_late_pulse_staged_decode(void) {
+    /* -34: a b0 34 voice payload whose C0 word arrives with four flipped bits
+     * (uncorrectable: a repeat, as the decoder's result says). */
+    static const int b0s[8] = {34, 117, -34, 34, 117, 125, 125, 34};
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    assert(plan != NULL);
+    for (int soft = 0; soft < 2; ++soft) {
+        uint32_t rng = 0x57A6Eu;
+        mbe_parms one[3], staged[3], shorts[3];
+        struct reference_stream stream = {0, 0, 0};
+        path_stream(PATH_DSTAR, &rng, one);
+        memcpy(staged, one, sizeof(staged));
+        memcpy(shorts, one, sizeof(shorts));
+        for (int f = 0; f < 8; ++f) {
+            char d[49], fr[4][24], d_one[49], d_staged[49];
+            mbe_soft_bit soft_fr[4][24];
+            mbe_process_result r_one, r_staged, r_short;
+            float out_one[160], out_staged[160];
+            short pcm[160], rounded[160];
+            if (b0s[f] == 125) {
+                dstar_special_bits(d, 125, 0);
+            } else {
+                dstar_unvoiced_bits(d, (b0s[f] < 0) ? -b0s[f] : b0s[f], &rng);
+            }
+            const int encoded = mbe_encodeAmbe3600x2400Frame(d, fr);
+            assert(encoded == 0);
+            (void)encoded;
+            for (int i = 0; i < 4 && b0s[f] < 0; ++i) {
+                fr[0][i] ^= 1;
+            }
+            for (int i = 0; i < 4; ++i) {
+                for (int j = 0; j < 24; ++j) {
+                    soft_fr[i][j].bit = (uint8_t)fr[i][j];
+                    soft_fr[i][j].reliability = 255;
+                }
+            }
+            struct path_step step;
+            step.before = staged[2];
+            step.seed = staged[0].noiseSeed;
+            int status_one, status_decode;
+            if (soft) {
+                status_one = mbe_processAmbe3600x2400SoftFramef(out_one, &r_one, (const mbe_soft_bit(*)[24])soft_fr,
+                                                                d_one, &one[0], &one[1], &one[2]);
+                status_decode =
+                    mbe_decodeAmbe3600x2400SoftFrame((const mbe_soft_bit(*)[24])soft_fr, d_staged, &r_staged);
+            } else {
+                status_one = mbe_processAmbe3600x2400Framef(out_one, &r_one, (const char (*)[24])fr, d_one, &one[0],
+                                                            &one[1], &one[2]);
+                status_decode = mbe_decodeAmbe3600x2400Frame((const char (*)[24])fr, d_staged, &r_staged);
+            }
+            assert(status_one >= 0 && status_decode >= 0);
+            (void)status_one;
+            (void)status_decode;
+            /* The staged result carries what the decoder found: the C0 loss
+             * that makes the frame a repeat, which the bits alone do not say. */
+            assert(((r_staged.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u) == (b0s[f] < 0));
+            r_short = r_staged;
+            const int status_f =
+                mbe_processAmbe2400Dataf(out_staged, &r_staged, d_staged, &staged[0], &staged[1], &staged[2]);
+            const int status_s = mbe_processAmbe2400Data(pcm, &r_short, d_staged, &shorts[0], &shorts[1], &shorts[2]);
+            assert(status_f >= 0 && status_s >= 0);
+            (void)status_f;
+            (void)status_s;
+            assert(same_bits(out_one, out_staged, 160));
+            assert(r_staged.flags == r_one.flags && r_short.flags == r_one.flags);
+            assert(((r_one.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == (b0s[f] < 0 || b0s[f] == 125));
+            for (int i = 0; i < 3; ++i) {
+                assert(same_stream_state(&one[i], &staged[i]) && same_stream_state(&staged[i], &shorts[i]));
+            }
+            mbe_floattoshort_nearest(out_staged, rounded);
+            assert(memcmp(pcm, rounded, sizeof(pcm)) == 0);
+            memcpy(step.out, out_staged, sizeof(step.out));
+            step.after = staged[2];
+            (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        }
+    }
+    mbe_fft_plan_free(plan);
+}
+
+/*
+ * The rules around tones and b0 124 frames (#231), each frame checked with the
+ * frame after it and the slot stored: into a DTMF tone (index 130) after a b0
+ * 117 frame, the tone's first frame crossfading the repeat of the 117 frame
+ * out (clauses 9 and 10 as for any frame), the tone going on a second frame
+ * (the tone alone from its phases, the last synthesized frame and its slot
+ * untouched), the b0 34 voice frame after it crossfading in under the tone's
+ * tail and the next b0 34 frame wholly; a single tone (index 32) after a b0
+ * 117 frame, its first frame crossfading the repeat out, a lost frame after it
+ * (the tone's tail fading out over the repeat of the silenced last frame,
+ * which plays nothing, and the slot that repeat stores) and the b0 34 frames
+ * after that; a b0 124 frame after a
+ * b0 113 frame with three distinct states, synthesized with the 113 frame's
+ * model held to mid-frame for that call (the follower's rule off, the
+ * incoming pulse playing on), and the same frame with one state as cur_mp and
+ * prev_mp_enhanced, where nothing is held and the frame synthesizes against
+ * its own model (no code before it: nothing plays on, no pair, the slot
+ * stores 0); and a frame
+ * the subframe synthesis starts from silence after a b0 113 frame (nothing of
+ * the last frame plays on, whatever its slot holds).
+ */
+static void
+test_late_pulse_tones_and_holds(void) {
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    float tone[160];
+    char bits[88];
+    assert(plan != NULL);
+    for (int single = 0; single < 2; ++single) {
+        uint32_t rng = 0x70E5u + (uint32_t)single;
+        mbe_parms s[3];
+        struct path_step step;
+        struct reference_stream stream = {0, 0, 0};
+        path_stream(PATH_DSTAR, &rng, s);
+        path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+        (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        path_unvoiced_b0(PATH_DSTAR, 117, &rng, s, &step, NULL);
+        (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        if (!single) {
+            dstar_special_bits(bits, 126, 130);
+            path_frame(PATH_DSTAR, bits, s, &step);
+            dstar_tone_samples(tone, NULL);
+            (void)check_path_crossfade(&step, &stream, plan, tone, 1);
+            /* The tone goes on from its phases: the tone alone, the last
+             * synthesized frame and its slot as the first tone frame left them. */
+            path_frame(PATH_DSTAR, bits, s, &step);
+            dstar_tone_samples(tone, &step.history);
+            for (int n = 0; n < 160; ++n) {
+                assert_path_sample(step.out[n], (double)tone[n], 0.0);
+            }
+            assert(same_bits(step.after.noiseOverlap, step.before.noiseOverlap, 96));
+            assert(stored_as(&step.after, &stream, MBE_VOICED_SYNTHESIS_DVSI));
+            path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+            dstar_tone_samples(tone, &step.history);
+            {
+                const double pulses_energy = check_path_crossfade(&step, &stream, plan, tone, 0);
+                assert(pulses_energy > 0.0);
+            }
+        } else {
+            /* A single tone: its first frame crossfades the repeat out; the
+             * lost frame after it plays the tone's tail fading out over a
+             * silent repeat (the rule's frame, silent, under the tail). */
+            dstar_special_bits(bits, 126, 32);
+            path_frame(PATH_DSTAR, bits, s, &step);
+            dstar_tone_samples_of(tone, NULL, 32);
+            (void)check_path_crossfade(&step, &stream, plan, tone, 1);
+            dstar_special_bits(bits, 125, 0);
+            path_frame(PATH_DSTAR, bits, s, &step);
+            dstar_tone_samples_of(tone, &step.history, 32);
+            {
+                /* The decoder silences the last synthesized frame it repeats
+                 * (amplitudes and unvoiced overlap) before the repeat. */
+                struct path_step silenced = step;
+                memset(silenced.before.Ml, 0, sizeof(silenced.before.Ml));
+                memset(silenced.before.previousUw, 0, sizeof(silenced.before.previousUw));
+                const double pulses_energy = check_path_crossfade(&silenced, &stream, plan, tone, 0);
+                assert(pulses_energy <= 0.0);
+            }
+            path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+            (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        }
+        path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+        (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+    }
+    for (int aliased = 0; aliased < 2; ++aliased) {
+        uint32_t rng = 0x124u;
+        mbe_parms s[3];
+        struct path_step step;
+        struct reference_stream stream = {0, 0, 0};
+        double want[160];
+        path_stream(PATH_DSTAR, &rng, s);
+        path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+        (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        path_unvoiced_b0(PATH_DSTAR, 113, &rng, s, &step, NULL);
+        (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+        dstar_special_bits(bits, 124, 0);
+        step.before = s[2];
+        step.history = s[1];
+        step.seed = aliased ? s[2].noiseSeed : s[0].noiseSeed;
+        const int status = aliased ? mbe_processAmbe2400Dataf(step.out, NULL, bits, &s[2], &s[1], &s[2])
+                                   : mbe_processAmbe2400Dataf(step.out, NULL, bits, &s[0], &s[1], &s[2]);
+        assert(status >= 0);
+        (void)status;
+        step.after = s[2];
+        mbe_parms rendered = step.after, from = step.before;
+        if (!aliased) {
+            mbe_set_frame_mark(&rendered, MBE_FRAME_MARK_PREVIOUS_HELD);
+        } else {
+            /* One state: the frame synthesizes against itself, its decoded
+             * model over the state the 113 frame left (slot, tracker,
+             * overlap): no code before it, nothing plays on or pairs. */
+            from = step.after;
+            memcpy(from.noiseOverlap, step.before.noiseOverlap, sizeof(from.noiseOverlap));
+            memcpy(from.previousUw, step.before.previousUw, sizeof(from.previousUw));
+        }
+        const double pulses_energy =
+            reference_path_frame(&from, &rendered, step.seed, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, want);
+        assert((pulses_energy > 0.0) == !aliased);
+        (void)pulses_energy;
+        for (int n = 0; n < 160; ++n) {
+            assert_path_sample(step.out[n], want[n], 0.0);
+        }
+        if (aliased) {
+            s[0] = s[2];
+        }
+        path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
+        (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
+    }
+    /* From silence. */
+    {
+        mbe_parms plain, p113, follower, last, cleared;
+        struct reference_stream stream = {0, 0, 0};
+        float out[160], other[160];
+        late_model(&plain, -1, 0, 61);
+        late_model(&p113, LATE_CODE(113), 0, 62);
+        late_model(&follower, -1, 0, 63);
+        fresh_stream(&last);
+        (void)late_frame(&last, &plain, 0, &stream, plan, out);
+        (void)late_frame(&last, &p113, 0, &stream, plan, out);
+        cleared = last;
+        cleared.noiseOverlap[TEST_EMITTED_SLOT] = 0.0f;
+        mbe_parms a = with_model(&last, &follower), b = with_model(&cleared, &follower);
+        memset(out, 0, sizeof(out));
+        memset(other, 0, sizeof(other));
+        mbe_synthesize_subframes(out, &a, &last, plan, MBE_RENDER_VOICED_GAIN_DVSI, MBE_SYNTHESIS_FROM_SILENCE,
+                                 MBE_VOICED_SYNTHESIS_DVSI);
+        mbe_synthesize_subframes(other, &b, &cleared, plan, MBE_RENDER_VOICED_GAIN_DVSI, MBE_SYNTHESIS_FROM_SILENCE,
+                                 MBE_VOICED_SYNTHESIS_DVSI);
+        const float zero = 0.0f;
+        assert(same_bits(out, other, 160) && frame_sounds(out));
+        assert(same_bits(&a.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
+        (void)zero;
     }
     mbe_fft_plan_free(plan);
 }
@@ -13483,6 +14517,13 @@ main(void) {
     test_pulsed_advance_stores_the_emission(MBE_VOICED_SYNTHESIS_DVSI_IMBE);
     test_pulsed_smoothing_takes_the_code();
     test_pulsed_repeats_mutes_and_tones();
+    test_late_pulse_plays_on();
+    test_late_pulse_follower();
+    test_late_pulse_repeats();
+    test_late_pulse_lost_frames();
+    test_late_pulse_uncorrectable_c0();
+    test_late_pulse_staged_decode();
+    test_late_pulse_tones_and_holds();
     test_provoice_has_no_pulsed_state();
     test_r33_rows_decoder_word();
     test_r33_rows_repeat();
