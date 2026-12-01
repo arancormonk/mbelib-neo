@@ -7191,10 +7191,13 @@ declaration (clauses 2 and 3); the gain was not measured again.
    -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). The b0 120 followers: DVSI's DTX
    vectors, which the figures above leave out, hold 79 frames at b0 120 with no voiced band as
    synthesized right after a frame with a code and no voiced band as synthesized (`clean_dtx` 49,
-   `dam_dtx` 12, `noisy_dtx` 18); over all 79 the rule takes the residual over DVSI's energy from
-   0.0721 to 0.0025 pooled. Of them, 24 change output under the rule (`clean_dtx` 18, `dam_dtx` 3,
-   `noisy_dtx` 3), and those 24 go from 0.2206 to 0.0037 (`clean_dtx` 0.1152 → 0.0137, `dam_dtx` 1.0952 → 0.0345,
-   `noisy_dtx` 0.2218 → 0.0036), none of them worse. A follower with no code of its own at any other
+   `dam_dtx` 12, `noisy_dtx` 18). The change as it ships against `ae52647` (the three rules
+   together) takes their residual over DVSI's energy from 0.0721 to 0.0025 pooled; 24 of them change
+   output (`clean_dtx` 18, `dam_dtx` 3, `noisy_dtx` 3), and those 24 go from 0.2206 to 0.0037
+   (`clean_dtx` 0.1152 → 0.0137, `dam_dtx` 1.0952 → 0.0345, `noisy_dtx` 0.2218 → 0.0036), none of
+   them worse. Most of it is the pair channels at b0 120: with them at b0 34's pitch alone (clauses 9
+   and 11 still on), the 79 lie at 0.0721 and the 24 at 0.2206 as before, `dam_dtx`'s three at
+   0.9997 (the incoming pulse alone), and adding b0 120 takes them to 0.0025, 0.0037 and 0.0345. A follower with no code of its own at any other
    pitch keeps its mid-frame model as before the change: the rule was not measured there (with the
    rule at every pitch, one frame of DVSI's vectors at another pitch changes output, `dam_e10_sd`
    851, at -94.7 dBFS).
@@ -7220,8 +7223,9 @@ declaration (clauses 2 and 3); the gain was not measured again.
    of one coded model, ordinary frames) one reading covers both: each model plays at most one
    pulse, the one before its point if there is one, else the one after; with the alternation,
    ordinary streams never have two in a row. That reading is not the rule: at the start of a repeat
-   whose first model emitted at sample 24 in the frame before (b0 96, then 117, then a lost frame),
-   the repeat has no incoming pulse, and its fresh pulse still plays through the next model alone.
+   after a frame whose first model emitted at sample 24 (b0 96, then 117, then a lost frame: the 96
+   frame's own model emits at sample 24 of the 117 frame, so the 117 frame's mid-frame model does
+   not), the repeat has no incoming pulse, and its fresh pulse still plays through the next model alone.
 
 **On hardware.** Issue #157's DVMEGA DVstick 30 package (a real AMBE-3000 decoding constructed
 D-STAR streams; full-band rms in 16-sample blocks of the difference between a stepped stream and its
@@ -8678,8 +8682,8 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   over time ([Rate 33: the high-pass over time](#rate-33-the-high-pass-over-time)) plays a part is
   not tested. An AMBE-3000R's repeats grow by about 0.7 dB a repeat (pulse windows -34.4, -33.8, -33.1
   dBFS in the first three, at `clean` frame 605), the library's do not; repeats of a code whose own pattern alone pulses play as before the change,
-  unmeasured on a unit; the follower rule applies after b0 34 and b0 120 followers, where it was
-  measured, and followers with no code of their own at any other pitch keep the old behaviour,
+  unmeasured on a unit; the follower rule applies to b0 34 and b0 120 followers of a model whose own
+  pattern pulses a band, where it was measured, and followers with no code of their own at any other pitch keep the old behaviour,
   unmeasured; after b0 116 at `clean` frame 605 the
   library's follower moves by +6.5, +3.7 and about +2.0 dB in three of its 20-sample windows, where
   the report gives no figure (DVSI's own pairs of b0 116 and b0 34 improve, 18 of them over samples 0
@@ -14761,9 +14765,10 @@ every bit file of DVSI's archive (soft decisions for the `_sd` files); residuals
   `tambf32e` 593, `tia11` 339, `xfer` 251; the largest `tambf22b` 1436, 0.277 → 0.462).
 - **Repeats** (lost frames the decoder repeats, not muted, DVSI's frame above -90 dBFS): those whose model
   has a code, per file, `dam_e10_hd` 0.168 → 0.018 (7), `dam_e5_hd` 0.335 → 0.038 (4), `dam_e5_sd` 1.130 →
-  0.832 (4), `dam_e10_sd` 1.158 → 1.159 (12, accepted); the pooled residual over all such repeats
-  changed by less than 0.0001 in each of the six files that have any (`dam_e1_hd` and `dam_e1_sd`
-  have none).
+  0.832 (4), `dam_e10_sd` 1.158 → 1.159 (12, accepted); the pooled residual over all such repeats,
+  those whose model has a code and those whose model has none together (the coded ones above
+  apart), changed by less than 0.0001 in each of the six files that have any (`dam_e1_hd` and
+  `dam_e1_sd` have none).
 - **Scoreboard**, on the change as it ships (`6a1dd96` against `ae52647`, separate builds; development,
   validation, tone and channel vectors in one combined run, both runs at their
   joint lags, encoder comparisons included, one build of the baseline decoding both runs' encodings): D-STAR's
