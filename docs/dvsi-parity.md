@@ -7184,7 +7184,9 @@ declaration (clauses 2 and 3); the gain was not measured again.
    synthesized at a reserved code, samples 0 to 79, clause 9's continuation on in both: 0.0070
    against 0.0027 over the 77 after b0 112, 113 and 117, 0.0096 against 0.0047 over the 241 after
    the eight codes of clause 9, 0.0295 against 0.0092 over the 3,350 after every other reserved code
-   (b0 64 to 111 but 96, 102 and 103; 0.0139 before). `clean` frame 607 against DVSI's decode per 10 samples:
+   (b0 64 to 111 but 96, 102 and 103; 0.0139 before). Each count takes no follower in a vector's last
+   complete frame, which leaves out one pair of the selection, `tambf22b` 2609 (a b0 34 frame after
+   b0 88), from the 3,350. `clean` frame 607 against DVSI's decode per 10 samples:
    -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). That the follower plays nothing of
    its own before sample 80 behind other followers with no code of their own than b0 34 is an
    extrapolation.
@@ -7206,9 +7208,12 @@ declaration (clauses 2 and 3); the gain was not measured again.
    -44.0, -30.3 before). Rising alone is the repeats' own: given to every pulse, it takes the 10,161
    changed ordinary frames of DVSI's vectors (neither the frame nor the frame before it flagged as a
    repeat; DVSI's frame at or above -90 dBFS; outside the final partition and the DTX vectors; lag
-   0) from 0.02315 to 0.03758 of DVSI's energy. One reading covers both: each
-   model plays at most one pulse, the one before its point if there is one, else the one after;
-   with the alternation, ordinary streams never have two in a row.
+   0) from 0.02315 to 0.03758 of DVSI's energy. On the steady runs measured (repeats within a run
+   of one coded model, ordinary frames) one reading covers both: each model plays at most one
+   pulse, the one before its point if there is one, else the one after; with the alternation,
+   ordinary streams never have two in a row. That reading is not the rule: at the start of a repeat
+   whose first model emitted at sample 24 in the frame before (b0 96, then 117, then a lost frame),
+   the repeat has no incoming pulse, and its fresh pulse still plays through the next model alone.
 
 **On hardware.** Issue #157's DVMEGA DVstick 30 package (a real AMBE-3000 decoding constructed
 D-STAR streams; full-band rms in 16-sample blocks of the difference between a stepped stream and its
@@ -8675,7 +8680,10 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   first form of the change moved (DVSI at -94.6 to -95.7 dBFS), the change as it ships moves 8, by
   -0.9 to +4.5 dB (frames 441 and 442 from -36.6 to -33.1 and -37.3 to -32.8 dBFS), and leaves 593,
   849 and 876 as they were (repeats of codes whose own pattern alone pulses); four of the 11 (441,
-  442, 491 and 593) count as missed mutes on the scoreboard, before the change and after it.
+  442, 491 and 593) count as missed mutes on the scoreboard, before the change and after it. Neither
+  the scoreboard's mute agreement (the decoder's mute flags) nor its channel distance (frames DVSI
+  mutes left out) nor the waveform check of the repeats (DVSI's frame above -90 dBFS) sees these
+  frames; they are checked apart: dam_e10_sd frames 441, 442, 490, 491, 522, 593, 849, 876, 1094, 1242 and 1274 (0-based) must equal this change's own decode of the file: the 16-bit output of the library's Debug build of the quality tools (mbe_quality_eval, soft decisions, on DVSI's bits as mbe_quality_reframe --from-dvsi gives them), compared sample for sample over each of those frames.
 - Soft-decision D-STAR streams are not muted on the error level, where DVSI mutes some of them
   (see above).
 - Rate-33 V/UV rows 1 and 3: as measured for 2.6.7, DVSI's decoder plays some of their columns
@@ -14740,7 +14748,9 @@ every bit file of DVSI's archive (soft decisions for the `_sd` files); residuals
   `tambf32e` 593, `tia11` 339, `xfer` 251; the largest `tambf22b` 1436, 0.277 → 0.462).
 - **Repeats** (lost frames the decoder repeats, not muted, DVSI's frame above -90 dBFS): those whose model
   has a code, per file, `dam_e10_hd` 0.168 → 0.018 (7), `dam_e5_hd` 0.335 → 0.038 (4), `dam_e5_sd` 1.130 →
-  0.832 (4), `dam_e10_sd` 1.158 → 1.159 (12, accepted); all repeats within 0.0001 of before in every file.
+  0.832 (4), `dam_e10_sd` 1.158 → 1.159 (12, accepted); the pooled residual over all such repeats
+  changed by less than 0.0001 in each of the six files that have any (`dam_e1_hd` and `dam_e1_sd`
+  have none).
 - **Scoreboard** (development, validation, tone and channel vectors in one combined run, both runs at their
   joint lags, encoder comparisons included, one build of the baseline decoding both runs' encodings): D-STAR's
   log-spectral distance from DVSI's decode -0.0230 dB on the development vectors and -0.0222 dB on the
