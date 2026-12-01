@@ -688,31 +688,39 @@ ambe2450_code_pitch(int b0, float* f0, float* w0) {
 
 /*
  * V/UV rows 18-31 (Annex B: every band unvoiced, as row 16). DVSI's decoder
- * plays them on a band grid whose L bands always span 3.58 kHz, w0 = 2.81 / L
- * radians per sample, the pitch code setting only L (the published AMBE-3000R
+ * plays them on a band grid that spans 3.58 kHz (the published AMBE-3000R
  * measurement, mbevocoder's docs/decoder-quality.md "Unvoiced rows 18-31: the
- * band grid", which DVSI's vectors bear out: docs/dvsi-parity.md "Rate 33:
- * V/UV vectors"). The grid's w0 is the model's pitch like any other: the
+ * band grid") and decodes their magnitudes on 56 bands, w0 = 2.81f / 56.0f
+ * radians per sample, whatever the pitch code: an AMBE-3003's rows 18 to 31
+ * and DVSI's vectors bear that out (docs/dvsi-parity.md, "Rate 33: V/UV
+ * vectors", issue #219). The pitch code gives only the pulse time of the
+ * pulsed rows. The grid's w0 is the model's pitch like any other: the
  * unvoiced factor 0.2046 / sqrt(w0) is taken from it, and it enters the
- * history; the prediction (4.4) depends on L alone. Row 17 keeps the coded
- * pitch. The encoder never sends these rows (4.2).
+ * history; the 56 bands are the L of the block lengths, the reconstruction and
+ * the prediction (4.4), so the next frame reads a history of 56 bands. Row 17
+ * keeps the coded pitch. The encoder never sends these rows (4.2).
  */
 #define MBE_AMBE2450_GRID_FIRST_ROW 18
-#define MBE_AMBE2450_GRID_SPAN      2.81f
+#define MBE_AMBE2450_GRID_BANDS     56
+/* The grid's w0, 2.81f / 56.0f as IEEE single-precision arithmetic forms it
+ * (the float 2.81f divided by 56 and rounded to nearest): 0.050178569 radians
+ * per sample, binary32 0x3D4D880B. Fixed as a bit pattern, so that every
+ * build stores the one value a saved grid model is compared with by bits:
+ * x87 arithmetic, which divides 2.81f in extended precision, would round the
+ * quotient to 0x3D4D880C. */
+#define MBE_AMBE2450_GRID_W0_BITS   UINT32_C(0x3D4D880B)
 
 /*
- * The band-grid model of pitch code b0 (0..119): its harmonic count and w0 =
- * MBE_AMBE2450_GRID_SPAN / L, rounded to float (also under x87 excess
- * precision, where it is otherwise rounded only when stored). One body, not
- * inlined, serves the decode and mbe_ambe2450_pulsed_row_model(), which asks
- * whether a model carrying a pulsed-row word is the grid model of the word's
- * code, so that the two round alike in every build; the arithmetic is the one
- * the decode has used since the grid.
+ * The band-grid model: its harmonic count, MBE_AMBE2450_GRID_BANDS, and w0 of
+ * the bit pattern MBE_AMBE2450_GRID_W0_BITS. One body, not inlined, serves the
+ * decode and mbe_ambe2450_pulsed_row_model(), which asks whether a model
+ * carrying a pulsed-row word is the grid model.
  */
 static MBE_NOINLINE void
-ambe2450_grid_model(int b0, int* L, float* w0) {
-    *L = mbe_ambe2450_harmonic_count(b0);
-    *w0 = mbe_round_to_float(MBE_AMBE2450_GRID_SPAN / (float)*L);
+ambe2450_grid_model(int* L, float* w0) {
+    const uint32_t bits = MBE_AMBE2450_GRID_W0_BITS;
+    *L = MBE_AMBE2450_GRID_BANDS;
+    memcpy(w0, &bits, sizeof(*w0));
 }
 
 int
@@ -720,7 +728,10 @@ mbe_ambe2450_pulsed_row_model(float w0, int L, int b0) {
     int grid_L;
     float grid_w0;
     uint32_t bits, grid_bits;
-    ambe2450_grid_model(b0, &grid_L, &grid_w0);
+    if (b0 < 0 || b0 >= MBE_PULSED_ROW_CODES) {
+        return 0;
+    }
+    ambe2450_grid_model(&grid_L, &grid_w0);
     memcpy(&bits, &w0, sizeof(bits));
     memcpy(&grid_bits, &grid_w0, sizeof(grid_bits));
     return L == grid_L && bits == grid_bits;
@@ -742,7 +753,7 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
         *L = mbe_ambe2450_harmonic_count(*b0);
         cur_mp->L = *L;
         if (ambe2450_field(ambe_d, 1) >= MBE_AMBE2450_GRID_FIRST_ROW) {
-            ambe2450_grid_model(*b0, L, &cur_mp->w0);
+            ambe2450_grid_model(L, &cur_mp->w0);
             cur_mp->L = *L;
             *f0 = cur_mp->w0 / (2.0f * (float)M_PI);
         }
@@ -1001,6 +1012,33 @@ mbe_decodeAmbe2450ParmsInternal(const char bits[49], mbe_parms* cur_mp, mbe_parm
     return kind;
 }
 
+/*
+ * The decode with one object as both models (the public wrapper accepts
+ * cur_mp == prev_mp): the prediction reads the history as it came in, from a
+ * copy taken before the object is written (its harmonic count, its log2
+ * magnitudes), so that the frame decodes as into separate models. The eq
+ * 44-45 edge values are written to the copy; element 0 of log2Ml and Ml, which
+ * the frame's own model does not write, is copied back to the object, as an
+ * in-place decode wrote it before. Both copies are byte copies (memcpy), so
+ * that no float is loaded from the caller's state before the frame is
+ * classified (under x87 a structure assignment can load Ml[0] and log2Ml[0],
+ * and a signalling NaN there raises the invalid-operation flag on a frame that
+ * decodes nothing). Not inlined, so that the copy's storage is
+ * on this function's stack alone and a decode into separate models keeps its
+ * own frame as it was.
+ */
+static MBE_NOINLINE int
+ambe2450_decode_in_place(const char bits[49], mbe_parms* mp) {
+    mbe_parms history;
+    memcpy(&history, mp, sizeof(history));
+    const int kind = mbe_decodeAmbe2450ParmsInternal(bits, mp, &history);
+    if (kind == MBE_AMBE2450_FRAME_VOICE || kind == MBE_AMBE2450_FRAME_SILENCE) {
+        memcpy(&mp->log2Ml[0], &history.log2Ml[0], sizeof(mp->log2Ml[0]));
+        memcpy(&mp->Ml[0], &history.Ml[0], sizeof(mp->Ml[0]));
+    }
+    return kind;
+}
+
 /**
  * @brief Decode AMBE 2450 parameters from demodulated bitstream.
  * @param ambe_d  Demodulated AMBE parameter bits (49).
@@ -1023,7 +1061,8 @@ mbe_decodeAmbe2450Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     if (ret < 0) {
         return ret;
     }
-    const int kind = mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
+    const int kind = (cur_mp == prev_mp) ? ambe2450_decode_in_place(bits, cur_mp)
+                                         : mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
     return (kind == MBE_AMBE2450_FRAME_SILENCE) ? MBE_AMBE2450_FRAME_VOICE : kind;
 }
 
@@ -1452,10 +1491,10 @@ ambe2450_mute(float* aout_buf, mbe_process_result* result, const struct ambe2450
  * any other model a caller's value in PHIl[0] is no word, and the repeat leaves
  * it as it stands, as it did before the word existed, so that no caller state
  * on a model that fails this grid test (pitch by bit pattern, harmonic count)
- * comes back changed. Voicing is not tested here: a decoded pulsed-row frame
- * whose adaptive smoothing voiced a band keeps its word in the enhanced model,
- * its repeat takes the held form, and the rendering refuses a word on a voiced
- * model either way. So on the grid model of its code a caller's word is read
+ * comes back changed. Voicing is not tested here: a caller's pulsed-row model
+ * with a voiced band (rate 33's adaptive smoothing voices none) keeps its word
+ * in the enhanced model, its repeat takes the held form, and the rendering
+ * refuses a word on a voiced model either way. So on the grid model of its code a caller's word is read
  * whatever the voicing: given the held form or cleared, while the samples and
  * slot 37 are those of the stream without it. Not in
  * TIA-102.BABA-1, which knows no mid-frame model.

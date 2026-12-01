@@ -606,7 +606,8 @@ test_silence_gain_paths(void) {
  * A frame that decodes no model (an erasure: b0 121, and b0 124 under row 16;
  * a tone frame) reads the history's gain as its stored bytes only: from a
  * history holding a signalling NaN it returns its frame kind, leaves the
- * history's bytes as they were and, where the flag means something
+ * history's bytes as they were, the same with one object as both models (the
+ * NaN in element 0 of Ml and log2Ml too) and, where the flag means something
  * (MBELIB_TEST_FENV_INVALID: an unoptimized IEEE build, the 32-bit Debug
  * build's x87 among them, which caught the decode's first form), raises no
  * invalid-operation flag. Elsewhere (optimized or fast-math builds, MSVC, or
@@ -663,6 +664,31 @@ test_snan_history_not_loaded(void) {
         (void)kind;
         (void)raised;
         (void)want;
+        /* One object as both models (an in-place decode), the signalling NaN
+         * also in element 0 of Ml and log2Ml, which an in-place decode copies
+         * back after a decoded frame: a frame that decodes no model loads none
+         * of the three either. */
+        mbe_parms one;
+        mbe_initMbeParms(&one, &prev, &enhanced);
+        memcpy(&one.gamma, &snan, sizeof(snan));
+        memcpy(&one.Ml[0], &snan, sizeof(snan));
+        memcpy(&one.log2Ml[0], &snan, sizeof(snan));
+        int raised_in_place = 0;
+#if defined(MBELIB_TEST_FENV_INVALID) && defined(FE_INVALID)
+        feclearexcept(FE_INVALID);
+#endif
+        const int kind_in_place = mbe_decodeAmbe2450Parms(frames[k], &one, &one);
+#if defined(MBELIB_TEST_FENV_INVALID) && defined(FE_INVALID)
+        raised_in_place = fetestexcept(FE_INVALID) != 0;
+#endif
+        uint32_t words[3];
+        memcpy(&words[0], &one.gamma, sizeof(words[0]));
+        memcpy(&words[1], &one.Ml[0], sizeof(words[1]));
+        memcpy(&words[2], &one.log2Ml[0], sizeof(words[2]));
+        assert(kind_in_place == want[k] && !raised_in_place && words[0] == snan && words[1] == snan
+               && words[2] == snan);
+        (void)kind_in_place;
+        (void)raised_in_place;
     }
     if (read_flag) {
         puts("r33 gain cap: a frame that decodes no model loads no float from the history's gain (flag read)");

@@ -1907,7 +1907,7 @@ render_continuing(float out[160], const struct stream* before, const mbe_parms* 
     /* Smoothed as the frame is (it reads the last model's energy and
      * threshold, not its magnitudes), then rendered without smoothing again, so
      * that the silent-own renders keep the smoothed voicing and pulse times. */
-    mbe_applyAdaptiveSmoothingWithRm0Limit(&model, &before->prev_enh, rm0, MBE_AMPLITUDE_LIMIT_NONE);
+    mbe_applyAdaptiveSmoothingKeepingVoicing(&model, &before->prev_enh, rm0, MBE_AMPLITUDE_LIMIT_NONE);
     if (silent_own) {
         for (int l = 1; l <= model.L; ++l) {
             model.Ml[l] = 0.0f;
@@ -1926,7 +1926,8 @@ render_continuing(float out[160], const struct stream* before, const mbe_parms* 
  * log2Ml plus s over its 15 harmonics (finite ones; a band read as silent or
  * at the phase floor stays so) has the mid-frame model the rule builds, and
  * the last model's own model moved too, which plays only where that model has
- * a voiced band (adaptive smoothing can voice a silence model). The render is
+ * a voiced band (only a caller's state voices a silence model: rate 33's
+ * adaptive smoothing voices none). The render is
  * linear in the last model's own magnitudes, the pulse train set by the
  * pitches and voicing alone, so that part is taken out and put back as
  * synthesized: the same frame with its own magnitudes silent, from the moved
@@ -2058,9 +2059,12 @@ test_frame_after_heard_silence(void) {
             check_after_heard_silence(&before, voices[v]);
         }
     }
-    /* A silence model that adaptive smoothing voiced (two protected-bit errors
-     * on every frame): its own model plays a voiced band, which the rule leaves
-     * as synthesized. */
+    /* A silence model with a voiced band: its own model plays it, which the
+     * rule leaves as synthesized. Rate 33's adaptive smoothing voices no band
+     * (test_smoothing_voices_no_band()), so a silence model heard under
+     * protected-bit errors (two on every frame) keeps the decode's voicing,
+     * none; the voicing is set here, as a caller's saved state may carry it
+     * (the rule reads no voicing). */
     {
         struct stream before;
         const int smoothed_pause[9] = {124, 17, 31, 399, 121, 5, 10, 5, 7};
@@ -2069,8 +2073,11 @@ test_frame_after_heard_silence(void) {
         for (int l = 1; l <= before.prev_enh.L; ++l) {
             voiced += before.prev_enh.Vl[l] == 1;
         }
-        assert(voiced > 0);
+        assert(voiced == 0);
         (void)voiced;
+        for (int l = 1; l <= 4; ++l) {
+            before.prev_enh.Vl[l] = 1;
+        }
         for (int v = 0; v < 3; ++v) {
             check_after_heard_silence(&before, voices[v]);
         }
@@ -4537,6 +4544,172 @@ test_invalid_held_tone(void) {
     puts("held tones: a word counts only with a tone rate 33 plays");
 }
 
+/* ---- Adaptive smoothing voices no band ---- */
+
+/* Voiced bands 1..L of a model. */
+static int
+voiced_count(const mbe_parms* mp) {
+    int n = 0;
+    for (int l = 1; l <= mp->L; ++l) {
+        n += mp->Vl[l] == 1;
+    }
+    return n;
+}
+
+/* A stream settled on voice, its prediction history then forced loud (gain
+ * and log2 amplitudes `level`) and the smoothing's energy at 10,000, the
+ * error rate it enters the next frame with set to `rate`. */
+static void
+stream_loud_history(struct stream* s, float level, float rate) {
+    stream_settled(s, k_voice_loud);
+    s->prev.gamma = level;
+    for (int l = 1; l <= 56; ++l) {
+        s->prev.log2Ml[l] = level;
+    }
+    s->prev.errorRate = rate;
+    s->prev_enh.localEnergy = 10000.0f;
+}
+
+/* Two streams' states alike but for the error fields the error rate writes. */
+static int
+alike_but_error_fields(const mbe_parms* a, const mbe_parms* b) {
+    mbe_parms x = *a;
+    x.errorRate = b->errorRate;
+    x.amplitudeThreshold = b->amplitudeThreshold;
+    return parms_equal(&x, b);
+}
+
+/*
+ * Rate 33's adaptive smoothing voices no band (docs/dvsi-parity.md, "Rate 33:
+ * adaptive smoothing voices no band"; a measured departure from TIA-102.BABA
+ * eqs 111-113). Each case enters a frame with a loud prediction history and
+ * the smoothing's energy low, at an error rate of 0.08: on the frame's decoded,
+ * enhanced model the smoothing as TIA-102.BABA specifies it
+ * (mbe_applyAdaptiveSmoothingWithRm0Limit(), the error rate the path computes)
+ * voices bands the decode left unvoiced, and the case says so first. The
+ * stream then plays that frame and the next exactly as the same stream at an
+ * error rate of 0, under which the threshold is never passed: the samples bit
+ * for bit and all three states alike but for the error rate and the amplitude
+ * threshold the error counts move; the model it synthesized keeps the decoded
+ * voicing, band for band, and carries the smoothed energy, the amplitude
+ * threshold and the magnitudes TIA-102.BABA's smoothing gives, by bits. The frames: a voice frame of V/UV row 16 (no voiced band), one of
+ * row 8 (voiced in its lower bands), one of row 18 (a pulsed row) and a silence
+ * frame (b0 124, b1 16). At 0.2 the frame is muted and synthesized unheard,
+ * its model keeping the decoded voicing too.
+ */
+static void
+test_smoothing_voices_no_band(void) {
+    static const int frames[4][9] = {
+        {40, 16, 20, 200, 90, 17, 11, 3, 6},
+        {40, 8, 20, 200, 90, 17, 11, 3, 6},
+        {37, 18, 20, 200, 90, 17, 11, 3, 6},
+        {124, 16, 20, 76, 0, 10, 5, 5, 3},
+    };
+    for (int f = 0; f < 4; ++f) {
+        const float level = (f == 2) ? 17.0f : 21.0f;
+        char bits[49], next[49];
+        pack_b(bits, frames[f]);
+        pack_b(next, k_voice_next);
+        struct stream a, b;
+        stream_loud_history(&a, level, 0.08f);
+        stream_loud_history(&b, level, 0.0f);
+
+        /* The decoded model, and what TIA-102.BABA's smoothing makes of it. */
+        mbe_parms dcur = a.cur, dprev = a.prev;
+        const int kind = mbe_decodeAmbe2450Parms(bits, &dcur, &dprev);
+        assert(kind >= 0);
+        (void)kind;
+        mbe_parms smoothed = dcur;
+        smoothed.errorRate = (0.95f * a.prev.errorRate);
+        smoothed.errorCountTotal = 0;
+        smoothed.errorCount4 = 0;
+        const float rm0 = mbe_spectralAmpEnhanceWithRm0(&smoothed, MBE_HIGH_BAND_GAIN_AMBE2450);
+        mbe_applyAdaptiveSmoothingWithRm0Limit(&smoothed, &a.prev_enh, rm0, MBE_AMPLITUDE_LIMIT_NONE);
+        assert(voiced_count(&smoothed) > voiced_count(&dcur));
+
+        stream_frame(&a, bits, 0, 0);
+        stream_frame(&b, bits, 0, 0);
+        assert(!has_flag(&a, MBE_PROCESS_FLAG_MUTE) && !has_flag(&b, MBE_PROCESS_FLAG_MUTE));
+        assert(has_flag(&a, MBE_PROCESS_FLAG_SILENCE) == (f == 3));
+        assert(float_array_bits_equal(a.out, b.out, 160));
+        const int states_alike = alike_but_error_fields(&a.cur, &b.cur) && alike_but_error_fields(&a.prev, &b.prev)
+                                 && alike_but_error_fields(&a.prev_enh, &b.prev_enh);
+        assert(states_alike);
+        (void)states_alike;
+        if (f < 3) {
+            assert(a.prev_enh.L == dcur.L && voiced_count(&a.prev_enh) == voiced_count(&dcur));
+            assert(memcmp(&a.prev_enh.Vl[1], &dcur.Vl[1], sizeof(int) * (size_t)dcur.L) == 0);
+        } else {
+            assert(voiced_count(&a.prev_enh) == 0);
+        }
+        /* The rest of the smoothing as TIA-102.BABA's: the smoothed energy,
+         * the amplitude threshold and the magnitudes it leaves, by bits. */
+        assert(float_bits_equal(a.prev_enh.localEnergy, smoothed.localEnergy));
+        assert(a.prev_enh.amplitudeThreshold == smoothed.amplitudeThreshold);
+        assert(a.prev_enh.L == smoothed.L && float_array_bits_equal(&a.prev_enh.Ml[1], &smoothed.Ml[1], smoothed.L));
+        stream_frame(&a, next, 0, 0);
+        stream_frame(&b, next, 0, 0);
+        assert(float_array_bits_equal(a.out, b.out, 160));
+        const int next_alike = alike_but_error_fields(&a.prev_enh, &b.prev_enh);
+        assert(next_alike);
+        (void)next_alike;
+
+        struct stream m;
+        stream_loud_history(&m, level, 0.2f);
+        stream_frame(&m, bits, 0, 0);
+        assert(has_flag(&m, MBE_PROCESS_FLAG_MUTE));
+        assert(voiced_count(&m.prev_enh) == ((f < 3) ? voiced_count(&dcur) : 0));
+    }
+}
+
+/*
+ * mbe_applyAdaptiveSmoothingKeepingVoicing() is TIA-102.BABA's smoothing
+ * (mbe_applyAdaptiveSmoothingWithRm0Limit()) but for the voicing: on a model
+ * of 20 bands with every third voiced, sentinels in Vl[0] and in Vl[56] (a
+ * slot above L, which a restore of Vl[0..L] alone would lose) and magnitudes
+ * that pass the threshold an error rate of 0.08 sets, the smoothed energy, the
+ * amplitude threshold and every magnitude equal the ordinary smoothing's by
+ * bits, which voices bands, while Vl[0..56] stay as they were. Three cases:
+ * no scaling (the rate-33 limit, MBE_AMPLITUDE_LIMIT_NONE), eq 116's scaling
+ * (MBE_AMPLITUDE_LIMIT_SPEC, amplitudes summing past 20480) and the rate-33
+ * limit's numeric guard (amplitudes summing past 10^9), the last two scaling
+ * every magnitude.
+ */
+static void
+test_keeping_voicing_smoothing(void) {
+    static const float levels[3] = {300.0f, 3000.0f, 1.0e8f};
+
+    static const enum mbe_amplitude_limit limits[3] = {MBE_AMPLITUDE_LIMIT_NONE, MBE_AMPLITUDE_LIMIT_SPEC,
+                                                       MBE_AMPLITUDE_LIMIT_NONE};
+
+    for (int c = 0; c < 3; ++c) {
+        mbe_parms model, prev, unused;
+        mbe_initMbeParms(&model, &prev, &unused);
+        model.L = 20;
+        model.w0 = 0.15f;
+        model.errorRate = 0.08f;
+        model.errorCountTotal = 6;
+        model.Vl[0] = 0x5A5A5A;
+        model.Vl[56] = 0x0F0F0F; /* an inactive slot above L */
+        for (int l = 1; l <= model.L; ++l) {
+            model.Vl[l] = (l % 3) == 0;
+            model.Ml[l] = levels[c] * (1.0f + (0.05f * (float)l));
+        }
+        prev.localEnergy = 10000.0f;
+        const float rm0 = 1.0e6f;
+        mbe_parms ordinary = model, keeping = model;
+        mbe_applyAdaptiveSmoothingWithRm0Limit(&ordinary, &prev, rm0, limits[c]);
+        mbe_applyAdaptiveSmoothingKeepingVoicing(&keeping, &prev, rm0, limits[c]);
+        assert(voiced_count(&ordinary) > voiced_count(&model));
+        assert(float_bits_equal(keeping.localEnergy, ordinary.localEnergy)
+               && !float_bits_equal(keeping.localEnergy, model.localEnergy));
+        assert(keeping.amplitudeThreshold == ordinary.amplitudeThreshold);
+        assert(float_array_bits_equal(keeping.Ml, ordinary.Ml, 57));
+        assert(memcmp(keeping.Vl, model.Vl, sizeof(model.Vl)) == 0);
+        assert((c == 0) == float_bits_equal(keeping.Ml[1], model.Ml[1]));
+    }
+}
+
 int
 main(void) {
     test_repeat_preserves_model();
@@ -4600,6 +4773,8 @@ main(void) {
     test_silence_mean_oracle();
     test_silence_mean_oracle_silent_bands();
     test_silence_gain_bounds_are_the_decoders();
+    test_smoothing_voices_no_band();
+    test_keeping_voicing_smoothing();
     printf("test_ambe2450_frame_types: OK\n");
     return 0;
 }
