@@ -4654,7 +4654,8 @@ test_smoothing_voices_no_band(void) {
 /*
  * mbe_applyAdaptiveSmoothingKeepingVoicing() is TIA-102.BABA's smoothing
  * (mbe_applyAdaptiveSmoothingWithRm0Limit()) but for the voicing: on a model
- * of 20 bands with every third voiced, a sentinel in Vl[0] and magnitudes
+ * of 20 bands with every third voiced, sentinels in Vl[0] and in Vl[56] (a
+ * slot above L, which a restore of Vl[0..L] alone would lose) and magnitudes
  * that pass the threshold an error rate of 0.08 sets, the smoothed energy, the
  * amplitude threshold and every magnitude equal the ordinary smoothing's by
  * bits, which voices bands, while Vl[0..56] stay as they were. Three cases:
@@ -4678,6 +4679,7 @@ test_keeping_voicing_smoothing(void) {
         model.errorRate = 0.08f;
         model.errorCountTotal = 6;
         model.Vl[0] = 0x5A5A5A;
+        model.Vl[56] = 0x0F0F0F; /* an inactive slot above L */
         for (int l = 1; l <= model.L; ++l) {
             model.Vl[l] = (l % 3) == 0;
             model.Ml[l] = levels[c] * (1.0f + (0.05f * (float)l));

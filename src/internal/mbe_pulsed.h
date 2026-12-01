@@ -84,7 +84,9 @@ int mbe_ambe2400_pulsed_code(float w0);
  * stores the model with) gives: 56 bands at w0 2.81f / 56.0f (binary32
  * 0x3D4D880B). A model of a grid an earlier release stored with fewer than 56
  * bands (the code's own harmonic count at codes 0 to 117, w0 = 2.81 / L) is
- * none; at codes 118 and 119, whose own count was 56, it is the grid model.
+ * none; at codes 118 and 119, whose own count was 56, it is the grid model
+ * where its saved pitch is 0x3D4D880B (IEEE builds), not where an x87 build
+ * saved 0x3D4D880C.
  * @param w0 The model's pitch.
  * @param L  The model's harmonic count.
  * @param b0 A pitch code; outside 0..119 no model is its grid model.

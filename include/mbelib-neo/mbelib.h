@@ -721,7 +721,8 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * lost frame's repeat gives it the held form or clears it whatever the model's
  * voicing, while a model with a voiced band plays no pulse); on any other
  * model it is no word, a grid an earlier release stored with fewer than 56
- * bands (codes 0 to 117) included.
+ * bands (codes 0 to 117) included, and one it stored at codes 118 and 119
+ * (56 bands) with the pitch 0x3D4D880C, as an x87 build did.
  * mbe_synthesizeSpeechf() and the other codecs' functions treat the word as no
  * mark. Tone
  * ID 255 returns `MBE_AMBE2450_FRAME_ERASURE`, as any unusable tone index
@@ -731,8 +732,15 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * history. The decode writes the eq 44-45 edge values (index 0 and above
  * `prev_mp->L`) into `prev_mp`, which does not change its history. `cur_mp`
  * and `prev_mp` may be one object: the prediction then reads the history as it
- * came in (its harmonic count and log2 magnitudes), and the model decodes as
- * into a separate `cur_mp`.
+ * came in (its harmonic count and log2 magnitudes), and the model's L, w0,
+ * gamma, `PHIl[0]` and its bands 1..L decode as into a separate `cur_mp`,
+ * while element 0 of `Ml` and `log2Ml` holds the history's edge values, as
+ * `prev_mp` would. The call replaces the history with the decoded model,
+ * though: a silence frame decoded in place (which returns
+ * `MBE_AMBE2450_FRAME_VOICE`) leaves the next voice frame to predict from the
+ * silence model, not from the last voice frame. A caller keeping a prediction
+ * history classifies the frame first (mbe_classifyAmbe2450Frame()) and decodes
+ * in place only a voice frame, or keeps the history in a separate object.
  *
  * @param ambe_d  Demodulated parameter bits (49).
  * @param cur_mp  Output: current frame parameters (voice and silence frames).

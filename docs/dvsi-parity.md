@@ -2119,11 +2119,15 @@ P25, ProVoice and the public `mbe_synthesizeSpeechf()` keep the voicing of eqs 1
 
 The departure was found while moving rows 18 to 31 to 56 bands (issue #219, [Rate 33: V/UV
 vectors](#rate-33-vuv-vectors)): a grid frame that the smoothing voiced drove the pulse train at the
-grid's pitch, and the train carried the shift through the voiced run after it. Taking the voicing out
-brought each of the five files' pool of such windows (each smoothed grid frame and the 12 frames after
-it, pooled per file) nearer DVSI's decode, though not every window (`dam_e10_sd`'s of frames 726 to 748
-goes from 1.8334 to 2.9574; [Rate 33: V/UV vectors](#rate-33-vuv-vectors)), and it changes every
-rate-33 frame the smoothing voiced before the grid change too. On DVSI's `r33/` vectors at the branch point, the smoothing voiced
+grid's pitch, and the train carried the shift through the voiced run after it. The windows: each grid
+frame that the smoothing voiced in the decoder at the branch point or in the 56-band decoder without
+this change, with the 12 frames after it, deduplicated per file (the union of both decoders' triggers:
+`noisy_dtx` has two at the branch point and four in the union). With both changes, each of the five
+files' pool of those windows is nearer DVSI's decode than at the branch point, though not every window
+(`dam_e10_sd`'s of frames 726 to 748 goes from 1.8334 to 2.9574); against the 56-band decoder alone,
+taking the voicing out brings four of the pools nearer and `dam_e10_sd`'s farther (1.7364 with the grid
+alone, 1.7762 with both, 1.8883 at the branch point; [Rate 33: V/UV vectors](#rate-33-vuv-vectors)).
+The change also acts on every rate-33 frame the smoothing voiced before the grid change. On DVSI's `r33/` vectors at the branch point, the smoothing voiced
 at least one band of the decoded model on 110 frames of 9 files, all with channel errors or the DTX
 recordings' protected all-ones frames (which decode as erasures and raise the error rate). Without
 it, against the branch point, full length, 16-bit output, residual against DVSI's decode at lag 0 over
@@ -2227,7 +2231,8 @@ pitch code gives only the pulse time of the pulsed rows ([Rate 33: the pulsed
 rows](#rate-33-the-pulsed-rows)), and one grid model now serves every code: a pulsed-row word of any
 code 0..119 is read on it. A state saved by an earlier release with a grid frame of fewer than 56 bands
 (the code's own L at codes 0 to 117) is no grid model now, and its word plays as no word; at codes 118
-and 119, whose own L was 56 already, such a saved model is the grid model, and its word is read. Rows 0 to 17, silence and tone frames decode as before;
+and 119, whose own L was 56 already, a saved model is the grid model, and its word is read, where its
+pitch is 0x3D4D880B, as IEEE builds stored it, and not where an x87 build stored 0x3D4D880C. Rows 0 to 17, silence and tone frames decode as before;
 the encoder never sends rows 18 to 31, so its bits and the model it returns do not change.
 
 The evidence. An AMBE-3003 (issue #219, the reporter's third reply, rate 33; the input recipe:
@@ -2272,11 +2277,14 @@ frames of every rate-33 file outside the final partition, residual over DVSI's e
 the smoothing change). Without the smoothing change, the 56 bands moved the channel-error and DTX
 files' frames that the smoothing voiced farther from DVSI (`noisy_dtx` 0.0289 -> 1.6823 over the
 smoothed grid frames and the 12 frames after each): a grid frame the smoothing voiced drove the pulse
-train at the grid's pitch, and the train carried the shift through the voiced run after it; with
-the smoothing change each of the five files' pool of such windows comes nearer DVSI than at the branch
-point (`clean_dtx` 1.0694 -> 0.0027, `dam_e10_hd` 3.0857 -> 1.3253, `dam_e10_sd` 1.8883 -> 1.7762,
-`dam_e5_hd` 0.4940 -> 0.4593, `noisy_dtx` 0.0289 -> 0.0031), though not every window: `dam_e10_sd`'s
-window of frames 726 to 748 goes from 1.8334 to 2.9574. On the scoreboard,
+train at the grid's pitch, and the train carried the shift through the voiced run after it. Over the
+windows of such frames (each grid frame the smoothing voiced in the decoder at the branch point or in
+the 56-band decoder without the smoothing change, with the 12 frames after it, deduplicated per file:
+the union of both decoders' triggers), residual over DVSI's energy pooled per file, branch point / 56
+bands alone / both changes: `clean_dtx` 1.0694 / 1.5051 / 0.0027, `dam_e10_hd` 3.0857 / 2.7616 /
+1.3253, `dam_e10_sd` 1.8883 / 1.7364 / 1.7762, `dam_e5_hd` 0.4940 / 0.4724 / 0.4593, `noisy_dtx`
+0.0289 / 1.6823 / 0.0031. With both changes every pool is nearer DVSI than at the branch point, though
+not every window (`dam_e10_sd`'s of frames 726 to 748 goes from 1.8334 to 2.9574). On the scoreboard,
 against the smoothing change alone (both runs at their joint lags): the log-spectral distance from
 DVSI's decode 0.107 dB lower on the development vectors and 0.159 dB lower on the validation vectors,
 every vector lower; the unshifted waveform correlation 0.00073 and 0.00155 higher, every vector

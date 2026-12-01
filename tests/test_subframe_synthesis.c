@@ -11117,7 +11117,7 @@ test_r33_rows_advance(void) {
  * (D-STAR's rendering, which keeps that smoothing, voices it), through the
  * rate-33 synthesis core: it stays unvoiced, keeps its pulse, plays and stores
  * exactly what the same frame without the error count does (its word in the
- * slot), and differs from the same model without the word; muted (an error
+ * slot and, by its bits, in the returned model's PHIl[0]), and differs from the same model without the word; muted (an error
  * rate over the threshold) the core advances it unvoiced and stores its word
  * too. The same grid model with that band voiced by the caller has a voiced
  * band: it plays and stores exactly what the same model without the word does,
@@ -11164,13 +11164,17 @@ test_r33_rows_smoothing(void) {
     clean.errorCountTotal = first.errorCountTotal;
     clean.amplitudeThreshold = first.amplitudeThreshold;
     assert(same_bits(out, clean_out, 160) && same_state_but_mark(&first, &clean));
-    assert(mbe_frame_mark(&first) == mbe_frame_mark(&clean));
+    /* Both returned models keep the frame's word, by its bits (the repeat
+     * loader of a lost frame after it reads it there). */
+    const float word20 = (float)test_row_word(20, 40, 0);
+    assert(same_bits(&first.PHIl[0], &word20, 1) && same_bits(&clean.PHIl[0], &word20, 1));
     mbe_parms muted = frame, prev_e = prev;
     muted.errorRate = 0.2f;
     mbe_synthesizeSpeechWithPreEnhRm0f(out, &muted, &prev_e, 1.0f, MBE_MUTE_NOISE_SPEC,
                                        MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE);
     assert(!reference_voiced(&muted) && mbe_subframe_state_is_marked(&muted));
     assert(stored_row_bits(&muted) == test_row_word_bits(test_row_word(20, 40, 0)));
+    assert(same_bits(&muted.PHIl[0], &word20, 1));
     /* Voiced by the caller: no pulsed-row frame. */
     mbe_parms voiced = frame, voiced_plain = plain, prev_f = prev, prev_g = prev;
     voiced.Vl[5] = 1;

@@ -1287,15 +1287,20 @@ voicing_hash(uint64_t h, const mbe_parms* mp) {
 /* The band grid of rows 18-31: 56 bands, w0 2.81f / 56.0f, the binary32 bit
  * pattern 0x3D4D880B in every build (IEEE single-precision arithmetic's
  * quotient; x87's extended arithmetic would round it to 0x3D4D880C). */
-#define R33_GRID_BANDS   56
-#define R33_GRID_W0_BITS UINT32_C(0x3D4D880B)
+#define R33_GRID_BANDS       56
+#define R33_GRID_W0_BITS     UINT32_C(0x3D4D880B)
+#define R33_GRID_W0_X87_BITS UINT32_C(0x3D4D880C)
 
 static float
-r33_grid_w0(void) {
-    const uint32_t bits = R33_GRID_W0_BITS;
+r33_w0_of_bits(uint32_t bits) {
     float w0;
     memcpy(&w0, &bits, sizeof(w0));
     return w0;
+}
+
+static float
+r33_grid_w0(void) {
+    return r33_w0_of_bits(R33_GRID_W0_BITS);
 }
 
 /*
@@ -2035,9 +2040,10 @@ r33_grid_prediction(const float history[57], int L, double out[57]) {
  * build (and the IEEE quotient where float arithmetic is binary32), every
  * band unvoiced at that w0's unvoiced factor; the model is the grid model
  * mbe_ambe2450_pulsed_row_model() accepts for every pitch code 0..119 (and for
- * none outside, -1 and 120), which refuses 55 bands at the same pitch and the
- * grid of the pitch code's own harmonic count (the decode before the 56-band
- * grid; at b0 119, whose own count is 56, the same model). The next frame (a voice frame of row 3 at b0 60, or a
+ * none outside, -1 and 120), which refuses 55 bands at the same pitch and a
+ * grid model an earlier release saved with the code's own harmonic count (at
+ * b0 119, whose own count is 56, accepted with the pitch IEEE builds stored,
+ * 0x3D4D880B, and refused with the one x87 builds stored, 0x3D4D880C). The next frame (a voice frame of row 3 at b0 60, or a
  * grid frame) reads the 56-band history: its log2 magnitudes, decoded once on
  * that history and once on the same history with every log2 magnitude 0,
  * differ by the prediction the test computes from the 56 decoded bands.
@@ -2074,11 +2080,18 @@ test_ambe2450_grid_56_bands(void) {
             assert(!mbe_ambe2450_pulsed_row_model(cur.w0, cur.L, -1));
             assert(!mbe_ambe2450_pulsed_row_model(cur.w0, cur.L, 120));
             assert(!mbe_ambe2450_pulsed_row_model(cur.w0, R33_GRID_BANDS - 1, b0s[i]));
+            /* A grid model an earlier release saved: the code's own count and
+             * the pitch that release's build stored, 0x3D4D880B (IEEE
+             * builds) or 0x3D4D880C (x87 builds with standard excess
+             * precision; 2.81 / L for the counts under 56, which the count
+             * already refuses). Under 56 bands neither is the grid model; at
+             * 56 (codes 118 and 119) the IEEE pattern is and the x87 one is
+             * not. */
             const int own_L = mbe_ambe2450_harmonic_count(b0s[i]);
-            const volatile float own_span = 2.81f;
-            const float own_w0 = own_span / (float)own_L;
-            /* At b0 119 the code's own count is 56: the two grids are one. */
-            assert(!mbe_ambe2450_pulsed_row_model(own_w0, own_L, b0s[i]) == (own_L != 56));
+            const float saved_ieee = r33_w0_of_bits(R33_GRID_W0_BITS);
+            const float saved_x87 = r33_w0_of_bits(R33_GRID_W0_X87_BITS);
+            assert(mbe_ambe2450_pulsed_row_model(saved_ieee, own_L, b0s[i]) == (own_L == 56));
+            assert(!mbe_ambe2450_pulsed_row_model(saved_x87, own_L, b0s[i]));
             if (row != 18 && row != 24) {
                 continue;
             }
