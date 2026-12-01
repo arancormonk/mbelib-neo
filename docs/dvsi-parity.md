@@ -7151,7 +7151,9 @@ declaration (clauses 2 and 3); the gain was not measured again.
    clause 10 too. (The frames of DVSI's own decodes that first showed the tail are another selection:
    the library's frames that start with 40 samples of digital zero, [Known differences](#known-differences).) Ruled out on the same streams or on DVSI's vectors: the rule on the codes whose own
    pattern pulses every channel only, the continuation at full weight, and the mid-frame model's
-   rising crossfade added (over the 77 frames of DVSI's 25 development and validation vectors at b0
+   rising crossfade added (clause 10's pair channels on in both, without which a b0 34 follower's
+   mid-frame model has no pulsed band for that crossfade to play through; over the 77 frames of
+   DVSI's 25 development and validation vectors at b0
    34 with no voiced band as synthesized that follow a frame at b0 112, 113 or 117 with no voiced
    band as synthesized, samples 0 to 79, the residual over DVSI's energy there 0.0071 against
    0.0027). It reaches the other codes whose mid-frame model emits: over the 590 frames of those
