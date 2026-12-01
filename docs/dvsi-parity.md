@@ -7187,16 +7187,17 @@ declaration (clauses 2 and 3); the gain was not measured again.
    against 0.0027 over the 77 after b0 112, 113 and 117, 0.0096 against 0.0047 over the 241 after
    the eight codes of clause 9, 0.0295 against 0.0092 over the 3,350 after every other reserved code
    (b0 64 to 111 but 96, 102 and 103; 0.0139 before). Each count takes no follower in a vector's last
-   complete frame, which leaves out one pair of the selection, `tambf22b` 2609 (a b0 34 frame after
-   b0 88), from the 3,350. `clean` frame 607 against DVSI's decode per 10 samples:
-   -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). The b0 120 followers: in DVSI's DTX
-   vectors, which the figures above leave out, 24 frames at b0 120 with no voiced band follow a frame
-   with a code and no voiced band (`clean_dtx` 18, `dam_dtx` 3, `noisy_dtx` 3); the rule takes their
-   residual over DVSI's energy from 0.2206 to 0.0037 pooled (`clean_dtx` 0.1152 → 0.0137, `dam_dtx`
-   1.0952 → 0.0345, `noisy_dtx` 0.2218 → 0.0036), none of them worse. A follower with no code of its
-   own at any other pitch keeps its mid-frame model as before the change: the rule was not measured
-   there (one frame of DVSI's vectors meets the rule's other conditions at another pitch, `dam_e10_sd`
-   851 at b0 35 and -94.7 dBFS).
+   complete frame, which leaves out one pair of the selection, `tambf22b` 2609, from the 3,350. `clean` frame 607 against DVSI's decode per 10 samples:
+   -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). The b0 120 followers: DVSI's DTX
+   vectors, which the figures above leave out, hold 79 frames at b0 120 with no voiced band as
+   synthesized right after a frame with a code and no voiced band as synthesized (`clean_dtx` 49,
+   `dam_dtx` 12, `noisy_dtx` 18); over all 79 the rule takes the residual over DVSI's energy from
+   0.0721 to 0.0025 pooled. Of them, 24 change output under the rule (`clean_dtx` 18, `dam_dtx` 3,
+   `noisy_dtx` 3), and those 24 go from 0.2206 to 0.0037 (`clean_dtx` 0.1152 → 0.0137, `dam_dtx` 1.0952 → 0.0345,
+   `noisy_dtx` 0.2218 → 0.0036), none of them worse. A follower with no code of its own at any other
+   pitch keeps its mid-frame model as before the change: the rule was not measured there (with the
+   rule at every pitch, one frame of DVSI's vectors at another pitch changes output, `dam_e10_sd`
+   851, at -94.7 dBFS).
 11. **D-STAR: repeats of a coded frame.** In D-STAR's rendering alone, a model rendered with a repeat
    count of 1 to 3 (a lost frame's repeat within the limit; the repeat limit's fade and every other
    count are no repeat) gives its mid-frame model its code's own pattern in place of its mid-frame
@@ -8691,7 +8692,11 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   442, 491 and 593) count as missed mutes on the scoreboard, before the change and after it. Neither
   the scoreboard's mute agreement (the decoder's mute flags) nor its channel distance (frames DVSI
   mutes left out) nor the waveform check of the repeats (DVSI's frame above -90 dBFS) sees these
-  frames; they are checked apart: dam_e10_sd frames 441, 442, 490, 491, 522, 593, 849, 876, 1094, 1242 and 1274 (0-based) must equal this change's own decode of the file: the 16-bit output of the library's Debug build of the quality tools (mbe_quality_eval, soft decisions, on DVSI's bits as mbe_quality_reframe --from-dvsi gives them), compared sample for sample over each of those frames.
+  frames; they are checked apart: dam_e10_sd frames 441, 442, 490, 491, 522, 593, 849, 876, 1094, 1242 and 1274 (0-based) must equal, sample for sample, this change's own decode of the file (revision `6a1dd96`: the
+  16-bit output of the library's Debug build of the quality tools, `mbe_quality_eval` with soft
+  decisions, on DVSI's bits as `mbe_quality_reframe --from-dvsi` gives them); the SHA-256 of the
+  eleven 160-sample slices, little-endian, in frame order, is
+  `b377ef783f6b9f8b5b76e503169515a2c57068707aa1b93d200276af9ff2d02a`.
 - Soft-decision D-STAR streams are not muted on the error level, where DVSI mutes some of them
   (see above).
 - Rate-33 V/UV rows 1 and 3: as measured for 2.6.7, DVSI's decoder plays some of their columns
@@ -14759,7 +14764,8 @@ every bit file of DVSI's archive (soft decisions for the `_sd` files); residuals
   0.832 (4), `dam_e10_sd` 1.158 → 1.159 (12, accepted); the pooled residual over all such repeats
   changed by less than 0.0001 in each of the six files that have any (`dam_e1_hd` and `dam_e1_sd`
   have none).
-- **Scoreboard** (development, validation, tone and channel vectors in one combined run, both runs at their
+- **Scoreboard**, on the change as it ships (`6a1dd96` against `ae52647`, separate builds; development,
+  validation, tone and channel vectors in one combined run, both runs at their
   joint lags, encoder comparisons included, one build of the baseline decoding both runs' encodings): D-STAR's
   log-spectral distance from DVSI's decode -0.0230 dB on the development vectors and -0.0222 dB on the
   validation ones, the envelope correlation +0.0015 and +0.0040; mute agreement on the channel vectors
