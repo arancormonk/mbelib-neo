@@ -2065,6 +2065,21 @@ test_frame_after_heard_silence(void) {
             check_after_heard_silence(&before, voices[v]);
         }
     }
+    /* A band of the silence model whose log2Ml is not finite, or whose
+     * magnitude is 0: its reading stays at the phase floor, or silent, and the
+     * rule moves the others. */
+    for (int f = 0; f < 3; ++f) {
+        struct stream before;
+        lead_to_silence_case(&before, SILENCE_HEARD, 31);
+        if (f == 0) {
+            before.prev_enh.log2Ml[3] = nanf("");
+        } else if (f == 1) {
+            before.prev_enh.log2Ml[3] = -INFINITY;
+        } else {
+            before.prev_enh.Ml[5] = 0.0f;
+        }
+        check_after_heard_silence(&before, k_voice_next);
+    }
 }
 
 /* Whether the voice frame shifts from `forged`, the state before it. */

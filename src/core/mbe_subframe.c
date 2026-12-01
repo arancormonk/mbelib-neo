@@ -1477,10 +1477,18 @@ read_mid_bands_by_position(const mbe_parms* prev_mp, const mbe_parms* cur_mp, co
     if (previous_shift != NULL) {
         /* The previous model read at another gain (silence_mean_shift()): both
          * of its readings, over its own harmonics, which every position of the
-         * mid-frame model reads. */
+         * mid-frame model reads, as the model's magnitudes times 2^shift and its
+         * log2Ml plus shift would read. A band read as silent (a magnitude that
+         * is not positive and normal) or at the phase floor (a log2Ml that is not
+         * finite) stays so: such a value moved by a gain is still one. Decided on
+         * the stored bit patterns. */
         for (int l = 1; l <= prev_mp->L; l++) {
-            prev_log2[l] += *previous_shift;
-            prev_phase_log2[l] += *previous_shift;
+            if (positive_normal(&prev_mp->Ml[l])) {
+                prev_log2[l] += *previous_shift;
+            }
+            if (finite_bits(&prev_mp->log2Ml[l])) {
+                prev_phase_log2[l] += *previous_shift;
+            }
         }
     }
     for (int l = 1; l <= model->L; l++) {
