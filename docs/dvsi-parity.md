@@ -742,19 +742,22 @@ unit's (26 dB quieter before); from a fresh start and after a run of 10 it plays
 before; and after uncorrectable C0 words, with the fade from silence, it plays 3.5 dB louder and
 8.3 dB quieter on the two bursts that differ. No other DVSI vector changes, soft decisions included.
 
-Lost frames after a frame with no voiced band whose code pulses its mid-frame subframe repeat it
-with the late pulse in both halves ([#231](https://github.com/arancormonk/mbelib-neo/issues/231);
+Lost frames after a frame with no voiced band whose code pulses both its own and its mid-frame
+subframe (b0 112 to 119) repeat it with the late pulse in both halves; after a code whose mid-frame
+subframe alone pulses the repeats play no pulse ([#231](https://github.com/arancormonk/mbelib-neo/issues/231);
 [D-STAR and P25: the pulsed state](#d-star-and-p25-the-pulsed-state), clause 11). On an AMBE-3000R
-(a DV3000), after `clean` frame 605 (b0 113) and five lost frames, each repeat plays the same quiet
+(a DV3000), after `clean` frame 605 and five lost frames, each repeat plays the same quiet
 start and pulse over samples 40 to 80 as over 120 to 160, and the repeat limit's 4th frame fades the
 first half's pulse out; the library's repeats had the pulse in the second half only, and nothing for
 the 4th to fade. Per 40 samples, the unit's 4th lost frame -52.4, -66.6 dBFS over its first 80
 samples, the library's now -53.4, -68.6 (the mute noise, -95.5 and -95.2, before); on the AMBE-3003
-stream of #218 (`clean` frames 562 to 606, five lost frames), per 20 samples -41.3, -55.6, -53.2
-against the unit's -41.2, -55.1, -52.7. That 4th frame is the 3rd repeat's mid-frame pulse playing on
+stream of #218 (`clean` frames 562 to 606, five lost frames), per 20 samples -41.3, -55.6, -53.2,
+-83.6 against the unit's -41.2, -55.1, -52.7, -77.0, the last 20 of the 80 samples 6.6 dB low. That 4th frame is the 3rd repeat's mid-frame pulse playing on
 (clause 9) under the fade, which is unchanged; a pulse at sample 24 under the fade instead comes out
 about 30 dB too loud over samples 40 to 80. The account fits these levels; it is not shown to be the
-only one. The unit's repeats grow by about 0.7 dB from the first to the third, the library's do not.
+only one. The unit's repeats grow: their pulse windows (samples 40 to 80 and 120 to 160) lie at
+-34.4, -33.8 and -33.1 dBFS in the first, second and third repeat, about 0.7 dB a repeat and 1.3 dB
+from the first to the third; the library's lie at -34.5 in each.
 DVSI's channel-error vectors hold two such 4th frames, both at -96 dBFS and neither of a coded model,
 so only the units' streams test the fade.
 
@@ -7136,12 +7139,15 @@ declaration (clauses 2 and 3); the gain was not measured again.
    pulse (at sample 24) past sample 80 through the mid-frame model. Measured on an AMBE-3000R (a
    DV3000, `V120.E100.XXXX.C106.G514.R009.B0010411.C0020208`, D-STAR rate, every stream from a fresh
    reset; it decodes `dstar/clean.bit` to `dstar/clean.pcm` sample for sample), on streams of 30
-   frames of `clean.bit` before frame 605, 1019, 2034 (b0 113) or 2351 (b0 117), that frame with its
-   b0 set to 112, 113 or 117 (b1 0), then b0 34 frames with b1 0 and b2 0: the unit's follower decays
-   by 7 to 11 dB per 20 samples from about -45 dBFS where the library's was digital zero over its
-   first 40 samples. Over the twelve streams' 96 levels per 10 samples of the follower the median
-   distance from the unit goes from 14.3 dB to 3.5 dB with this clause alone and to 0.5 dB with
-   clause 10 too. Ruled out on the same streams or on DVSI's vectors: the rule on the codes whose own
+   frames of `clean.bit` before frame 605, 1019, 2034 or 2351, that frame with its b0 set to 112, 113
+   or 117 (b1 0), then b0 34 frames with b1 0 and b2 0: the unit's follower decays by 7 to 11 dB per
+   20 samples from about -45 dBFS. The library's follower there was quiet but not silent, and rose
+   where the unit's falls (after b0 112, the median of the four positions per 20 samples -72.8,
+   -63.7, -59.9, -60.2 dBFS from the library before, in the rebuilt streams, -44.8, -56.8, -63.9, -87.4 now, -44.6, -56.4,
+   -63.2, -82.6 on the unit). Over the twelve streams' 96 levels per 10 samples of the follower the
+   median distance from the unit goes from 14.3 dB to 3.5 dB with this clause alone and to 0.5 dB with
+   clause 10 too. (The frames of DVSI's own decodes that first showed the tail are another selection:
+   the library's frames that start with 40 samples of digital zero, [Known differences](#known-differences).) Ruled out on the same streams or on DVSI's vectors: the rule on the codes whose own
    pattern pulses every channel only, the continuation at full weight, and the mid-frame model's
    rising crossfade added (over the 77 frames of DVSI's 25 development and validation vectors that
    follow a b0 112, 113 or 117 frame with b0 34, samples 0 to 79, the residual over DVSI's energy
@@ -7158,17 +7164,20 @@ declaration (clauses 2 and 3); the gain was not measured again.
    model before it did not; a pattern with no two neighbouring channels (b0 100's, one channel)
    pulses nothing there. On the unit (the streams above with the follower at the b2 of
    `clean.bit`'s next frame, less the same at b2 0) the follower's own sound before sample 80 lies
-   at -86 to -69 dBFS at frame 605, where the library's lay at -56 to -30; it now lies at -80 to
-   -64. On DVSI's 25 development and validation vectors, the clause alone changes 586 frames (all
+   at -86 to -69 dBFS at frame 605, where the library's lay at -56 to -30; it now lies at -80 to -64
+   with the follower's other fields (b3 to b8) set to 0, as the rebuilt streams set them, and at -85
+   to -70 with them copied from `clean.bit`'s next frame. The report does not say which the unit's
+   streams used. On DVSI's 25 development and validation vectors, the clause alone changes 586 frames (all
    b0 34 frames, in 24 files; selected by changed output, so that what it does after other followers
    with no code of their own was not counted) and their residual goes from 0.494 to 0.039 of DVSI's
    energy; 13 come out worse, 12 of them after b0 92 (own pattern channels 0 and 1), the 86 frames
    after b0 92 improving together (0.0144 → 0.0053); after b0 96 (30 frames, samples 0 to 79)
    1.112 → 0.0020. Holding the last own pattern whole at mid-frame instead (the nearest measured form
-   of the reporter's reading, that the follower holds the frame before through its first half):
-   0.0070 against 0.0027 over the 77 frames of
-   clause 9, 0.0096 against 0.0047 after the eight codes there, 0.0295 against 0.0092 after every
-   other code (3,350 frames; 0.0139 before). `clean` frame 607 against DVSI's decode per 10 samples:
+   of the reporter's reading, that the follower holds the frame before through its first half), on
+   b0 34 followers, samples 0 to 79, clause 9's continuation on in both: 0.0070 against 0.0027 over
+   the 77 followers of b0 112, 113 and 117, 0.0096 against 0.0047 over the 241 b0 34 followers of
+   the eight codes of clause 9, 0.0295 against 0.0092 over the 3,350 b0 34 followers of every other
+   code (0.0139 before). `clean` frame 607 against DVSI's decode per 10 samples:
    -1.8 to +0.3 dB (+13 to +36 dB over samples 10 to 80 before). That the follower plays nothing of
    its own before sample 80 behind other followers with no code of their own than b0 34 is an
    extrapolation.
@@ -7177,11 +7186,15 @@ declaration (clauses 2 and 3); the gain was not measured again.
    count are no repeat) gives its mid-frame model its code's own pattern in place of its mid-frame
    pattern, every model of the frame with a pulsed band emits (no alternation), and each emitted
    pulse plays through the next model's pulsed bands alone, under its rising crossfade; clause 9's
-   continuations play as in any frame, so that a repeat of b0 113 or 117 plays the late pulse in both
-   halves. A repeat of a code whose own pattern alone pulses plays as before: neither the unit nor
-   DVSI's vectors support the rule there (the unit had no such stream; DVSI's channel-error vectors
-   hold five such repeats above -90 dBFS, which go from 1.3114 to 1.3253 under it, and two at lag 0,
-   one each way). On the unit, five lost frames after frame 605: the first repeat per 40 samples
+   continuations play as in any frame, so that a repeat of a code whose two patterns both pulse (b0
+   112 to 119; b0 113 and 117 measured) plays the late pulse in both halves, and a repeat of a code
+   whose mid-frame pattern alone pulses plays no pulse (its own pattern, now at mid-frame too, pulses
+   nothing). A repeat of a code whose own pattern alone pulses plays as before: neither the unit nor
+   DVSI's vectors support the rule there. The unit had no such stream; DVSI's channel-error vectors
+   hold five such repeats above -90 dBFS, which go from 1.3114 to 1.3267 under the repeat rule alone
+   (1.3253 with the other two rules as well); four of them lie at lag 0, and of those two also have a
+   residual under 0.3 on the frame before their run (`dam_e10_sd` 156 and 193 do not), one going each
+   way. On the unit, five lost frames after frame 605: the first repeat per 40 samples
    -51.7, -34.5, -51.7, -34.5 dBFS against the unit's -51.6, -34.4, -51.5, -34.4 (-62.2, -48.3,
    -44.0, -30.3 before). Rising alone is the repeats' own: given to every pulse, it takes the 10,161
    changed ordinary frames of DVSI's vectors (outside the final partition and the DTX vectors, at or
@@ -8634,19 +8647,27 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   frame](#rate-33-the-frame-after-a-silence-frame)).
 - D-STAR after late pulses ([#231](https://github.com/arancormonk/mbelib-neo/issues/231); [D-STAR and
   P25: the pulsed state](#d-star-and-p25-the-pulsed-state), clauses 9 to 11), what stays open: the
-  late tail is still short at its end (on the 12 frames outside the final partition that the first
-  search found, the last 20 of the first 80 samples about 5 dB under DVSI's decode at the median,
-  single frames 29.2 dB under at `tambf32b` 2184 and 21.7 at `tia11` 2425), and whether a 75 Hz
-  high-pass over time ([Rate 33: the high-pass over time](#rate-33-the-high-pass-over-time)) plays a
-  part is not tested; an AMBE-3000R's repeats grow by about 0.7 dB from the first to the third, the
-  library's do not; repeats of a code whose own pattern alone pulses play as before the change,
+  late tail is still short at its end. The search that first showed the tail took, over the 28 D-STAR
+  speech vectors (tone, DTX, channel-error and synthetic vectors left out; `irstia` and `mark` among
+  them) at lag 0, each frame whose library decode before the change was digital zero over its first
+  40 samples while the frame before's last 20 samples lay at -50 dBFS or above: 13 frames in 8
+  vectors, 12 of them outside the final partition. On those 12 (the selection frozen at the old
+  decode), the last 20 of their first 80 samples lie about 5 dB under DVSI's decode at the median,
+  single frames 29.2 dB under at `tambf32b` 2184 and 21.7 at `tia11` 2425. Whether a 75 Hz high-pass
+  over time ([Rate 33: the high-pass over time](#rate-33-the-high-pass-over-time)) plays a part is
+  not tested. An AMBE-3000R's repeats grow by about 0.7 dB a repeat (pulse windows -34.4, -33.8, -33.1
+  dBFS in the first three, at `clean` frame 605), the library's do not; repeats of a code whose own pattern alone pulses play as before the change,
   unmeasured on a unit; the follower rule is measured after b0 34 followers, and its reach to other
   followers with no code of their own is an extrapolation; after b0 116 at `clean` frame 605 the
   library's follower moves by +6.5, +3.7 and about +2.0 dB in three of its 20-sample windows, where
   the report gives no figure (DVSI's own pairs of b0 116 and b0 34 improve, 18 of them over samples 0
   to 19 from 0.43 to 0.024 of DVSI's energy); P25's counterparts were not measured and are left as
-  they were; and 11 repeats of `dam_e10_sd`, which DVSI's decode plays at -94.6 to -95.7 dBFS and the
-  library's soft-decision decode plays audibly (the difference below), move by -1 to +4.5 dB.
+  they were. And the repeats of `dam_e10_sd` that DVSI's decode plays near silence and the
+  library's soft-decision decode plays audibly (the difference below): of the 11 such frames that a
+  first form of the change moved (DVSI at -94.6 to -95.7 dBFS), the change as it ships moves 8, by
+  -0.9 to +4.5 dB (frames 441 and 442 from -36.6 to -33.1 and -37.3 to -32.8 dBFS), and leaves 593,
+  849 and 876 as they were (repeats of codes whose own pattern alone pulses); four of the 11 (441,
+  442, 491 and 593) count as missed mutes on the scoreboard, before the change and after it.
 - Soft-decision D-STAR streams are not muted on the error level, where DVSI mutes some of them
   (see above).
 - Rate-33 V/UV rows 1 and 3: as measured for 2.6.7, DVSI's decoder plays some of their columns
