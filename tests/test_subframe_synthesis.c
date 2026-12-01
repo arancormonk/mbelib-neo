@@ -10760,21 +10760,29 @@ dstar_resumed_state(const struct path_step* step, mbe_parms* resumed) {
     resumed->w0 = enhanced.w0;
 }
 
-/* The tone D-STAR index 130 at volume 0x40 plays from fresh phases (a tone's
- * first frame), or from the phases a state holds (the tail after it), by the
- * library's tone renderer. */
+/* The tone of D-STAR index `index` at volume 0x40 plays from fresh phases (a
+ * tone's first frame), or from the phases a state holds (the tail after it, a
+ * tone that goes on), by the library's tone renderer. */
+static void dstar_tone_samples_of(float out[160], const mbe_parms* phases, int index);
+
+/* The DTMF tone of D-STAR index 130 (dstar_tone_samples_of()). */
 static void
 dstar_tone_samples(float out[160], const mbe_parms* phases) {
+    dstar_tone_samples_of(out, phases, 130);
+}
+
+static void
+dstar_tone_samples_of(float out[160], const mbe_parms* phases, int index) {
     mbe_parms tone;
     memset(&tone, 0, sizeof(tone));
     memset(out, 0, 160 * sizeof(float));
     if (phases == NULL) {
-        mbe_startToneDstar(&tone, 130);
+        mbe_startToneDstar(&tone, index);
     } else {
         tone.swn = phases->swn;
         tone.tonePhase = phases->tonePhase;
     }
-    mbe_renderToneDstarf(out, &tone, 130, 0x40, MBE_OUTPUT_LIMITED_FULL_SCALE);
+    mbe_renderToneDstarf(out, &tone, index, 0x40, MBE_OUTPUT_LIMITED_FULL_SCALE);
 }
 
 /*
@@ -11263,28 +11271,33 @@ test_late_pulse_repeats(void) {
     mbe_fft_plan_free(plan);
 }
 
-/* path_frame() for D-STAR with a frame result handed in (NULL: none), as a
- * staged decode populates it: its error counts and flags. */
+/* One D-STAR frame as received (`fr`) through the hard-decision frame entry
+ * point, mbe_processAmbe3600x2400Framef(), on the stream `s`; the result and
+ * the parameter bits it recovered are returned. */
 static void
-dstar_path_frame_with(const char bits[49], mbe_parms s[3], struct path_step* step, mbe_process_result* result) {
+dstar_frame_step(const char fr[4][24], mbe_parms s[3], struct path_step* step, mbe_process_result* r, char d[49]) {
     step->before = s[2];
     step->history = s[1];
     step->seed = s[0].noiseSeed;
-    const int status = mbe_processAmbe2400Dataf(step->out, result, bits, &s[0], &s[1], &s[2]);
+    const int status = mbe_processAmbe3600x2400Framef(step->out, r, fr, d, &s[0], &s[1], &s[2]);
     assert(status >= 0);
     (void)status;
     step->after = s[2];
 }
 
-/* A frame result as a hard-decision decode with `errors` protected-bit
- * corrections and a valid C0 word gives it; `uncorrectable` flags C0 as not
- * correctable. */
+/* Parameter bits as received with three corrected errors in C0 and three in
+ * C1 (`f` places them): six corrections a frame, which the hard decoder
+ * reports, and enough to raise the error level to the mute within 100
+ * frames. */
 static void
-dstar_errors_result(mbe_process_result* r, int errors, int uncorrectable) {
-    mbe_initProcessResult(r);
-    r->flags = MBE_PROCESS_FLAG_C0_VALID | (uncorrectable ? MBE_PROCESS_FLAG_C0_UNCORRECTABLE : 0u);
-    r->protected_errors = errors;
-    r->total_errors = errors;
+dstar_noisy_frame(const char bits[49], int f, char fr[4][24]) {
+    const int encoded = mbe_encodeAmbe3600x2400Frame(bits, fr);
+    assert(encoded == 0);
+    (void)encoded;
+    for (int i = 0; i < 3; ++i) {
+        fr[0][((5 * i) + f) % 24] ^= 1;
+        fr[1][((7 * i) + f) % 23] ^= 1;
+    }
 }
 
 /*
@@ -11296,9 +11309,12 @@ dstar_errors_result(mbe_process_result* r, int errors, int uncorrectable) {
  * frame, less the noise the thread's generator gives on the same seed (the
  * control, mbe_setThreadRngSeed() before each), is the rule's within the
  * path's tolerance, its last 80 samples the control alone; the 5th is the
- * control. The same stream while the error level mutes (100 frames with seven
- * corrections before it): the 4th frame advances the state and plays the
- * control alone, its speech silent.
+ * control. The same stream as received, through the hard-decision frame entry
+ * point, every frame with three corrected errors in C0 and three in C1, which
+ * raise the error level to the mute: the 4th frame plays the control alone,
+ * its speech silent, and advances the state as the fade synthesizes it (the
+ * noise seed and the pulse state the same, by bits, as the 3rd repeat's state
+ * advanced independently to its silent copy, mbe_advance_subframes()).
  */
 static void
 test_late_pulse_lost_frames(void) {
@@ -11316,28 +11332,37 @@ test_late_pulse_lost_frames(void) {
         double want[160];
         path_stream(PATH_DSTAR, &rng, s);
         if (muted) {
-            for (int f = 0; f < 100; ++f) {
-                dstar_unvoiced_bits(bits, 34, &rng);
-                dstar_errors_result(&result, 7, 0);
-                dstar_path_frame_with(bits, s, &step, &result);
+            char fr[4][24], d[49];
+            for (int f = 0; f < 106; ++f) {
+                if (f < 100) {
+                    dstar_unvoiced_bits(bits, 34, &rng);
+                } else if (f == 100) {
+                    dstar_unvoiced_bits(bits, 117, &rng);
+                } else {
+                    dstar_special_bits(bits, 125, 0);
+                }
+                dstar_noisy_frame(bits, f, fr);
+                mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
+                dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
+                assert(result.c0_errors == 3 && result.protected_errors == 3);
+                assert(f < 100 || (result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+                if (f == 104) {
+                    /* The 4th lost frame: the repeat limit's fade, silent. */
+                    mbe_parms advanced = step.before;
+                    memset(advanced.Ml, 0, sizeof(advanced.Ml));
+                    advanced.repeatCount = 0;
+                    mbe_advance_subframes(&advanced, &step.before, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
+                    assert(same_bits(&s[2].noiseSeed, &advanced.noiseSeed, 1));
+                    assert(same_bits(s[2].noiseOverlap, advanced.noiseOverlap, MBE_PULSED_COUNT_SLOT + 1));
+                    assert(!same_bits(s[2].noiseOverlap, step.before.noiseOverlap, MBE_PULSED_COUNT_SLOT + 1));
+                    mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
+                    mbe_synthesizeUniformNoisef(control, mute);
+                    for (int n = 0; n < 160; ++n) {
+                        assert_path_sample(step.out[n], (double)control[n], 0.0);
+                    }
+                }
             }
             assert((result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
-            dstar_unvoiced_bits(bits, 117, &rng);
-            dstar_errors_result(&result, 7, 0);
-            dstar_path_frame_with(bits, s, &step, &result);
-            for (int lost = 1; lost <= 4; ++lost) {
-                dstar_special_bits(bits, 125, 0);
-                dstar_errors_result(&result, 7, 0);
-                mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)lost);
-                dstar_path_frame_with(bits, s, &step, &result);
-                assert((result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
-            }
-            mbe_setThreadRngSeed(0x5EED0004u);
-            mbe_synthesizeUniformNoisef(control, mute);
-            for (int n = 0; n < 160; ++n) {
-                assert_path_sample(step.out[n], (double)control[n], 0.0);
-            }
-            assert(mbe_subframe_state_is_marked(&s[2]));
             continue;
         }
         path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
@@ -11377,12 +11402,15 @@ test_late_pulse_lost_frames(void) {
 }
 
 /*
- * A frame whose C0 word is uncorrectable after a b0 117 frame, its recovered
- * payload a b0 34 voice frame, through D-STAR's data path (#231): it plays as
- * a lost frame, the repeat of the 117 frame's model (clause 11, against the
- * rule), and commits its own decoded history (held: its log2 amplitudes,
- * the repeat's pitch); the b0 34 voice frame after it plays against the rule
- * from that repeat.
+ * A frame whose C0 word is uncorrectable after a b0 117 frame (#231), as
+ * received: a b0 34 voice frame with four of its C0 bits flipped (bits 0 to 3,
+ * which the decoder detects and cannot correct; the payload it recovers is a
+ * voice frame, its b0 the frame's own), through the hard-decision frame entry
+ * point. It plays as a lost
+ * frame, the repeat of the 117 frame's model (clause 11, against the rule),
+ * and commits its own decoded history (held: its log2 amplitudes, the
+ * repeat's pitch); the b0 34 voice frame after it plays against the rule from
+ * that repeat.
  */
 static void
 test_late_pulse_uncorrectable_c0(void) {
@@ -11392,7 +11420,7 @@ test_late_pulse_uncorrectable_c0(void) {
     struct path_step step;
     struct reference_stream stream = {0, 0, 0};
     mbe_process_result result;
-    char bits[49];
+    char bits[49], fr[4][24], d[49];
     assert(plan != NULL);
     path_stream(PATH_DSTAR, &rng, s);
     path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
@@ -11400,9 +11428,21 @@ test_late_pulse_uncorrectable_c0(void) {
     path_unvoiced_b0(PATH_DSTAR, 117, &rng, s, &step, NULL);
     (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
     dstar_unvoiced_bits(bits, 34, &rng);
-    dstar_errors_result(&result, 2, 1);
-    dstar_path_frame_with(bits, s, &step, &result);
-    assert((result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u && step.after.repeatCount == 1);
+    const int encoded = mbe_encodeAmbe3600x2400Frame(bits, fr);
+    assert(encoded == 0);
+    (void)encoded;
+    for (int i = 0; i < 4; ++i) {
+        fr[0][i] ^= 1;
+    }
+    dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
+    assert((result.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u && (result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
+    /* The recovered payload is a voice frame at b0 34 (its b0 bits are the frame's own). */
+    int recovered_b0 = d[48];
+    for (int i = 0; i < 6; ++i) {
+        recovered_b0 |= d[i] << (6 - i);
+    }
+    assert(result.c0_errors == 4 && recovered_b0 == 34);
+    assert(step.after.repeatCount == 1);
     const float pitch117 = decoded_pitch(1, 117);
     assert(mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
     assert(same_bits(&step.after.w0, &pitch117, 1));
@@ -11504,10 +11544,14 @@ test_late_pulse_staged_decode(void) {
  * The rules around tones and b0 124 frames (#231), each frame checked with the
  * frame after it and the slot stored: into a DTMF tone (index 130) after a b0
  * 117 frame, the tone's first frame crossfading the repeat of the 117 frame
- * out (clauses 9 and 10 as for any frame), the tone going on a second frame,
- * the b0 34 voice frame after it crossfading in under the tone's tail and the
- * next b0 34 frame wholly; a single tone (index 32) after a b0 117 frame, a
- * lost frame after it and the b0 34 frames after that; a b0 124 frame after a
+ * out (clauses 9 and 10 as for any frame), the tone going on a second frame
+ * (the tone alone from its phases, the last synthesized frame and its slot
+ * untouched), the b0 34 voice frame after it crossfading in under the tone's
+ * tail and the next b0 34 frame wholly; a single tone (index 32) after a b0
+ * 117 frame, its first frame crossfading the repeat out, a lost frame after it
+ * (the tone's tail fading out over the repeat of the silenced last frame,
+ * which plays nothing, and the slot that repeat stores) and the b0 34 frames
+ * after that; a b0 124 frame after a
  * b0 113 frame with three distinct states, synthesized with the 113 frame's
  * model held to mid-frame for that call (the follower's rule off, the
  * incoming pulse playing on), and the same frame with one state as cur_mp and
@@ -11538,7 +11582,15 @@ test_late_pulse_tones_and_holds(void) {
             path_frame(PATH_DSTAR, bits, s, &step);
             dstar_tone_samples(tone, NULL);
             (void)check_path_crossfade(&step, &stream, plan, tone, 1);
+            /* The tone goes on from its phases: the tone alone, the last
+             * synthesized frame and its slot as the first tone frame left them. */
             path_frame(PATH_DSTAR, bits, s, &step);
+            dstar_tone_samples(tone, &step.history);
+            for (int n = 0; n < 160; ++n) {
+                assert_path_sample(step.out[n], (double)tone[n], 0.0);
+            }
+            assert(same_bits(step.after.noiseOverlap, step.before.noiseOverlap, 96));
+            assert(stored_as(&step.after, &stream, MBE_VOICED_SYNTHESIS_DVSI));
             path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
             dstar_tone_samples(tone, &step.history);
             {
@@ -11546,10 +11598,25 @@ test_late_pulse_tones_and_holds(void) {
                 assert(pulses_energy > 0.0);
             }
         } else {
+            /* A single tone: its first frame crossfades the repeat out; the
+             * lost frame after it plays the tone's tail fading out over a
+             * silent repeat (the rule's frame, silent, under the tail). */
             dstar_special_bits(bits, 126, 32);
             path_frame(PATH_DSTAR, bits, s, &step);
+            dstar_tone_samples_of(tone, NULL, 32);
+            (void)check_path_crossfade(&step, &stream, plan, tone, 1);
             dstar_special_bits(bits, 125, 0);
             path_frame(PATH_DSTAR, bits, s, &step);
+            dstar_tone_samples_of(tone, &step.history, 32);
+            {
+                /* The decoder silences the last synthesized frame it repeats
+                 * (amplitudes and unvoiced overlap) before the repeat. */
+                struct path_step silenced = step;
+                memset(silenced.before.Ml, 0, sizeof(silenced.before.Ml));
+                memset(silenced.before.previousUw, 0, sizeof(silenced.before.previousUw));
+                const double pulses_energy = check_path_crossfade(&silenced, &stream, plan, tone, 0);
+                assert(pulses_energy <= 0.0);
+            }
             path_unvoiced_frame(PATH_DSTAR, -1, &rng, s, &step);
             (void)check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
         }
