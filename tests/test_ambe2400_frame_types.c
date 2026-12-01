@@ -4336,6 +4336,25 @@ expected_energy(float prior, float rm0) {
     return (energy < MBE_MIN_LOCAL_ENERGY) ? MBE_MIN_LOCAL_ENERGY : energy;
 }
 
+/* Whether the library forms eq 111 as this test writes it: not under
+ * fast-math, and not where a natively tuned library contracts its multiply-add
+ * (MBELIB_TEST_LIBRARY_NATIVE_FMA), which the test, compiled for the default
+ * target, does not; there the test's energy is compared within 8 float
+ * epsilons of its magnitude. */
+#if K_LIBRARY_FAST_MATH || defined(MBELIB_TEST_LIBRARY_NATIVE_FMA)
+#define K_ENERGY_AS_WRITTEN 0
+#else
+#define K_ENERGY_AS_WRITTEN 1
+#endif
+
+/* A library float against the same quantity formed another way: bit for bit
+ * where `exact`, else within 8 float epsilons of the expected magnitude. */
+static int
+float_near(float got, float want, int exact) {
+    return same_float_bits(got, want)
+           || (!exact && fabs((double)got - (double)want) <= 8.0 * (double)FLT_EPSILON * fabs((double)want));
+}
+
 static double
 magnitude_sum(const mbe_parms* mp) {
     double sum = 0.0;
@@ -4436,9 +4455,12 @@ smoothing_case_frame(float out[160], const struct smoothing_case* c, struct trip
  * the first tone frame after one (the repeated model's speech under the
  * tone). The model the call leaves as the last synthesized frame keeps the
  * voicing it was handed, Vl[1..56], and carries the energy of eq 111
- * (computed here, and clear of the floor and of the incoming energy), and the
- * amplitude threshold and the magnitudes of TIA-102.BABA's smoothing with
- * the voicing kept (mbe_applyAdaptiveSmoothingKeepingVoicing()), by bits. On
+ * (computed here, and clear of the floor and of the incoming energy; by bits
+ * where the library forms it as written, K_ENERGY_AS_WRITTEN, else within 8
+ * float epsilons), and the amplitude threshold and the magnitudes of
+ * TIA-102.BABA's smoothing with the voicing kept
+ * (mbe_applyAdaptiveSmoothingKeepingVoicing()), by bits (the magnitudes within
+ * 8 float epsilons under fast-math). On
  * the cases whose amplitudes lie under both streams' thresholds (no scaling)
  * the frame and a voiced frame after it play bit for bit as the same stream
  * entering at an error rate of 0, whose smoothing voices nothing. One loud
@@ -4505,10 +4527,12 @@ test_dstar_smoothing_voices_no_band(void) {
                    c->what, voiced_count(left), left->L, voiced_count(&handed));
             assert(0);
         }
-        assert(same_float_bits(left->localEnergy, energy) && same_float_bits(keeping.localEnergy, energy));
+        assert(float_near(left->localEnergy, energy, K_ENERGY_AS_WRITTEN));
+        assert(float_near(keeping.localEnergy, energy, K_ENERGY_AS_WRITTEN));
+        assert(float_near(left->localEnergy, keeping.localEnergy, !K_LIBRARY_FAST_MATH));
         assert(left->amplitudeThreshold == keeping.amplitudeThreshold);
         for (int l = 1; l <= handed.L; ++l) {
-            assert(same_float_bits(left->Ml[l], keeping.Ml[l]));
+            assert(float_near(left->Ml[l], keeping.Ml[l], !K_LIBRARY_FAST_MATH));
         }
         const double sum = magnitude_sum(&handed);
         if (sum >= (double)keeping.amplitudeThreshold) {
