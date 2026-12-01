@@ -2535,7 +2535,8 @@ The library now reads the silence model in that mean as if decoded at gain 3.5: 
 phase source both move by 3.5 - gamma in log2, over its 15 harmonics, before the mean is taken
 (`mbe_ambe2450_silence_mean_shift()`, `read_mid_bands_by_position()`), as the model's magnitudes
 times 2^(3.5 - gamma) and its log2Ml plus 3.5 - gamma would read. The silence model's own model plays
-as synthesized (adaptive smoothing can voice a band of it). The rule takes the silence model whole and
+as synthesized (a band of it can be voiced only in a caller's state: the decode voices none, and rate
+33's adaptive smoothing voices no band, [Rate 33: adaptive smoothing voices no band](#rate-33-adaptive-smoothing-voices-no-band)). The rule takes the silence model whole and
 fails closed: it applies only when every band 1 to 15 lies where a decode puts it, and otherwise there
 is no shift at all and the frame plays the ordinary mean. The bounds come from the decode, in
 binary64: the quantizer tables bound the residual, |T_l| <= 18.147724; a frame's log2Ml has the mean
@@ -14291,8 +14292,9 @@ comparison; the files' own optima and the input speech disagree with it as that 
   taken out and put back as synthesized, its overlap and the frame's own model as they were; every
   sample finite by bit pattern; limited at the rate-33 path's full scale), after an ordinary row, a
   band-grid row and a frame that reaches the rail, from loud and quiet silence models (gamma over and
-  under 3.5), from one that adaptive smoothing voiced (its successor smoothed before the oracle takes
-  its own part out), and with one band at each bound of what a decode writes; one float past a bound,
+  under 3.5), from one with voiced bands (set in the state, since rate 33's adaptive smoothing voices
+  none; its successor smoothed as the rate-33 path smooths it before the oracle takes its own part
+  out), and with one band at each bound of what a decode writes; one float past a bound,
   and at any value no decode writes, the frame plays as with the rule off. Each condition of the rule
   removed, inverted or made exclusive fails a test in Debug and in Release with fast-math and LTO (the
   start-afresh, mark and repeat-count tests; the band count, pitch and both gain bounds; the rendering

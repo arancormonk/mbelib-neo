@@ -1907,7 +1907,7 @@ render_continuing(float out[160], const struct stream* before, const mbe_parms* 
     /* Smoothed as the frame is (it reads the last model's energy and
      * threshold, not its magnitudes), then rendered without smoothing again, so
      * that the silent-own renders keep the smoothed voicing and pulse times. */
-    mbe_applyAdaptiveSmoothingWithRm0Limit(&model, &before->prev_enh, rm0, MBE_AMPLITUDE_LIMIT_NONE);
+    mbe_applyAdaptiveSmoothingKeepingVoicing(&model, &before->prev_enh, rm0, MBE_AMPLITUDE_LIMIT_NONE);
     if (silent_own) {
         for (int l = 1; l <= model.L; ++l) {
             model.Ml[l] = 0.0f;
@@ -1926,7 +1926,8 @@ render_continuing(float out[160], const struct stream* before, const mbe_parms* 
  * log2Ml plus s over its 15 harmonics (finite ones; a band read as silent or
  * at the phase floor stays so) has the mid-frame model the rule builds, and
  * the last model's own model moved too, which plays only where that model has
- * a voiced band (adaptive smoothing can voice a silence model). The render is
+ * a voiced band (only a caller's state voices a silence model: rate 33's
+ * adaptive smoothing voices none). The render is
  * linear in the last model's own magnitudes, the pulse train set by the
  * pitches and voicing alone, so that part is taken out and put back as
  * synthesized: the same frame with its own magnitudes silent, from the moved
@@ -2058,9 +2059,12 @@ test_frame_after_heard_silence(void) {
             check_after_heard_silence(&before, voices[v]);
         }
     }
-    /* A silence model that adaptive smoothing voiced (two protected-bit errors
-     * on every frame): its own model plays a voiced band, which the rule leaves
-     * as synthesized. */
+    /* A silence model with a voiced band: its own model plays it, which the
+     * rule leaves as synthesized. Rate 33's adaptive smoothing voices no band
+     * (test_smoothing_voices_no_band()), so a silence model heard under
+     * protected-bit errors (two on every frame) keeps the decode's voicing,
+     * none; the voicing is set here, as a caller's saved state may carry it
+     * (the rule reads no voicing). */
     {
         struct stream before;
         const int smoothed_pause[9] = {124, 17, 31, 399, 121, 5, 10, 5, 7};
@@ -2069,8 +2073,11 @@ test_frame_after_heard_silence(void) {
         for (int l = 1; l <= before.prev_enh.L; ++l) {
             voiced += before.prev_enh.Vl[l] == 1;
         }
-        assert(voiced > 0);
+        assert(voiced == 0);
         (void)voiced;
+        for (int l = 1; l <= 4; ++l) {
+            before.prev_enh.Vl[l] = 1;
+        }
         for (int v = 0; v < 3; ++v) {
             check_after_heard_silence(&before, voices[v]);
         }
