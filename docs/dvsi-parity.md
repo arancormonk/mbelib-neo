@@ -2629,7 +2629,8 @@ through `mbe_processAmbe2450Dataf()` (float times 7, rounded and clipped): the f
 whole-frame level lies within 0.54 dB of the unit in all eight conditions (rms 0.23 dB; before, rms 1.94
 and up to 3.94), the largest after the loud run at b2 31, and within 0.36 dB of it in the nine
 passage frames the reply gives (frames 30 and 31 after the loud run and frame 30 without it, on each
-of the three passages; before, up to 0.53). The unit's figures are whole-frame levels, dominated
+of the three passages; before, up to 0.53). With [the high-pass over time](#rate-33-the-high-pass-over-time)
+as well: rms 0.20 dB, the largest still 0.54, and within 0.32 dB on the nine passage frames. The unit's figures are whole-frame levels, dominated
 by the frame's second half, so they cannot tell this form from a cap on the gain or a flat level.
 
 **Known limit: the input speech.** Against the input speech the rule moves these frames away. The
@@ -3560,7 +3561,10 @@ it keeps D-STAR's and P25's shaping as it was, which a shared form did not in GC
 build. The input bound adds a pass of integer selects over the frame, which the compiler
 vectorizes (bounding each sample inside the recurrence instead cost about a point more). The cost was
 accepted at +3.52% and, with the bound, up to about +5%; the final form's +4.46% is the figure
-above.
+above. With the 56-band grid of rows 18 to 31 and the frame after a silence frame, all three
+measured against `3976e58`: +9.21% on `r33/clean` and +9.32% on the constructed stream (the silence
+mean +0.07%, the grid and the smoothing +4.73% with it), [November 2026: the three rate-33 changes
+of issue #219 together](#november-2026-the-three-rate-33-changes-of-issue-219-together).
 
 ### P25: quiet frames
 
@@ -14556,6 +14560,49 @@ on DVSI's vectors (Debug builds, the library's own decodes of DVSI's bits):
     - `t04` holds two more samples at the clip limit, 147 to 149, where DVSI's own decode holds 138.
 - **The unit.** The six tail figures of issue #219 above; the 16-bit output of the reply's streams
   is the same from a fresh process as from the evaluator.
+
+### November 2026: the three rate-33 changes of issue #219 together
+
+[Rate 33: the frame after a silence frame](#rate-33-the-frame-after-a-silence-frame), [Rate 33:
+adaptive smoothing voices no band](#rate-33-adaptive-smoothing-voices-no-band) with the 56-band grid of
+[Rate 33: V/UV vectors](#rate-33-vuv-vectors), and [the high-pass over
+time](#rate-33-the-high-pass-over-time), checked together before they merged: the chain `3976e58`, the
+silence mean, then the grid and the smoothing, then the high-pass, each step against the one before and
+the whole against `3976e58`, on the same selections (Debug builds, the library's own decodes of DVSI's
+bits, lag 0 unless stated). These are the results of the combined change, accepted as they stand:
+
+- **What moves.** Every D-STAR and P25 file decodes byte for byte as before at every step. Rate 33's
+  residual against DVSI's decode, pooled over all frames: development 0.00365 at `3976e58`, 0.00187
+  after the grid, 0.00150 with the high-pass; validation 0.00447, 0.00124, 0.00072. On the scoreboard
+  (both runs at their joint lags, encoder comparisons included) every gate set of the three changes
+  passes at its own step and for the whole, but `low-band`'s known entries (above). No encoder's bits
+  change.
+- **Each change's own frames.** The 57 frames after a heard silence frame: 0.1531 at `3976e58`, 0.0517
+  with the silence mean, 0.0310 with the smoothing and grid as well (the DTX files' frames after their
+  all-ones frames move with the smoothing), 0.0304 with the high-pass. The grid's windows of smoothed
+  grid frames and its context pools stay at or below their figures with the high-pass added. The 53
+  silence onsets of the DTX files: 0.1126 at `3976e58`, 0.0362 with all three.
+- **Mute onsets.** The 16 mute onsets of the channel-error files (samples 80 to 240 of the muted frame):
+  1.0052 at `3976e58` and with the first two changes, 0.4856 with the high-pass (13 nearer, 3 farther),
+  where the high-pass alone gives 0.4195 (12 nearer): the smoothing changes the frames before those
+  mutes in `dam_e10_hd`, and the filter rings on from that history.
+- **The tone partition.** The high-pass's step, over the grid and the smoothing, raises the tone
+  partition's pooled residual by 5.8e-6 (0.7873869 to 0.7873927), all of it from `alltone`, whose grid
+  frames the grid change moved (+8.5e-6 there; the high-pass alone gives +1.3e-6 on `alltone`); `cp0`,
+  `alert` and `dtmf` stay where the step before left them (`dtmf` 1.1e-6 lower). Against `3976e58`
+  the partition is lower with all three (0.7875284 to 0.7873927).
+- **The held-out partition**, scored once on the two frozen builds (`3976e58` and all three changes),
+  both at their joint lags, every paired metric present. Its two recordings were not unseen: the study
+  that found the high-pass printed residuals for `irstia` and `mark` before this run. D-STAR and P25
+  unchanged; rate 33's log-spectral distance from DVSI's decode 1.0178 to 0.7195 dB (-0.298, both
+  files lower), the envelope and waveform correlations up (+0.0035, +0.0032), the distance from the
+  input speech 0.055 dB lower, no encoder's bits changed. Its level offset from DVSI's decode moves by
+  +0.0505 dB in the mean (-0.0118 to +0.0387; `irstia` +0.067), past the 0.05 dB per vector that the
+  grid's gate set `r33-pulsed-rows-final` allows; the change was not split by step, which would have
+  scored the partition again.
+- **Cost.** Release instructions on `r33/clean`, against `3976e58`: +0.07% with the silence mean,
+  +4.73% with the grid and smoothing too, +9.21% with all three; the constructed stream of tones,
+  repeats and mutes +9.32%.
 
 ### Untrusted magnitudes
 
