@@ -109,6 +109,23 @@ main(int argc, char** argv) {
     printf("GOLDEN_IMBE_TONE_F32_FNV1A=0x%08X\n", (unsigned)imbe_tone.f32);
     printf("GOLDEN_IMBE_TONE_S16_FNV1A=0x%08X\n", (unsigned)imbe_tone.s16);
 
+    // Streams around the pulsed state's late pulses (see tests/golden_sequences.h)
+    struct golden_hashes late;
+    if (golden_hash_dstar_late_pulse(&late) != 0) {
+        fprintf(stderr, "D-STAR late-pulse golden sequence decode failed\n");
+        return 1;
+    }
+    printf("GOLDEN_DSTAR_LATE_PULSE_F32_FNV1A=0x%08X\n", (unsigned)late.f32);
+    printf("GOLDEN_DSTAR_LATE_PULSE_S16_FNV1A=0x%08X\n", (unsigned)late.s16);
+    for (int lost = 0; lost < 2; ++lost) {
+        if (golden_hash_imbe_late_pulse(lost, &late) != 0) {
+            fprintf(stderr, "P25 late-pulse golden sequence decode failed\n");
+            return 1;
+        }
+        printf("GOLDEN_IMBE_LATE_%s_F32_FNV1A=0x%08X\n", lost ? "LOST" : "FOLLOWER", (unsigned)late.f32);
+        printf("GOLDEN_IMBE_LATE_%s_S16_FNV1A=0x%08X\n", lost ? "LOST" : "FOLLOWER", (unsigned)late.s16);
+    }
+
     // D-STAR transitions around a b0 124 frame's rules (see tests/golden_sequences.h)
     static const char* const names[GOLDEN_DSTAR_TRANSITIONS] = {"TONE_AFTER_UNVOICED", "NULL_AFTER_SPEECH",
                                                                 "VOICE_AFTER_TONE"};
