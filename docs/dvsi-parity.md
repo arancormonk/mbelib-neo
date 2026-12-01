@@ -2377,7 +2377,11 @@ at b2 12.
 
 The library now reads the silence model in that mean as if decoded at gain 3.5: its magnitudes and its
 phase source both move by 3.5 - gamma in log2, over its 15 harmonics, before the mean is taken
-(`mbe_ambe2450_silence_mean_shift()`, `read_mid_bands_by_position()`). Only the voice frame right
+(`mbe_ambe2450_silence_mean_shift()`, `read_mid_bands_by_position()`), as the model's magnitudes
+times 2^(3.5 - gamma) and its log2Ml plus 3.5 - gamma would read: a band read as silent (a
+magnitude that is not positive and normal) or at the phase floor (a log2Ml that is not finite) stays
+so, decided on the stored bit patterns (no decode leaves such a band; a caller's state can). The
+silence model's own model plays as synthesized (adaptive smoothing can voice a band of it). Only the voice frame right
 after a silence frame that was heard takes it: a silence model repeated for a lost frame, kept
 through an error-rate mute or the repeat limit's mute, or kept under a tone keeps the ordinary mean,
 since DVSI's vectors hold no such case to compare with (in the DTX vectors the frames after a pause's
@@ -14083,7 +14087,10 @@ comparison; the files' own optima and the input speech disagree with it as that 
   146,142 calls and rate 33's 49,152 parameter decodes among them); of the 176,376 rate-33 stream calls,
   only calls of the rule's class (the last synthesized model a heard silence frame's as the rule reads
   it, the call a heard decoded voice frame) change: 2,900 of the 2,924 such calls, the other 24 those
-  whose forged gain is 3.5, a shift of zero.
+  whose forged gain is 3.5, a shift of zero. After the review's second round (a band of the silence model read
+  as silent or at the phase floor kept so) the harness was run again in Release with fast-math and
+  LTO and in the 32-bit Release build, both directions, with the same counts, and DVSI's vectors
+  decoded again in full length change on the same 57 frames alone.
 - **Scoreboard.** Development, validation, tones and channel in one run, every mode, the encoder on,
   both runs aligning freely and then at their joint lags: `r33-silence-mean-development`,
   `-validation`, `-tones` and `-channel` pass (every speech and tone decode and every encoder row of
@@ -14099,13 +14106,18 @@ comparison; the files' own optima and the input speech disagree with it as that 
   it holds no silence frame), `noisy_dtx` +0.044%, the reply's ordinary return stream repeated +0.027%.
 - **Tests.** The suite passes in the ten local configurations and the consumers' plain Release
   configure. The voice frame after a heard silence frame is compared whole with a render that knows
-  nothing of the rule (the last synthesized model's two readings moved by hand, its overlap and the
-  frame's own model as they were), after an ordinary and a band-grid row. Each condition of the rule
+  nothing of the rule (the last synthesized model's two readings moved by hand, its own model's part
+  taken out and put back as synthesized, its overlap and the frame's own model as they were; every
+  sample finite by bit pattern; limited at the rate-33 path's full scale), after an ordinary row, a
+  band-grid row and a frame that reaches the rail, from loud and quiet silence models (gamma over and
+  under 3.5), from one that adaptive smoothing voiced, and with one band's log2Ml not finite or its
+  magnitude 0. Each condition of the rule
   removed, inverted or made exclusive fails a test in Debug and in Release with fast-math and LTO (the
   start-afresh, mark and repeat-count tests; the band count, pitch and both gain bounds; the rendering
   test; the gain; either half of the shift), and so do the frame's own model scaled by the shift too,
-  the rule withheld from a band-grid frame, and a zero word required where a word that is no held
-  tone and has no start-afresh bit counts as none; two mutations
+  the rule withheld from a band-grid frame, a zero word required where a word that is no held
+  tone and has no start-afresh bit counts as none, the shift in the wrong direction below 3.5, a NaN
+  sample after a heard silence frame, and a non-finite or silent band shifted; two mutations
   survive, by an invariant a test pins: the processor's voice-frame test (a silence frame after a
   silence frame holds the previous model at mid-frame, so the start cannot move it) and the rule in the
   mute's unheard synthesis (whose samples are discarded, and the start moves no stored value).
