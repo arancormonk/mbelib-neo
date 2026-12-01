@@ -11437,11 +11437,11 @@ test_late_pulse_uncorrectable_c0(void) {
     dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
     assert((result.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u && (result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
     /* The recovered payload is a voice frame at b0 34 (its b0 bits are the frame's own). */
-    int recovered_b0 = d[48];
+    unsigned recovered_b0 = (unsigned char)d[48];
     for (int i = 0; i < 6; ++i) {
-        recovered_b0 |= d[i] << (6 - i);
+        recovered_b0 |= (unsigned)(unsigned char)d[i] << (6 - i);
     }
-    assert(result.c0_errors == 4 && recovered_b0 == 34);
+    assert(result.c0_errors == 4 && recovered_b0 == 34u);
     assert(step.after.repeatCount == 1);
     const float pitch117 = decoded_pitch(1, 117);
     assert(mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
