@@ -11408,7 +11408,8 @@ test_late_pulse_lost_frames(void) {
  * voice frame, its b0 the frame's own), through the hard-decision frame entry
  * point. It plays as a lost
  * frame, the repeat of the 117 frame's model (clause 11, against the rule),
- * and commits its own decoded history (held: its log2 amplitudes, the
+ * and commits its own decoded history (held: the log2 amplitudes and harmonic
+ * count of the recovered frame decoded against the history before it, the
  * repeat's pitch); the b0 34 voice frame after it plays against the rule from
  * that repeat.
  */
@@ -11446,6 +11447,18 @@ test_late_pulse_uncorrectable_c0(void) {
     const float pitch117 = decoded_pitch(1, 117);
     assert(mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
     assert(same_bits(&step.after.w0, &pitch117, 1));
+    /* The history committed is the recovered frame's own decode against the
+     * history before it: its log2 amplitudes by bits and its harmonic count
+     * as the held history encodes it. */
+    {
+        mbe_parms recovered = step.history, before = step.history;
+        const int decoded = mbe_decodeAmbe2400Parms(d, &recovered, &before);
+        assert(decoded == 0);
+        (void)decoded;
+        assert(same_bits(s[1].log2Ml, recovered.log2Ml, 57));
+        assert(((s[1].Vl[0] >> MBE_AMBE2400_HISTORY_L_SHIFT) & 0x3F) == recovered.L);
+        assert(!same_bits(recovered.log2Ml, step.history.log2Ml, 57));
+    }
     {
         const double pulses_energy = check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
         assert(pulses_energy > 0.0);
@@ -11460,19 +11473,24 @@ test_late_pulse_uncorrectable_c0(void) {
 
 /*
  * The staged decode carries the rules as the one-call paths do (#231): a
- * stream of b0 34, 117, 34, 117, two lost frames (b0 125) and 34, its frames
- * built as received (mbe_encodeAmbe3600x2400Frame()), decoded by
+ * stream of b0 34, 117, a b0 34 voice payload whose C0 word arrives with four
+ * flipped bits (a repeat only by the decoder's result, which says it is
+ * uncorrectable before the handoff), 34, 117, two lost frames (b0 125) and 34,
+ * its frames built as received (mbe_encodeAmbe3600x2400Frame()), decoded by
  * mbe_decodeAmbe3600x2400Frame() and by mbe_decodeAmbe3600x2400SoftFrame()
  * (every bit at full reliability), the bits and the populated result handed
  * to mbe_processAmbe2400Dataf() and to mbe_processAmbe2400Data(): each staged
  * float frame equals the one-call path's (mbe_processAmbe3600x2400Framef(),
- * ...SoftFramef()) bit for bit, with the same three states after it, the int16
+ * ...SoftFramef()) bit for bit, with the same returned flags and the same
+ * three states after it, the int16
  * path gives the float path's samples rounded to nearest, and each frame plays
  * as the rule says (reference_path_frame()).
  */
 static void
 test_late_pulse_staged_decode(void) {
-    static const int b0s[7] = {34, 117, 34, 117, 125, 125, 34};
+    /* -34: a b0 34 voice payload whose C0 word arrives with four flipped bits
+     * (uncorrectable: a repeat, as the decoder's result says). */
+    static const int b0s[8] = {34, 117, -34, 34, 117, 125, 125, 34};
     mbe_fft_plan* plan = mbe_fft_plan_alloc();
     assert(plan != NULL);
     for (int soft = 0; soft < 2; ++soft) {
@@ -11482,7 +11500,7 @@ test_late_pulse_staged_decode(void) {
         path_stream(PATH_DSTAR, &rng, one);
         memcpy(staged, one, sizeof(staged));
         memcpy(shorts, one, sizeof(shorts));
-        for (int f = 0; f < 7; ++f) {
+        for (int f = 0; f < 8; ++f) {
             char d[49], fr[4][24], d_one[49], d_staged[49];
             mbe_soft_bit soft_fr[4][24];
             mbe_process_result r_one, r_staged, r_short;
@@ -11491,11 +11509,14 @@ test_late_pulse_staged_decode(void) {
             if (b0s[f] == 125) {
                 dstar_special_bits(d, 125, 0);
             } else {
-                dstar_unvoiced_bits(d, b0s[f], &rng);
+                dstar_unvoiced_bits(d, (b0s[f] < 0) ? -b0s[f] : b0s[f], &rng);
             }
             const int encoded = mbe_encodeAmbe3600x2400Frame(d, fr);
             assert(encoded == 0);
             (void)encoded;
+            for (int i = 0; i < 4 && b0s[f] < 0; ++i) {
+                fr[0][i] ^= 1;
+            }
             for (int i = 0; i < 4; ++i) {
                 for (int j = 0; j < 24; ++j) {
                     soft_fr[i][j].bit = (uint8_t)fr[i][j];
@@ -11519,6 +11540,9 @@ test_late_pulse_staged_decode(void) {
             assert(status_one >= 0 && status_decode >= 0);
             (void)status_one;
             (void)status_decode;
+            /* The staged result carries what the decoder found: the C0 loss
+             * that makes the frame a repeat, which the bits alone do not say. */
+            assert(((r_staged.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u) == (b0s[f] < 0));
             r_short = r_staged;
             const int status_f =
                 mbe_processAmbe2400Dataf(out_staged, &r_staged, d_staged, &staged[0], &staged[1], &staged[2]);
@@ -11527,6 +11551,8 @@ test_late_pulse_staged_decode(void) {
             (void)status_f;
             (void)status_s;
             assert(same_bits(out_one, out_staged, 160));
+            assert(r_staged.flags == r_one.flags && r_short.flags == r_one.flags);
+            assert(((r_one.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == (b0s[f] < 0 || b0s[f] == 125));
             for (int i = 0; i < 3; ++i) {
                 assert(same_stream_state(&one[i], &staged[i]) && same_stream_state(&staged[i], &shorts[i]));
             }
