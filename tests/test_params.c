@@ -2081,17 +2081,19 @@ test_ambe2450_grid_56_bands(void) {
             assert(!mbe_ambe2450_pulsed_row_model(cur.w0, cur.L, 120));
             assert(!mbe_ambe2450_pulsed_row_model(cur.w0, R33_GRID_BANDS - 1, b0s[i]));
             /* A grid model an earlier release saved: the code's own count and
-             * the pitch that release's build stored, 0x3D4D880B (IEEE
-             * builds) or 0x3D4D880C (x87 builds with standard excess
-             * precision; 2.81 / L for the counts under 56, which the count
-             * already refuses). Under 56 bands neither is the grid model; at
-             * 56 (codes 118 and 119) the IEEE pattern is and the x87 one is
-             * not. */
+             * that grid's pitch, 2.81 / L. Under 56 bands it is no grid
+             * model; at 56 (codes 118 and 119) the pitch IEEE builds stored,
+             * 0x3D4D880B, is and the one x87 builds with standard excess
+             * precision stored, 0x3D4D880C, is not. */
             const int own_L = mbe_ambe2450_harmonic_count(b0s[i]);
-            const float saved_ieee = r33_w0_of_bits(R33_GRID_W0_BITS);
-            const float saved_x87 = r33_w0_of_bits(R33_GRID_W0_X87_BITS);
-            assert(mbe_ambe2450_pulsed_row_model(saved_ieee, own_L, b0s[i]) == (own_L == 56));
-            assert(!mbe_ambe2450_pulsed_row_model(saved_x87, own_L, b0s[i]));
+            if (own_L == 56) {
+                assert(mbe_ambe2450_pulsed_row_model(r33_w0_of_bits(R33_GRID_W0_BITS), own_L, b0s[i]));
+                assert(!mbe_ambe2450_pulsed_row_model(r33_w0_of_bits(R33_GRID_W0_X87_BITS), own_L, b0s[i]));
+            } else {
+                const volatile double old_span = 2.81;
+                const float old_w0 = (float)(old_span / (double)own_L);
+                assert(!mbe_ambe2450_pulsed_row_model(old_w0, own_L, b0s[i]));
+            }
             if (row != 18 && row != 24) {
                 continue;
             }

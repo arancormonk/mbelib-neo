@@ -2121,14 +2121,19 @@ The departure was found while moving rows 18 to 31 to 56 bands (issue #219, [Rat
 vectors](#rate-33-vuv-vectors)): a grid frame that the smoothing voiced drove the pulse train at the
 grid's pitch, and the train carried the shift through the voiced run after it. The windows: each grid
 frame that the smoothing voiced in the decoder at the branch point or in the 56-band decoder without
-this change, with the 12 frames after it, deduplicated per file (the union of both decoders' triggers:
+this change, a voice frame of rows 18 to 31 whose result carries none of the tone, erasure, repeat,
+mute and silence flags (`flags & 0x1F0` zero: a muted frame synthesized unheard starts no window), in
+the files outside the final partition, with the 12 frames after it (whatever their flags),
+deduplicated per file (the union of both decoders' triggers:
 `noisy_dtx` has two at the branch point and four in the union). With both changes, each of the five
 files' pool of those windows is nearer DVSI's decode than at the branch point, though not every window
 (`dam_e10_sd`'s of frames 726 to 748 goes from 1.8334 to 2.9574); against the 56-band decoder alone,
 taking the voicing out brings four of the pools nearer and `dam_e10_sd`'s farther (1.7364 with the grid
 alone, 1.7762 with both, 1.8883 at the branch point; [Rate 33: V/UV vectors](#rate-33-vuv-vectors)).
 The change also acts on every rate-33 frame the smoothing voiced before the grid change. On DVSI's `r33/` vectors at the branch point, the smoothing voiced
-at least one band of the decoded model on 110 frames of 9 files, all with channel errors or the DTX
+at least one band of the decoded model (a band it found unvoiced and voiced, once per frame, heard
+or synthesized unheard) on 105 frames of 9 files (`clean_dtx` 24, `dam_dtx` 6, `noisy_dtx` 13,
+`dam_e1_hd` 1, `dam_e2_hd` 5, `dam_e5_hd` 9, `dam_e5_sd` 3, `dam_e10_hd` 20, `dam_e10_sd` 24), all with channel errors or the DTX
 recordings' protected all-ones frames (which decode as erasures and raise the error rate). Without
 it, against the branch point, full length, 16-bit output, residual against DVSI's decode at lag 0 over
 the frames whose samples change (sum of squared differences over DVSI's energy on those frames):
@@ -2232,7 +2237,10 @@ rows](#rate-33-the-pulsed-rows)), and one grid model now serves every code: a pu
 code 0..119 is read on it. A state saved by an earlier release with a grid frame of fewer than 56 bands
 (the code's own L at codes 0 to 117) is no grid model now, and its word plays as no word; at codes 118
 and 119, whose own L was 56 already, a saved model is the grid model, and its word is read, where its
-pitch is 0x3D4D880B, as IEEE builds stored it, and not where an x87 build stored 0x3D4D880C. Rows 0 to 17, silence and tone frames decode as before;
+pitch is 0x3D4D880B, as IEEE builds stored it, and not where an x87 build stored 0x3D4D880C. From identical incoming state, a separate decode (`cur_mp` and `prev_mp` apart) of rows 0 to 17, of a
+silence or a tone frame gives the model it gave before (a frame after a grid frame predicts from the
+56-band history and so decodes otherwise; an in-place decode across a change of harmonic count is
+corrected apart, `mbe_decodeAmbe2450Parms()`);
 the encoder never sends rows 18 to 31, so its bits and the model it returns do not change.
 
 The evidence. An AMBE-3003 (issue #219, the reporter's third reply, rate 33; the input recipe:
@@ -2279,7 +2287,9 @@ files' frames that the smoothing voiced farther from DVSI (`noisy_dtx` 0.0289 ->
 smoothed grid frames and the 12 frames after each): a grid frame the smoothing voiced drove the pulse
 train at the grid's pitch, and the train carried the shift through the voiced run after it. Over the
 windows of such frames (each grid frame the smoothing voiced in the decoder at the branch point or in
-the 56-band decoder without the smoothing change, with the 12 frames after it, deduplicated per file:
+the 56-band decoder without the smoothing change, its result clear of the tone, erasure, repeat, mute
+and silence flags, outside the final partition, with the 12 frames after it whatever their flags,
+deduplicated per file:
 the union of both decoders' triggers), residual over DVSI's energy pooled per file, branch point / 56
 bands alone / both changes: `clean_dtx` 1.0694 / 1.5051 / 0.0027, `dam_e10_hd` 3.0857 / 2.7616 /
 1.3253, `dam_e10_sd` 1.8883 / 1.7364 / 1.7762, `dam_e5_hd` 0.4940 / 0.4724 / 0.4593, `noisy_dtx`
@@ -8121,8 +8131,10 @@ is not known: the row is inferred from its output, three ways that agree (below)
 product of these codecs uses it is not known either; the vectors are an AMBE-3000's.
 
 **Which frames.** The pitch codes of 20 harmonics, found by decoding every code: D-STAR b0 54 to 57,
-rate 33 b0 51 to 53 (at V/UV rows 0 to 17 and on the band grid of rows 18 to 31 alike, whose harmonic
-count is the code's). On the 25 development and validation vectors they are 2.36% of DVSI's D-STAR
+rate 33 b0 51 to 53 (at V/UV rows 0 to 17, and, with the earlier grid of the code's own harmonic count,
+on the band grid of rows 18 to 31 too; since the 56-band grid of [Rate 33: V/UV
+vectors](#rate-33-vuv-vectors) a frame of those rows reads row 56, and the rate-33 counts and figures
+below, measured with the earlier grid, include frames that no longer read row 20). On the 25 development and validation vectors they are 2.36% of DVSI's D-STAR
 voice frames (1,305 of 55,296; per vector 0.0% (`t04`, none) to 3.9% (`tia11`), and `t03` 1 of 1,444)
 and 2.55% of its rate-33 voice frames (1,411; per vector 0.4% (`t04`, 6 of 1,364) to 3.6%
 (`damcar`), `t03` 8), counting frames our decoder decodes as voice frames (no tone, erasure or
@@ -8131,7 +8143,8 @@ all six of `t04`'s among them. Two validation vectors, `t03` and `t04`, hold alm
 voice frame reads the table at its own L: rate 33's silence frames at row 15
 (`MBE_AMBE2450_SILENCE_L`) and D-STAR's b0 124 at row 14 (`MBE_AMBE_SILENCE_L`), neither of them row
 20; tone frames carry no residual and return before it is decoded; a band-grid frame of rows 18 to 31
-at a code of 20 harmonics takes the new row like any other frame of 20 harmonics.
+at a code of 20 harmonics took the new row like any other frame of 20 harmonics (with the earlier
+grid; it reads row 56 now).
 
 **The measure.** DVSI's decode against ours, on voiced frames in line with DVSI's: the decode's
 result flags clear of tone, erasure, repeat, mute and silence (the library's own `MBE_PROCESS_FLAG_*`,

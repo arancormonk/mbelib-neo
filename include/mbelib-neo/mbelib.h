@@ -706,9 +706,10 @@ MBE_API int mbe_classifyAmbe2450Frame(const char ambe_d[49]);
  * (columns 0 and 1; no band); `cur_mp` carries that as a frame mark in
  * `PHIl[0]`, which the AMBE 3600x2450 process functions read and
  * mbe_synthesizeSpeechf() does not. The process functions' adaptive smoothing
- * voices no band (TIA-102.BABA eqs 112-113 do, DVSI's decoder does not), so a
- * decoded frame, a row-17 frame's included, is synthesized with the voicing
- * it decodes to. A
+ * voices no band (TIA-102.BABA eqs 112-113 do, DVSI's decoder does not), so
+ * the model at a frame's end, a row-17 frame's included, keeps the voicing it
+ * decodes to; the process functions still apply the row's mid-frame mark (a
+ * row-17 frame voices column 0 in its first half). A
  * voice frame of rows 18 to 31 carries in `PHIl[0]` instead a word of its row
  * and pitch code, the float 1024 + 128 (b1 - 18) + b0 (1024 to 2807): the
  * AMBE 3600x2450 process functions play such a frame in a pulsed state fitted

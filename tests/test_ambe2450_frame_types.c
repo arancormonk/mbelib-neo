@@ -4625,8 +4625,10 @@ test_smoothing_voices_no_band(void) {
         assert(!has_flag(&a, MBE_PROCESS_FLAG_MUTE) && !has_flag(&b, MBE_PROCESS_FLAG_MUTE));
         assert(has_flag(&a, MBE_PROCESS_FLAG_SILENCE) == (f == 3));
         assert(float_array_bits_equal(a.out, b.out, 160));
-        assert(alike_but_error_fields(&a.cur, &b.cur) && alike_but_error_fields(&a.prev, &b.prev)
-               && alike_but_error_fields(&a.prev_enh, &b.prev_enh));
+        const int states_alike = alike_but_error_fields(&a.cur, &b.cur) && alike_but_error_fields(&a.prev, &b.prev)
+                                 && alike_but_error_fields(&a.prev_enh, &b.prev_enh);
+        assert(states_alike);
+        (void)states_alike;
         if (f < 3) {
             assert(a.prev_enh.L == dcur.L && voiced_count(&a.prev_enh) == voiced_count(&dcur));
             assert(memcmp(&a.prev_enh.Vl[1], &dcur.Vl[1], sizeof(int) * (size_t)dcur.L) == 0);
@@ -4641,7 +4643,9 @@ test_smoothing_voices_no_band(void) {
         stream_frame(&a, next, 0, 0);
         stream_frame(&b, next, 0, 0);
         assert(float_array_bits_equal(a.out, b.out, 160));
-        assert(alike_but_error_fields(&a.prev_enh, &b.prev_enh));
+        const int next_alike = alike_but_error_fields(&a.prev_enh, &b.prev_enh);
+        assert(next_alike);
+        (void)next_alike;
 
         struct stream m;
         stream_loud_history(&m, level, 0.2f);

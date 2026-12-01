@@ -11635,9 +11635,11 @@ test_row_words_in_codec_states(void) {
  * band-grid model of its code. Through mbe_processAmbe2450Dataf(): a frame of
  * row 16 at b0 40 (a coded pitch, no grid model), a caller's value in the
  * enhanced model's PHIl[0], then an erasure (b0 121). For each of a word of
- * row 20 (1320.0f), one of row 28, a held word of row 20, and a word of code
- * 40 on the grid model an earlier release stored for code 0 (its own 9 bands
- * at 2.81 / 9; the 56-band grid is every code's), the three returned PHIl[0]
+ * row 20 (1320.0f), one of row 28, a held word of row 20, and, on the grid
+ * model an earlier release stored for code 0 (its own 9 bands at 2.81 / 9; the
+ * 56-band grid is every code's), a word of code 40 and the matching word of
+ * code 0 (the word such a release's decode of row 20 at code 0 left, which a
+ * repeat must not take for this grid's word), the three returned PHIl[0]
  * are the branch point's values, the value itself in cur_mp and
  * prev_mp_enhanced and 0 in prev_mp ([1320, 0, 1320] for the first), and the
  * samples and the states but for that word are those of the same stream
@@ -11645,8 +11647,9 @@ test_row_words_in_codec_states(void) {
  */
 static void
 test_r33_repeat_leaves_foreign_words(void) {
-    const float values[4] = {(float)test_row_word(20, 40, 0), (float)test_row_word(28, 40, 0),
-                             (float)test_row_word(20, 40, 1), (float)test_row_word(20, 40, 0)};
+    const float values[5] = {(float)test_row_word(20, 40, 0), (float)test_row_word(28, 40, 0),
+                             (float)test_row_word(20, 40, 1), (float)test_row_word(20, 40, 0),
+                             (float)test_row_word(20, 0, 0)};
     char frame[49], lost[49];
     set_ambe2450(frame, 40, 16);
     set_ambe2450(lost, 121, 0);
@@ -11654,12 +11657,12 @@ test_r33_repeat_leaves_foreign_words(void) {
     const volatile float span = 2.81f;
     const float grid0_w0 = span / (float)grid0_L;
     assert(grid0_L == 9);
-    for (int c = 0; c < 4; ++c) {
+    for (int c = 0; c < 5; ++c) {
         mbe_parms s[3], plain[3];
         float out[2][160];
         mbe_initMbeParms(&s[0], &s[1], &s[2]);
         (void)r33_frame(frame, out[0], s, 0);
-        if (c == 3) {
+        if (c >= 3) {
             s[2].w0 = grid0_w0;
             s[2].L = grid0_L;
         }
@@ -13125,12 +13128,12 @@ test_low_cut_r33_smoothed(void) {
             dcur.errorCount4 = 0;
             const float rm0 = mbe_spectralAmpEnhanceWithRm0(&dcur, MBE_HIGH_BAND_GAIN_AMBE2450);
             mbe_applyAdaptiveSmoothingWithRm0Limit(&dcur, &s[2], rm0, MBE_AMPLITUDE_LIMIT_NONE);
-            int voiced = 0;
+            int voiced_bands = 0;
             for (int l = 1; l <= dcur.L; ++l) {
-                voiced += dcur.Vl[l] == 1;
+                voiced_bands += dcur.Vl[l] == 1;
             }
-            assert((kind == 4) ? (dcur.L == 56 && voiced == 47) : fully_voiced(&dcur));
-            (void)voiced;
+            assert((kind == 4) ? (dcur.L == 56 && voiced_bands == 47) : fully_voiced(&dcur));
+            (void)voiced_bands;
         }
         const unsigned flags = low_path_frame(LOW_R33, bits, s, LOW_HOLDS, NULL, 0);
         assert(!low_any_voiced(&s[2]));
