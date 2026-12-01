@@ -11311,10 +11311,13 @@ dstar_noisy_frame(const char bits[49], int f, char fr[4][24]) {
  * path's tolerance, its last 80 samples the control alone; the 5th is the
  * control. The same stream as received, through the hard-decision frame entry
  * point, every frame with three corrected errors in C0 and three in C1, which
- * raise the error level to the mute: the 4th frame plays the control alone,
- * its speech silent, and advances the state as the fade synthesizes it (the
- * noise seed and the pulse state the same, by bits, as the 3rd repeat's state
- * advanced independently to its silent copy, mbe_advance_subframes()).
+ * raise the error level to the mute, the 117 frame at gain index 0 so that the
+ * error level's adaptive smoothing voices none of its bands: the 117 frame and
+ * its repeats stay pulsed (no voiced band; the 3rd repeat's mid-frame model
+ * emitted, its slot exactly 1.0f), every muted frame plays the reseeded
+ * control alone, and the 4th advances the state as the fade synthesizes it
+ * (the noise seed and the pulse state the same, by bits, as the 3rd repeat's
+ * state advanced independently to its silent copy, mbe_advance_subframes()).
  */
 static void
 test_late_pulse_lost_frames(void) {
@@ -11337,7 +11340,14 @@ test_late_pulse_lost_frames(void) {
                 if (f < 100) {
                     dstar_unvoiced_bits(bits, 34, &rng);
                 } else if (f == 100) {
+                    /* At gain index 0, so that the error level's adaptive
+                     * smoothing leaves the model with no voiced band: the
+                     * repeats are of a pulsed model. */
+                    static const int gain_bits[6] = {6, 7, 8, 9, 42, 43};
                     dstar_unvoiced_bits(bits, 117, &rng);
+                    for (int i = 0; i < 6; ++i) {
+                        bits[gain_bits[i]] = 0;
+                    }
                 } else {
                     dstar_special_bits(bits, 125, 0);
                 }
@@ -11346,15 +11356,29 @@ test_late_pulse_lost_frames(void) {
                 dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
                 assert(result.c0_errors == 3 && result.protected_errors == 3);
                 assert(f < 100 || (result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+                if (f >= 100 && f <= 103) {
+                    /* The 117 frame and its three repeats: no voiced band as
+                     * synthesized, and the 3rd repeat's mid-frame model emitted
+                     * (its slot exactly 1.0f). */
+                    const uint32_t one = TEST_ONE_BITS;
+                    uint32_t slot;
+                    memcpy(&slot, &s[2].noiseOverlap[TEST_EMITTED_SLOT], sizeof(slot));
+                    assert(!reference_voiced(&s[2]) && reference_code(&s[2], MBE_VOICED_SYNTHESIS_DVSI) == 53);
+                    assert(f != 103 || slot == one);
+                }
                 if (f == 104) {
-                    /* The 4th lost frame: the repeat limit's fade, silent. */
+                    /* The 4th lost frame: the repeat limit's fade, silent, the
+                     * state advanced as the 3rd repeat's state advanced
+                     * independently to its silent copy. */
                     mbe_parms advanced = step.before;
                     memset(advanced.Ml, 0, sizeof(advanced.Ml));
                     advanced.repeatCount = 0;
                     mbe_advance_subframes(&advanced, &step.before, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
                     assert(same_bits(&s[2].noiseSeed, &advanced.noiseSeed, 1));
                     assert(same_bits(s[2].noiseOverlap, advanced.noiseOverlap, MBE_PULSED_COUNT_SLOT + 1));
-                    assert(!same_bits(s[2].noiseOverlap, step.before.noiseOverlap, MBE_PULSED_COUNT_SLOT + 1));
+                }
+                if (f >= 100) {
+                    /* Muted: the noise the reseeded generator gives, alone. */
                     mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
                     mbe_synthesizeUniformNoisef(control, mute);
                     for (int n = 0; n < 160; ++n) {
