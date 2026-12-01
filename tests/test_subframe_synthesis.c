@@ -10904,7 +10904,8 @@ late_model(mbe_parms* mp, int code, int L, size_t shape) {
 }
 
 /*
- * One D-STAR frame through the subframe synthesis (mbe_synthesize_subframes(),
+ * One frame through the subframe synthesis in `rendering` (D-STAR's for
+ * late_frame()) (mbe_synthesize_subframes(),
  * the codec paths' voiced gain, a transform plan) from `last` (the frame
  * before as synthesized) to `model` (its pitch, harmonics, voicing, amplitudes
  * and mark) at repeat count `repeats`, checked sample for sample against the
@@ -10914,8 +10915,8 @@ late_model(mbe_parms* mp, int code, int L, size_t shape) {
  * energy of the reference's pulses.
  */
 static double
-late_frame(mbe_parms* last, const mbe_parms* model, int repeats, struct reference_stream* stream, mbe_fft_plan* plan,
-           float out[160]) {
+late_frame_in(enum mbe_voiced_synthesis rendering, mbe_parms* last, const mbe_parms* model, int repeats,
+              struct reference_stream* stream, mbe_fft_plan* plan, float out[160]) {
     mbe_parms cur = with_model(last, model);
     mbe_set_frame_mark(&cur, mbe_frame_mark(model));
     cur.repeatCount = repeats;
@@ -10923,17 +10924,23 @@ late_frame(mbe_parms* last, const mbe_parms* model, int repeats, struct referenc
     const float seed = cur.noiseSeed;
     double want[160];
     memset(out, 0, 160 * sizeof(float));
-    mbe_synthesize_subframes(out, &cur, last, plan, MBE_RENDER_VOICED_GAIN_DVSI, MBE_SYNTHESIS_CONTINUES,
-                             MBE_VOICED_SYNTHESIS_DVSI);
-    mbe_advance_subframes(&advanced, last, MBE_SYNTHESIS_CONTINUES, MBE_VOICED_SYNTHESIS_DVSI);
+    mbe_synthesize_subframes(out, &cur, last, plan, MBE_RENDER_VOICED_GAIN_DVSI, MBE_SYNTHESIS_CONTINUES, rendering);
+    mbe_advance_subframes(&advanced, last, MBE_SYNTHESIS_CONTINUES, rendering);
     assert(same_bits(&advanced.noiseOverlap[TEST_EMITTED_SLOT], &cur.noiseOverlap[TEST_EMITTED_SLOT], 3));
-    const double energy = reference_path_frame(last, &cur, seed, MBE_VOICED_SYNTHESIS_DVSI, stream, plan, want);
+    const double energy = reference_path_frame(last, &cur, seed, rendering, stream, plan, want);
     for (int n = 0; n < 160; ++n) {
         out[n] *= MBE_SPEECH_OUTPUT_GAIN;
         assert_path_sample(out[n], want[n], 0.0);
     }
     *last = cur;
     return energy;
+}
+
+/* late_frame_in() in D-STAR's rendering. */
+static double
+late_frame(mbe_parms* last, const mbe_parms* model, int repeats, struct reference_stream* stream, mbe_fft_plan* plan,
+           float out[160]) {
+    return late_frame_in(MBE_VOICED_SYNTHESIS_DVSI, last, model, repeats, stream, plan, out);
 }
 
 /* The energy of a - b over samples n0..n1 - 1. */
@@ -11025,6 +11032,7 @@ test_late_pulse_plays_on(void) {
     {
         const double pulses_energy = late_frame(&last, &p113, 0, &stream, plan, out);
         assert(pulses_energy > 0.0);
+        (void)pulses_energy;
     }
     /* The same frame after a b0 113 frame emits at 104 and plays nothing on
      * past 80 from a pulse at 24: what lies past 80 differs. */
@@ -11061,7 +11069,9 @@ test_late_pulse_plays_on(void) {
  * on a frame at b0 34's pitch with a voiced band in its own model and none
  * at mid-frame (one voiced below 500 Hz alone, one whose voicing starts
  * late), through the
- * voiced-capable independent rendering (run_waveform()).
+ * voiced-capable independent rendering (run_waveform()). P25's rendering
+ * takes no pair channels: after a read b0 177 frame, a caller's model at D-STAR
+ * b0 34's exact pitch keeps its mid-frame model, and the slot stores 0.
  */
 static void
 test_late_pulse_follower(void) {
@@ -11128,12 +11138,12 @@ test_late_pulse_follower(void) {
             other.L = (int)floor(0.9254 * M_PI / (double)other.w0);
             off.w0 = nextafterf(follower.w0, 1.0f);
             const mbe_parms* pitches[2] = {&other, &off};
-            const float zero = 0.0f;
             for (int v = 0; v < 2; ++v) {
                 last = before;
                 stream = at;
                 const double pulses_energy = late_frame(&last, pitches[v], 0, &stream, plan, out);
                 assert(pulses_energy > 0.0 && !stream.emitted);
+                (void)pulses_energy;
                 assert(same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
             }
         }
@@ -11192,6 +11202,7 @@ test_late_pulse_follower(void) {
     (void)late_frame(&last, &gap_follower, 0, &stream, plan, out);
     const float zero = 0.0f;
     assert(!stream.emitted && same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
+    (void)zero;
     /* The voiced vetoes, through the independent rendering (run_waveform()):
      * after b0 113 a frame at b0 34's pitch voiced below 500 Hz alone (its
      * first harmonic: no two neighbouring voiced columns, so none at
@@ -11207,6 +11218,30 @@ test_late_pulse_follower(void) {
     frames[5] = frames[0];
     const struct waveform_levels levels = run_waveform(MBE_VOICED_SYNTHESIS_DVSI, MID_PITCH_INEXACT, frames, 6);
     assert(levels.pulsed_rms > 1.0);
+    (void)levels;
+    /* P25's rendering keeps none of it: after a P25 b0 177 frame (code 49, both
+     * patterns pulsed, its code read) a caller's model with no voiced band at
+     * D-STAR b0 34's exact pitch (no P25 code) takes no pair channels and
+     * nothing plays on; the slot stores 0. */
+    {
+        mbe_parms p25_plain, p177, p25_follower;
+        pulsed_model(&p25_plain, MBE_VOICED_SYNTHESIS_DVSI_IMBE, 0, 8.0f);
+        p25_plain.w0 = p25_default_pitch();
+        p25_plain.L = (int)floor(0.9254 * M_PI / (double)p25_plain.w0);
+        shape_model(&p25_plain, 70);
+        pulsed_model(&p177, MBE_VOICED_SYNTHESIS_DVSI_IMBE, 177 - 128, 8.0f);
+        shape_model(&p177, 71);
+        late_model(&p25_follower, -1, 0, 72);
+        stream = (struct reference_stream){0, 0, 0};
+        fresh_stream(&last);
+        (void)late_frame_in(MBE_VOICED_SYNTHESIS_DVSI_IMBE, &last, &p25_plain, 0, &stream, plan, out);
+        (void)late_frame_in(MBE_VOICED_SYNTHESIS_DVSI_IMBE, &last, &p177, 0, &stream, plan, out);
+        assert(stream.read && stream.emitted);
+        (void)late_frame_in(MBE_VOICED_SYNTHESIS_DVSI_IMBE, &last, &p25_follower, 0, &stream, plan, out);
+        const float zero = 0.0f;
+        assert(!stream.emitted && same_bits(&last.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
+        (void)zero;
+    }
     mbe_fft_plan_free(plan);
 }
 
@@ -11302,6 +11337,7 @@ test_late_pulse_repeats(void) {
         {
             const double pulses_energy = late_frame(&last, &c2, 2, &stream, plan, out);
             assert(pulses_energy > 0.0);
+            (void)pulses_energy;
         }
     }
     mbe_fft_plan_free(plan);
@@ -11441,12 +11477,14 @@ test_late_pulse_lost_frames(void) {
                     const double pulses_energy =
                         check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
                     assert(pulses_energy > 0.0);
+                    (void)pulses_energy;
                 }
                 assert(stream.emitted);
             } else if (lost == 4) {
                 const double energy = reference_path_frame(&step.before, &step.after, step.seed,
                                                            MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, want);
                 assert(energy > 0.0);
+                (void)energy;
                 for (int n = 0; n < 160; ++n) {
                     assert_path_sample(step.out[n] - control[n], want[n], 0.0);
                     assert(n < 80 || fabs(want[n]) <= 0.0);
@@ -11507,6 +11545,7 @@ test_late_pulse_uncorrectable_c0(void) {
     const float pitch117 = decoded_pitch(1, 117);
     assert(mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
     assert(same_bits(&step.after.w0, &pitch117, 1));
+    (void)pitch117;
     /* The history committed is the recovered frame's own decode against the
      * history before it: its log2 amplitudes by bits and its harmonic count
      * as the held history encodes it. */
@@ -11527,6 +11566,7 @@ test_late_pulse_uncorrectable_c0(void) {
     {
         const double pulses_energy = check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
         assert(pulses_energy > 0.0);
+        (void)pulses_energy;
     }
     mbe_fft_plan_free(plan);
 }
@@ -11727,6 +11767,7 @@ test_late_pulse_tones_and_holds(void) {
         const int status = aliased ? mbe_processAmbe2400Dataf(step.out, NULL, bits, &s[2], &s[1], &s[2])
                                    : mbe_processAmbe2400Dataf(step.out, NULL, bits, &s[0], &s[1], &s[2]);
         assert(status >= 0);
+        (void)status;
         step.after = s[2];
         mbe_parms rendered = step.after, from = step.before;
         if (!aliased) {
@@ -11775,6 +11816,7 @@ test_late_pulse_tones_and_holds(void) {
         const float zero = 0.0f;
         assert(same_bits(out, other, 160) && frame_sounds(out));
         assert(same_bits(&a.noiseOverlap[TEST_EMITTED_SLOT], &zero, 1));
+        (void)zero;
     }
     mbe_fft_plan_free(plan);
 }
