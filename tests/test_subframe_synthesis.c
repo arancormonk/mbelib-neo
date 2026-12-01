@@ -3116,7 +3116,9 @@ run_waveform(enum mbe_voiced_synthesis rendering, int inexact, const struct wave
         assert(fabs(cycles_apart(pulse_phase(&last), train.phase)) < 1e-4);
         assert(stored_as(&last, &stream, rendering));
         assert(stored_row_as(&last, &rows));
-        assert(reference_tracker_next(&tracker, &last, &cur, rendering));
+        const int tracked = reference_tracker_next(&tracker, &last, &cur, rendering);
+        assert(tracked);
+        (void)tracked;
     }
     assert(worst < 0.05);
     const struct waveform_levels levels = {sqrt(energy / (160.0 * (double)frame_count)),
@@ -9731,32 +9733,46 @@ test_p25_counter_through_a_mute(void) {
     mbe_parms s[3];
     path_stream(PATH_P25, &rng, s);
     for (int f = 0; f < 3; ++f) {
-        assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+        const int muted1 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+        assert(!muted1);
+        (void)muted1;
         assert(stored_count_of(&s[2]) == f + 1 && stored_read(&s[2]));
     }
     p25_lost_run(s, 3, 1);
-    assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+    const int muted2 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+    assert(!muted2);
+    (void)muted2;
     assert(stored_count_of(&s[2]) == 3 && stored_read(&s[2]));
 
     path_stream(PATH_P25, &rng, s);
     for (int f = 0; f < 12; ++f) {
-        assert(!muted_flags(p25_frame_at_rate(127, 0.0f, s)));
+        const int muted3 = muted_flags(p25_frame_at_rate(127, 0.0f, s));
+        assert(!muted3);
+        (void)muted3;
         assert(stored_count_of(&s[2]) == ((f < 10) ? -(f + 1) : -10));
     }
     p25_lost_run(s, -10, 0);
-    assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+    const int muted4 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+    assert(!muted4);
+    (void)muted4;
     assert(stored_count_of(&s[2]) == -9 && !stored_read(&s[2]));
 
     path_stream(PATH_P25, &rng, s);
-    assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+    const int muted5 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+    assert(!muted5);
+    (void)muted5;
     assert(stored_count_of(&s[2]) == 1);
     for (int f = 0; f < 3; ++f) {
-        assert(muted_flags(p25_frame_at_rate(127, 1.0f, s)));
+        const int muted6 = muted_flags(p25_frame_at_rate(127, 1.0f, s));
+        assert(muted6);
+        (void)muted6;
         assert(!reference_voiced(&s[2]));
         assert(stored_count_of(&s[2]) == -f && !stored_read(&s[2]));
     }
     for (int f = 0; f < 3; ++f) {
-        assert(!muted_flags(p25_frame_at_rate(176, 0.0f, s)));
+        const int muted7 = muted_flags(p25_frame_at_rate(176, 0.0f, s));
+        assert(!muted7);
+        (void)muted7;
         assert(stored_count_of(&s[2]) == -1 + f && stored_read(&s[2]) == (f == 2));
     }
 }
