@@ -53,10 +53,13 @@
  *       `short` output of the D-STAR, AMBE 3600x2450 and P25 paths is not
  *       mbe_floattoshort() of their float twins' output. DVSI's output
  *       separates rounding to nearest from truncation, not one tie rule from
- *       another; halves away from zero is this library's choice. The mute
- *       noise of both AMBE paths is under one 16-bit step in the float output
- *       (at most 0.75 / 7), so a caller who truncates it gets silence wherever
- *       a muted frame plays the noise alone.
+ *       another; halves away from zero is this library's choice. Both AMBE
+ *       paths draw their mute noise at most 0.75 / 7 in magnitude. D-STAR
+ *       plays it so, under one 16-bit step in the float output, and a caller
+ *       who truncates gets silence wherever a muted D-STAR frame plays the
+ *       noise alone. AMBE 3600x2450 plays it through its output high-pass,
+ *       which can take a sample past one 16-bit step (at most 2.05 / 7 from
+ *       rest), so its truncated float output is not always silent.
  *
  * @note Process and decode APIs validate public hard and soft bit arrays
  *       strictly. Hard bits must be exactly 0 or 1, and soft bit `bit` fields
@@ -788,8 +791,10 @@ MBE_API int mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], 
  * error rate above 0.096 or a 4th consecutive invalid frame mutes
  * (`MBE_PROCESS_FLAG_MUTE`). As DVSI's decoder plays them, and where
  * TIA-102.BABA-1 differs or is silent: a muted frame plays DVSI's mute noise
- * (uniform in +-0.75 on the 16-bit scale, where 5.7 gives +-5), the first one
- * after a heard frame with that frame fading out over its first 80 samples;
+ * (drawn uniform in +-0.75 on the 16-bit scale, where 5.7 gives +-5, then
+ * played through the output high-pass, which can take a sample past one
+ * 16-bit step), the first one after a heard frame with that frame fading out
+ * over its first 80 samples;
  * the decoder's model goes on through a mute, and the first frame heard after
  * a mute or a tone rises from silence. The three parameter sets must be
  * distinct objects; aliased sets return `MBE_STATUS_INVALID_ARGUMENT`.

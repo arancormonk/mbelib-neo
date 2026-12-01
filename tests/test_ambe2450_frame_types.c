@@ -29,6 +29,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ambe3600x2450_internal.h"
 #include "ambe_common.h"
 #include "mbe_adaptive.h"
 #include "mbe_pcm_convert.h"
@@ -157,9 +158,8 @@ float_bits_equal(float a, float b) {
  * close_mix()). Under fast-math, state against a reference allows 1e-5 of
  * the magnitudes involved; samples allow a few units in the last place of
  * the frame's largest magnitude (K_FAST_MATH_ULPS) beyond their IEEE
- * tolerance, and a mute's noise-only half is compared at the noise's own
- * scale (noise_span_matches()): far below what a wrong fade, a missing tail,
- * noise in the wrong place or the parts limited before the mix change.
+ * tolerance: far below what a wrong fade, a missing tail, noise in the wrong
+ * place or the parts limited before the mix change.
  * Comparisons between two streams the library runs the same way stay exact.
  */
 #if defined(MBELIB_TEST_LIBRARY_FAST_MATH) || defined(__FAST_MATH__) || defined(_M_FP_FAST)
@@ -216,7 +216,9 @@ matches_reference(const float* out, const float* want, int n) {
  * (MBE_SUBFRAME_STATE_SLOT) are discrete values stored as floats, compared
  * bit for bit in every build; the pulse times (elements 1 to
  * MBE_PULSE_HISTORY) and the pulse phase after them as matches_reference()
- * compares them. The elements between are zero and compared bit for bit.
+ * compares them. The elements between are compared bit for bit, but for the
+ * rate-33 filter's delays (MBE_HIGHPASS_SLOT), which the processor stores
+ * after the frame and its own tests check.
  */
 static int
 pulse_state_matches(const float* out, const float* want) {
@@ -230,7 +232,8 @@ pulse_state_matches(const float* out, const float* want) {
         return 0;
     }
     for (int i = phase_slot + 1; i < MBE_SUBFRAME_STATE_SLOT; ++i) {
-        if (!float_bits_equal(out[i], want[i])) {
+        if ((i < MBE_HIGHPASS_SLOT || i >= MBE_HIGHPASS_SLOT + MBE_HIGHPASS_SLOTS)
+            && !float_bits_equal(out[i], want[i])) {
             return 0;
         }
     }
@@ -266,9 +269,22 @@ float_array_bits_equal(const float* a, const float* b, int n) {
     return 1;
 }
 
-/** Whole parameter-set equality, compared per field (float bits, no padding bytes). */
+/* Two noiseOverlap arrays bit for bit but for the rate-33 filter's delays
+ * (MBE_HIGHPASS_SLOT), for a reference that does not run the filter (the
+ * filter's own tests are in test_r33_highpass.c). */
 static int
-parms_equal(const mbe_parms* a, const mbe_parms* b) {
+overlap_bits_equal_but_filter(const float* a, const float* b) {
+    return float_array_bits_equal(a, b, MBE_HIGHPASS_SLOT)
+           && float_array_bits_equal(a + MBE_HIGHPASS_SLOT + MBE_HIGHPASS_SLOTS,
+                                     b + MBE_HIGHPASS_SLOT + MBE_HIGHPASS_SLOTS,
+                                     96 - MBE_HIGHPASS_SLOT - MBE_HIGHPASS_SLOTS);
+}
+
+/** Whole parameter-set equality, compared per field (float bits, no padding
+ * bytes); `filter` 0 leaves out the rate-33 filter's delays, for a reference
+ * that does not run the filter (parms_equal_but_filter()). */
+static int
+parms_fields_equal(const mbe_parms* a, const mbe_parms* b, int filter) {
     int ints_equal = a->L == b->L && a->K == b->K && a->swn == b->swn && a->tonePhase == b->tonePhase
                      && a->amplitudeThreshold == b->amplitudeThreshold && a->errorCountTotal == b->errorCountTotal
                      && a->errorCount4 == b->errorCount4 && a->repeatCount == b->repeatCount
@@ -280,8 +296,22 @@ parms_equal(const mbe_parms* a, const mbe_parms* b) {
     int arrays_equal = float_array_bits_equal(a->Ml, b->Ml, 57) && float_array_bits_equal(a->log2Ml, b->log2Ml, 57)
                        && float_array_bits_equal(a->PHIl, b->PHIl, 57) && float_array_bits_equal(a->PSIl, b->PSIl, 57)
                        && float_array_bits_equal(a->previousUw, b->previousUw, 256)
-                       && float_array_bits_equal(a->noiseOverlap, b->noiseOverlap, 96);
+                       && (filter ? float_array_bits_equal(a->noiseOverlap, b->noiseOverlap, 96)
+                                  : overlap_bits_equal_but_filter(a->noiseOverlap, b->noiseOverlap));
     return ints_equal && floats_equal && arrays_equal;
+}
+
+/** Whole parameter-set equality, all 96 elements of noiseOverlap included. */
+static int
+parms_equal(const mbe_parms* a, const mbe_parms* b) {
+    return parms_fields_equal(a, b, 1);
+}
+
+/** parms_equal() but for the rate-33 filter's delays: against a reference
+ * state the test builds without running the filter. */
+static int
+parms_equal_but_filter(const mbe_parms* a, const mbe_parms* b) {
+    return parms_fields_equal(a, b, 0);
 }
 
 /* What the last frame left, in the otherwise unused Vl[0] of the last
@@ -297,13 +327,15 @@ tone_word(int tone_id) {
 }
 
 /** After a tone, the last synthesized frame keeps its model and state: only
- * its unvoiced overlap is cleared, and element 0 of Vl holds the word. */
+ * its unvoiced overlap is cleared, element 0 of Vl holds the word, and the
+ * filter's delays are those the tone frame left (the reference runs no
+ * filter). */
 static int
 kept_through_tone(const mbe_parms* after, const mbe_parms* before, int word) {
     mbe_parms expected = *before;
     memset(expected.previousUw, 0, sizeof(expected.previousUw));
     expected.Vl[0] = word;
-    return parms_equal(after, &expected);
+    return parms_equal_but_filter(after, &expected);
 }
 
 /** Gain of the incoming signal at sample n of a tone transition (80 samples, linear). */
@@ -395,16 +427,6 @@ mute_noise_reference(float noise[160]) {
     mbe_synthesizeUniformNoisef(noise, MBE_AMBE_MUTE_NOISE_AMPLITUDE * MBE_SPEECH_OUTPUT_GAIN);
 }
 
-/** Muted output that is the noise alone: bounded by the mute level, at its rms
- * (a uniform noise's is the amplitude over sqrt(3)). */
-static void
-assert_mute_noise(const float* x) {
-    assert(peak_abs(x) * 7.0f <= MBE_AMBE_MUTE_NOISE_AMPLITUDE + 1e-4f);
-    double r = rms(x) * 7.0 / MBE_AMBE_MUTE_NOISE_AMPLITUDE;
-    assert(r > 0.4 && r < 0.733);
-    (void)r;
-}
-
 /* The rate-33 path's float output limit, int16 full scale on the float scale
  * (32767 / 7, and the float nearest -32768 / 7, whose product with 7 rounds to
  * -32768), where DVSI's decoders clip. */
@@ -428,32 +450,6 @@ limit_headroom(float* x, int n) {
     for (int i = 0; i < n; ++i) {
         x[i] = (x[i] > K_HEADROOM) ? K_HEADROOM : ((x[i] < -K_HEADROOM) ? -K_HEADROOM : x[i]);
     }
-}
-
-/** A muted frame's second half is the mute noise alone: nothing of the last
- * frame reaches past its first 80 samples (16-bit scale, float times 7). */
-static int
-second_half_is_noise(const float* out) {
-    for (int n = 80; n < 160; ++n) {
-        if (!(fabsf(out[n]) * 7.0f <= MBE_AMBE_MUTE_NOISE_AMPLITUDE + 1e-4f)) {
-            return 0;
-        }
-    }
-    return 1;
-}
-
-/** A muted frame's samples 80-159 against the mute noise reference, where
- * nothing is mixed in: bit for bit in an IEEE build, under fast-math within a
- * few units in the last place of the noise's amplitude. */
-static int
-noise_span_matches(const float* out, const float* noise) {
-    const double bound = K_FAST_MATH_ULPS * (double)(MBE_AMBE_MUTE_NOISE_AMPLITUDE * MBE_SPEECH_OUTPUT_GAIN);
-    for (int n = 80; n < 160; ++n) {
-        if (!floats_agree(out[n], noise[n], bound, K_LIBRARY_FAST_MATH)) {
-            return 0;
-        }
-    }
-    return 1;
 }
 
 /* Whether `out` is `want` within 1e-5 of each sample's magnitude; under
@@ -480,9 +476,9 @@ close_to(const float* out, const float* want, int from, int to) {
  * (below 30000) the tolerance stays under 0.31. Under fast-math the library's
  * rendering of a part may also round apart from the reference's by a few
  * units in the last place of the part's largest magnitude over the frame
- * (see K_LIBRARY_FAST_MATH): under 0.03 for these parts. Where a mute's noise
- * or the order of the limit must be told apart under loud parts, the tests
- * check those samples on their own (noise_span_matches(), limited_once_at()).
+ * (see K_LIBRARY_FAST_MATH): under 0.03 for these parts. Where the order of
+ * the limit must be told apart under loud parts, the tests check those
+ * samples on their own (limited_once_at()).
  */
 static int
 close_mix(const float* out, const float* want, const float* a, const float* b, int from, int to) {
@@ -549,6 +545,54 @@ tone_ad_of(const char tone[49]) {
     return (ad << 1) | tone[44];
 }
 
+/*
+ * What the rate-33 processor does last, as the library does it
+ * (mbe_ambe2450_highpass_read(), mbe_ambe2450_highpass_run(); docs/dvsi-parity.md,
+ * "Rate 33: the high-pass over time"): the frame's speech part (synthesized
+ * speech, fades, mute noise; NULL for none) through DVSI's filter over time
+ * from the state the last synthesized frame stored (`enh_before`, the stream's
+ * prev_mp_enhanced before the frame), the tone part (NULL for none) added
+ * after it, and the sum limited once. Tests of the filter itself are in
+ * test_r33_highpass.c, against an oracle of their own.
+ */
+static void
+r33_output(float out[160], const float* speech, const float* tone, const mbe_parms* enh_before) {
+    struct mbe_ambe2450_highpass state;
+    mbe_ambe2450_highpass_read(enh_before, &state);
+    for (int n = 0; n < 160; ++n) {
+        out[n] = (speech != NULL) ? speech[n] : 0.0f;
+    }
+    mbe_ambe2450_highpass_run(out, 160, &state);
+    for (int n = 0; tone != NULL && n < 160; ++n) {
+        out[n] += tone[n];
+    }
+    limit_sum(out, 160);
+}
+
+/* A part through the filter over time alone, unlimited: from the state
+ * `enh_before` stored, or from rest (NULL). */
+static void
+r33_filtered(float out[160], const float* x, const mbe_parms* enh_before) {
+    struct mbe_ambe2450_highpass state = {0.0, 0.0, 0.0};
+    if (enh_before != NULL) {
+        mbe_ambe2450_highpass_read(enh_before, &state);
+    }
+    if (out != x) {
+        memcpy(out, x, 160 * sizeof(float));
+    }
+    mbe_ambe2450_highpass_run(out, 160, &state);
+}
+
+/* r33_output() of a mix of two speech parts, a + b. */
+static void
+r33_output_sum(float out[160], const float* a, const float* b, const mbe_parms* enh_before) {
+    float sum[160];
+    for (int n = 0; n < 160; ++n) {
+        sum[n] = a[n] + b[n];
+    }
+    r33_output(out, sum, NULL, enh_before);
+}
+
 /* The tone of a tone frame's bits as the rate-33 path plays it once it sounds
  * on its own: the library's renderer unlimited, from the phases `phases`
  * holds (updated), then the path's limit, applied here (limit_sum()). The
@@ -557,6 +601,31 @@ static void
 r33_tone(float out[160], const char tone[49], mbe_parms* phases) {
     mbe_renderToneAmbe2450f(out, phases, tone_id_of(tone), tone_ad_of(tone), MBE_OUTPUT_UNLIMITED);
     limit_sum(out, 160);
+}
+
+/* A tone frame that plays the tone alone as the rate-33 path plays it: the
+ * tone (unlimited, from `phases`, updated) added after the filter, which runs
+ * on through zeros from the state `enh_before` stored, the sum limited
+ * (r33_output()). */
+static void
+r33_tone_after(float out[160], const char tone[49], mbe_parms* phases, const mbe_parms* enh_before) {
+    float unlimited[160];
+    mbe_renderToneAmbe2450f(unlimited, phases, tone_id_of(tone), tone_ad_of(tone), MBE_OUTPUT_UNLIMITED);
+    r33_output(out, NULL, unlimited, enh_before);
+}
+
+/* A tone's first frame as the rate-33 path plays it: the `outgoing` speech
+ * fading out over the first 80 samples through the filter, the `tone`
+ * (unlimited) fading in after it, the sum limited, into `want`. */
+static void
+r33_tone_onset(float want[160], const float* tone, const float* outgoing, const mbe_parms* enh_before) {
+    float fading[160], rising[160];
+    for (int n = 0; n < 160; ++n) {
+        const float gain = fade_in_gain(n);
+        fading[n] = (n < 80) ? (1.0f - gain) * outgoing[n] : 0.0f;
+        rising[n] = (n < 80) ? gain * tone[n] : tone[n];
+    }
+    r33_output(want, fading, rising, enh_before);
 }
 
 /*
@@ -688,25 +757,22 @@ test_erasure_run_repeats_then_mutes(void) {
         assert(s.cur.Vl[0] == 0);
         if (i == 4) {
             float want[160];
-            for (int n = 0; n < 160; ++n) {
-                want[n] = fade[n] + noise[n];
-            }
-            limit_sum(want, 160);
+            r33_output_sum(want, fade, noise, &enh_before);
             assert(peak_abs(fade) > 5.0f);
             assert(close_to(s.out, want, 0, 160));
-            assert(second_half_is_noise(s.out));
-            assert(noise_span_matches(s.out, noise));
             /* The repeated model is kept, with the pulses and phases the fade left. */
             assert_muted_state(&s, &enh_before, enh_before.noiseSeed);
             assert(pulse_state_matches(s.prev_enh.noiseOverlap, faded.noiseOverlap));
             assert(matches_reference(s.prev_enh.PSIl + 1, faded.PSIl + 1, 56));
             assert(matches_reference(s.prev_enh.PHIl + 1, faded.PHIl + 1, 56));
         } else if (i == 5) {
-            /* A mute right after a mute is the noise alone. */
-            assert(matches_reference(s.out, noise, 160));
-            assert_mute_noise(s.out);
+            /* A mute right after a mute is the noise alone (through the
+             * filter, which rings out what the fade left). */
+            float want[160];
+            r33_output(want, noise, NULL, &enh_before);
+            assert(matches_reference(s.out, want, 160));
             assert_muted_state(&s, &enh_before, enh_before.noiseSeed);
-            assert(float_array_bits_equal(s.prev_enh.noiseOverlap, enh_before.noiseOverlap, 96));
+            assert(overlap_bits_equal_but_filter(s.prev_enh.noiseOverlap, enh_before.noiseOverlap));
         } else {
             /* A repeat replays the loud voice model, not comfort noise. */
             assert(peak_abs(s.out) > 5.0f);
@@ -778,11 +844,15 @@ frame_reference_out(float out[160], mbe_parms* model, const struct stream* befor
                                             output);
 }
 
-/** frame_reference_out() with the output limited, as a frame that mixes nothing plays. */
+/** frame_reference_out() as the processor plays a frame that mixes nothing:
+ * rendered unlimited, then through the filter over time from the stream's
+ * state and limited (r33_output()). */
 static void
 frame_reference(float out[160], mbe_parms* model, const struct stream* before, const char d[49],
                 const struct stream* after, enum mbe_synthesis_start start) {
-    frame_reference_out(out, model, before, d, after, start, MBE_OUTPUT_LIMITED);
+    float speech[160];
+    frame_reference_out(speech, model, before, d, after, start, MBE_OUTPUT_UNLIMITED);
+    r33_output(out, speech, NULL, &before->prev_enh);
 }
 
 /* How the decoder starts the next frame it synthesizes from this state. */
@@ -811,9 +881,12 @@ repeat_reference_out(float out[160], const struct stream* before, enum mbe_synth
     mbe_synthesizeRepeatedSpeechStartf(out, &repeated, &last, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, start, output);
 }
 
+/* repeat_reference_out() as the processor plays it (r33_output()). */
 static void
 repeat_reference(float out[160], const struct stream* before, enum mbe_synthesis_start start) {
-    repeat_reference_out(out, before, start, MBE_OUTPUT_LIMITED);
+    float speech[160];
+    repeat_reference_out(speech, before, start, MBE_OUTPUT_UNLIMITED);
+    r33_output(out, speech, NULL, &before->prev_enh);
 }
 
 /*
@@ -849,13 +922,8 @@ test_error_rate_mute_boundary(void) {
             float fade[160], want[160];
             mbe_parms faded, own;
             fade_reference(fade, &before.prev_enh, &faded);
-            for (int i = 0; i < 160; ++i) {
-                want[i] = fade[i] + noise[i];
-            }
-            limit_sum(want, 160);
+            r33_output_sum(want, fade, noise, &before.prev_enh);
             assert(close_to(s.out, want, 0, 160));
-            assert(second_half_is_noise(s.out));
-            assert(noise_span_matches(s.out, noise));
             own_model_reference(&own, &before, voice, &s);
             assert_muted_state(&s, &own, before.prev_enh.noiseSeed);
             assert(s.cur.repeatCount == 0);
@@ -898,27 +966,26 @@ test_valid_tone_keeps_state(void) {
      * limited once. */
     repeat_reference_out(speech, &s, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
     assert(peak_abs(speech) > 0.0f);
-    for (int n = 0; n < 160; ++n) {
-        const float gain = fade_in_gain(n);
-        want[n] = (n < 80) ? (gain * unlimited[n]) + ((1.0f - gain) * speech[n]) : unlimited[n];
-    }
-    limit_sum(want, 160);
+    r33_tone_onset(want, unlimited, speech, &enh_before);
+    (void)expected;
     stream_frame(&s, tone, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_TONE));
     assert(!has_flag(&s, MBE_PROCESS_FLAG_REPEAT));
     assert(close_mix(s.out, want, unlimited, speech, 0, 160));
-    assert(matches_reference(s.out + 80, expected + 80, 80));
     assert(history_equal(&s.prev, &history));
     assert(kept_through_tone(&s.prev_enh, &enh_before, tone_word(7)));
     assert(s.cur.Vl[0] == 0);
 
-    /* The tone goes on at once: its second frame is the tone alone. */
-    r33_tone(expected, tone, &tone_state);
+    /* The tone goes on at once: its second frame is the tone alone, over
+     * which the filter rings out the speech before it. */
+    mbe_parms enh_tone = s.prev_enh;
+    r33_tone_after(expected, tone, &tone_state, &enh_tone);
     stream_frame(&s, tone, 0, 0);
     assert(matches_reference(s.out, expected, 160));
 
     /* The zero-amplitude ID 255 is a lost frame: the tone repeats, at once. */
-    r33_tone(expected, tone, &tone_state);
+    enh_tone = s.prev_enh;
+    r33_tone_after(expected, tone, &tone_state, &enh_tone);
     pack_tone(tone, 255);
     stream_frame(&s, tone, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_TONE));
@@ -961,13 +1028,8 @@ test_invalid_tone_is_erasure(void) {
     assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
     assert(s.cur.repeatCount == MBE_MAX_FRAME_REPEATS);
     /* The repeat it would have played fades out under the mute noise. */
-    for (int n = 0; n < 160; ++n) {
-        want[n] = fade[n] + noise[n];
-    }
-    limit_sum(want, 160);
+    r33_output_sum(want, fade, noise, &enh_before);
     assert(close_to(s.out, want, 0, 160));
-    assert(second_half_is_noise(s.out));
-    assert(noise_span_matches(s.out, noise));
     assert_muted_state(&s, &enh_before, enh_before.noiseSeed);
     assert(history_equal(&s.prev, &history));
 }
@@ -1066,13 +1128,8 @@ test_tone_repeat_and_mute_order(void) {
     stream_frame(&s, tone, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_TONE));
     assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
-    for (int n = 0; n < 160; ++n) {
-        want[n] = fade[n] + noise[n];
-    }
-    limit_sum(want, 160);
+    r33_output_sum(want, fade, noise, &before.prev_enh);
     assert(close_to(s.out, want, 0, 160));
-    assert(second_half_is_noise(s.out));
-    assert(noise_span_matches(s.out, noise));
     assert_muted_state(&s, &before.prev_enh, before.prev_enh.noiseSeed);
     assert(s.cur.repeatCount == 0);
     assert(s.cur.swn == before.cur.swn && s.cur.tonePhase == before.cur.tonePhase);
@@ -1563,13 +1620,14 @@ test_silence_codes_by_row(void) {
                         assert(history_equal(&run.s[0][1], &lost.s[0][1]));
                         assert(samples_differ(run.out[0], lost.out[0]));
                         /* The tone's second frame is the tone alone, from the
-                         * phases a fresh start and one frame give it. */
+                         * phases a fresh start and one frame give it, over the
+                         * filter ringing out what the first frame left. */
                         mbe_parms phases;
                         float want[160];
                         mbe_initMbeParms(&phases, &cur, &enh);
                         mbe_startToneAmbe2450(&phases, tone_id);
                         r33_tone(want, d, &phases);
-                        r33_tone(want, d, &phases);
+                        r33_tone_after(want, d, &phases, &run.s[0][2]);
                         assert(tone_frame_matches((enum r33_path)p, run.out[1], want, K_LIBRARY_FAST_MATH));
                     }
                 }
@@ -1691,6 +1749,10 @@ stream_into_silence(struct stream* s, const int before[9], int silences) {
  *  - after a fully voiced frame, which leaves no unvoiced band, samples 80-159
  *    are the repeat's faded out linearly, plus the silence model's own noise
  *    rising, far below them.
+ * Both before the filter over time, which both frames pass through from one
+ * state: the repeat's samples are its rendering (repeat_reference_out())
+ * through the filter, and the silence frame's those of the same rendering
+ * held, then faded, through it.
  */
 static void
 test_silence_holds_previous_model(void) {
@@ -1703,20 +1765,28 @@ test_silence_holds_previous_model(void) {
         struct stream s;
         stream_into_silence(&s, before[k], 0);
         struct stream held = s;
+        const struct stream start = s;
+        float repeat[160], want[160], faded[160];
+        repeat_reference_out(repeat, &start, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
         stream_frame(&s, silence, 0, 0);
         stream_frame(&held, erasure, 0, 0);
         assert(has_flag(&s, MBE_PROCESS_FLAG_SILENCE));
         assert(has_flag(&held, MBE_PROCESS_FLAG_REPEAT) && !has_flag(&held, MBE_PROCESS_FLAG_MUTE));
+        r33_output(want, repeat, NULL, &start.prev_enh);
+        assert(close_to(held.out, want, 0, 160));
 
         assert(span_energy(held.out, 0, 80) > 80.0 * 50.0 * 50.0);
         for (int n = 0; n < 80; ++n) {
             assert(fabs((double)s.out[n] - (double)held.out[n]) <= 1e-3 * (1.0 + fabs((double)held.out[n])));
         }
         if (k == 0) {
+            for (int n = 0; n < 160; ++n) {
+                faded[n] = (n < 80) ? repeat[n] : (float)(1.0 - ((double)(n - 80) / 80.0)) * repeat[n];
+            }
+            r33_output(want, faded, NULL, &start.prev_enh);
             double residual = 0.0;
             for (int n = 80; n < 160; ++n) {
-                const double gain = 1.0 - ((double)(n - 80) / 80.0);
-                const double r = (double)s.out[n] - (gain * (double)held.out[n]);
+                const double r = (double)s.out[n] - (double)want[n];
                 residual += r * r;
             }
             assert(residual < 1e-4 * span_energy(held.out, 80, 160));
@@ -1932,7 +2002,9 @@ render_continuing(float out[160], const struct stream* before, const mbe_parms* 
  * pitches and voicing alone, so that part is taken out and put back as
  * synthesized: the same frame with its own magnitudes silent, from the moved
  * model and from the model as it is (unvoiced overlap and noise alike in
- * both). The sum is limited at the rate-33 path's full scale, as the frame is.
+ * both). The sum runs through the filter over time from the stream's state
+ * and is limited at the rate-33 path's full scale, as the frame is
+ * (r33_output()).
  * Every sample of both must be finite (by bit pattern), and they agree within
  * 1e-4 of the frame's peak: the moved model is rounded to float where the rule
  * moves the readings in binary64.
@@ -1949,15 +2021,14 @@ matches_hand_shifted(const float* out, const struct stream* before, const char v
             moved.log2Ml[l] = (float)((double)before->prev_enh.log2Ml[l] + s);
         }
     }
-    float whole[160], moved_own[160], own[160], want[160];
+    float whole[160], moved_own[160], own[160], sum[160], want[160];
     render_continuing(whole, before, &moved, voice, after, 0);
     render_continuing(moved_own, before, &moved, voice, after, 1);
     render_continuing(own, before, &before->prev_enh, voice, after, 1);
     for (int n = 0; n < 160; ++n) {
-        const double sum = ((double)whole[n] - (double)moved_own[n]) + (double)own[n];
-        want[n] = (float)sum;
+        sum[n] = (float)(((double)whole[n] - (double)moved_own[n]) + (double)own[n]);
     }
-    limit_sum(want, 160);
+    r33_output(want, sum, NULL, &before->prev_enh);
     if (!samples_finite(out, 160) || !samples_finite(want, 160)) {
         return 0;
     }
@@ -1996,17 +2067,18 @@ check_after_heard_silence(const struct stream* before, const int voice_b[9]) {
     pack_b(voice, voice_b);
     /* The rule renders as a synthesis told the frame follows a heard silence
      * frame, and as the render above that knows nothing of it; the twin as an
-     * ordinary continuing one; and the states either leaves are the same (the
-     * mean moves no state). */
-    frame_reference_out(want, &model, before, voice, &s, MBE_SYNTHESIS_AFTER_SILENCE_FRAME,
-                        MBE_OUTPUT_LIMITED_FULL_SCALE);
-    frame_reference_out(plain, &plain_model, before, voice, &s, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
+     * ordinary continuing one, each through the filter over time as the
+     * processor plays it; and the states either leaves are the same (the
+     * mean moves no state) but for the filter's delays, which follow the
+     * output. */
+    frame_reference(want, &model, before, voice, &s, MBE_SYNTHESIS_AFTER_SILENCE_FRAME);
+    frame_reference(plain, &plain_model, before, voice, &s, MBE_SYNTHESIS_CONTINUES);
     const int by_hand = matches_hand_shifted(s.out, before, voice, &s);
     assert(by_hand);
     (void)by_hand;
     assert(matches_reference(s.out, want, 160));
     assert(matches_reference(twin.out, plain, 160));
-    assert(parms_equal(&s.prev_enh, &twin.prev_enh) && parms_equal(&s.cur, &twin.cur)
+    assert(parms_equal_but_filter(&s.prev_enh, &twin.prev_enh) && parms_equal(&s.cur, &twin.cur)
            && parms_equal(&s.prev, &twin.prev));
     /* A triplet copied right after the silence frame plays as the original. */
     struct stream copy = *before;
@@ -2478,7 +2550,9 @@ test_consecutive_silence_frames(void) {
         assert(s.prev_enh.L == 15);
         assert(float_bits_equal(s.prev_enh.PHIl[0], k_mark_previous_held));
         assert(history_equal(&s.prev, &history));
-        level[i] = rms(s.out);
+        /* From the second on, its second half: the filter over time has rung
+         * out the fade of the first by then. */
+        level[i] = (i == 0) ? rms(s.out) : sqrt(span_energy(s.out, 80, 160) / 80.0);
         /* From the second on, nothing voiced is left to run on. */
         assert(i == 0 || float_bits_equal(s.prev_enh.noiseOverlap[0], 0.0f));
     }
@@ -2644,10 +2718,7 @@ test_frame_after_tone(void) {
         stream_frame(&s, voice, 0, 0);
         assert(s.result.flags == MBE_PROCESS_FLAG_C0_VALID);
         frame_reference_out(speech, &model, &before, voice, &s, MBE_SYNTHESIS_FROM_SILENCE, MBE_OUTPUT_UNLIMITED);
-        for (int n = 0; n < 160; ++n) {
-            want[n] = speech[n] + tail[n];
-        }
-        limit_sum(want, 160);
+        r33_output(want, speech, tail, &before.prev_enh);
         assert(close_mix(s.out, want, speech, tail, 0, 160));
         assert(!tones_sound() || peak_abs(tail) > 1000.0f);
         assert(model_equal(&s.prev_enh, &model));
@@ -2655,7 +2726,8 @@ test_frame_after_tone(void) {
         assert(s.cur.repeatCount == 0);
         released = s;
         stream_frame(&s, voice, 0, 0);
-        frame_reference(want, &model, &released, voice, &s, MBE_SYNTHESIS_CONTINUES);
+        frame_reference_out(speech, &model, &released, voice, &s, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
+        r33_output(want, speech, NULL, &released.prev_enh);
         assert(close_to(s.out, want, 0, 160));
     }
 }
@@ -2795,7 +2867,7 @@ test_repeat_of_rows_13_15_17(void) {
         stream_frame_b(&s, rows[r], 0, 0);
         assert(mbe_frame_mark(&s.prev_enh) != MBE_FRAME_MARK_NONE);
         struct stream before = s;
-        repeat_reference_out(marked, &before, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED);
+        repeat_reference(marked, &before, MBE_SYNTHESIS_CONTINUES);
         mbe_set_frame_mark(&before.prev_enh, MBE_FRAME_MARK_NONE);
         repeat_reference(want, &before, MBE_SYNTHESIS_CONTINUES);
         stream_frame(&s, erasure, 0, 0);
@@ -2892,16 +2964,14 @@ test_p25_mark_in_state(void) {
 }
 
 /* The output a first muted frame plays over the last synthesized frame
- * `last`: its fade plus the mute noise. */
+ * `last`: its fade plus the mute noise, through the filter over time from the
+ * state `last` stored, limited (r33_output()). */
 static void
 faded_mute_reference(float want[160], const mbe_parms* last, mbe_parms* faded) {
-    float noise[160];
-    fade_reference(want, last, faded);
+    float noise[160], fade[160];
+    fade_reference(fade, last, faded);
     mute_noise_reference(noise);
-    for (int n = 0; n < 160; ++n) {
-        want[n] += noise[n];
-    }
-    limit_sum(want, 160);
+    r33_output_sum(want, fade, noise, last);
 }
 
 /*
@@ -2909,7 +2979,9 @@ faded_mute_reference(float want[160], const mbe_parms* last, mbe_parms* faded) {
  * last frame here is voiced in every band and leaves no unvoiced overlap, so
  * its repeat is its harmonics held, and the first muted frame is that repeat
  * times (1 - n / 80) over the first 80 samples, plus the noise, and the noise
- * alone after them; at the repeat limit and at an error-rate mute.
+ * alone after them, both through the filter over time from the same state (the
+ * twin's repeat is its rendering, repeat_reference_out(), through it); at the
+ * repeat limit and at an error-rate mute.
  */
 static void
 test_mute_fades_the_last_frame(void) {
@@ -2927,23 +2999,31 @@ test_mute_fades_the_last_frame(void) {
             s.prev.repeatCount = MBE_MAX_FRAME_REPEATS - 1;
         }
         struct stream twin = s;
+        const struct stream start = s;
         twin.prev.errorRate = 0.0f;
         twin.prev.repeatCount = 0;
+        float repeat[160], want[160];
+        repeat_reference_out(repeat, &start, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
         stream_frame(&twin, erasure, 0, 0);
         assert(!has_flag(&twin, MBE_PROCESS_FLAG_MUTE));
+        r33_output(want, repeat, NULL, &start.prev_enh);
+        assert(close_to(twin.out, want, 0, 160));
         stream_frame(&s, erasure, 0, 0);
         assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
 
+        for (int n = 0; n < 160; ++n) {
+            const float gain = (n < 80) ? 1.0f - ((float)n / 80.0f) : 0.0f;
+            repeat[n] = noise[n] + (gain * repeat[n]);
+        }
+        r33_output(want, repeat, NULL, &start.prev_enh);
         double residual = 0.0, energy = 0.0;
         for (int n = 0; n < 160; ++n) {
-            const double gain = (n < 80) ? 1.0 - ((double)n / 80.0) : 0.0;
-            const double r = (double)s.out[n] - (double)noise[n] - (gain * (double)twin.out[n]);
+            const double r = (double)s.out[n] - (double)want[n];
             residual += r * r;
             energy += (n < 80) ? (double)twin.out[n] * (double)twin.out[n] : 0.0;
         }
         assert(energy > 80.0 * 50.0 * 50.0);
         assert(residual < 1e-4 * energy);
-        assert(noise_span_matches(s.out, noise));
         (void)residual;
         (void)energy;
     }
@@ -2986,8 +3066,7 @@ test_mute_onsets(void) {
         mute_noise_reference(noise);
         stream_frame(&s, frame, 0, 0);
         assert(close_to(s.out, want, 0, 160));
-        assert(second_half_is_noise(s.out));
-        assert(noise_span_matches(s.out, noise));
+        (void)noise;
         assert(peak_abs(want) > 5.0f);
         assert(has_flag(&s, MBE_PROCESS_FLAG_SILENCE) == (kind == 1));
         assert(has_flag(&s, MBE_PROCESS_FLAG_REPEAT) == (kind >= 2));
@@ -3013,9 +3092,10 @@ test_mute_onsets(void) {
  * repeating it, then the 4th; and voice, a silence frame, then a voice frame
  * the error rate mutes. The faded copy carries no frame mark, so the silence
  * frame's mark (hold the model before to mid-frame) cannot carry the model at
- * full level into the second half: that half is the mute noise alone, and
- * the first is the fade against the reference plus the noise, never above the
- * repeats' peak plus the noise. The same after a V/UV row-15 frame, whose
+ * full level into the second half: there the filter over time rings the fade
+ * out under the mute noise, under a hundredth of the first half's energy, and
+ * the frame is the fade against the reference plus the noise, through the
+ * filter. The same after a V/UV row-15 frame, whose
  * late-onset mark the fade does not depend on either. The kept model keeps a
  * silence frame's mark; a row-15 frame's goes with no repeat of it (a repeat
  * plays the repeated model's own voicing through), so after the erasures the
@@ -3060,9 +3140,9 @@ test_mute_after_silence_frame(void) {
         stream_frame(&s, by_rate ? voice : erasure, 0, 0);
         assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
         assert(close_to(s.out, want, 0, 160));
-        assert(second_half_is_noise(s.out));
-        assert(noise_span_matches(s.out, noise));
-        assert(peak_abs(s.out) * 7.0f <= (repeat_peak * 7.0f) + MBE_AMBE_MUTE_NOISE_AMPLITUDE + 1e-3f);
+        (void)noise;
+        assert(span_energy(s.out, 80, 160) < 0.01 * span_energy(s.out, 0, 80));
+        assert(peak_abs(s.out) <= 1.5f * repeat_peak);
         assert(peak_abs(s.out) * 7.0f > 2.0f * MBE_AMBE_MUTE_NOISE_AMPLITUDE);
         /* The kept model keeps a silence frame's mark, not a row's. */
         if (!by_rate) {
@@ -3095,12 +3175,8 @@ test_mute_fades_a_held_tone(void) {
     stream_frame(&s, voice, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE) && !has_flag(&s, MBE_PROCESS_FLAG_TONE));
     float want[160];
-    for (int n = 0; n < 160; ++n) {
-        want[n] = tail[n] + noise[n];
-    }
-    limit_sum(want, 160);
+    r33_output(want, noise, tail, &before.prev_enh);
     assert(close_mix(s.out, want, tail, noise, 0, 160));
-    assert(noise_span_matches(s.out, noise));
     assert(!tones_sound() || peak_abs(tail) > 100.0f);
     mbe_parms own;
     own_model_reference(&own, &before, voice, &s);
@@ -3127,9 +3203,11 @@ test_mute_first_frame(void) {
             s.prev.errorRate = 0.2f;
         }
         const mbe_parms enh_before = s.prev_enh;
+        float want[160];
+        r33_output(want, noise, NULL, &enh_before);
         stream_frame(&s, invalid ? erasure : voice, 0, 0);
         assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
-        assert(matches_reference(s.out, noise, 160));
+        assert(matches_reference(s.out, want, 160));
         assert(s.prev_enh.Vl[0] == W_AFRESH && s.cur.Vl[0] == 0);
         assert(overlap_cleared(&s.prev_enh));
         assert(float_bits_equal(s.prev_enh.noiseSeed, generator_after(-1.0f, 1)));
@@ -3157,21 +3235,23 @@ span_difference(const float* a, const float* b, int from, int to) {
 /*
  * The frame `d` released after the stream's mute, and the frame after it:
  * the first is synthesized from the kept model, starting from silence (its
- * sample 0 is 0), and consumes the request; the second continues from it as
- * any frame does. Both against renderings from the same state. `released`
- * receives the stream after the first.
+ * rendering's sample 0 is 0, before the filter over time, which rings out
+ * the mute's noise over it), and consumes the request; the second continues
+ * from it as any frame does. Both against renderings from the same state.
+ * `released` receives the stream after the first.
  */
 static void
 assert_release(struct stream* s, const char d[49], struct stream* released) {
     const struct stream before = *s;
-    float want[160], next_want[160];
+    float want[160], next_want[160], rendering[160];
     mbe_parms model, next_model;
     assert(start_of(&before) == MBE_SYNTHESIS_FROM_SILENCE);
     stream_frame(s, d, 0, 0);
     assert(!has_flag(s, MBE_PROCESS_FLAG_MUTE) && !has_flag(s, MBE_PROCESS_FLAG_REPEAT));
     frame_reference(want, &model, &before, d, s, MBE_SYNTHESIS_FROM_SILENCE);
+    frame_reference_out(rendering, &next_model, &before, d, s, MBE_SYNTHESIS_FROM_SILENCE, MBE_OUTPUT_UNLIMITED);
     assert(close_to(s->out, want, 0, 160));
-    assert(fabsf(s->out[0]) < 1e-6f);
+    assert(fabsf(rendering[0]) < 1e-6f);
     assert(span_energy(want, 0, 160) > 160.0);
     assert(model_equal(&s->prev_enh, &model));
     assert(pulse_state_matches(s->prev_enh.noiseOverlap, model.noiseOverlap));
@@ -3256,6 +3336,9 @@ test_release_after_error_rate_mute(void) {
         other.prev_enh.noiseSeed = s.prev_enh.noiseSeed;
         other.prev_enh.Vl[0] = s.prev_enh.Vl[0];
         memset(other.prev_enh.previousUw, 0, sizeof(other.prev_enh.previousUw));
+        /* The filter's delays the stream carries: those of the frames heard. */
+        memcpy(&other.prev_enh.noiseOverlap[MBE_HIGHPASS_SLOT], &s.prev_enh.noiseOverlap[MBE_HIGHPASS_SLOT],
+               MBE_HIGHPASS_SLOTS * sizeof(float));
         const struct stream at_release = s;
         assert_release(&s, d, &released);
 
@@ -3319,21 +3402,25 @@ test_silence_frame_after_mute_or_tone(void) {
         const struct stream before = s;
         stream_frame(&s, silence, 0, 0);
         assert(s.result.flags == (MBE_PROCESS_FLAG_C0_VALID | MBE_PROCESS_FLAG_SILENCE));
-        /* After a tone the frame mixes the tone's tail in, and is limited after the sum. */
-        float speech[160], limited_tail[160];
-        frame_reference_out(speech, &model, &before, silence, &s, MBE_SYNTHESIS_FROM_SILENCE,
-                            (kind == 2) ? MBE_OUTPUT_UNLIMITED : MBE_OUTPUT_LIMITED);
+        /* After a tone the frame mixes the tone's tail in after the filter,
+         * and is limited after the sum. */
+        float speech[160], limited_tail[160], filtered[160];
+        frame_reference_out(speech, &model, &before, silence, &s, MBE_SYNTHESIS_FROM_SILENCE, MBE_OUTPUT_UNLIMITED);
         for (int n = 0; n < 160; ++n) {
             assert(fabsf(speech[n]) <= 3.0f * silence_peak);
-            want[n] = speech[n] + tail[n];
             limited_tail[n] = tail[n];
         }
-        limit_sum(want, 160);
+        r33_output(want, speech, tail, &before.prev_enh);
+        r33_output(filtered, speech, NULL, &before.prev_enh);
         limit_sum(limited_tail, 160);
         assert(close_mix(s.out, want, speech, tail, 0, 160));
-        /* Besides the tail (as the limit leaves it), only the quiet silence model. */
+        /* Besides the tail (as the limit leaves it), only the quiet silence
+         * model, through the filter (which also rings out what the mute or
+         * the tone frame left). */
+        const double rest = peak_of(filtered, 160);
+        assert(rest <= 6.0 * (double)silence_peak);
         for (int n = 0; n < 160; ++n) {
-            assert(fabs((double)s.out[n] - (double)limited_tail[n]) <= 3.0 * (double)silence_peak + 1e-3);
+            assert(fabs((double)s.out[n] - (double)limited_tail[n]) <= rest + 1e-3);
         }
         assert(s.prev_enh.Vl[0] == 0 && s.cur.Vl[0] == 0);
     }
@@ -3356,13 +3443,14 @@ test_repeat_after_mute_starts_from_silence(void) {
     assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
     s.prev.errorRate = 0.0f;
     const struct stream before = s;
-    float want[160], next_want[160];
+    float want[160], next_want[160], rendering[160];
     mbe_parms model;
     repeat_reference(want, &before, MBE_SYNTHESIS_FROM_SILENCE);
+    repeat_reference_out(rendering, &before, MBE_SYNTHESIS_FROM_SILENCE, MBE_OUTPUT_UNLIMITED);
     stream_frame(&s, erasure, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_REPEAT) && !has_flag(&s, MBE_PROCESS_FLAG_MUTE));
     assert(close_to(s.out, want, 0, 160));
-    assert(fabsf(s.out[0]) < 1e-6f && span_energy(want, 0, 160) > 160.0);
+    assert(fabsf(rendering[0]) < 1e-6f && span_energy(want, 0, 160) > 160.0);
     assert(model_equal(&s.prev_enh, &before.prev_enh));
     assert(s.prev_enh.Vl[0] == 0 && s.cur.Vl[0] == 0);
     assert(s.cur.repeatCount == 1);
@@ -3725,14 +3813,10 @@ test_lost_frames_repeat_a_tone(void) {
     float want[160], tail[160], noise[160];
     tail_reference(tail, tone, &before.cur);
     mute_noise_reference(noise);
-    for (int n = 0; n < 160; ++n) {
-        want[n] = tail[n] + noise[n];
-    }
-    limit_sum(want, 160);
+    r33_output(want, noise, tail, &before.prev_enh);
     stream_frame(&s, erasure, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE) && s.cur.repeatCount == MBE_MAX_FRAME_REPEATS);
     assert(close_mix(s.out, want, tail, noise, 0, 160));
-    assert(noise_span_matches(s.out, noise));
     assert_muted_state(&s, &kept, generator);
 
     /* The voice after it starts from silence, with no tail. */
@@ -3770,11 +3854,13 @@ test_tone_after_repeated_tone(void) {
     (void)error_rate;
     assert(s.prev_enh.Vl[0] == tone_word(7));
 
-    /* Another tone after a repeated tone. */
+    /* Another tone after a repeated tone (over what the filter over time still
+     * rings out, which only a build without tones hears). */
     stream_frame(&s, erasure, 0, 0);
     mbe_parms phases = s.cur;
+    const mbe_parms enh_before = s.prev_enh;
     float want[160];
-    r33_tone(want, other, &phases);
+    r33_tone_after(want, other, &phases, &enh_before);
     stream_frame(&s, other, 0, 0);
     assert(matches_reference(s.out, want, 160));
     assert(s.prev_enh.Vl[0] == tone_word(32) && s.cur.repeatCount == 0);
@@ -3860,9 +3946,10 @@ stream_overloaded(struct stream* s) {
 }
 
 /*
- * The frame after a tone over loud speech: the speech, unlimited, runs past
- * the limit where the tone's fading tail has the opposite sign, and the frame
- * is limit(speech + tail) at every sample, not limit(limit(speech) + tail).
+ * The frame after a tone over loud speech: the speech, unlimited through the
+ * filter over time, runs past the limit where the tone's fading tail has the
+ * opposite sign, and the frame is limit(filter(speech) + tail) at every
+ * sample, not limit(filter(limit(speech)) + tail).
  */
 static void
 test_limit_after_tone_tail(void) {
@@ -3879,24 +3966,23 @@ test_limit_after_tone_tail(void) {
     stream_frame(&s, voice, 0, 0);
     frame_reference_out(speech, &model, &before, voice, &s, MBE_SYNTHESIS_FROM_SILENCE, MBE_OUTPUT_UNLIMITED);
     frame_reference_out(limited, &model, &before, voice, &s, MBE_SYNTHESIS_FROM_SILENCE, MBE_OUTPUT_LIMITED);
-    for (int n = 0; n < 160; ++n) {
-        want[n] = speech[n] + tail[n];
-        twice[n] = limited[n] + tail[n];
-    }
-    limit_sum(want, 160);
-    limit_sum(twice, 160);
+    float filtered[160];
+    r33_filtered(filtered, speech, &before.prev_enh);
+    r33_output(want, speech, tail, &before.prev_enh);
+    r33_output(twice, limited, tail, &before.prev_enh);
     assert(close_mix(s.out, want, speech, tail, 0, 160));
     if (tones_sound()) {
-        assert(overloads_against(speech, tail, 0, 80));
+        assert(overloads_against(filtered, tail, 0, 80));
         assert(differs_by(s.out, twice, K_LIMIT_TWICE_MARGIN));
-        assert(limited_once_at(s.out, speech, tail, 1.0) > 0);
+        assert(limited_once_at(s.out, filtered, tail, 1.0) > 0);
     }
 }
 
 /*
  * A tone's first frame over loud speech: the repeat of the last frame under
  * the tone, unlimited, runs past the limit while it fades out, and the frame
- * is limit(crossfade(tone, repeat)), not the crossfade of the limited repeat.
+ * is limit(filter(fading repeat) + rising tone), not the same with the
+ * repeat limited first.
  */
 static void
 test_limit_tone_over_speech(void) {
@@ -3908,18 +3994,13 @@ test_limit_tone_over_speech(void) {
     const struct stream before = s;
     mbe_parms phases = before.cur;
     mbe_startToneAmbe2450(&phases, 7);
-    r33_tone(tone_out, tone, &phases);
+    mbe_renderToneAmbe2450f(tone_out, &phases, 7, 100, MBE_OUTPUT_UNLIMITED);
     repeat_reference_out(speech, &before, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
     repeat_reference_out(limited, &before, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED);
     stream_frame(&s, tone, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_TONE));
-    for (int n = 0; n < 160; ++n) {
-        const float gain = (n < 80) ? (float)n / 80.0f : 1.0f;
-        want[n] = (n < 80) ? (gain * tone_out[n]) + ((1.0f - gain) * speech[n]) : tone_out[n];
-        twice[n] = (n < 80) ? (gain * tone_out[n]) + ((1.0f - gain) * limited[n]) : tone_out[n];
-    }
-    limit_sum(want, 160);
-    limit_sum(twice, 160);
+    r33_tone_onset(want, tone_out, speech, &before.prev_enh);
+    r33_tone_onset(twice, tone_out, limited, &before.prev_enh);
     int overload = 0;
     for (int n = 0; n < 40; ++n) {
         overload |= fabsf(speech[n]) > 1.2f * K_OUTPUT_UPPER;
@@ -3930,15 +4011,18 @@ test_limit_tone_over_speech(void) {
     float fading_speech[160], rising_tone[160];
     for (int n = 0; n < 160; ++n) {
         const float gain = (n < 80) ? (float)n / 80.0f : 1.0f;
-        fading_speech[n] = (1.0f - gain) * speech[n];
+        fading_speech[n] = (n < 80) ? (1.0f - gain) * speech[n] : 0.0f;
         rising_tone[n] = gain * tone_out[n];
     }
+    r33_filtered(fading_speech, fading_speech, &before.prev_enh);
     assert(!tones_sound() || limited_once_at(s.out, fading_speech, rising_tone, 1.0) > 0);
 }
 
 /*
  * A mute's first frame over loud speech: the fade of the last frame,
- * unlimited, runs past the limit, and the frame is limit(fade + noise).
+ * unlimited, runs past the limit, and the frame is limit(filter(fade +
+ * noise)), the filter from the stream's state (its response to the noise from
+ * rest added to its response to the fade from that state).
  */
 static void
 test_limit_mute_over_speech(void) {
@@ -3954,18 +4038,19 @@ test_limit_mute_over_speech(void) {
     mute_noise_reference(noise);
     stream_frame(&s, voice, 0, 0);
     assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
+    float filtered_fade[160], filtered_noise[160];
+    r33_filtered(filtered_fade, fade, &before.prev_enh);
+    r33_filtered(filtered_noise, noise, NULL);
     int overload = 0;
     for (int n = 0; n < 160; ++n) {
-        overload |= past_limit(fade[n]);
-        want[n] = fade[n] + noise[n];
+        overload |= past_limit(filtered_fade[n]);
     }
-    limit_sum(want, 160);
+    r33_output_sum(want, fade, noise, &before.prev_enh);
     assert(overload);
     assert(close_mix(s.out, want, fade, noise, 0, 160));
-    assert(noise_span_matches(s.out, noise));
     /* Where the fade passes the limit against the noise, the frame is the
      * limit, not the limited fade plus the noise. */
-    assert(limited_once_at(s.out, fade, noise, 0.03) > 0);
+    assert(limited_once_at(s.out, filtered_fade, filtered_noise, 0.03) > 0);
 }
 
 /* ---- A tone is limited after its fade or mix ---- */
@@ -4040,10 +4125,11 @@ tone_tails(const char tone[49], const mbe_parms* phases, float unlimited[160], f
 /*
  * Loud tones (a single tone, ID 32, and a DTMF tone, ID 129, at AD 127, past
  * the output limit): three lost frames repeat the tone as the limited
- * renderer plays it, bit for bit; the 4th is the unlimited tone's fading tail
- * plus the mute noise, limited, not the limited tone faded. The voice frame
- * right after the tone is the unlimited speech plus the unlimited tail,
- * limited.
+ * renderer plays it (the unlimited tone over the filter's ringing, limited:
+ * r33_tone_after()), bit for bit; the 4th is the unlimited tone's fading tail
+ * plus the mute noise through the filter, limited, not the limited tone
+ * faded. The voice frame right after the tone is the unlimited speech through
+ * the filter plus the unlimited tail, limited.
  */
 static void
 test_loud_tone_tail(void) {
@@ -4059,23 +4145,19 @@ test_loud_tone_tail(void) {
         stream_frame(&s, tone, 0, 0);
         for (int r = 0; r < 3; ++r) {
             mbe_parms phases = s.cur;
-            r33_tone(expected, tone, &phases);
+            const mbe_parms enh_before = s.prev_enh;
+            r33_tone_after(expected, tone, &phases, &enh_before);
             stream_frame(&s, erasure, 0, 0);
             assert(has_flag(&s, MBE_PROCESS_FLAG_REPEAT) && !has_flag(&s, MBE_PROCESS_FLAG_MUTE));
             assert(matches_reference(s.out, expected, 160));
         }
         tone_tails(tone, &s.cur, tail, old_tail);
         mute_noise_reference(noise);
-        for (int n = 0; n < 160; ++n) {
-            want[n] = tail[n] + noise[n];
-            before_fix[n] = old_tail[n] + noise[n];
-        }
-        limit_sum(want, 160);
-        limit_sum(before_fix, 160);
+        r33_output(want, noise, tail, &s.prev_enh);
+        r33_output(before_fix, noise, old_tail, &s.prev_enh);
         stream_frame(&s, erasure, 0, 0);
         assert(has_flag(&s, MBE_PROCESS_FLAG_MUTE));
         assert(close_mix(s.out, want, tail, noise, 0, 160));
-        assert(noise_span_matches(s.out, noise));
         assert(!tones_sound() || differs_by(s.out, before_fix, K_LIMIT_TWICE_MARGIN));
 
         /* Voice right after the tone. */
@@ -4088,12 +4170,8 @@ test_loud_tone_tail(void) {
         const struct stream before = v;
         stream_frame(&v, voice, 0, 0);
         frame_reference_out(speech, &model, &before, voice, &v, MBE_SYNTHESIS_FROM_SILENCE, MBE_OUTPUT_UNLIMITED);
-        for (int n = 0; n < 160; ++n) {
-            want[n] = speech[n] + tail[n];
-            before_fix[n] = speech[n] + old_tail[n];
-        }
-        limit_sum(want, 160);
-        limit_sum(before_fix, 160);
+        r33_output(want, speech, tail, &before.prev_enh);
+        r33_output(before_fix, speech, old_tail, &before.prev_enh);
         assert(close_mix(v.out, want, speech, tail, 0, 160));
         assert(!tones_sound() || differs_by(v.out, before_fix, K_LIMIT_TWICE_MARGIN));
     }
@@ -4102,9 +4180,9 @@ test_loud_tone_tail(void) {
 /*
  * A loud tone's first frame, over speech and after a mute: the unlimited tone
  * fades in over the unlimited repeat of the last frame (over silence after a
- * mute) and the crossfade is limited, not the limited tone's crossfade; past
- * the fade the frame is the limited renderer's tone bit for bit. The tone's
- * second frame is the limited renderer's bit for bit too.
+ * mute) through the filter and the sum is limited, not the limited tone's
+ * crossfade. The tone's second frame is the unlimited tone over the filter's
+ * ringing, limited (r33_tone_after()), bit for bit.
  */
 static void
 test_loud_tone_first_frame(void) {
@@ -4131,20 +4209,15 @@ test_loud_tone_first_frame(void) {
         } else {
             repeat_reference_out(speech, &s, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
         }
-        for (int n = 0; n < 160; ++n) {
-            const float gain = (n < 80) ? (float)n / 80.0f : 1.0f;
-            want[n] = (n < 80) ? (gain * unlimited[n]) + ((1.0f - gain) * speech[n]) : unlimited[n];
-            before_fix[n] = (n < 80) ? (gain * limited[n]) + ((1.0f - gain) * speech[n]) : limited[n];
-        }
-        limit_sum(want, 160);
-        limit_sum(before_fix, 160);
+        r33_tone_onset(want, unlimited, speech, &s.prev_enh);
+        r33_tone_onset(before_fix, limited, speech, &s.prev_enh);
         stream_frame(&s, tone, 0, 0);
         assert(has_flag(&s, MBE_PROCESS_FLAG_TONE));
         assert(close_mix(s.out, want, unlimited, speech, 0, 160));
-        assert(matches_reference(s.out + 80, limited + 80, 80));
         assert(!tones_sound() || differs_by(s.out, before_fix, K_LIMIT_TWICE_MARGIN));
-        /* The steady tone: the limited renderer, bit for bit. */
-        r33_tone(limited, tone, &l);
+        /* The steady tone, over the filter ringing out the speech before it. */
+        const mbe_parms enh_before = s.prev_enh;
+        r33_tone_after(limited, tone, &l, &enh_before);
         stream_frame(&s, tone, 0, 0);
         assert(matches_reference(s.out, limited, 160));
     }
@@ -4259,7 +4332,10 @@ fresh_tone_reference(double out[160], int first_sample, unsigned upper, unsigned
  * crossfade with the speech) is fresh_tone_reference() within 3e-4 of the
  * amplitude, for a dual tone (DTMF 129) and a single
  * tone (46); its second frame continues the phases (the same reference from
- * sample 160), and so does a tone that changes to another (ID 32).
+ * sample 160), and so does a tone that changes to another (ID 32). The tone is
+ * added after the filter over time: what the filter plays (the outgoing
+ * speech and its ringing, rendered here through the library's filter from the
+ * stream's state) is taken out before the tone is compared.
  */
 static void
 test_tone_start_phase(void) {
@@ -4283,18 +4359,27 @@ test_tone_start_phase(void) {
         s.cur.swn = 0x5A5A5A5A;
         s.cur.tonePhase = 0xA5A5A5A5u;
         for (int f = 0; f < 2; ++f) {
+            float filtered[160] = {0.0f};
+            if (f == 0) {
+                repeat_reference_out(filtered, &s, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_UNLIMITED);
+                for (int n = 0; n < 160; ++n) {
+                    filtered[n] = (n < 80) ? (1.0f - fade_in_gain(n)) * filtered[n] : 0.0f;
+                }
+            }
+            r33_filtered(filtered, filtered, &s.prev_enh);
             stream_frame(&s, tone, 0, 0);
             assert(has_flag(&s, MBE_PROCESS_FLAG_TONE));
             fresh_tone_reference(want, 160 * f, upper, lower, amplitude);
             for (int n = (f == 0) ? 80 : 0; n < 160; ++n) {
-                assert(fabs((double)s.out[n] - want[n]) < 3e-4 * amplitude);
+                assert(fabs((double)s.out[n] - (double)filtered[n] - want[n]) < 3e-4 * amplitude);
             }
         }
         /* Another tone goes on from the phases the last left. */
         mbe_parms phases = s.cur;
         float expected[160];
+        const mbe_parms enh_before = s.prev_enh;
         pack_tone_ad(other, 32, ad);
-        r33_tone(expected, other, &phases);
+        r33_tone_after(expected, other, &phases, &enh_before);
         stream_frame(&s, other, 0, 0);
         assert(matches_reference(s.out, expected, 160));
     }

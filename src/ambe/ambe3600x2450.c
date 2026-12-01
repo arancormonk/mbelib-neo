@@ -24,6 +24,7 @@
 #include "ambe_common.h"
 #include "mbe_adaptive.h"
 #include "mbe_compiler.h"
+#include "mbe_low_band.h"
 #include "mbe_math.h"
 #include "mbe_pcm_convert.h"
 #include "mbe_pulsed.h"
@@ -1309,10 +1310,22 @@ ambe2450_clear_overlap(mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced) {
 }
 
 /*
- * The tone the last frame left sounding, going on from its phases, added to
- * the frame's first AMBE2450_TONE_FADE samples as it fades out: (1 - n / 80)
- * tail[n]. The tail is rendered unlimited, as the frame it is added to is;
- * the caller limits the sum once the mix is complete.
+ * A frame's output in two parts (docs/dvsi-parity.md, "Rate 33: the
+ * high-pass over time"): `speech` (the synthesized frames, fades and the mute
+ * noise), which the processor runs through DVSI's filter over time, and `tone`
+ * (zero unless a tone sounds), added after the filter, so that a tone plays as
+ * it is rendered, with the filter's phase at its start (mbe_startToneAmbe2450())
+ * as before. Both unlimited: the processor limits their sum once.
+ */
+struct ambe2450_output {
+    float* speech;
+    float* tone;
+};
+
+/*
+ * The tone the last frame left sounding, going on from its phases, over the
+ * frame's first AMBE2450_TONE_FADE samples as it fades out: (1 - n / 80)
+ * tail[n], into the tone part (zero before).
  */
 static void
 ambe2450_add_tone_tail(float* aout_buf, const struct ambe2450_snapshot* in) {
@@ -1361,16 +1374,16 @@ ambe2450_heard_start(const struct ambe2450_snapshot* in, int silence) {
     return (!silence && in->after_silence) ? MBE_SYNTHESIS_AFTER_SILENCE_FRAME : ambe2450_start(in->afresh);
 }
 
-/* Enhance and synthesize a decoded frame, then make it the last synthesized
- * frame. Its output is left unlimited for a caller that mixes another signal
- * into it; the state it leaves is the same either way. */
+/* Enhance and synthesize a decoded frame, unlimited (the processor filters
+ * and limits the frame's whole output once), then make it the last
+ * synthesized frame. */
 static void
 ambe2450_synthesize_decoded(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced,
-                            enum mbe_synthesis_start start, enum mbe_output_limit output) {
+                            enum mbe_synthesis_start start) {
     float pre_enh_rm0 = mbe_spectralAmpEnhanceWithRm0(cur_mp, MBE_HIGH_BAND_GAIN_AMBE2450);
     mbe_synthesizeSpeechWithPreEnhRm0Startf(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, MBE_MUTE_NOISE_SPEC,
                                             MBE_VOICED_SYNTHESIS_DVSI_AMBE2450, MBE_AMPLITUDE_LIMIT_NONE, start,
-                                            output);
+                                            MBE_OUTPUT_UNLIMITED);
     mbe_moveMbeParms(cur_mp, prev_mp_enhanced);
 }
 
@@ -1387,7 +1400,7 @@ ambe2450_synthesize_decoded(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_
  * second subframe), so the mid-frame model is the ordinary one between the
  * last model and silence, whatever kind of frame the last one was. Its PHIl[0]
  * reaches nothing kept (ambe2450_keep_last() copies phases from element 1).
- * The fade is left unlimited: the mute limits it with its noise.
+ * The fade is left unlimited, as every part of the frame is.
  */
 static void
 ambe2450_fade_out_last(float* aout_buf, const mbe_parms* cur_mp, const mbe_parms* prev_mp_enhanced, mbe_parms* faded) {
@@ -1432,38 +1445,30 @@ ambe2450_keep_last(mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced, const mbe_par
  * mutes"). Its model goes on: a valid voice or silence frame (`own_model`)
  * becomes the kept model as an unheard synthesis of it leaves it, enhanced and
  * smoothed; any other keeps the last one. DVSI's noise generator runs one
- * frame. The noise is written to the output, and the fade or the tail added
- * over the 80 samples it covers (the fade renders nothing after them); only
- * those samples, where two signals are summed, are limited, once. A frame of
- * noise alone is the generator's output untouched. Returns the word the frame
- * leaves.
+ * frame. The noise is written to the speech part with the fade added over
+ * the 80 samples it covers (the fade renders nothing after them), the tail to
+ * the tone part. Returns the word the frame leaves.
  */
 static int
-ambe2450_mute(float* aout_buf, mbe_process_result* result, const struct ambe2450_snapshot* in, int own_model,
-              mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced) {
+ambe2450_mute(const struct ambe2450_output* out, mbe_process_result* result, const struct ambe2450_snapshot* in,
+              int own_model, mbe_parms* cur_mp, mbe_parms* prev_mp_enhanced) {
     const int fading = !in->held && !in->afresh && ambe2450_has_played(prev_mp_enhanced);
     mbe_parms faded;
 
     mbe_result_set_flag(result, MBE_PROCESS_FLAG_MUTE);
-    /* The noise goes straight to the output: a frame of noise alone is the
-     * generator's output, with nothing else done to its samples. */
-    mbe_synthesizeUniformNoisef(aout_buf, MBE_AMBE_MUTE_NOISE_AMPLITUDE * MBE_SPEECH_OUTPUT_GAIN);
+    mbe_synthesizeUniformNoisef(out->speech, MBE_AMBE_MUTE_NOISE_AMPLITUDE * MBE_SPEECH_OUTPUT_GAIN);
     if (fading) {
         float fade[160];
         ambe2450_fade_out_last(fade, cur_mp, prev_mp_enhanced, &faded);
         for (int n = 0; n < AMBE2450_TONE_FADE; ++n) {
-            aout_buf[n] += fade[n];
+            out->speech[n] += fade[n];
         }
     } else if (in->held) {
-        ambe2450_add_tone_tail(aout_buf, in);
-    }
-    if (fading || in->held) {
-        mbe_clipFloatBuffer(aout_buf, AMBE2450_TONE_FADE, MBE_OUTPUT_LIMITED_FULL_SCALE);
+        ambe2450_add_tone_tail(out->tone, in);
     }
     if (own_model) {
         float unheard[160];
-        ambe2450_synthesize_decoded(unheard, cur_mp, prev_mp_enhanced, ambe2450_start(in->afresh),
-                                    MBE_OUTPUT_LIMITED_FULL_SCALE);
+        ambe2450_synthesize_decoded(unheard, cur_mp, prev_mp_enhanced, ambe2450_start(in->afresh));
     } else {
         ambe2450_keep_last(cur_mp, prev_mp_enhanced, fading ? &faded : NULL);
     }
@@ -1534,7 +1539,7 @@ ambe2450_repeat(float* aout_buf, const struct ambe2450_snapshot* in, mbe_parms* 
      * (eqs 59-64), so synthesis continues its WOLA and phase state. */
     ambe2450_load_repeat(cur_mp, prev_mp_enhanced);
     mbe_synthesizeRepeatedSpeechStartf(aout_buf, cur_mp, prev_mp_enhanced, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450,
-                                       ambe2450_start(in->afresh), MBE_OUTPUT_LIMITED_FULL_SCALE);
+                                       ambe2450_start(in->afresh), MBE_OUTPUT_UNLIMITED);
     mbe_moveMbeParms(cur_mp, prev_mp_enhanced);
     return 0;
 }
@@ -1553,8 +1558,9 @@ ambe2450_repeat(float* aout_buf, const struct ambe2450_snapshot* in, mbe_parms* 
  * are, and the noise generator stands still, as through a tone frame.
  */
 static int
-ambe2450_repeat_tone(float* aout_buf, const struct ambe2450_snapshot* in, mbe_parms* cur_mp) {
-    mbe_renderToneAmbe2450f(aout_buf, cur_mp, in->id, in->ad, MBE_OUTPUT_LIMITED_FULL_SCALE);
+ambe2450_repeat_tone(const struct ambe2450_output* out, const struct ambe2450_snapshot* in, mbe_parms* cur_mp) {
+    memset(out->speech, 0, 160 * sizeof(*out->speech));
+    mbe_renderToneAmbe2450f(out->tone, cur_mp, in->id, in->ad, MBE_OUTPUT_UNLIMITED);
     return AMBE2450_TONE_HELD | AMBE2450_STARTS_AFRESH | (in->ad << 8) | in->id;
 }
 
@@ -1566,19 +1572,19 @@ ambe2450_repeat_tone(float* aout_buf, const struct ambe2450_snapshot* in, mbe_pa
  * leaves.
  */
 static int
-ambe2450_process_invalid(float* aout_buf, mbe_process_result* result, unsigned extra_flags,
+ambe2450_process_invalid(const struct ambe2450_output* out, mbe_process_result* result, unsigned extra_flags,
                          const struct ambe2450_snapshot* in, mbe_parms* cur_mp, mbe_parms* prev_mp,
                          mbe_parms* prev_mp_enhanced) {
     mbe_result_set_flag(result, extra_flags | MBE_PROCESS_FLAG_REPEAT);
     cur_mp->repeatCount = mbe_repeat_next_count(prev_mp->repeatCount);
     mbe_copy_error_state(prev_mp, cur_mp);
     if (mbe_isMaxFrameRepeat(cur_mp) || mbe_requiresMuting(cur_mp)) {
-        return ambe2450_mute(aout_buf, result, in, 0, cur_mp, prev_mp_enhanced);
+        return ambe2450_mute(out, result, in, 0, cur_mp, prev_mp_enhanced);
     }
     if (in->held) {
-        return ambe2450_repeat_tone(aout_buf, in, cur_mp);
+        return ambe2450_repeat_tone(out, in, cur_mp);
     }
-    return ambe2450_repeat(aout_buf, in, cur_mp, prev_mp_enhanced);
+    return ambe2450_repeat(out->speech, in, cur_mp, prev_mp_enhanced);
 }
 
 /**
@@ -1587,12 +1593,13 @@ ambe2450_process_invalid(float* aout_buf, mbe_process_result* result, unsigned e
  * rate then mutes the output (5.7 does not say either way). A silence frame is
  * synthesized but never used for prediction (4.3; 4.4.1 eq 26; 4.4.3 eq 43):
  * only the per-frame decoder values advance. After a tone the tone's tail
- * fades out over the frame's first 80 samples, added to the frame before it
- * is limited: the sum is limited once. Returns the word the frame leaves.
+ * fades out over the frame's first 80 samples. Returns the word the frame
+ * leaves.
  */
 static int
-ambe2450_process_valid(float* aout_buf, mbe_process_result* result, int silence, const struct ambe2450_snapshot* in,
-                       mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced) {
+ambe2450_process_valid(const struct ambe2450_output* out, mbe_process_result* result, int silence,
+                       const struct ambe2450_snapshot* in, mbe_parms* cur_mp, mbe_parms* prev_mp,
+                       mbe_parms* prev_mp_enhanced) {
     cur_mp->repeatCount = 0;
     if (silence) {
         mbe_result_set_flag(result, MBE_PROCESS_FLAG_SILENCE);
@@ -1601,16 +1608,14 @@ ambe2450_process_valid(float* aout_buf, mbe_process_result* result, int silence,
         mbe_moveMbeParms(cur_mp, prev_mp);
     }
     if (mbe_requiresMuting(cur_mp)) {
-        return ambe2450_mute(aout_buf, result, in, 1, cur_mp, prev_mp_enhanced);
+        return ambe2450_mute(out, result, in, 1, cur_mp, prev_mp_enhanced);
     }
     if (!in->held) {
-        ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, ambe2450_heard_start(in, silence),
-                                    MBE_OUTPUT_LIMITED_FULL_SCALE);
+        ambe2450_synthesize_decoded(out->speech, cur_mp, prev_mp_enhanced, ambe2450_heard_start(in, silence));
         return 0;
     }
-    ambe2450_synthesize_decoded(aout_buf, cur_mp, prev_mp_enhanced, ambe2450_start(in->afresh), MBE_OUTPUT_UNLIMITED);
-    ambe2450_add_tone_tail(aout_buf, in);
-    mbe_clipFloatBuffer(aout_buf, 160, MBE_OUTPUT_LIMITED_FULL_SCALE);
+    ambe2450_synthesize_decoded(out->speech, cur_mp, prev_mp_enhanced, ambe2450_start(in->afresh));
+    ambe2450_add_tone_tail(out->tone, in);
     return 0;
 }
 
@@ -1635,17 +1640,21 @@ ambe2450_fade_in_gain(int n) {
     return (n >= AMBE2450_TONE_FADE) ? 1.0f : (float)n / (float)AMBE2450_TONE_FADE;
 }
 
-/* Crossfade from `outgoing` to the frame in aout_buf over the fade span. */
+/* Crossfade from `outgoing` to the tone in out->tone over the fade span:
+ * the outgoing part faded out into out->speech (zero past the span), the
+ * tone faded in where it is. */
 static void
-ambe2450_fade_in_over(float* aout_buf, const float* outgoing) {
+ambe2450_fade_in_over(const struct ambe2450_output* out, const float* outgoing) {
+    memset(out->speech, 0, 160 * sizeof(*out->speech));
     for (int n = 0; n < AMBE2450_TONE_FADE; ++n) {
         const float gain = ambe2450_fade_in_gain(n);
-        aout_buf[n] = (gain * aout_buf[n]) + ((1.0f - gain) * outgoing[n]);
+        out->tone[n] = gain * out->tone[n];
+        out->speech[n] = (1.0f - gain) * outgoing[n];
     }
 }
 
 /* Under a tone's first frame, the last synthesized frame repeated, to be
- * faded out, unlimited (the crossfade with the tone is limited). Only scratch
+ * faded out, unlimited. Only scratch
  * copies are synthesized: a tone frame leaves the noise generator and the
  * synthesis state where they stood. */
 static void
@@ -1665,7 +1674,7 @@ ambe2450_speech_under_tone(float* speech, const mbe_parms* cur_mp, const mbe_par
  * still. Returns the word the frame leaves.
  */
 static int
-ambe2450_process_tone(float* aout_buf, mbe_process_result* result, const char ambe_d[49],
+ambe2450_process_tone(const struct ambe2450_output* out, mbe_process_result* result, const char ambe_d[49],
                       const struct ambe2450_snapshot* in, mbe_parms* cur_mp, mbe_parms* prev_mp,
                       mbe_parms* prev_mp_enhanced) {
     float speech[160] = {0};
@@ -1674,28 +1683,25 @@ ambe2450_process_tone(float* aout_buf, mbe_process_result* result, const char am
     cur_mp->repeatCount = 0;
     mbe_copy_error_state(prev_mp, cur_mp);
     if (mbe_requiresMuting(cur_mp)) {
-        return ambe2450_mute(aout_buf, result, in, 0, cur_mp, prev_mp_enhanced);
+        return ambe2450_mute(out, result, in, 0, cur_mp, prev_mp_enhanced);
     }
     if (!in->held && !in->afresh) {
         ambe2450_speech_under_tone(speech, cur_mp, prev_mp_enhanced);
     }
     if (in->held) {
-        /* A tone that goes on mixes nothing: limited as it is rendered. */
-        mbe_renderToneAmbe2450f(aout_buf, cur_mp, ambe2450_read_tone_id(ambe_d), ambe2450_read_tone_ad(ambe_d),
-                                MBE_OUTPUT_LIMITED_FULL_SCALE);
+        memset(out->speech, 0, 160 * sizeof(*out->speech));
+        mbe_renderToneAmbe2450f(out->tone, cur_mp, ambe2450_read_tone_id(ambe_d), ambe2450_read_tone_ad(ambe_d),
+                                MBE_OUTPUT_UNLIMITED);
     } else {
-        /* A tone's first frame fades in over the repeat (or silence): the
-         * tone is rendered unlimited and the whole frame limited after the
-         * crossfade, so that its samples past the fade are the limited tone.
-         * It starts as a fresh pulse train (mbe_startToneAmbe2450()), as
+        /* A tone's first frame fades in over the repeat (or silence). It
+         * starts as a fresh pulse train (mbe_startToneAmbe2450()), as
          * DVSI's decoder starts a tone after a frame with no voiced band; after
          * a voiced frame DVSI's decoder continues that frame's train into the
          * tone, which is not modelled. */
         mbe_startToneAmbe2450(cur_mp, ambe2450_read_tone_id(ambe_d));
-        mbe_renderToneAmbe2450f(aout_buf, cur_mp, ambe2450_read_tone_id(ambe_d), ambe2450_read_tone_ad(ambe_d),
+        mbe_renderToneAmbe2450f(out->tone, cur_mp, ambe2450_read_tone_id(ambe_d), ambe2450_read_tone_ad(ambe_d),
                                 MBE_OUTPUT_UNLIMITED);
-        ambe2450_fade_in_over(aout_buf, speech);
-        mbe_clipFloatBuffer(aout_buf, 160, MBE_OUTPUT_LIMITED_FULL_SCALE);
+        ambe2450_fade_in_over(out, speech);
     }
     ambe2450_clear_overlap(cur_mp, prev_mp_enhanced);
     return AMBE2450_TONE_HELD | AMBE2450_STARTS_AFRESH | (ambe2450_read_tone_ad(ambe_d) << 8)
@@ -1705,31 +1711,189 @@ ambe2450_process_tone(float* aout_buf, mbe_process_result* result, const char am
 /* A frame the repeat criteria reject before it is classified (5.6). */
 #define AMBE2450_FRAME_REJECTED (-1)
 
-/* One dispatch point: each branch gets the snapshot, writes the frame's output
- * once and returns the word the frame leaves. */
+/* One dispatch point: each branch gets the snapshot, writes the frame's
+ * speech part once (and the tone part where a tone sounds) and returns the
+ * word the frame leaves. */
 static void
-ambe2450_process_frame(float* aout_buf, mbe_process_result* result, const char ambe_d[49], int kind, mbe_parms* cur_mp,
-                       mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced) {
+ambe2450_process_frame(const struct ambe2450_output* out, mbe_process_result* result, const char ambe_d[49], int kind,
+                       mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced) {
     struct ambe2450_snapshot in;
     int word;
 
     ambe2450_take_snapshot(cur_mp, prev_mp_enhanced, &in);
     cur_mp->Vl[0] = 0;
     if (kind == MBE_AMBE2450_FRAME_TONE) {
-        word = ambe2450_process_tone(aout_buf, result, ambe_d, &in, cur_mp, prev_mp, prev_mp_enhanced);
+        word = ambe2450_process_tone(out, result, ambe_d, &in, cur_mp, prev_mp, prev_mp_enhanced);
     } else if (kind == AMBE2450_FRAME_REJECTED) {
-        word = ambe2450_process_invalid(aout_buf, result, 0u, &in, cur_mp, prev_mp, prev_mp_enhanced);
+        word = ambe2450_process_invalid(out, result, 0u, &in, cur_mp, prev_mp, prev_mp_enhanced);
     } else if (kind == MBE_AMBE2450_FRAME_ERASURE) {
         /* A tone frame with an unusable index is flagged as both. */
         const unsigned tone = ambe2450_is_tone_frame(ambe_d) ? MBE_PROCESS_FLAG_TONE : 0u;
-        word = ambe2450_process_invalid(aout_buf, result, MBE_PROCESS_FLAG_ERASURE | tone, &in, cur_mp, prev_mp,
+        word = ambe2450_process_invalid(out, result, MBE_PROCESS_FLAG_ERASURE | tone, &in, cur_mp, prev_mp,
                                         prev_mp_enhanced);
     } else {
-        word = ambe2450_process_valid(aout_buf, result, kind == MBE_AMBE2450_FRAME_SILENCE, &in, cur_mp, prev_mp,
+        word = ambe2450_process_valid(out, result, kind == MBE_AMBE2450_FRAME_SILENCE, &in, cur_mp, prev_mp,
                                       prev_mp_enhanced);
     }
     cur_mp->Vl[0] = 0;
     prev_mp_enhanced->Vl[0] = word;
+}
+
+/*
+ * DVSI's fixed high-pass over time (docs/dvsi-parity.md, "Rate 33: the
+ * high-pass over time"). DVSI's rate-33 decoder plays a tail after the speech
+ * stops (a silence frame, the repeat limit's fade) that a filter rendered per
+ * harmonic cannot: the analog response in magnitude and phase at each
+ * harmonic equals a filter over time in steady state, but rings after nothing.
+ * The frame's output runs through the filter (mbe_low_band.h, the prewarped
+ * bilinear transform), its delays carried from frame to frame in caller state
+ * (MBE_HIGHPASS_SLOT); the rendering gives each harmonic and bin the analog
+ * response over the filter's (mbe_low_band_dvsi_ratio()), so the cascade's
+ * steady state is the analog response, as before.
+ */
+
+/* A stored float as the reader takes it: -0 and the subnormals as +0 (a
+ * caller's floating-point environment may flush the subnormals to zero). */
+static uint32_t
+highpass_stored_bits(const float* stored) {
+    uint32_t bits;
+    memcpy(&bits, stored, sizeof(bits));
+    return ((bits & UINT32_C(0x7FFFFFFF)) < UINT32_C(0x00800000)) ? 0u : bits;
+}
+
+/* Whether a pair (hi, lo), as normalized bit patterns, is one the writer can
+ * leave in any rounding mode: |hi| within `bound` (its bit pattern, at most
+ * FLT_MAX's: hi finite), |lo| at most a unit in the last place of hi (hi
+ * rounded to nearest leaves at most half of one, rounded up, down or toward
+ * zero less than one, and lo rounded in the same mode no more; a lo of 0 when
+ * hi is 0, or when that unit lies under the normal range, where the reader
+ * takes lo as 0 anyway), which also keeps lo finite. */
+static int
+highpass_pair_valid(uint32_t hi, uint32_t lo, uint32_t bound) {
+    const uint32_t hi_abs = hi & UINT32_C(0x7FFFFFFF);
+    const uint32_t lo_abs = lo & UINT32_C(0x7FFFFFFF);
+    if (hi_abs > bound) {
+        return 0;
+    }
+    const uint32_t exponent = hi_abs >> 23;
+    if (exponent <= 23u) {
+        return lo_abs == 0u;
+    }
+    return lo_abs <= ((exponent - 23u) << 23);
+}
+
+/* Whether @p mp holds a tuple the reader takes (the subframe mark, each pair
+ * valid), its delays in @p delay. */
+static int
+highpass_tuple(const mbe_parms* mp, double delay[3]) {
+    static const uint32_t bounds[3] = {MBE_HIGHPASS_S1_BOUND_BITS, MBE_HIGHPASS_Z1_BOUND_BITS,
+                                       MBE_HIGHPASS_Z2_BOUND_BITS};
+    if (!mbe_subframe_state_is_marked(mp)) {
+        return 0;
+    }
+    for (int i = 0; i < 3; i++) {
+        const uint32_t hi = highpass_stored_bits(&mp->noiseOverlap[MBE_HIGHPASS_SLOT + (2 * i)]);
+        const uint32_t lo = highpass_stored_bits(&mp->noiseOverlap[MBE_HIGHPASS_SLOT + (2 * i) + 1]);
+        if (!highpass_pair_valid(hi, lo, bounds[i])) {
+            return 0;
+        }
+        float hi_value, lo_value;
+        memcpy(&hi_value, &hi, sizeof(hi_value));
+        memcpy(&lo_value, &lo, sizeof(lo_value));
+        delay[i] = (double)hi_value + (double)lo_value;
+    }
+    return 1;
+}
+
+void
+mbe_ambe2450_highpass_read(const mbe_parms* mp, struct mbe_ambe2450_highpass* state) {
+    double delay[3];
+    state->s1 = 0.0;
+    state->z1 = 0.0;
+    state->z2 = 0.0;
+    if (highpass_tuple(mp, delay)) {
+        state->s1 = delay[0];
+        state->z1 = delay[1];
+        state->z2 = delay[2];
+    }
+}
+
+/* A delay as hi, the value rounded to float once, and lo, the rest rounded
+ * to float. hi passes through a volatile store, so that no build (fast-math
+ * among them) can take (double)hi for the delay and leave lo 0. */
+static void
+highpass_store_pair(float* slot, double delay) {
+    volatile float hi = (float)delay;
+    const float stored = hi;
+    slot[0] = stored;
+    slot[1] = mbe_round_to_float((float)(delay - (double)stored));
+}
+
+void
+mbe_ambe2450_highpass_write(mbe_parms* mp, const struct mbe_ambe2450_highpass* state) {
+    /* Never NULL from the processor; the check keeps the NULL case of
+     * mbe_subframe_state_is_marked() off the writes below, which GCC's
+     * fast-math LTO build otherwise reads as writes through NULL. */
+    if (mp == NULL || state == NULL) {
+        return;
+    }
+    if (!mbe_subframe_state_is_marked(mp)) {
+        /* A state no subframe rendering wrote (a fresh stream, one a tone
+         * left untouched, another rendering's): its overlap buffers are
+         * nothing this rendering plays, cleared before the mark makes them
+         * readable. */
+        memset(mp->noiseOverlap, 0, sizeof(mp->noiseOverlap));
+        memset(mp->previousUw, 0, sizeof(mp->previousUw));
+        mbe_subframe_state_mark(mp);
+    }
+    highpass_store_pair(&mp->noiseOverlap[MBE_HIGHPASS_SLOT], state->s1);
+    highpass_store_pair(&mp->noiseOverlap[MBE_HIGHPASS_SLOT + 2], state->z1);
+    highpass_store_pair(&mp->noiseOverlap[MBE_HIGHPASS_SLOT + 4], state->z2);
+}
+
+void
+mbe_ambe2450_highpass_forget(mbe_parms* mp) {
+    double delay[3];
+    if (mp != NULL && highpass_tuple(mp, delay)) {
+        memset(&mp->noiseOverlap[MBE_HIGHPASS_SLOT], 0, MBE_HIGHPASS_SLOTS * sizeof(mp->noiseOverlap[0]));
+    }
+}
+
+/* The samples as the filter takes them, in place: within the input bound, an
+ * infinity as the bound of its sign, a NaN as +0, by the bit pattern alone (no
+ * arithmetic, so no rounding mode can make it overflow, and fast-math cannot
+ * fold it). One pass of integer selects over the frame, which the compiler
+ * can vectorize, apart from the recurrence. */
+static void
+highpass_bound_inputs(float* samples, int count) {
+    for (int n = 0; n < count; n++) {
+        uint32_t bits;
+        memcpy(&bits, &samples[n], sizeof(bits));
+        const uint32_t magnitude = bits & UINT32_C(0x7FFFFFFF);
+        const uint32_t bounded = (bits & UINT32_C(0x80000000)) | MBE_HIGHPASS_INPUT_BOUND_BITS;
+        bits = (magnitude > UINT32_C(0x7F800000)) ? 0u : ((magnitude > MBE_HIGHPASS_INPUT_BOUND_BITS) ? bounded : bits);
+        memcpy(&samples[n], &bits, sizeof(bits));
+    }
+}
+
+void
+mbe_ambe2450_highpass_run(float* samples, int count, struct mbe_ambe2450_highpass* state) {
+    double s1 = state->s1;
+    double z1 = state->z1;
+    double z2 = state->z2;
+    highpass_bound_inputs(samples, count);
+    for (int n = 0; n < count; n++) {
+        const double x = (double)samples[n];
+        const double y1 = (MBE_HIGHPASS_B10 * x) + s1;
+        s1 = (-MBE_HIGHPASS_B10 * x) - (MBE_HIGHPASS_A11 * y1);
+        const double y2 = (MBE_HIGHPASS_B20 * y1) + z1;
+        z1 = (-2.0 * MBE_HIGHPASS_B20 * y1) - (MBE_HIGHPASS_A21 * y2) + z2;
+        z2 = (MBE_HIGHPASS_B20 * y1) - (MBE_HIGHPASS_A22 * y2);
+        samples[n] = (float)y2;
+    }
+    state->s1 = s1;
+    state->z1 = z1;
+    state->z2 = z2;
 }
 
 static int
@@ -1752,15 +1916,29 @@ mbe_processAmbe2450Dataf_internal(float* aout_buf, mbe_process_result* result, c
     if (ret < 0) {
         return ret;
     }
+    /* The filter state the last call left, read once: the branches below move
+     * whole parameter sets between cur_mp and prev_mp_enhanced. */
+    struct mbe_ambe2450_highpass highpass;
+    mbe_ambe2450_highpass_read(prev_mp_enhanced, &highpass);
 
     /* 5.6: the repeat criteria apply to every frame type, before classification. */
     if (ambe2450_repeat_required(bits, total_errors, c0_errors, c0_errors_valid)) {
-        ambe2450_process_frame(aout_buf, result, bits, AMBE2450_FRAME_REJECTED, cur_mp, prev_mp, prev_mp_enhanced);
-        return result ? result->total_errors : total_errors;
+        kind = AMBE2450_FRAME_REJECTED;
+    } else {
+        kind = mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
     }
-
-    kind = mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
-    ambe2450_process_frame(aout_buf, result, bits, kind, cur_mp, prev_mp, prev_mp_enhanced);
+    float tone[160] = {0};
+    const struct ambe2450_output out = {aout_buf, tone};
+    ambe2450_process_frame(&out, result, bits, kind, cur_mp, prev_mp, prev_mp_enhanced);
+    /* The speech part through the filter over time (through zeros while a
+     * tone plays alone), the tone added, the sum limited once; the filter's
+     * state goes with the stream. */
+    mbe_ambe2450_highpass_run(aout_buf, 160, &highpass);
+    for (int n = 0; n < 160; ++n) {
+        aout_buf[n] += tone[n];
+    }
+    mbe_clipFloatBuffer(aout_buf, 160, MBE_OUTPUT_LIMITED_FULL_SCALE);
+    mbe_ambe2450_highpass_write(prev_mp_enhanced, &highpass);
     return result ? result->total_errors : total_errors;
 }
 

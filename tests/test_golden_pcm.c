@@ -195,8 +195,8 @@ golden_ambe_expected(int isa, int method) {
     memset(&e, 0, sizeof(e));
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
     if (isa == MBE_CPU_ISA_AVX2 || isa == MBE_CPU_ISA_SSE2) {
-        e.ambe2450_f32 = 0xEDE289BAu;
-        e.ambe2450_s16 = 0xBE0DCE3Au;
+        e.ambe2450_f32 = 0x07EEEA77u;
+        e.ambe2450_s16 = 0xAF5EA7A8u;
         e.ambe2400_f32 = 0xCE4BA534u;
         e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0x0AEBE54Fu;
@@ -213,8 +213,8 @@ golden_ambe_expected(int isa, int method) {
         e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0xA4A535BEu;
         e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xD1457B7Bu;
     } else {
-        e.ambe2450_f32 = 0xFAF66EACu;
-        e.ambe2450_s16 = 0xBE0DCE3Au;
+        e.ambe2450_f32 = 0x9FCD25E2u;
+        e.ambe2450_s16 = 0xAF5EA7A8u;
         e.ambe2400_f32 = 0x759D85DFu;
         e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0x5CCDC192u;

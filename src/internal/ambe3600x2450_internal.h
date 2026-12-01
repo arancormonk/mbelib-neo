@@ -13,6 +13,8 @@
 
 #include <math.h>
 
+#include "mbelib-neo/mbelib.h"
+
 /*
  * Pitch law of DVSI's AMBE-3000 for rate 33, in its decoder and its encoder:
  * log2 f0 = -4.322605 - 0.0220427 b0 (f0 in cycles per sample) for the voice
@@ -83,5 +85,81 @@ void mbe_ambe2450_unpack(const char ambe_d[49], int b[9]);
  * One body, not inlined, for the decoder and the encoder's gain decision. */
 float mbe_ambe2450_capped_gain(float sum);
 void mbe_ambe2450_pack(const int b[9], char ambe_d[49]);
+
+/*
+ * DVSI's fixed high-pass run over time on the rate-33 output (mbe_low_band.h:
+ * the analog filter through the prewarped bilinear transform, two sections in
+ * transposed direct form II; docs/dvsi-parity.md, "Rate 33: the high-pass over
+ * time"). The three delays, in double: the first-order section's s1, the
+ * second-order one's z1 and z2.
+ */
+struct mbe_ambe2450_highpass {
+    double s1;
+    double z1;
+    double z2;
+};
+
+/*
+ * The filter's one input bound, X = 2^100 (on the float scale, int16 / 7): each
+ * sample entering the filter is taken as its value within [-X, X], an
+ * infinity as X of its sign and a NaN as 0, by its bit pattern
+ * (mbe_ambe2450_highpass_run()), a select that no rounding mode can make
+ * overflow. It lies far above any sample the rate-33 synthesis makes from
+ * decoder-written state: a decoded log2 magnitude is the frame's gain (at most
+ * 13.374496) less half log2 L plus its deviation from the frame's mean, and
+ * that deviation is at most the spread of the decoded shape Tl (at most
+ * 14.355 over every L, harmonic and quantizer row of the tables, the PRBA
+ * and HOC rows maximized one table at a time) over 1 - 0.65, the prediction
+ * carrying 0.65 of the last frame's spread: log2 Ml <= 52.8. A sample sums at
+ * most a few hundred harmonic and bin terms of such magnitudes (measured: the
+ * largest sample over 800,000 frames of random and loud bits 2375 times the
+ * frame's largest magnitude, 2^11.2), so it lies under 2^80, 2^20 under X.
+ *
+ * From X, every other bound: each delay is at most the sum of the magnitudes
+ * of its response to a unit input times X (s1 0.9713822, z1 1.2883649, z2
+ * 1.2470257; sums over 200,000 samples in double), and the reader's bounds on
+ * the stored hi words are those times 1 + 2^-20, rounded up to float
+ * (MBE_HIGHPASS_*_BOUND_BITS), so every tuple the writer leaves from a history
+ * of bounded input reads back, in any rounding mode. From a tuple the reader
+ * accepts, a frame's output is at most 0.9706 S1 + 9.5523 (Z1 + Z2) (the
+ * free responses' peaks over 160 samples; 19.10 times a common z1 = z2 at
+ * sample 20) plus 2.7326 X (the response's sum of magnitudes), under 28 X,
+ * and its delays likewise under 29 X: about 2^105, far under FLT_MAX (2^128),
+ * so no output, tone sum or stored delay can overflow. A delay past its bound
+ * (a caller's tuple near the bounds can ring past them) is stored as it is
+ * and read back as no delays.
+ */
+#define MBE_HIGHPASS_INPUT_BOUND_BITS 0x71800000u /* 2^100 */
+#define MBE_HIGHPASS_S1_BOUND_BITS    0x7178AC90u /* 0.97138309 X */
+#define MBE_HIGHPASS_Z1_BOUND_BITS    0x71A4E92Fu /* 1.28836620 X */
+#define MBE_HIGHPASS_Z2_BOUND_BITS    0x719F9E94u /* 1.24702692 X */
+
+/**
+ * @brief The filter state a stream carries, from prev_mp_enhanced.
+ *
+ * Read only in a state with the subframe rendering's mark (else zero). Each of
+ * the six floats (MBE_HIGHPASS_SLOT; hi then lo for s1, z1, z2) is first
+ * normalized on its own, by its bit pattern: -0 and the subnormals read as +0.
+ * Then the tuple is taken whole or not at all: any value not finite, a hi past
+ * its bound (MBE_HIGHPASS_*_BOUND_BITS), or a lo larger than a unit in
+ * the last place of its hi (what the writer leaves in any rounding mode; 0
+ * when hi is 0), and every delay reads as zero, the filter restarting. Each
+ * delay is hi + lo in double.
+ */
+void mbe_ambe2450_highpass_read(const mbe_parms* mp, struct mbe_ambe2450_highpass* state);
+
+/**
+ * @brief Store the filter state in @p mp: each delay as hi = the delay rounded
+ * to float and lo = the remainder rounded to float. A state with no subframe
+ * mark is first marked, its noiseOverlap and previousUw cleared.
+ */
+void mbe_ambe2450_highpass_write(mbe_parms* mp, const struct mbe_ambe2450_highpass* state);
+
+/**
+ * @brief Run the filter over @p count samples in place, each input taken
+ * within the input bound (MBE_HIGHPASS_INPUT_BOUND_BITS; a NaN as 0), the
+ * recurrence in double, each output rounded to float once.
+ */
+void mbe_ambe2450_highpass_run(float* samples, int count, struct mbe_ambe2450_highpass* state);
 
 #endif /* MBELIB_NEO_INTERNAL_AMBE3600X2450_INTERNAL_H */
