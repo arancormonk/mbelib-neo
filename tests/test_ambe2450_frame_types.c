@@ -2002,7 +2002,9 @@ render_continuing(float out[160], const struct stream* before, const mbe_parms* 
  * pitches and voicing alone, so that part is taken out and put back as
  * synthesized: the same frame with its own magnitudes silent, from the moved
  * model and from the model as it is (unvoiced overlap and noise alike in
- * both). The sum is limited at the rate-33 path's full scale, as the frame is.
+ * both). The sum runs through the filter over time from the stream's state
+ * and is limited at the rate-33 path's full scale, as the frame is
+ * (r33_output()).
  * Every sample of both must be finite (by bit pattern), and they agree within
  * 1e-4 of the frame's peak: the moved model is rounded to float where the rule
  * moves the readings in binary64.
@@ -2019,15 +2021,14 @@ matches_hand_shifted(const float* out, const struct stream* before, const char v
             moved.log2Ml[l] = (float)((double)before->prev_enh.log2Ml[l] + s);
         }
     }
-    float whole[160], moved_own[160], own[160], want[160];
+    float whole[160], moved_own[160], own[160], sum[160], want[160];
     render_continuing(whole, before, &moved, voice, after, 0);
     render_continuing(moved_own, before, &moved, voice, after, 1);
     render_continuing(own, before, &before->prev_enh, voice, after, 1);
     for (int n = 0; n < 160; ++n) {
-        const double sum = ((double)whole[n] - (double)moved_own[n]) + (double)own[n];
-        want[n] = (float)sum;
+        sum[n] = (float)(((double)whole[n] - (double)moved_own[n]) + (double)own[n]);
     }
-    limit_sum(want, 160);
+    r33_output(want, sum, NULL, &before->prev_enh);
     if (!samples_finite(out, 160) || !samples_finite(want, 160)) {
         return 0;
     }
@@ -2066,17 +2067,18 @@ check_after_heard_silence(const struct stream* before, const int voice_b[9]) {
     pack_b(voice, voice_b);
     /* The rule renders as a synthesis told the frame follows a heard silence
      * frame, and as the render above that knows nothing of it; the twin as an
-     * ordinary continuing one; and the states either leaves are the same (the
-     * mean moves no state). */
-    frame_reference_out(want, &model, before, voice, &s, MBE_SYNTHESIS_AFTER_SILENCE_FRAME,
-                        MBE_OUTPUT_LIMITED_FULL_SCALE);
-    frame_reference_out(plain, &plain_model, before, voice, &s, MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
+     * ordinary continuing one, each through the filter over time as the
+     * processor plays it; and the states either leaves are the same (the
+     * mean moves no state) but for the filter's delays, which follow the
+     * output. */
+    frame_reference(want, &model, before, voice, &s, MBE_SYNTHESIS_AFTER_SILENCE_FRAME);
+    frame_reference(plain, &plain_model, before, voice, &s, MBE_SYNTHESIS_CONTINUES);
     const int by_hand = matches_hand_shifted(s.out, before, voice, &s);
     assert(by_hand);
     (void)by_hand;
     assert(matches_reference(s.out, want, 160));
     assert(matches_reference(twin.out, plain, 160));
-    assert(parms_equal(&s.prev_enh, &twin.prev_enh) && parms_equal(&s.cur, &twin.cur)
+    assert(parms_equal_but_filter(&s.prev_enh, &twin.prev_enh) && parms_equal(&s.cur, &twin.cur)
            && parms_equal(&s.prev, &twin.prev));
     /* A triplet copied right after the silence frame plays as the original. */
     struct stream copy = *before;
