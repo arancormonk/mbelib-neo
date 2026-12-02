@@ -772,12 +772,14 @@ else()
         # pffft-neo uses a separate AVX2 unit on MSVC, built as an object
         # library of its own with link-time code generation off, so that no
         # LTCG link carries its instructions into baseline code that runs
-        # before CPU selection. (As a source of the libraries it needed /GL-
-        # over their /GL, which MSVC reports as D9025.) Like the AVX2 kernel
-        # copies it takes /arch:AVX2 alone, never the native tuning (MSVC
-        # takes one /arch: per compile), and the libraries' definitions and
-        # include directories, so it sees PFFFT's configuration as pffft.c
-        # does.
+        # before CPU selection. Its IPO properties, in every configuration,
+        # keep CMake's /GL off it, and MSVC's /GL- a /GL that comes before it
+        # (CMAKE_C_FLAGS[_<CONFIG>], or the CL environment variable, which cl
+        # reads first; MSVC then reports D9025 for this unit alone). _CL_,
+        # which cl reads last, is not covered. Like the AVX2 kernel copies it
+        # takes /arch:AVX2 alone, never the native tuning (MSVC takes one
+        # /arch: per compile), and the libraries' definitions and include
+        # directories, so it sees PFFFT's configuration as pffft.c does.
         add_library(
             mbe-pffft-wide
             OBJECT
@@ -793,7 +795,10 @@ else()
             mbe-pffft-wide
             PRIVATE $<TARGET_PROPERTY:mbe-static,INCLUDE_DIRECTORIES>
         )
-        target_compile_options(mbe-pffft-wide PRIVATE /arch:AVX2)
+        target_compile_options(
+            mbe-pffft-wide
+            PRIVATE /arch:AVX2 $<$<C_COMPILER_ID:MSVC>:/GL->
+        )
         if(MBELIB_ENABLE_FAST_MATH AND _mbelib_target_fast_math_options)
             target_compile_options(
                 mbe-pffft-wide
@@ -809,6 +814,20 @@ else()
                 INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO OFF
                 INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL OFF
         )
+        # And any other configuration this build defines (a custom one may
+        # have IPO on through CMAKE_INTERPROCEDURAL_OPTIMIZATION_<CONFIG>).
+        foreach(
+            _mbelib_wide_config
+            IN
+            LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE
+        )
+            string(TOUPPER "${_mbelib_wide_config}" _mbelib_wide_config)
+            set_property(
+                TARGET mbe-pffft-wide
+                PROPERTY INTERPROCEDURAL_OPTIMIZATION_${_mbelib_wide_config} OFF
+            )
+        endforeach()
+        unset(_mbelib_wide_config)
         _mbelib_apply_hardening(mbe-pffft-wide)
         foreach(_target mbe-shared mbe-static)
             target_sources(${_target} PRIVATE $<TARGET_OBJECTS:mbe-pffft-wide>)
