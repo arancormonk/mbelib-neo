@@ -32,7 +32,6 @@
 #include "ambe_common.h"
 #include "dstar_tone_train_oracle.h"
 #include "mbe_adaptive.h"
-#include "mbe_math.h"
 #include "mbe_pcm_convert.h"
 #include "mbe_subframe.h"
 #include "mbe_tone.h"
