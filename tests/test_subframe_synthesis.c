@@ -5252,7 +5252,10 @@ test_output_limit_option(void) {
         mbe_synthesizeSpeechWithPreEnhRm0Startf(unlimited, &b, &prev_b, 0.0f, MBE_MUTE_NOISE_SPEC,
                                                 MBE_VOICED_SYNTHESIS_DVSI, MBE_AMPLITUDE_LIMIT_NONE, cases[k].start,
                                                 MBE_OUTPUT_UNLIMITED);
-        const float limit = (32767.0f * 0.95f) / 7.0f;
+        /* The library's limit as the float it is (0x458af79a), not the
+         * expression, which a build that evaluates float constants wider
+         * stores one float lower. */
+        const float limit = 4446.9501953125f;
         int past = 0;
         for (int n = 0; n < 160; ++n) {
             past |= fabsf(unlimited[n]) > limit;

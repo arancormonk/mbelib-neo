@@ -1359,7 +1359,10 @@ tone_transitions_at(int volume) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
         const float want = full_scale((gain * ref[n]) + ((1.0f - gain) * plain[n]));
         assert_close_sample(out[n], want, "voice after the tone crossfade", n);
-        tail_past += (n < 80) && (fabsf(plain[n]) > ((32767.0f * 0.95f) / 7.0f));
+        /* The old limit as the float it is (0x458af79a): the expression
+         * (32767 * 0.95) / 7 is a wider value below it where float constants
+         * are evaluated wider, and a tail limited there would count as past. */
+        tail_past += (n < 80) && (fabsf(plain[n]) > 4446.9501953125f);
     }
     /* And the voice after that plays as after the lost frame. */
     make_result(&r, 0);

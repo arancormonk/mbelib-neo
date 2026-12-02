@@ -433,8 +433,11 @@ mute_noise_reference(float noise[160]) {
 #define K_OUTPUT_UPPER 4681.0f
 #define K_OUTPUT_LOWER (-4681.14306640625f)
 /* The library's headroom (95% of full scale), which the public tone
- * synthesizer mbe_synthesizeTonef() keeps. */
-#define K_HEADROOM     ((32767.0f * 0.95f) / 7.0f)
+ * synthesizer mbe_synthesizeTonef() keeps: (32767 * 0.95) / 7 with each step
+ * rounded to float, as the float it is (0x458af79a, test_output_clip derives
+ * it), not the expression, which a build that evaluates float constants
+ * wider leaves a wider value. */
+#define K_HEADROOM     4446.9501953125f
 
 /** The rate-33 path's float output limit, applied to a sum. */
 static void

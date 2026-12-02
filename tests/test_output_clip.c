@@ -50,7 +50,12 @@
 #define FRAMES       24
 #define UPPER        4681.0f
 #define LOWER        (-4681.14306640625f)
-#define HEADROOM     ((32767.0f * 0.95f) / 7.0f)
+/* The old limit, (32767 * 0.95) / 7 with each step rounded to float, as the
+ * float it is (0x458af79a): the expression itself is a wider value where a
+ * build evaluates float constants in double or long double
+ * (FLT_EVAL_METHOD 1 or 2 with constants evaluated to that format), one the
+ * library's limited samples lie above. test_headroom_value() derives it. */
+#define HEADROOM     4446.9501953125f
 #define HEADROOM_PCM 31128
 
 static uint32_t rng_state;
@@ -108,6 +113,18 @@ truncated16(float x) {
     const double s = scaled(x);
     const double v = (s > limit) ? limit : ((s < -limit) ? -limit : s);
     return (short)(int)v;
+}
+
+/* HEADROOM is (32767 * 0.95) / 7 formed in float, each step stored, so
+ * that no excess precision survives it. */
+static void
+test_headroom_value(void) {
+    volatile float product = 32767.0f;
+    product = product * 0.95f;
+    volatile float quotient = product;
+    quotient = quotient / 7.0f;
+    const float value = quotient;
+    require(same_float(value, HEADROOM));
 }
 
 /* ---- parameter bits ---- */
@@ -737,6 +754,7 @@ main(void) {
      * on a C library that buffers a piped stdout fully (MSVC's), where the
      * abort would drop them. */
     setvbuf(stdout, NULL, _IONBF, 0);
+    test_headroom_value();
     test_codec(DSTAR, dstar_speech, 197975u, "dstar speech");
     const int tones = tones_built();
     /* A build with tones plays them (a renderer silenced there fails). */
