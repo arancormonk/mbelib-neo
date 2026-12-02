@@ -4326,24 +4326,29 @@ same_float_bits(float a, float b) {
 /* Eq 111 as the smoothing computes it, step by step in float, from the
  * prior energy of the last synthesized frame and the frame's Rm0: computed
  * here, not by the smoother, so that a fault inside the smoother is no fault
- * of the expectation. */
+ * of the expectation. Each product and the sum are stored through a volatile
+ * float, so that no build of this test fuses them (a build that may contract,
+ * or x87 excess precision, would otherwise form something else). */
 static float
 expected_energy(float prior, float rm0) {
     if (prior < MBE_MIN_LOCAL_ENERGY) {
         prior = MBE_DEFAULT_LOCAL_ENERGY;
     }
-    const float energy = mbe_round_to_float(mbe_round_to_float(MBE_ENERGY_SMOOTH_ALPHA * prior)
-                                            + mbe_round_to_float(MBE_ENERGY_SMOOTH_BETA * rm0));
+    volatile float alpha_part = MBE_ENERGY_SMOOTH_ALPHA * prior;
+    volatile float beta_part = MBE_ENERGY_SMOOTH_BETA * rm0;
+    volatile float sum = alpha_part + beta_part;
+    const float energy = sum;
     return (energy < MBE_MIN_LOCAL_ENERGY) ? MBE_MIN_LOCAL_ENERGY : energy;
 }
 
-/* Whether the library may contract eq 111's multiply-adds: under fast-math,
- * or where a natively tuned library targets FMA (MBELIB_TEST_LIBRARY_NATIVE_FMA;
- * the test, compiled for the default target, does not contract). The define
- * says the target fuses, not that the compiler does: a natively tuned build
- * that turns contraction off in its own flags (-ffp-contract=off) still
- * accepts the two fused forms, which no preset or CI configuration does. */
-#if K_LIBRARY_FAST_MATH || defined(MBELIB_TEST_LIBRARY_NATIVE_FMA)
+/* Whether the library's scalar code may fuse eq 111's multiply-adds: where
+ * its target has fused multiply-add, natively tuned
+ * (MBELIB_TEST_LIBRARY_NATIVE_FMA) or by the flags the test shares with it
+ * (__FMA__, __FP_FAST_FMAF, __ARM_FEATURE_FMA); fast-math or a compiler's
+ * default contraction fuses nothing without it. The limit: such a build whose
+ * compiler does not contract (Debug's -ffp-contract=off on an FMA target, or
+ * that flag in a Release build) still accepts the two fused forms. */
+#if defined(MBELIB_TEST_LIBRARY_NATIVE_FMA) || defined(__FMA__) || defined(__FP_FAST_FMAF) || defined(__ARM_FEATURE_FMA)
 #define K_LIBRARY_MAY_CONTRACT 1
 #else
 #define K_LIBRARY_MAY_CONTRACT 0
@@ -4359,9 +4364,11 @@ energy_is_eq_111(float got, float prior, float rm0) {
     }
 #if K_LIBRARY_MAY_CONTRACT
     const float p = (prior < MBE_MIN_LOCAL_ENERGY) ? MBE_DEFAULT_LOCAL_ENERGY : prior;
+    volatile float alpha_part = MBE_ENERGY_SMOOTH_ALPHA * p;
+    volatile float beta_part = MBE_ENERGY_SMOOTH_BETA * rm0;
     const float fused[2] = {
-        fmaf(MBE_ENERGY_SMOOTH_ALPHA, p, mbe_round_to_float(MBE_ENERGY_SMOOTH_BETA * rm0)),
-        fmaf(MBE_ENERGY_SMOOTH_BETA, rm0, mbe_round_to_float(MBE_ENERGY_SMOOTH_ALPHA * p)),
+        fmaf(MBE_ENERGY_SMOOTH_ALPHA, p, beta_part),
+        fmaf(MBE_ENERGY_SMOOTH_BETA, rm0, alpha_part),
     };
     for (int k = 0; k < 2; ++k) {
         if (same_float_bits(got, (fused[k] < MBE_MIN_LOCAL_ENERGY) ? MBE_MIN_LOCAL_ENERGY : fused[k])) {
