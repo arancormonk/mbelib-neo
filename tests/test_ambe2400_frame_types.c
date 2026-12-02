@@ -4507,9 +4507,23 @@ check_repeat_speech(const float out[160], const struct smoothing_case* c, const 
     pack_tone(bits, 126, 32, 180);
     oracle_tone_start(&tone_state, &base->prev, &base->enh, 32, &train);
     dstar_path_tone(plain, bits, &tone_state, 32);
+    /* Under fast-math the speech rendered here may lie within 8 float
+     * epsilons of its peak of the library's (rendered_matches()); the fade
+     * carries that bound in the share the speech still has. */
+    double peak = 0.0;
+    for (int n = 0; n < 80; ++n) {
+        peak = fmax(peak, fabs((double)speech[n]));
+    }
+    const double speech_bound = K_LIBRARY_FAST_MATH ? 8.0 * (double)FLT_EPSILON * peak : 0.0;
     for (int n = 0; n < 160; ++n) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
-        assert_close_sample(out[n], full_scale((gain * plain[n]) + ((1.0f - gain) * speech[n])), c->what, n);
+        const float want = full_scale((gain * plain[n]) + ((1.0f - gain) * speech[n]));
+        uint32_t got_bits;
+        memcpy(&got_bits, &out[n], sizeof(got_bits));
+        const double slack = (1.0 - (double)gain) * speech_bound;
+        if ((got_bits & 0x7F800000u) == 0x7F800000u || !(fabs((double)out[n] - (double)want) <= slack)) {
+            assert_close_sample(out[n], want, c->what, n);
+        }
     }
 }
 
