@@ -4339,7 +4339,10 @@ expected_energy(float prior, float rm0) {
 
 /* Whether the library may contract eq 111's multiply-adds: under fast-math,
  * or where a natively tuned library targets FMA (MBELIB_TEST_LIBRARY_NATIVE_FMA;
- * the test, compiled for the default target, does not contract). */
+ * the test, compiled for the default target, does not contract). The define
+ * says the target fuses, not that the compiler does: a natively tuned build
+ * that turns contraction off in its own flags (-ffp-contract=off) still
+ * accepts the two fused forms, which no preset or CI configuration does. */
 #if K_LIBRARY_FAST_MATH || defined(MBELIB_TEST_LIBRARY_NATIVE_FMA)
 #define K_LIBRARY_MAY_CONTRACT 1
 #else
@@ -4386,17 +4389,17 @@ magnitude_sum(const mbe_parms* mp) {
     return sum;
 }
 
-/* A lead of eight frames at b0 40 and voicing b1 (8: the lower bands; 15:
- * every band), b2 `b2`, then the error rate the next frame enters with
- * raised to 0.08 and the smoothing's energy at its floor. */
+/* A lead of eight frames at b0 `b0` and voicing b1 (0: no band; 8: the lower
+ * bands; 15: every band), b2 `b2`, then the error rate the next frame enters
+ * with raised to 0.08 and the smoothing's energy at its floor. */
 static void
-smoothing_lead(struct triple* s, int b1, int b2) {
+smoothing_lead(struct triple* s, int b0, int b1, int b2) {
     char d[49];
     float out[160];
     mbe_setThreadRngSeed(1);
     mbe_initMbeParms(&s->cur, &s->prev, &s->enh);
     mbe_ensureAmbeDefaults_common(&s->cur, &s->prev, &s->enh);
-    pack_voice(d, 40, b1);
+    pack_voice(d, b0, b1);
     put_b2(d, b2);
     for (int f = 0; f < 8; ++f) {
         (void)clean_frame(out, d, s);
@@ -4415,9 +4418,9 @@ enum smoothing_kind {
 struct smoothing_case {
     const char* what;
     enum smoothing_kind kind;
-    int lead_b1, lead_b2; /* the lead (smoothing_lead()) */
-    int b0, b1, b2;       /* the frame (SMOOTHED_VOICE, SMOOTHED_MUTED) */
-    int unit_scale;       /* the amplitudes under both streams' thresholds: PCM compared */
+    int lead_b0, lead_b1, lead_b2; /* the lead (smoothing_lead()) */
+    int b0, b1, b2;                /* the frame (SMOOTHED_VOICE, SMOOTHED_MUTED) */
+    int unit_scale;                /* the amplitudes under both streams' thresholds: PCM compared */
 };
 
 /*
@@ -4436,9 +4439,9 @@ handed_model(const struct smoothing_case* c, const struct triple* base, const st
     model.errorRate = after->prev.errorRate;
     model.errorCountTotal = after->prev.errorCountTotal;
     model.errorCount4 = after->prev.errorCount4;
-    if (c->kind == SMOOTHED_TONE) {
-        model.repeatCount = 0;
-    }
+    /* The repeat's own count (1 for a first lost frame), which the pulsed
+     * state's repeat reads; 0 under a tone. */
+    model.repeatCount = (c->kind == SMOOTHED_TONE) ? 0 : after->prev.repeatCount;
     return model;
 }
 
@@ -4515,7 +4518,9 @@ check_repeat_speech(const float out[160], const struct smoothing_case* c, const 
  * handed, which the case shows first: a voice frame with no voiced band (b0
  * 34), one voiced in its lower bands (b1 8), a reserved code with no voiced
  * band (b0 76), b0 124, a voice frame muted by the error level (synthesized
- * unheard), a lost frame's repeat of a frame voiced in its lower bands, and
+ * unheard), lost frames repeating a frame voiced in its lower bands and one
+ * with no voiced band at b0 76 (the pulsed state's repeat reads the repeat
+ * count, 1 here), and
  * the first tone frame after one (the repeated model's speech under the
  * tone). The model the call leaves as the last synthesized frame keeps the
  * voicing it was handed, Vl[1..56], and carries the energy of eq 111
@@ -4523,7 +4528,8 @@ check_repeat_speech(const float out[160], const struct smoothing_case* c, const 
  * as written or, where the library may contract it, with one product fused:
  * energy_is_eq_111()), and the amplitude threshold and the magnitudes of
  * TIA-102.BABA's smoothing with the voicing kept
- * (mbe_applyAdaptiveSmoothingKeepingVoicing()), by bits (the magnitudes within
+ * (mbe_applyAdaptiveSmoothingKeepingVoicing()) and of the ordinary smoothing,
+ * whose eqs 115-116 do not read the voicing, by bits (the magnitudes within
  * 8 float epsilons under fast-math). A voice frame's word (Vl[0]) is the
  * decode's, the error level's mute mark set on the muted frame alone. The
  * lost frame plays, and the tone fades out from, the repeated model with the
@@ -4540,26 +4546,30 @@ check_repeat_speech(const float out[160], const struct smoothing_case* c, const 
  * magnitudes); the speech under the tone not synthesized (the tone case's
  * energy), or synthesized with TIA-102.BABA's voicing and the voicing put
  * back before the model is kept (the tone case's samples); the mute mark
- * cleared on the model synthesized unheard (the muted case's word).
+ * cleared on the model synthesized unheard (the muted case's word); a further
+ * scale of the magnitudes in the kept-voicing smoother alone (the ordinary
+ * smoother's magnitudes); the repeat count left out of the expectation (the
+ * b0 76 lost frame's samples).
  */
 static void
 test_dstar_smoothing_voices_no_band(void) {
     static const struct smoothing_case cases[] = {
-        {"b0 34, no voiced band", SMOOTHED_VOICE, 15, 20, 34, 0, 20, 1},
-        {"b0 40, b1 8", SMOOTHED_VOICE, 15, 20, 40, 8, 20, 1},
-        {"b0 76, no voiced band", SMOOTHED_VOICE, 15, 20, 76, 0, 20, 1},
-        {"b0 124", SMOOTHED_VOICE, 15, 20, 124, 0, 20, 1},
-        {"b0 34, loud, scaled", SMOOTHED_VOICE, 15, 63, 34, 0, 63, 0},
-        {"b0 34, muted by the error level", SMOOTHED_MUTED, 15, 46, 34, 0, 46, 0},
-        {"a lost frame after b1 8", SMOOTHED_LOST, 8, 46, 0, 0, 0, 0},
-        {"a tone after b1 8", SMOOTHED_TONE, 8, 46, 0, 0, 0, 0},
+        {"b0 34, no voiced band", SMOOTHED_VOICE, 40, 15, 20, 34, 0, 20, 1},
+        {"b0 40, b1 8", SMOOTHED_VOICE, 40, 15, 20, 40, 8, 20, 1},
+        {"b0 76, no voiced band", SMOOTHED_VOICE, 40, 15, 20, 76, 0, 20, 1},
+        {"b0 124", SMOOTHED_VOICE, 40, 15, 20, 124, 0, 20, 1},
+        {"b0 34, loud, scaled", SMOOTHED_VOICE, 40, 15, 63, 34, 0, 63, 0},
+        {"b0 34, muted by the error level", SMOOTHED_MUTED, 40, 15, 46, 34, 0, 46, 0},
+        {"a lost frame after b1 8", SMOOTHED_LOST, 40, 8, 46, 0, 0, 0, 0},
+        {"a lost frame after b0 76, no voiced band", SMOOTHED_LOST, 76, 0, 46, 0, 0, 0, 0},
+        {"a tone after b1 8", SMOOTHED_TONE, 40, 8, 46, 0, 0, 0, 0},
     };
     int scaled = 0;
     for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); ++k) {
         const struct smoothing_case* c = &cases[k];
         struct triple base, held;
         float out[160];
-        smoothing_lead(&base, c->lead_b1, c->lead_b2);
+        smoothing_lead(&base, c->lead_b0, c->lead_b1, c->lead_b2);
         held = base;
         const unsigned flags = smoothing_case_frame(out, c, &held);
         const unsigned want = (c->kind == SMOOTHED_MUTED)  ? MBE_PROCESS_FLAG_MUTE
@@ -4598,9 +4608,13 @@ test_dstar_smoothing_voices_no_band(void) {
         }
         assert(energy_is_eq_111(left->localEnergy, base.enh.localEnergy, rm0));
         assert(energy_is_eq_111(keeping.localEnergy, base.enh.localEnergy, rm0));
+        /* Eq 115's threshold and eq 116's scale do not read the voicing: the
+         * ordinary smoother's, which voices bands, are the same. */
         assert(left->amplitudeThreshold == keeping.amplitudeThreshold);
+        assert(left->amplitudeThreshold == ordinary.amplitudeThreshold);
         for (int l = 1; l <= handed.L; ++l) {
             assert(float_near(left->Ml[l], keeping.Ml[l], !K_LIBRARY_FAST_MATH));
+            assert(float_near(left->Ml[l], ordinary.Ml[l], !K_LIBRARY_FAST_MATH));
         }
         /* The frame word: the error level's mute mark on the model
          * synthesized unheard, none on one heard. */

@@ -1084,6 +1084,22 @@ test_decoded_voicing(void) {
         assert(t.prev.Vl[t.prev.L] == 0 && t.enh.L == t.prev.L && t.enh.Vl[t.enh.L] == 0);
         t.enh.Vl[t.enh.L] = 1;
         (void)check_tone_words(&t, 32, 180, 0, 0, "the last harmonic voiced in the synthesized model alone");
+        /* As many voiced harmonics in both models, not the same ones: the
+         * first voiced harmonic moved to the first unvoiced one. */
+        voiced_lead_b1(&t, 42, 8);
+        int first_voiced = 1;
+        while (first_voiced <= t.prev.L && t.prev.Vl[first_voiced] == 0) {
+            ++first_voiced;
+        }
+        int first_unvoiced = 1;
+        while (first_unvoiced <= t.prev.L && t.prev.Vl[first_unvoiced] != 0) {
+            ++first_unvoiced;
+        }
+        assert(first_voiced <= t.prev.L && first_unvoiced <= t.prev.L);
+        assert(t.enh.Vl[first_voiced] == 1 && t.enh.Vl[first_unvoiced] == 0);
+        t.enh.Vl[first_voiced] = 0;
+        t.enh.Vl[first_unvoiced] = 1;
+        (void)check_tone_words(&t, 32, 180, 0, 0, "one voiced harmonic moved in the synthesized model");
     }
     /* A voicing word other than 0 or 1 in the synthesized model at a harmonic
      * the decoded model leaves unvoiced (which the b1 row does not read). */
