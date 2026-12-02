@@ -1440,6 +1440,63 @@ mbe_renderToneDstarFromf(float* aout_buf, mbe_parms* mp, int index, int from_vol
 #endif
 }
 
+#ifndef DISABLE_AMBE_TONES
+/*
+ * Each D-STAR tone index's fresh start, as the bits of swn and tonePhase:
+ * tone_start_phase() of its components (mbe_tone_dstar_played_steps()), the
+ * second 0 for a single tone, each computed once under round-to-nearest where
+ * float expressions are evaluated in their own type, and written out, so that
+ * the tone writer and the exit's reader of the oscillators
+ * (mbe_toneDstarFundamentalPhase()) start from the same words in every build
+ * and rounding mode. tone_start_phase()'s float steps round otherwise under
+ * another rounding mode (upward: 73 of the 138 indices, by up to 21 2^-32
+ * cycle; downward and toward zero: 74, by up to 82), and can where float
+ * expressions are evaluated wider than their type (x87), as the compiler
+ * keeps them. An index with no tone holds zeros. test_ambe2400_tone_exit pins
+ * the words in every build, and compares them with tone_start_phase()'s
+ * computation where it is expected to agree.
+ */
+static const uint32_t dstar_tone_start[148][2] = {
+    {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+    {0x00000000u, 0x00000000u}, {0x53f47428u, 0x00000000u}, {0x3b9c4940u, 0x00000000u}, {0x258e6730u, 0x00000000u},
+    {0x10d98fa4u, 0x00000000u}, {0xfd022160u, 0x00000000u}, {0xe9c1d3b0u, 0x00000000u}, {0xd6ed8a23u, 0x00000000u},
+    {0xc469431cu, 0x00000000u}, {0xb221f746u, 0x00000000u}, {0xa00a400bu, 0x00000000u}, {0x8e18643cu, 0x00000000u},
+    {0x7c4528ccu, 0x00000000u}, {0x6a8b0fc1u, 0x00000000u}, {0x58e5d95du, 0x00000000u}, {0x47522ecdu, 0x00000000u},
+    {0x35cd66c4u, 0x00000000u}, {0x24555b61u, 0x00000000u}, {0x12e84bf1u, 0x00000000u}, {0x0184c6b2u, 0x00000000u},
+    {0xf029980au, 0x00000000u}, {0xded5be18u, 0x00000000u}, {0xcd885ee7u, 0x00000000u}, {0xbc40c121u, 0x00000000u},
+    {0xaafe4604u, 0x00000000u}, {0x99c064edu, 0x00000000u}, {0x8886a77du, 0x00000000u}, {0x7750a6b2u, 0x00000000u},
+    {0x66202eaau, 0x00000000u}, {0x54ee7debu, 0x00000000u}, {0x43c60beau, 0x00000000u}, {0x3299b964u, 0x00000000u},
+    {0x216fc0b6u, 0x00000000u}, {0x104e5ea0u, 0x00000000u}, {0xff288b27u, 0x00000000u}, {0xee048d81u, 0x00000000u},
+    {0xdce8ae26u, 0x00000000u}, {0xcbc7f50fu, 0x00000000u}, {0xbaa8b1c9u, 0x00000000u}, {0xa991345fu, 0x00000000u},
+    {0x98749037u, 0x00000000u}, {0x87591a5au, 0x00000000u}, {0x764527e7u, 0x00000000u}, {0x652bd4a3u, 0x00000000u},
+    {0x54137947u, 0x00000000u}, {0x42fe293au, 0x00000000u}, {0x31e9b3adu, 0x00000000u}, {0x20d60bc6u, 0x00000000u},
+    {0x0fc3259au, 0x00000000u}, {0xfeb0f62fu, 0x00000000u}, {0xed9f7362u, 0x00000000u}, {0xdc8e93bdu, 0x00000000u},
+    {0xcb7e4e84u, 0x00000000u}, {0xba6e9b93u, 0x00000000u}, {0xa95f7356u, 0x00000000u}, {0x9850cec3u, 0x00000000u},
+    {0x8742a739u, 0x00000000u}, {0x7634f697u, 0x00000000u}, {0x6527b719u, 0x00000000u}, {0x541ae355u, 0x00000000u},
+    {0x4312b959u, 0x00000000u}, {0x32026b2cu, 0x00000000u}, {0x20fd21ddu, 0x00000000u}, {0x0fed8a9eu, 0x00000000u},
+    {0xfee8efafu, 0x00000000u}, {0xedd9ff92u, 0x00000000u}, {0xdccb5dc4u, 0x00000000u}, {0xcbc7ad2au, 0x00000000u},
+    {0xbab99e00u, 0x00000000u}, {0xa9b679a2u, 0x00000000u}, {0x98a8f15au, 0x00000000u}, {0x879ba883u, 0x00000000u},
+    {0x76994214u, 0x00000000u}, {0x658c709eu, 0x00000000u}, {0x548a7ca5u, 0x00000000u}, {0x437e1996u, 0x00000000u},
+    {0x327a6e94u, 0x00000000u}, {0x216a2fe0u, 0x00000000u}, {0x1066e73du, 0x00000000u}, {0xff63cd0bu, 0x00000000u},
+    {0xee541a51u, 0x00000000u}, {0xdd51583eu, 0x00000000u}, {0xcc4ebfe0u, 0x00000000u}, {0xbb3f8acdu, 0x00000000u},
+    {0xaa3d41b2u, 0x00000000u}, {0x993b1e2cu, 0x00000000u}, {0x882c5a54u, 0x00000000u}, {0x772a7e5au, 0x00000000u},
+    {0x6628c458u, 0x00000000u}, {0x551a66e3u, 0x00000000u}, {0x4418edb2u, 0x00000000u}, {0x33179355u, 0x00000000u},
+    {0x221656d7u, 0x00000000u}, {0x110a93f6u, 0x00000000u}, {0xfffeed41u, 0x00000000u}, {0xef02465eu, 0x00000000u},
+    {0xddf6d56cu, 0x00000000u}, {0xccfa6282u, 0x00000000u}, {0xbbef2430u, 0x00000000u}, {0xaaf2e23cu, 0x00000000u},
+    {0x99e7d39eu, 0x00000000u}, {0x88dcdbdcu, 0x00000000u}, {0x77e0de3cu, 0x00000000u}, {0x66d6123au, 0x00000000u},
+    {0x55da3efcu, 0x00000000u}, {0x44cf9c56u, 0x00000000u}, {0x33d3f129u, 0x00000000u}, {0x22c975a2u, 0x00000000u},
+    {0x11bf0cebu, 0x00000000u}, {0x00bb17fau, 0x00000000u}, {0xefb734cfu, 0x00000000u}, {0xdeb362f4u, 0x00000000u},
+    {0xcdafa1f7u, 0x00000000u}, {0xbcabf166u, 0x00000000u}, {0xaba850dcu, 0x00000000u}, {0x9aa4bfebu, 0x00000000u},
+    {0x89a13e32u, 0x00000000u}, {0x789dcb52u, 0x00000000u}, {0x679a66ecu, 0x00000000u}, {0x00000000u, 0x00000000u},
+    {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u}, {0x00000000u, 0x00000000u},
+    {0x0f56a6f6u, 0xf06f5938u}, {0xe53ebacbu, 0xf31622d2u}, {0xb74baa98u, 0xf3e5d957u}, {0x86c4da72u, 0xf31c8f5fu},
+    {0x0be82e3bu, 0xb1005c6eu}, {0xe6e2ddadu, 0xaaa2e6edu}, {0xb834bbb5u, 0xad067681u}, {0x860104deu, 0xae8dca18u},
+    {0x0e2630e7u, 0x5f817befu}, {0xe4006b6cu, 0x6277c095u}, {0xb9e45ff5u, 0x5ccd74acu}, {0x86e2fb73u, 0x602a3919u},
+    {0x0ccea2eau, 0x0d2d9972u}, {0xe5885b85u, 0x0a95ef23u}, {0xb7b34000u, 0x0b670fc9u}, {0x88cb86ddu, 0x07b1770bu},
+    {0x9f38e252u, 0xd286e1f5u}, {0x7ea61b8cu, 0xa743b8f5u}, {0x3e38ad49u, 0x831db0e4u}, {0x81eef25fu, 0xd32e371eu},
+};
+#endif
+
 void
 mbe_startToneDstar(mbe_parms* mp, int index) {
 #ifdef DISABLE_AMBE_TONES
@@ -1447,8 +1504,9 @@ mbe_startToneDstar(mbe_parms* mp, int index) {
     (void)index;
 #else
     unsigned first, second;
-    if (mp != NULL && mbe_tone_dstar_played_steps(index, &first, &second)) {
-        mbe_startTone(mp, first, second);
+    if (mp != NULL && index >= 0 && index < 148 && mbe_tone_dstar_played_steps(index, &first, &second)) {
+        memcpy(&mp->swn, &dstar_tone_start[index][0], sizeof(dstar_tone_start[index][0]));
+        mp->tonePhase = dstar_tone_start[index][1];
     }
 #endif
 }

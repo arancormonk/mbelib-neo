@@ -13,18 +13,32 @@
  * codec's frame runs on the same states (a rate-33 frame ends it, and leaves
  * every other word it finds there as it was), and what a model the AMBE
  * encoders and staged decoders return carries into prev_mp when the caller
- * commits it (no word: the tone is over).
+ * commits it (no word: the tone is over); and the fixed start words every
+ * D-STAR tone index starts its oscillators from.
  */
 
 #include <assert.h>
 #include <fenv.h>
+#include <float.h>
+#include <math.h>
+#ifndef M_PI
+#define M_PI 3.14159265358979323846
+#endif
 #include <stdint.h>
 #include <stdio.h>
 #include <string.h>
+/* __GLIBC__, on a C library that has the header (glibc's own place for it). */
+#if defined(__has_include)
+#if __has_include(<features.h>)
+#include <features.h>
+#endif
+#endif
 
 #include "ambe3600x2400_internal.h"
 #include "imbe4400_internal.h"
 #include "mbe_adaptive.h"
+#include "mbe_low_band.h"
+#include "mbe_subframe.h"
 #include "mbe_tone.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -163,9 +177,55 @@ pack_r33_silence(char d[49]) {
     }
 }
 
+/* Whether this build plays tones, as configured: a build without them
+ * (NOTONES) gets MBELIB_TEST_NOTONES. */
+static int
+tones_played(void) {
+#ifdef MBELIB_TEST_NOTONES
+    return 0;
+#else
+    return 1;
+#endif
+}
+
+/* Whether two floats are the same by their bits (copied to integers, not
+ * compared as floats). */
+static int
+same_float(const float* a, const float* b) {
+    uint32_t x, y;
+    memcpy(&x, a, sizeof(x));
+    memcpy(&y, b, sizeof(y));
+    return x == y;
+}
+
 static int
 same_pcm(const float* a, const float* b, size_t n) {
-    return memcmp(a, b, n * sizeof(float)) == 0;
+    for (size_t i = 0; i < n; ++i) {
+        if (!same_float(&a[i], &b[i])) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/* Whole parameter sets equal, field by field (floats by their bits; no
+ * padding bytes compared). */
+static int
+same_state(const mbe_parms* a, const mbe_parms* b) {
+    int same = a->L == b->L && a->K == b->K && a->swn == b->swn && a->tonePhase == b->tonePhase
+               && a->amplitudeThreshold == b->amplitudeThreshold && a->errorCountTotal == b->errorCountTotal
+               && a->errorCount4 == b->errorCount4 && a->repeatCount == b->repeatCount;
+    for (int l = 0; l < 57; ++l) {
+        same = same && a->Vl[l] == b->Vl[l];
+    }
+    const float* fa[] = {&a->w0, &a->gamma, &a->localEnergy, &a->errorRate, &a->mutingThreshold, &a->noiseSeed};
+    const float* fb[] = {&b->w0, &b->gamma, &b->localEnergy, &b->errorRate, &b->mutingThreshold, &b->noiseSeed};
+    for (size_t i = 0; i < sizeof(fa) / sizeof(fa[0]); ++i) {
+        same = same && same_float(fa[i], fb[i]);
+    }
+    return same && same_pcm(a->Ml, b->Ml, 57) && same_pcm(a->log2Ml, b->log2Ml, 57) && same_pcm(a->PHIl, b->PHIl, 57)
+           && same_pcm(a->PSIl, b->PSIl, 57) && same_pcm(a->previousUw, b->previousUw, 256)
+           && same_pcm(a->noiseOverlap, b->noiseOverlap, 96);
 }
 
 /* Four voiced D-STAR frames (b0 51, b1 15), then `count` frames of tone
@@ -508,9 +568,7 @@ test_rejected_rate33_call_keeps_the_states(void) {
         mbe_process_result r;
         mbe_initProcessResult(&r);
         assert_status(mbe_processAmbe2450Dataf(out, &r, d, cur, prev, enh), MBE_STATUS_INVALID_ARGUMENT);
-        assert(memcmp(&before[0], &t.cur, sizeof(mbe_parms)) == 0);
-        assert(memcmp(&before[1], &t.prev, sizeof(mbe_parms)) == 0);
-        assert(memcmp(&before[2], &t.enh, sizeof(mbe_parms)) == 0);
+        assert(same_state(&before[0], &t.cur) && same_state(&before[1], &t.prev) && same_state(&before[2], &t.enh));
     }
     puts("tone exit: an aliased rate-33 call leaves the states as they were");
 }
@@ -587,7 +645,7 @@ test_produced_models_carry_no_word(void) {
             dstar(out_want, d, &want);
             int first = 160, last = -1;
             for (int n = 0; n < 160; ++n) {
-                if (memcmp(&out_got[n], &out_want[n], sizeof(float)) != 0) {
+                if (!same_float(&out_got[n], &out_want[n])) {
                     first = (n < first) ? n : first;
                     last = n;
                 }
@@ -603,6 +661,176 @@ test_produced_models_carry_no_word(void) {
     puts("tone exit: the encoders' and staged decodes' models carry no held tone into prev_mp");
 }
 
+/* The start words of index i as mbe_startToneDstar() writes them: swn's
+ * bits and tonePhase. Returns 0 for an index with no tone, and in a build
+ * without tones for every index, which leave the words as they were. */
+static int
+start_words(int index, uint32_t* first, uint32_t* second) {
+    mbe_parms mp;
+    memset(&mp, 0, sizeof(mp));
+    const uint32_t sentinel = 0xA5A5A5A5u;
+    memcpy(&mp.swn, &sentinel, sizeof(sentinel));
+    mp.tonePhase = sentinel;
+    mbe_startToneDstar(&mp, index);
+    memcpy(first, &mp.swn, sizeof(*first));
+    *second = mp.tonePhase;
+    unsigned a, b;
+    if (!mbe_tone_dstar_played_steps(index, &a, &b) || !tones_played()) {
+        /* No tone, or a build without tones: the words are as they were. */
+        assert(*first == sentinel && *second == sentinel);
+        return 0;
+    }
+    return 1;
+}
+
+/* An FNV-1a hash over each index with a tone and its two start words, and
+ * the count of such indices. */
+static uint64_t
+start_words_hash(int* count) {
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    *count = 0;
+    for (int index = 0; index < 256; ++index) {
+        uint32_t first, second;
+        if (!start_words(index, &first, &second)) {
+            continue;
+        }
+        const uint32_t words[3] = {(uint32_t)index, first, second};
+        for (int w = 0; w < 3; ++w) {
+            for (int k = 0; k < 4; ++k) {
+                hash ^= (words[w] >> (8 * k)) & 0xFFu;
+                hash *= UINT64_C(0x100000001b3);
+            }
+        }
+        ++*count;
+    }
+    return hash;
+}
+
+#define START_WORDS_HASH UINT64_C(0xec2cf5efbe101573)
+
+/* Whether start_words() gives index `index` the two words (want1, want2). */
+static int
+start_words_are(int index, uint32_t want1, uint32_t want2) {
+    uint32_t first, second;
+    const int played = start_words(index, &first, &second);
+    return played && first == want1 && second == want2;
+}
+
+/* The directed rounding modes this C library defines (<fenv.h> may define
+ * none of them); each is used only where fesetround() sets it. */
+static const int directed_modes[] = {
+#ifdef FE_UPWARD
+    FE_UPWARD,
+#endif
+#ifdef FE_DOWNWARD
+    FE_DOWNWARD,
+#endif
+#ifdef FE_TOWARDZERO
+    FE_TOWARDZERO,
+#endif
+    -1,
+};
+
+/* The start words are fixed (the table in mbelib.c): every build writes the
+ * same, pinned here by their hash and a few words written out, and under each
+ * directed rounding mode the C library defines and fesetround() sets (the
+ * float computation they were written from moves under each). */
+static void
+test_start_words_pinned(void) {
+    int count;
+    const uint64_t hash = start_words_hash(&count);
+    if (!tones_played()) {
+        /* A build without tones writes no start (mbe_startToneDstar()). */
+        assert(count == 0);
+        puts("tone exit: no start words in a build without tones");
+        return;
+    }
+    assert(count == 138);
+    const int written_out = start_words_are(5, 0x53f47428u, 0u) && start_words_are(32, 0x66202eaau, 0u)
+                            && start_words_are(130, 0xb74baa98u, 0xf3e5d957u)
+                            && start_words_are(147, 0x81eef25fu, 0xd32e371eu);
+    assert(written_out);
+    (void)written_out;
+    if (hash != START_WORDS_HASH) {
+        printf("start words: hash %016llx\n", (unsigned long long)hash);
+        assert(0);
+    }
+    const int saved = fegetround();
+    int modes_run = 0;
+    for (size_t m = 0; directed_modes[m] != -1; ++m) {
+        if (fesetround(directed_modes[m]) != 0) {
+            continue;
+        }
+        const uint64_t moved = start_words_hash(&count);
+        const int restored = fesetround(saved);
+        assert(restored == 0 && moved == START_WORDS_HASH && count == 138);
+        (void)restored;
+        ++modes_run;
+    }
+    printf("tone exit: the start words are pinned, under round-to-nearest and %d directed mode(s)\n", modes_run);
+}
+
+/* The start words agree with the float computation they were written from
+ * (mbe_startTone()'s tone_start_phase(): the phase of DVSI's high-pass at the
+ * component, the steps to sample 0 taken off), computed here as it was. It
+ * is expected to agree only where that computation was made: under
+ * round-to-nearest, float expressions evaluated in their own type
+ * (FLT_EVAL_METHOD 0), no contraction (Debug), the library without fast-math,
+ * and glibc's atan and atan2. Elsewhere it says so and checks nothing. */
+static void
+test_start_words_match_the_float_start(void) {
+    const char* skipped = NULL;
+#if !defined(FLT_EVAL_METHOD) || FLT_EVAL_METHOD != 0
+    skipped = "float expressions are evaluated wider than their type";
+#endif
+#if !defined(MBELIB_TEST_FP_CONTRACT_OFF)
+    skipped = (skipped != NULL) ? skipped : "the build may contract float expressions";
+#endif
+#ifdef MBELIB_TEST_LIBRARY_FAST_MATH
+    skipped = (skipped != NULL) ? skipped : "the library is built with fast-math";
+#endif
+#ifndef __GLIBC__
+    skipped = (skipped != NULL) ? skipped : "not glibc's libm";
+#endif
+    if (skipped == NULL && fegetround() != FE_TONEAREST) {
+        skipped = "the rounding mode is not round-to-nearest";
+    }
+    if (skipped == NULL && !tones_played()) {
+        skipped = "a build without tones";
+    }
+    if (skipped != NULL) {
+        printf("tone exit: start words against the float start: skipped (%s)\n", skipped);
+        return;
+    }
+    int differ = 0;
+    for (int index = 0; index < 148; ++index) {
+        uint32_t first, second;
+        unsigned m1, m2;
+        if (!start_words(index, &first, &second) || !mbe_tone_dstar_played_steps(index, &m1, &m2)) {
+            continue;
+        }
+        uint32_t want[2] = {0u, 0u};
+        const unsigned steps[2] = {m1, (m2 != 0u && m2 != m1) ? m2 : 0u};
+        for (int c = 0; c < 2; ++c) {
+            if (steps[c] == 0u) {
+                continue;
+            }
+            const uint32_t step = (uint32_t)(steps[c] << (32 - MBE_TONE_GRID_BITS));
+            const float hz = (float)((double)steps[c] * (8000.0 / (double)(1u << MBE_TONE_GRID_BITS)));
+            const double turn = 0.5 + ((double)mbe_low_band_dvsi_phase(hz) / (2.0 * M_PI));
+            const uint32_t offset = (uint32_t)(uint64_t)floor(((turn - floor(turn)) * 4294967296.0) + 0.5);
+            want[c] = offset - (step * (uint32_t)(1 + MBE_PULSE_PEAK));
+        }
+        if (first != want[0] || second != want[1]) {
+            printf("index %d: start words %08x %08x, the float start %08x %08x\n", index, (unsigned)first,
+                   (unsigned)second, (unsigned)want[0], (unsigned)want[1]);
+            ++differ;
+        }
+    }
+    assert(differ == 0);
+    puts("tone exit: the start words are the float start under round-to-nearest");
+}
+
 int
 main(void) {
     test_rate33_frame_ends_a_held_tone();
@@ -610,5 +838,7 @@ main(void) {
     test_rate33_keeps_p25_word_in_any_rounding();
     test_rejected_rate33_call_keeps_the_states();
     test_produced_models_carry_no_word();
+    test_start_words_pinned();
+    test_start_words_match_the_float_start();
     return 0;
 }
