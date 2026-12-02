@@ -5653,8 +5653,11 @@ test_invalid_models(void) {
             mbe_subframe_mid_model(order ? &after : &before, order ? &before : &after, 0, MBE_SYNTHESIS_CONTINUES,
                                    MBE_VOICED_SYNTHESIS_DVSI, &model);
             assert(all_finite(&model.magnitude[1], 56));
+            /* The limit as a stored float: the constant 1.0e30f is 1e30 itself
+             * where float constants are evaluated wider, below the float. */
+            const float magnitude_limit = 1.0e30f;
             for (int l = 1; l <= model.L; ++l) {
-                assert(model.magnitude[l] >= 0.0f && model.magnitude[l] <= 1.0e30f);
+                assert(model.magnitude[l] >= 0.0f && model.magnitude[l] <= magnitude_limit);
             }
             fresh_stream(&last);
             next_frame(guarded + 16, &last, order ? &after : &before);
