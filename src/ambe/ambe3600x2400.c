@@ -1572,11 +1572,7 @@ ambe2400_tone_train(int index, const mbe_parms* cur_mp, const mbe_parms* prev_mp
  * said. */
 static int
 ambe2400_null_model(const mbe_parms* mp) {
-    const float silence_w0 = MBE_AMBE_SILENCE_W0;
-    uint32_t have, want;
-    memcpy(&have, &mp->w0, sizeof(have));
-    memcpy(&want, &silence_w0, sizeof(want));
-    return mp->L == MBE_AMBE_SILENCE_L && have == want;
+    return mp->L == MBE_AMBE_SILENCE_L && mbe_ambe_is_silence_w0(mp);
 }
 
 /* A decoded b0 124 frame with three distinct state objects: what the three

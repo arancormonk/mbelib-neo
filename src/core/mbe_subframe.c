@@ -2088,11 +2088,7 @@ ambe_silence_model(const mbe_parms* mp, enum mbe_voiced_synthesis rendering) {
     } else {
         return 0;
     }
-    const float silence_w0 = MBE_AMBE_SILENCE_W0;
-    uint32_t have, want;
-    memcpy(&have, &mp->w0, sizeof(have));
-    memcpy(&want, &silence_w0, sizeof(want));
-    return mp->L == silence_l && have == want;
+    return mp->L == silence_l && mbe_ambe_is_silence_w0(mp);
 }
 
 /* Whether a rendered model moves the tracker: speech with every band 1..L

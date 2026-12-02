@@ -923,11 +923,7 @@ ambe2450_silence_bands_decoded(const mbe_parms* mp) {
 
 int
 mbe_ambe2450_silence_mean_shift(const mbe_parms* mp, double* shift) {
-    const float silence_w0 = MBE_AMBE_SILENCE_W0;
-    uint32_t w0_bits, silence_bits;
-    memcpy(&w0_bits, &mp->w0, sizeof(w0_bits));
-    memcpy(&silence_bits, &silence_w0, sizeof(silence_bits));
-    if (mp->L != MBE_AMBE2450_SILENCE_L || w0_bits != silence_bits) {
+    if (mp->L != MBE_AMBE2450_SILENCE_L || !mbe_ambe_is_silence_w0(mp)) {
         return 0;
     }
     if (!ambe2450_bits_within(&mp->gamma, AMBE2450_SILENCE_GAIN_BOTTOM_BITS, AMBE2450_SILENCE_GAIN_TOP_BITS)

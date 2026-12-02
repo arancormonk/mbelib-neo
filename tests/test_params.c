@@ -9,9 +9,11 @@
  */
 
 #include <assert.h>
+#include <fenv.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -21,6 +23,7 @@
 #include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
+#include "ambe_common.h"
 #include "mbe_adaptive.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
@@ -2350,8 +2353,70 @@ test_ambe2450_muted_onset(void) {
     }
 }
 
+/*
+ * The silence pitch is stored by its binary32 bits (MBE_AMBE_SILENCE_W0_BITS,
+ * 2 pi / 32 rounded to nearest) whatever the rounding mode, as every reader
+ * compares it (mbe_ambe_is_silence_w0()): a build with -frounding-math would
+ * convert a double constant in the mode of the moment, so a model written in
+ * one mode would not be recognised in another. The AMBE default model (the
+ * D-STAR decoder's reset), a D-STAR b0 124 frame and a rate-33 silence frame
+ * (b0 124, b1 16), each written under FE_DOWNWARD and under FE_UPWARD where the C
+ * library defines them and fesetround() sets them, and under the mode the
+ * test starts in.
+ */
+static void
+test_silence_pitch_in_any_rounding(void) {
+    int modes[3] = {fegetround(), -1, -1};
+#ifdef FE_DOWNWARD
+    modes[1] = FE_DOWNWARD;
+#endif
+#ifdef FE_UPWARD
+    modes[2] = FE_UPWARD;
+#endif
+    const int saved = modes[0];
+    int ran = 0;
+    for (int m = 0; m < 3; ++m) {
+        if (modes[m] < 0 || fesetround(modes[m]) != 0) {
+            continue;
+        }
+        mbe_parms reset, cur, prev, dummy;
+        char ambe_d[49];
+        mbe_setAmbeDefaultModel_common(&reset);
+        mbe_initMbeParms(&cur, &prev, &dummy);
+        set_bits_zero(ambe_d, 49);
+        for (int i = 0; i < 6; ++i) {
+            ambe_d[i] = (char)((124 >> (6 - i)) & 1);
+        }
+        ambe_d[48] = (char)(124 & 1);
+        const int dstar_rc = mbe_decodeAmbe2400Parms(ambe_d, &cur, &prev);
+        uint32_t reset_bits, dstar_bits, r33_bits;
+        memcpy(&reset_bits, &reset.w0, sizeof(reset_bits));
+        memcpy(&dstar_bits, &cur.w0, sizeof(dstar_bits));
+        const int dstar_L = cur.L;
+        mbe_initMbeParms(&cur, &prev, &dummy);
+        const int r33_b[9] = {124, 16, 0, 0, 0, 0, 0, 0, 0}; /* b1 16: a silence row */
+        mbe_ambe2450_pack(r33_b, ambe_d);
+        const int r33_rc = mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev);
+        memcpy(&r33_bits, &cur.w0, sizeof(r33_bits));
+        const int restored = fesetround(saved);
+        assert(restored == 0);
+        (void)restored;
+        if (reset_bits != MBE_AMBE_SILENCE_W0_BITS || dstar_rc != 0 || dstar_L != MBE_AMBE_SILENCE_L
+            || dstar_bits != MBE_AMBE_SILENCE_W0_BITS || r33_rc != 0 || cur.L != MBE_AMBE2450_SILENCE_L
+            || r33_bits != MBE_AMBE_SILENCE_W0_BITS) {
+            printf("silence pitch, mode %d: reset %08x, D-STAR b0 124 %08x (rc %d, L %d), rate 33 %08x (rc %d, L %d)\n",
+                   m, (unsigned)reset_bits, (unsigned)dstar_bits, dstar_rc, dstar_L, (unsigned)r33_bits, r33_rc, cur.L);
+            assert(0);
+        }
+        ++ran;
+    }
+    assert(ran >= 1);
+    printf("silence pitch stored by its bits in %d rounding modes\n", ran);
+}
+
 int
 main(void) {
+    test_silence_pitch_in_any_rounding();
     test_ambe2450_layout();
     test_ambe2450_prba_reconstruction();
     test_ambe2450_pitch_law();
