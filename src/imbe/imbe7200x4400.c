@@ -771,7 +771,7 @@ mbe_eccImbe7200x4400Data(char imbe_fr[8][23], char* imbe_d) {
  * (an earlier reading, which looked for one amplitude, found none and left
  * them as decoded; that the others are silent and the pitch held cannot be
  * seen on a steady tone whose other harmonics are small), under a dominance
- * limit of their own (IMBE_TONE_SHARE_PROGRESS). The rows are sorted by b0,
+ * limit of their own (IMBE_TONE_SHARE_PROGRESS_*). The rows are sorted by b0,
  * and imbe_tone_first_row indexes them by it.
  */
 /* A row's kind: a tone at one amplitude (DTMF, KNOX, single tones) or a
@@ -967,10 +967,15 @@ mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int
 }
 
 /* Others over tone: a frame passes a row when the rms of its other decoded
- * magnitudes is under a share of the rms of the tone's. For a dual tone: DVSI's
- * tone frames reach at most 0.296 (99.9% under 0.242) and the frames of the
- * speech vectors whose (b0, b1) is a dual tone's start at 0.482. */
-#define IMBE_TONE_SHARE_DUAL     0.375
+ * magnitudes is under a share of the rms of the tone's, a fraction num / den
+ * (imbe_tone_word()). For a dual tone: the loud tone frames of DVSI's tone
+ * vectors that the first study selected (docs/dvsi-parity.md, "P25 tones sent
+ * as voice frames") reach at most 0.296 (99.9% under 0.242), and the frames of
+ * the speech vectors whose (b0, b1) is a dual tone's start at 0.482. DVSI's
+ * 2016 vector sets favour the tone path up to 0.3634 on sampled frames and do
+ * not support a lower limit ("December 2026: DVSI's 2016 P25 vector sets"). */
+#define IMBE_TONE_SHARE_DUAL_NUM     3u /* 0.375 = 3 / 8 */
+#define IMBE_TONE_SHARE_DUAL_DEN     8u
 /* For a single tone, whose pairs also hold speech frames of high voices with a
  * dominant fundamental. On the isolated speech frames of the 25 development and
  * validation vectors that pass a single-tone row, those with a share up to
@@ -979,7 +984,8 @@ mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int
  * every case, with one exception at 0.0289: the limit lies between, not at a
  * clean split. 98.9% of the single-tone frames of DVSI's tone vectors lie under
  * it (median 0.003). */
-#define IMBE_TONE_SHARE_SINGLE   0.0235
+#define IMBE_TONE_SHARE_SINGLE_NUM   47u /* 0.0235 = 47 / 2000 */
+#define IMBE_TONE_SHARE_SINGLE_DEN   2000u
 /* For a call-progress tone (IMBE_TONE_PROGRESS), between the shares of the
  * frames DVSI's decoder plays as tones and of those it plays as speech, found
  * by forcing single speech frames of DVSI's development and validation
@@ -987,11 +993,12 @@ mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int
  * at a time (docs/dvsi-parity.md, "P25 tones sent as voice frames"): six play
  * as tones at shares of 0.228 to 0.316, two as speech at 0.353 and 0.365; the
  * dual tones' 0.375 would take both. */
-#define IMBE_TONE_SHARE_PROGRESS 0.33
+#define IMBE_TONE_SHARE_PROGRESS_NUM 33u /* 0.33 = 33 / 100 */
+#define IMBE_TONE_SHARE_PROGRESS_DEN 100u
 /* The word a tone frame's decode leaves in the otherwise unused Vl[0] (Vl is
  * indexed from 1, and P25 keeps nothing there): the flag, b0 in bits 16-23,
  * l2 in bits 8-15 and l1 in bits 0-7. */
-#define IMBE_TONE_FLAG           (1 << 24)
+#define IMBE_TONE_FLAG               (1 << 24)
 
 /* The frame's voicing word as transmitted, band 1 the most significant bit:
  * band j holds harmonics 3j - 2 .. 3j, the last band the rest
@@ -1027,18 +1034,6 @@ imbe_voicing_word(const mbe_parms* mp) {
     return word;
 }
 
-/* A decoded magnitude squared, in double, or -1 for one that is not finite
- * (a caller's history can make it so; read from the bit pattern). */
-static double
-imbe_power(const float* magnitude) {
-    uint32_t bits;
-    memcpy(&bits, magnitude, sizeof(bits));
-    if ((bits & UINT32_C(0x7FFFFFFF)) >= UINT32_C(0x7F800000)) {
-        return -1.0;
-    }
-    return (double)*magnitude * (double)*magnitude;
-}
-
 /* A positive, finite float that is not subnormal, read from its bit pattern
  * (fast-math folds isfinite()), as the synthesis reads a magnitude
  * (positive_normal() in mbe_subframe.c): anything else is no magnitude. */
@@ -1049,29 +1044,205 @@ imbe_positive_normal(const float* x) {
     return bits - UINT32_C(0x00800000) < UINT32_C(0x7F000000);
 }
 
-/* The share of the other harmonics against the tone's, squared: the mean of
- * M_l^2 over the other harmonics over its mean over the tone's (one harmonic
- * for a single tone); -1 if a magnitude is not finite or the tone's are 0. */
-static double
-imbe_tone_share2(const mbe_parms* mp, int l1, int l2) {
-    double tone = 0.0, others = 0.0;
-    int tones = 0;
+/*
+ * Sums of squared binary32 magnitudes, held exactly as integers in units of
+ * 2^-298 (the square of the smallest subnormal, 2^-149) in 18 limbs of 32
+ * bits, least significant first, each limb a 64-bit count whose carries are
+ * not yet propagated. A finite |M| = m 2^q, m < 2^24 its significand with the
+ * leading bit, q in [-149, 104] the exponent of its last place, squares to
+ * m^2 2^2q: m^2 < 2^48 at bit 2q + 298, in [0, 506], so it adds a piece under
+ * 2^32 to each of the limbs (2q + 298) / 32 .. that + 2 <= 17. A limb sums at
+ * most 56 pieces, under 2^38. Pieces went to the limbs lo..hi only.
+ */
+#define IMBE_EXACT_LIMBS 18
+
+struct imbe_exact {
+    uint64_t limb[IMBE_EXACT_LIMBS];
+    unsigned lo;
+    unsigned hi;
+};
+
+static void
+imbe_exact_clear(struct imbe_exact* a) {
+    memset(a->limb, 0, sizeof(a->limb));
+    a->lo = IMBE_EXACT_LIMBS;
+    a->hi = 0u;
+}
+
+/* a += M^2 for a finite magnitude's bit pattern (its sign ignored). */
+static void
+imbe_exact_add_square(struct imbe_exact* a, uint32_t bits) {
+    const uint32_t biased = (bits >> 23) & 0xFFu;
+    const uint64_t m = (uint64_t)((bits & UINT32_C(0x007FFFFF)) | ((biased != 0u) ? UINT32_C(0x00800000) : 0u));
+    if (m == 0u) {
+        return;
+    }
+    /* 2q + 298: q = biased - 150 for a normal number, -149 for a subnormal one. */
+    const unsigned at = (biased != 0u) ? (2u * biased) - 2u : 0u;
+    const uint64_t square = m * m;
+    const unsigned i = at / 32u, shift = at % 32u;
+    a->limb[i] += (square << shift) & UINT32_C(0xFFFFFFFF);
+    a->limb[i + 1u] += (square >> (32u - shift)) & UINT32_C(0xFFFFFFFF);
+    a->limb[i + 2u] += (shift == 0u) ? 0u : (square >> (64u - shift));
+    a->lo = (i < a->lo) ? i : a->lo;
+    a->hi = (i + 2u > a->hi) ? i + 2u : a->hi;
+}
+
+/* The exact sum of M_l^2 over l = 1..L, read from the stored bit patterns
+ * (fast-math cannot reorder it, x87 cannot keep it wider, denormals-are-zero
+ * cannot drop a subnormal). Every magnitude 1..L must be finite: it runs only
+ * where imbe_tone_bounded() left a row open, which it does only after reading
+ * every magnitude under its cutoff, and a magnitude that is not finite
+ * (biased exponent 255) failed the row there. */
+static void
+imbe_tone_total(const mbe_parms* mp, struct imbe_exact* all) {
+    imbe_exact_clear(all);
     for (int l = 1; l <= mp->L; l++) {
-        const double power = imbe_power(&mp->Ml[l]);
-        if (power < 0.0) {
-            return -1.0;
-        }
-        if (l == l1 || l == l2) {
-            tone += power;
-            tones++;
-        } else {
-            others += power;
-        }
+        uint32_t bits;
+        memcpy(&bits, &mp->Ml[l], sizeof(bits));
+        imbe_exact_add_square(all, bits & UINT32_C(0x7FFFFFFF));
     }
-    if (!(tone > 0.0)) {
-        return -1.0;
+}
+
+/*
+ * The tone test of a row, c_o others < c_t tone with c_o = n_t den^2 and
+ * c_t = num^2 (L - n_t) (imbe_tone_word()), on the exact sums. Limb by limb
+ * the difference d_i = c_o others_i - c_t tone_i lies within +-2^61 (c_o and
+ * c_t under 2^23); the carries run upward with floor division, and the sum is
+ * negative exactly when the last carry is. Under limb lo every d_i is 0 and
+ * the carry 0; over limb hi every d_i is 0, and a carry only keeps its sign,
+ * so the carry out of limb hi decides. Equality does not pass.
+ */
+static int
+imbe_tone_dominates(const mbe_parms* mp, const struct imbe_exact* all, int l1, int l2, int64_t c_o, int64_t c_t) {
+    struct imbe_exact tone;
+    uint32_t bits;
+    imbe_exact_clear(&tone);
+    memcpy(&bits, &mp->Ml[l1], sizeof(bits));
+    imbe_exact_add_square(&tone, bits & UINT32_C(0x7FFFFFFF));
+    if (l2 != l1) {
+        memcpy(&bits, &mp->Ml[l2], sizeof(bits));
+        imbe_exact_add_square(&tone, bits & UINT32_C(0x7FFFFFFF));
     }
-    return (others / (double)(mp->L - tones)) / (tone / (double)tones);
+    int64_t carry = 0;
+    for (unsigned i = all->lo; i <= all->hi && i < IMBE_EXACT_LIMBS; i++) {
+        /* all_i counts tone_i's pieces too: all_i - tone_i >= 0, under 2^38. */
+        const int64_t v = carry + (c_o * (int64_t)(all->limb[i] - tone.limb[i])) - (c_t * (int64_t)tone.limb[i]);
+        carry = (v - (v & INT64_C(0xFFFFFFFF))) / INT64_C(0x100000000);
+    }
+    return carry < 0;
+}
+
+/* Integer bounds on sums of squared magnitudes in units of u^2,
+ * u = 2^(top - 139) (top the larger tone magnitude's biased exponent, so u is
+ * 2^-12 of that magnitude's power of two): each magnitude's x = floor(|M| / u)
+ * from its bits gives x^2 <= M^2 / u^2 < (x + 1)^2, and a zero magnitude 0, so
+ * a sum lies in [sum of x^2, sum of x^2 + 2 sum of x + count of nonzero]. */
+struct imbe_tone_bound {
+    uint64_t squares;
+    uint64_t sum;
+    uint64_t nonzero;
+};
+
+/* x for the bit pattern `bits` (sign cleared, finite, biased exponent at most
+ * top + 2): |M| / u = m 2^(e - top - 11), m the significand with its leading
+ * bit and e = max(biased, 1), a right shift of 9 or more, so x < 2^15. */
+static uint32_t
+imbe_tone_bound_x(uint32_t bits, uint32_t top) {
+    const uint32_t biased = bits >> 23;
+    const uint32_t m = (bits & UINT32_C(0x007FFFFF)) | ((biased != 0u) ? UINT32_C(0x00800000) : 0u);
+    const uint32_t shift = top + 11u - ((biased != 0u) ? biased : 1u);
+    return (shift < 24u) ? (m >> shift) : 0u;
+}
+
+static void
+imbe_tone_bound_add(struct imbe_tone_bound* b, uint32_t bits, uint32_t top) {
+    const uint64_t x = imbe_tone_bound_x(bits, top);
+    b->squares += x * x;
+    b->sum += x;
+    b->nonzero += (bits != 0u) ? 1u : 0u;
+}
+
+/*
+ * The tone test decided on integer bounds where they suffice: 1 passes, 0
+ * fails, -1 undecided (the exact test decides). An off-tone magnitude 8 times
+ * the tone's power of two or more (biased exponent top + 3 or more) fails the
+ * row: then others >= 2^(2E + 6) and tone < n_t 2^(2E + 2), E = top - 127,
+ * and passing would need (num / den)^2 (L - n_t) > 16, while every limit is
+ * under 0.38 and L <= 56. A magnitude that is not finite (biased exponent
+ * 255) fails the row too, so the exact sums see finite magnitudes only
+ * (imbe_tone_total()). Otherwise every x
+ * is under 2^15, so a sum's upper bound is under 56 x 2^30 + 56 x 2^16 + 56
+ * < 2^36, and with c_o and c_t under 2^23 every product is under 2^59: the
+ * row passes when c_o others_hi < c_t tone_lo and fails when
+ * c_o others_lo >= c_t tone_hi.
+ */
+static int
+imbe_tone_bounded(const mbe_parms* mp, int l1, int l2, int64_t c_o, int64_t c_t) {
+    uint32_t b1, b2;
+    memcpy(&b1, &mp->Ml[l1], sizeof(b1));
+    memcpy(&b2, &mp->Ml[l2], sizeof(b2));
+    /* positive normal (imbe_tone_row_fits()): the larger bits, the larger value */
+    const uint32_t top = ((b1 > b2) ? b1 : b2) >> 23;
+    const uint32_t too_large = (top + 3u < 255u) ? top + 3u : 255u;
+    struct imbe_tone_bound all = {0u, 0u, 0u}, tone = {0u, 0u, 0u};
+    for (int l = 1; l <= mp->L; l++) {
+        uint32_t bits;
+        memcpy(&bits, &mp->Ml[l], sizeof(bits));
+        bits &= UINT32_C(0x7FFFFFFF);
+        if ((bits >> 23) >= too_large) {
+            return 0;
+        }
+        imbe_tone_bound_add(&all, bits, top);
+    }
+    imbe_tone_bound_add(&tone, b1, top);
+    if (l2 != l1) {
+        imbe_tone_bound_add(&tone, b2, top);
+    }
+    const uint64_t o_lo = all.squares - tone.squares;
+    const uint64_t o_hi = o_lo + (2u * (all.sum - tone.sum)) + (all.nonzero - tone.nonzero);
+    const uint64_t t_lo = tone.squares;
+    const uint64_t t_hi = t_lo + (2u * tone.sum) + tone.nonzero;
+    if ((uint64_t)c_o * o_hi < (uint64_t)c_t * t_lo) {
+        return 1;
+    }
+    return ((uint64_t)c_o * o_lo >= (uint64_t)c_t * t_hi) ? 0 : -1;
+}
+
+/*
+ * The coefficients of the tone test c_o others < c_t tone for a row of
+ * harmonics l1 and l2 (a single tone where they are equal) in a model of L
+ * harmonics: its limit num / den is a call-progress row's
+ * (IMBE_TONE_SHARE_PROGRESS_*) if `progress`, otherwise a single tone's
+ * (IMBE_TONE_SHARE_SINGLE_*) or a dual tone's (IMBE_TONE_SHARE_DUAL_*), and
+ * c_o = n_t den^2, c_t = num^2 (L - n_t), n_t the tone's harmonics (1 or 2).
+ * These three limits are the ones imbe_tone_bounded()'s proof covers; with
+ * L <= 56 both coefficients are under 2^23.
+ */
+static void
+imbe_tone_coefficients(int progress, int l1, int l2, int L, int64_t* c_o, int64_t* c_t) {
+    const int tones = (l1 == l2) ? 1 : 2;
+    uint32_t num = IMBE_TONE_SHARE_DUAL_NUM, den = IMBE_TONE_SHARE_DUAL_DEN;
+    if (progress) {
+        num = IMBE_TONE_SHARE_PROGRESS_NUM;
+        den = IMBE_TONE_SHARE_PROGRESS_DEN;
+    } else if (tones == 1) {
+        num = IMBE_TONE_SHARE_SINGLE_NUM;
+        den = IMBE_TONE_SHARE_SINGLE_DEN;
+    }
+    *c_o = (int64_t)tones * den * den;
+    *c_t = (int64_t)num * num * (L - tones);
+}
+
+int
+mbe_imbe4400_tone_bounded(const mbe_parms* mp, int l1, int l2, int progress) {
+    if (mp == NULL || mp->L < 9 || mp->L > 56 || l1 < 1 || l1 > l2 || l2 > mp->L || !imbe_positive_normal(&mp->Ml[l1])
+        || !imbe_positive_normal(&mp->Ml[l2])) {
+        return -2;
+    }
+    int64_t c_o, c_t;
+    imbe_tone_coefficients(progress != 0, l1, l2, mp->L, &c_o, &c_t);
+    return imbe_tone_bounded(mp, l1, l2, c_o, c_t);
 }
 
 /* P25's pitch codes in groups of four: the codes 4k - 40 .. 4k - 37 of one
@@ -1111,38 +1282,6 @@ imbe_tone_scan(int b0, unsigned* first, unsigned* end) {
     return *first < *end;
 }
 
-/*
- * The tone a decoded P25 voice frame carries, as the word to keep in Vl[0], or
- * 0: among the rows tested at the frame's pitch code (its own code's, and the
- * call-progress rows of its group, imbe_tone_row_tested()) whose voicing word
- * is the frame's, whose harmonics are within L and whose tone magnitudes are
- * positive, finite and normal (imbe_positive_normal()), the one whose tone
- * harmonics dominate most, if the others' rms is under the row's share of the
- * tone's (IMBE_TONE_SHARE_PROGRESS, IMBE_TONE_SHARE_DUAL,
- * IMBE_TONE_SHARE_SINGLE; decoded magnitudes, before enhancement). The word
- * holds the frame's own code, whichever code of the group the row's is: the
- * tone plays at the frame's pitch (on DVSI's decodes the two components lie at
- * the frame's harmonics), and imbe4400_take_tone() finds the model at that
- * code's pitch. The rows of one pair are all dual or all single tones. Every
- * voice frame passes here, so a code whose group holds no row returns after
- * one lookup and the scan covers only the rows the index gives for the
- * group's codes (each row's code still checked, so an index that is off can
- * drop a row but never add one). The synthesis runs it again on the model a
- * word sits in (imbe4400_take_tone()): one body, not inlined, so that the two
- * runs on the same model give the same word in every build (fast-math or x87
- * could round an inlined copy otherwise).
- */
-/* The dominance limit of a row: its kind's, a call-progress row's
- * (IMBE_TONE_SHARE_PROGRESS), a single tone's (IMBE_TONE_SHARE_SINGLE) or a
- * dual tone's (IMBE_TONE_SHARE_DUAL). */
-static double
-imbe_tone_limit(const struct imbe_tone_row* row) {
-    if (row->kind == IMBE_TONE_PROGRESS) {
-        return IMBE_TONE_SHARE_PROGRESS;
-    }
-    return (row->l1 == row->l2) ? IMBE_TONE_SHARE_SINGLE : IMBE_TONE_SHARE_DUAL;
-}
-
 /* Whether a row is one the frame at pitch code b0 with voicing word `word`
  * can pass: tested at that code (imbe_tone_row_tested()), of that word, its
  * harmonics within L and their decoded magnitudes positive, finite and
@@ -1153,6 +1292,31 @@ imbe_tone_row_fits(const struct imbe_tone_row* row, const mbe_parms* mp, int b0,
            && imbe_positive_normal(&mp->Ml[row->l1]) && imbe_positive_normal(&mp->Ml[row->l2]);
 }
 
+/*
+ * The tone a decoded P25 voice frame carries, as the word to keep in Vl[0], or
+ * 0: among the rows tested at the frame's pitch code (its own code's, and the
+ * call-progress rows of its group, imbe_tone_row_tested()) whose voicing word
+ * is the frame's, whose harmonics are within L and whose tone magnitudes are
+ * positive, finite and normal (imbe_positive_normal()), the one whose others'
+ * rms is under the row's share of the tone's (IMBE_TONE_SHARE_PROGRESS_*,
+ * IMBE_TONE_SHARE_DUAL_*, IMBE_TONE_SHARE_SINGLE_*; decoded magnitudes, before
+ * enhancement): others / n_o < (num / den)^2 tone / n_t, n_t the tone's
+ * harmonics (1 or 2) and n_o = L - n_t, decided exactly on the stored
+ * magnitudes as c_o others < c_t tone, c_o = n_t den^2 and c_t = num^2 n_o
+ * (imbe_tone_coefficients(); imbe_tone_bounded(), then imbe_tone_dominates() where the bounds leave it
+ * open). The word holds the frame's own code, whichever code of the group the
+ * row's is: the tone plays at the frame's pitch (on DVSI's decodes the two
+ * components lie at the frame's harmonics), and imbe4400_take_tone() finds the
+ * model at that code's pitch. The rows of one pair are all dual or all single
+ * tones. Every voice frame passes here, so a code whose group holds no row
+ * returns after one lookup and the scan covers only the rows the index gives
+ * for the group's codes (each row's code still checked, so an index that is
+ * off can drop a row but never add one). The synthesis runs it again on the
+ * model a word sits in (imbe4400_take_tone()): one body, not inlined, so that
+ * the two runs on the same model give the same word; the test reads the
+ * magnitudes' bits and computes no float, so a model gives the same word in
+ * every build.
+ */
 static MBE_NOINLINE int
 imbe_tone_word(const mbe_parms* mp, int b0) {
     unsigned first, end;
@@ -1160,21 +1324,35 @@ imbe_tone_word(const mbe_parms* mp, int b0) {
         return 0;
     }
     const unsigned word = imbe_voicing_word(mp);
-    double best = -1.0;
-    int found = 0;
+    /* At most one row passes: the rows that fit one model at once are single
+     * tones (test_p25_tones pins it), and two single rows a and b cannot both
+     * pass, since each one's magnitude squared is part of the other's others:
+     * M_b^2 < s (L - 1) M_a^2 and M_a^2 < s (L - 1) M_b^2 with
+     * s (L - 1) <= 0.0235^2 x 55 < 1. The first row that passes is the one of
+     * the lowest share. At most one row needs the exact sums, too: of two
+     * single rows, the one whose magnitude is not the larger fails on the
+     * bounds (imbe_tone_bounded()), by the exponent cutoff or, with x its x
+     * and x' >= x >= 2^12 the other's, by o_lo >= x'^2 >= x^2 against
+     * t_hi = (x + 1)^2 < 1.01 x^2 and c_t / c_o < 0.031 (test_p25_tones pins
+     * it). So the sums are built where a row is left open, and not kept. */
     for (unsigned i = first; i < end; i++) {
         const struct imbe_tone_row* row = &imbe_tone_rows[i];
         if (!imbe_tone_row_fits(row, mp, b0, word)) {
             continue;
         }
-        const double limit = imbe_tone_limit(row);
-        const double share = imbe_tone_share2(mp, row->l1, row->l2);
-        if (share >= 0.0 && share < limit * limit && (found == 0 || share < best)) {
-            best = share;
-            found = IMBE_TONE_FLAG | (b0 << 16) | (row->l2 << 8) | row->l1;
+        int64_t c_o, c_t;
+        imbe_tone_coefficients(row->kind == IMBE_TONE_PROGRESS, row->l1, row->l2, mp->L, &c_o, &c_t);
+        int passes = imbe_tone_bounded(mp, row->l1, row->l2, c_o, c_t);
+        if (passes < 0) {
+            struct imbe_exact all;
+            imbe_tone_total(mp, &all);
+            passes = imbe_tone_dominates(mp, &all, row->l1, row->l2, c_o, c_t);
+        }
+        if (passes) {
+            return IMBE_TONE_FLAG | (b0 << 16) | (row->l2 << 8) | row->l1;
         }
     }
-    return found;
+    return 0;
 }
 
 /*
