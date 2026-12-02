@@ -131,13 +131,19 @@ test_comfort(void) {
     mbe_synthesizeComfortNoisef(NULL);
 }
 
+/* Equation 112's two error-rate thresholds as stored floats, compared with a
+ * stored rate as floats in every build (a constant 0.0125f is 0.0125 itself
+ * where float constants are evaluated wider). */
+static const float reference_rate_low = 0.005f;
+static const float reference_rate_entry = 0.0125f;
+
 static double
 reference_threshold(const mbe_parms* current, double energy) {
-    if (current->errorRate <= 0.005f && current->errorCountTotal <= 4) {
+    if (current->errorRate <= reference_rate_low && current->errorCountTotal <= 4) {
         return DBL_MAX;
     }
     const double power = pow(energy, 3.0 / 8.0);
-    if (current->errorRate <= 0.0125f && current->errorCount4 == 0) {
+    if (current->errorRate <= reference_rate_entry && current->errorCount4 == 0) {
         return 45.255 * power / exp(277.26 * current->errorRate);
     }
     return 1.414 * power;
@@ -218,6 +224,22 @@ test_threshold_boundaries(void) {
     assert(gained.Vl[1] == 0);
     assert(gained.Vl[2] == 0);
     assert(gained.Vl[3] == 1);
+
+    /* The two branches at the entry rate itself, where they part by a few
+     * thousandths: at 0.0125f the gain branch's 90.509 leaves a 90.5 band
+     * unvoiced, one float above it the other branch's 90.496 voices it. */
+    mbe_parms entry;
+    for (int above = 0; above <= 1; ++above) {
+        new_model(&entry);
+        entry.errorRate = above ? nextafterf(0.0125f, 1.0f) : 0.0125f;
+        entry.errorCountTotal = 5;
+        entry.errorCount4 = 0;
+        entry.L = 1;
+        entry.Vl[1] = 0;
+        entry.Ml[1] = 90.5f;
+        mbe_applyAdaptiveSmoothingWithRm0(&entry, &previous, 65536.0f);
+        assert(entry.Vl[1] == above);
+    }
 
     current.errorRate = 0.0125f;
     current.errorCountTotal = 4;
@@ -327,8 +349,21 @@ test_invalid_smoothing(void) {
     assert(!mbe_isMaxFrameRepeat(NULL));
 }
 
+/* The project's GCC builds evaluate a float constant as a float
+ * (-fexcess-precision=fast, CMakeLists.txt). Where floats are evaluated wider
+ * (x87) and that option is missing or overridden, 0.0125f is read as 0.0125
+ * itself and a stored 0.0125f compares above it. */
+static void
+test_float_constant_evaluation(void) {
+    volatile float stored = 0.0125f;
+    const float value = stored;
+    assert(!(value > 0.0125f));
+    assert(!(value < 0.0125f));
+}
+
 int
 main(void) {
+    test_float_constant_evaluation();
     test_lcg();
     test_seed_reduction();
     test_overlap();

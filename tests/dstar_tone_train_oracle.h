@@ -76,8 +76,10 @@ oracle_bits(const float* x) {
  * rounding edge in exact arithmetic, far beyond binary64's error here. */
 static void
 oracle_law(int b0, float* f0, float* w0) {
-    const double offset = (double)MBE_AMBE2400_LOG2_F0_OFFSET;
-    const double slope = (double)MBE_AMBE2400_LOG2_F0_SLOPE;
+    /* Each through float first: the constants are binary32, and where float
+     * constants are evaluated wider their spelling is the decimal itself. */
+    const double offset = (double)(float)MBE_AMBE2400_LOG2_F0_OFFSET;
+    const double slope = (double)(float)MBE_AMBE2400_LOG2_F0_SLOPE;
     *f0 = (float)exp2(offset - (slope * ((double)b0 + 0.5)));
     *w0 = (float)(2.0 * M_PI * (double)*f0);
 }

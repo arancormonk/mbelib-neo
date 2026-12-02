@@ -30,8 +30,12 @@
 /** Default amplitude threshold (Algorithm #115). */
 #define MBE_DEFAULT_AMPLITUDE_THRESHOLD 20480
 
-/** Error rate threshold for smoothing entry (Algorithm #112). */
-#define MBE_ERROR_THRESHOLD_ENTRY       0.0125f
+/** Error rate threshold for smoothing entry (Algorithm #112): 0.0125 as the
+ * float it is (0x3c4ccccd), written out. A rate stored at that float is not
+ * above it; the spelling 0.0125f is 0.0125 itself where float constants are
+ * evaluated wider (ISO C's excess precision on x87), and the same rate was
+ * then above it there. */
+#define MBE_ERROR_THRESHOLD_ENTRY       0.012500000186264514923095703125f
 
 /** Low error rate threshold (Algorithm #112). */
 #define MBE_ERROR_THRESHOLD_LOW         0.005f

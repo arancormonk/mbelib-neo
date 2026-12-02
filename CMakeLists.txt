@@ -1,7 +1,7 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 cmake_minimum_required(VERSION 3.20)
 
-project(mbelib-neo VERSION 2.6.13 LANGUAGES C)
+project(mbelib-neo VERSION 2.6.14 LANGUAGES C)
 if(POLICY CMP0083)
     cmake_policy(SET CMP0083 NEW)
 endif()
@@ -9,6 +9,11 @@ endif()
 # Language and build defaults
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+# C99 with the platform's extensions (gnu99 on GCC and Clang) for this
+# project's own targets, whatever CMAKE_C_EXTENSIONS a parent project or the
+# command line sets: the sources use <math.h>'s M_PI and M_SQRT2, which strict
+# ISO C hides. Nothing of it reaches an installed consumer.
+set(CMAKE_C_EXTENSIONS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 include(CheckCCompilerFlag)
@@ -159,6 +164,25 @@ if(
 )
     add_compile_options($<$<CONFIG:Debug>:-ffp-contract=off>)
 endif()
+
+# GCC's evaluation of float constants pinned to the mode every configuration
+# is tested in: -fexcess-precision=fast, GCC's default for the GNU dialects.
+# Under -fexcess-precision=standard (also GCC's default for an ISO -std=c99),
+# FLT_EVAL_METHOD 2 targets (x87) read a float constant such as 0.0125f as the
+# decimal itself, so a stored float equal to the constant compares above or
+# below it there, and computations that must agree by bits (encoder and
+# decoder, a decision on caller state, a test's pinned value) part. A
+# directory option of this project's targets: it follows CMAKE_C_FLAGS on
+# their command lines, so a -fexcess-precision=standard there is overridden,
+# and it is no interface option of the installed targets. Written with
+# SHELL:, so that a plain -fexcess-precision=fast in a parent's
+# add_compile_options() does not make CMake drop it as a repeat; any
+# -fexcess-precision= there can still override it (docs/build-installation.md),
+# which test_adaptive_equations shows in the 32-bit x87 builds. It changes no
+# code where FLT_EVAL_METHOD is 0 (x86-64 SSE, ARM, AArch64). Sources compiled
+# outside this project's CMake get no pin. Clang reads a lone float constant
+# as a float in every mode; MSVC has no such option.
+add_compile_options($<$<C_COMPILER_ID:GNU>:SHELL:-fexcess-precision=fast>)
 
 set(_mbelib_release_like_config
     "$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>"
@@ -772,12 +796,14 @@ else()
         # pffft-neo uses a separate AVX2 unit on MSVC, built as an object
         # library of its own with link-time code generation off, so that no
         # LTCG link carries its instructions into baseline code that runs
-        # before CPU selection. (As a source of the libraries it needed /GL-
-        # over their /GL, which MSVC reports as D9025.) Like the AVX2 kernel
-        # copies it takes /arch:AVX2 alone, never the native tuning (MSVC
-        # takes one /arch: per compile), and the libraries' definitions and
-        # include directories, so it sees PFFFT's configuration as pffft.c
-        # does.
+        # before CPU selection. Its IPO properties, in every configuration,
+        # keep CMake's /GL off it, and MSVC's /GL- a /GL that comes before it
+        # (CMAKE_C_FLAGS[_<CONFIG>], or the CL environment variable, which cl
+        # reads first; MSVC then reports D9025 for this unit alone). _CL_,
+        # which cl reads last, is not covered. Like the AVX2 kernel copies it
+        # takes /arch:AVX2 alone, never the native tuning (MSVC takes one
+        # /arch: per compile), and the libraries' definitions and include
+        # directories, so it sees PFFFT's configuration as pffft.c does.
         add_library(
             mbe-pffft-wide
             OBJECT
@@ -793,7 +819,10 @@ else()
             mbe-pffft-wide
             PRIVATE $<TARGET_PROPERTY:mbe-static,INCLUDE_DIRECTORIES>
         )
-        target_compile_options(mbe-pffft-wide PRIVATE /arch:AVX2)
+        target_compile_options(
+            mbe-pffft-wide
+            PRIVATE /arch:AVX2 $<$<C_COMPILER_ID:MSVC>:/GL->
+        )
         if(MBELIB_ENABLE_FAST_MATH AND _mbelib_target_fast_math_options)
             target_compile_options(
                 mbe-pffft-wide
@@ -809,6 +838,20 @@ else()
                 INTERPROCEDURAL_OPTIMIZATION_RELWITHDEBINFO OFF
                 INTERPROCEDURAL_OPTIMIZATION_MINSIZEREL OFF
         )
+        # And any other configuration this build defines (a custom one may
+        # have IPO on through CMAKE_INTERPROCEDURAL_OPTIMIZATION_<CONFIG>).
+        foreach(
+            _mbelib_wide_config
+            IN
+            LISTS CMAKE_CONFIGURATION_TYPES CMAKE_BUILD_TYPE
+        )
+            string(TOUPPER "${_mbelib_wide_config}" _mbelib_wide_config)
+            set_property(
+                TARGET mbe-pffft-wide
+                PROPERTY INTERPROCEDURAL_OPTIMIZATION_${_mbelib_wide_config} OFF
+            )
+        endforeach()
+        unset(_mbelib_wide_config)
         _mbelib_apply_hardening(mbe-pffft-wide)
         foreach(_target mbe-shared mbe-static)
             target_sources(${_target} PRIVATE $<TARGET_OBJECTS:mbe-pffft-wide>)
@@ -1095,12 +1138,15 @@ elseif(MBELIB_ENABLE_LTO)
             # mbe-static's objects are compiled with /GL in these
             # configurations, so every link of it is a link-time code
             # generation: the tests, tools and examples ask for /LTCG
-            # rather than have the linker find the /GL objects and restart.
-            # Build tree only: an installed consumer chooses its own link.
+            # rather than have the linker find the /GL objects and restart,
+            # with /INCREMENTAL:NO as CMake's own IPO link has it
+            # (RelWithDebInfo links incrementally by default, and /LTCG is not
+            # valid with /INCREMENTAL: LNK4075). Build tree only: an
+            # installed consumer chooses its own link.
             target_link_options(
                 mbe-static
                 INTERFACE
-                    "$<BUILD_INTERFACE:$<$<CONFIG:Release,RelWithDebInfo>:/LTCG>>"
+                    "$<BUILD_INTERFACE:$<$<CONFIG:Release,RelWithDebInfo>:/INCREMENTAL:NO;/LTCG>>"
             )
         endif()
     else()
@@ -1317,6 +1363,42 @@ if(MBELIB_BUILD_TESTS)
         )
     endif()
     add_test(NAME test_tetra_shared_api COMMAND test_tetra_shared_api)
+
+    # A caller of the public thresholds compiled apart from the library and,
+    # with GCC, in ISO C's excess-precision mode, which this project's own
+    # targets never use: it shows where float constants are evaluated wider
+    # (32-bit x87) that the macros are the floats they store.
+    add_executable(test_public_thresholds tests/test_public_thresholds.c)
+    target_link_libraries(
+        test_public_thresholds
+        PRIVATE ${MBELIB_EXEC_LINK_TGT}
+    )
+    target_include_directories(
+        test_public_thresholds
+        PRIVATE "${PROJECT_SOURCE_DIR}/include"
+    )
+    # A source option, so that it follows the target's options, the pin
+    # among them, and is not de-duplicated against an inherited
+    # -fexcess-precision=standard that comes before the pin. It depends on
+    # the compiler alone, never on the configuration (Xcode).
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        set_property(
+            SOURCE tests/test_public_thresholds.c
+            APPEND
+            PROPERTY COMPILE_OPTIONS -fexcess-precision=standard
+        )
+    endif()
+    if(_SAN_CFLAGS)
+        target_compile_options(test_public_thresholds PRIVATE ${_SAN_CFLAGS})
+    endif()
+    if(_SAN_LDFLAGS)
+        target_link_options(
+            test_public_thresholds
+            BEFORE
+            PRIVATE ${_SAN_LDFLAGS}
+        )
+    endif()
+    add_test(NAME test_public_thresholds COMMAND test_public_thresholds)
 
     add_executable(test_ecc tests/test_ecc.c)
     target_link_libraries(test_ecc PRIVATE ${MBELIB_EXEC_LINK_TGT})
@@ -2303,6 +2385,7 @@ if(MBELIB_BUILD_TESTS)
         test_assertions
         test_api
         test_tetra_shared_api
+        test_public_thresholds
         test_ecc
         test_ambe2400_encoder
         test_ambe2450_encoder

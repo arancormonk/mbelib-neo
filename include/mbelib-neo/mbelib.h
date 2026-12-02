@@ -1409,11 +1409,17 @@ MBE_API void mbe_floattoshort(const float* float_buf, short* aout_buf);
 /** Maximum consecutive frame repeats before muting. */
 #define MBE_MAX_FRAME_REPEATS     4
 
+/* The muting thresholds are written as the exact floats they store (0.0875f
+ * and 0.096f), so that a caller's comparison with a stored threshold agrees
+ * with mbe_requiresMuting() in every evaluation method: where float constants
+ * are evaluated wider than float (ISO C's excess precision on x87), 0.096f
+ * would read as 0.096 itself, below the float it stores. */
+
 /** IMBE muting threshold (8.75% error rate). */
-#define MBE_MUTING_THRESHOLD_IMBE 0.0875f
+#define MBE_MUTING_THRESHOLD_IMBE 0.087499998509883880615234375f
 
 /** AMBE muting threshold (9.6% error rate). */
-#define MBE_MUTING_THRESHOLD_AMBE 0.096f
+#define MBE_MUTING_THRESHOLD_AMBE 0.09600000083446502685546875f
 
 /**
  * @brief Check if frame should be muted due to excessive errors.

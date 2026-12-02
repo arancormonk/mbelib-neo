@@ -1167,6 +1167,13 @@ The CTest suite includes:
   `test_golden_pcm_sse2` and `test_golden_pcm_avx2` force either copy of a run-time AVX2 dispatch build
   and skip (exit 77) where the build or CPU cannot run it; `MBELIB_TEST_REQUIRE_AVX2=ON` makes the AVX2
   skip a failure
+- the public muting thresholds as the floats they store (`test_public_thresholds`): a caller built
+  apart from the library, with GCC in ISO C's excess-precision mode (`-fexcess-precision=standard`,
+  which the project's own targets never use), stores `MBE_MUTING_THRESHOLD_IMBE` and
+  `MBE_MUTING_THRESHOLD_AMBE` in a model and finds each neither above nor below its macro, as
+  `mbe_requiresMuting()` does, and the next float above it muting. It tells the two spellings apart
+  only where float constants are evaluated wider than float (the 32-bit x87 builds); with the
+  decimals 0.0875f or 0.096f it fails there
 - SIMD architecture detection checks, including where the AVX2 dispatch applies
 - run-time AVX2 dispatch (`test_cpu_dispatch`): the CPU probe against the compiler's CPU-feature
   runtime, the ISA selection rules, voiced oscillators that differ between SSE2 and AVX2 only within
@@ -1185,7 +1192,29 @@ The CTest suite includes:
   `-march` or `MBELIB_ENABLE_NATIVE=OFF` turns it off; and a portable Release keeps its AVX2 copies
   when only Debug targets AVX2; one build directory reconfigured for `-m32` or (Clang) AArch64 probes
   the architecture again; a universal `CMAKE_OSX_ARCHITECTURES` off Apple keeps the dispatch; and the
-  parent's `CMAKE_OSX_ARCHITECTURES` is forwarded. Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
+  parent's `CMAKE_OSX_ARCHITECTURES` is forwarded; with `CMAKE_C_EXTENSIONS=OFF` and `-std=c99` (and,
+  with GCC, `-fexcess-precision=standard`) in `CMAKE_C_FLAGS`, the library, a test, a tool and an
+  example still compile as GNU C99 and, with GCC, with `-fexcess-precision=fast` last, the installed
+  targets' files (found wherever the CMake version stages them) carry neither, a parent project's
+  own targets, declared before and after this one and linking either library, compile with the
+  dialect and excess-precision mode of a control target of the parent's that links nothing
+  (with GCC the parent's `CMAKE_C_FLAGS` ask for `-fexcess-precision=standard`, which the control
+  and every consumer must have last), and,
+  with GCC, `test_public_thresholds` has `-fexcess-precision=standard` last; with GCC, a
+  RelWithDebInfo (`-O2`) build of the static library with warnings as errors (GCC's `-O2` analysis
+  warns where `-O0` and `-O3` do not, and no other local configuration builds at `-O2`; skipped, with a note,
+  when the compiler command has flags of its own, which can turn those warnings off); and, with
+  GNU-style Clang only, a build with `-ffp-eval-method=double` in `CMAKE_C_FLAGS` builds and runs
+  `test_output_clip` (a bound spelled as an expression of float constants lies one float off the
+  library's limit there). It is skipped, with a note, when the compiler command has flags of its
+  own (an argument in `CMAKE_C_COMPILER_ARG1` that begins with `-`; a launcher and its compiler,
+  `ccache clang`, are forwarded) or, with `-std=gnu99` and `-ffp-eval-method=double`, cannot
+  compile a unit that requires `FLT_EVAL_METHOD` 1; once that unit compiles, a failure of the
+  configure, the build or the test fails the scenario.
+  That one build has warnings as errors off: it checks run-time behaviour, and Clang's
+  `-Wabsolute-value` under `-ffp-eval-method=double` fires on `fabsf()` of float expressions
+  on main, so warnings as errors stay on in every other build.
+  Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
   are removed from the nested configures' environment
 - quality-tool filesystem helper checks (`test_quality_fs`, built with `MBELIB_BUILD_TOOLS=ON`)
 - quality-tool CLI alignment, accepted/rejected frame widths, and private output

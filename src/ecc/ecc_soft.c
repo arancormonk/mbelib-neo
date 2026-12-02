@@ -34,6 +34,12 @@ soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code)
         return MBE_STATUS_INVALID_ARGUMENT;
     }
     const int width = code->width;
+    /* The hard words below hold 1 to 23 bits. Stated here, the bound also
+     * shows GCC that the loop writes the bits the hard decoder reads: without
+     * it GCC 12 to 16 at -O2 find hard_in possibly uninitialized. */
+    if (width < 1 || width > 23) {
+        return MBE_STATUS_INVALID_ARGUMENT;
+    }
     int status = mbe_validate_soft_bits(in, (size_t)width);
     if (status < 0) {
         return status;
