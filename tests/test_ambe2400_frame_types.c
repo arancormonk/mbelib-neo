@@ -4337,16 +4337,37 @@ expected_energy(float prior, float rm0) {
     return (energy < MBE_MIN_LOCAL_ENERGY) ? MBE_MIN_LOCAL_ENERGY : energy;
 }
 
-/* Whether the library forms eq 111 as this test writes it: not under
- * fast-math, and not where a natively tuned library contracts its multiply-add
- * (MBELIB_TEST_LIBRARY_NATIVE_FMA), which the test, compiled for the default
- * target, does not; there the test's energy is compared within 8 float
- * epsilons of its magnitude. */
+/* Whether the library may contract eq 111's multiply-adds: under fast-math,
+ * or where a natively tuned library targets FMA (MBELIB_TEST_LIBRARY_NATIVE_FMA;
+ * the test, compiled for the default target, does not contract). */
 #if K_LIBRARY_FAST_MATH || defined(MBELIB_TEST_LIBRARY_NATIVE_FMA)
-#define K_ENERGY_AS_WRITTEN 0
+#define K_LIBRARY_MAY_CONTRACT 1
 #else
-#define K_ENERGY_AS_WRITTEN 1
+#define K_LIBRARY_MAY_CONTRACT 0
 #endif
+
+/* Whether the library's energy is eq 111 from `prior` and `rm0`, bit for bit:
+ * as written (expected_energy()) or, where the library may contract it, with
+ * one of its two products fused into the sum, the other rounded first. */
+static int
+energy_is_eq_111(float got, float prior, float rm0) {
+    if (same_float_bits(got, expected_energy(prior, rm0))) {
+        return 1;
+    }
+#if K_LIBRARY_MAY_CONTRACT
+    const float p = (prior < MBE_MIN_LOCAL_ENERGY) ? MBE_DEFAULT_LOCAL_ENERGY : prior;
+    const float fused[2] = {
+        fmaf(MBE_ENERGY_SMOOTH_ALPHA, p, mbe_round_to_float(MBE_ENERGY_SMOOTH_BETA * rm0)),
+        fmaf(MBE_ENERGY_SMOOTH_BETA, rm0, mbe_round_to_float(MBE_ENERGY_SMOOTH_ALPHA * p)),
+    };
+    for (int k = 0; k < 2; ++k) {
+        if (same_float_bits(got, (fused[k] < MBE_MIN_LOCAL_ENERGY) ? MBE_MIN_LOCAL_ENERGY : fused[k])) {
+            return 1;
+        }
+    }
+#endif
+    return 0;
+}
 
 /* A library float against the same quantity formed another way: bit for bit
  * where `exact`, else within 8 float epsilons of the expected magnitude. */
@@ -4442,6 +4463,48 @@ smoothing_case_frame(float out[160], const struct smoothing_case* c, struct trip
 }
 
 /*
+ * What a repeat of `c` plays: the model the smoothing with the voicing kept
+ * leaves (`keeping`), synthesized here with no further smoothing against the
+ * last synthesized frame before the call, its noise drawn from the current
+ * model's generator (the repeat is loaded into a copy of it); a lost frame
+ * plays it, and the
+ * first tone frame fades it out over its first 80 samples as the tone fades
+ * in (the tone from the phases the oracle starts it at). TIA-102.BABA's
+ * model (`ordinary`, more bands voiced) plays far from it over those samples.
+ */
+static void
+check_repeat_speech(const float out[160], const struct smoothing_case* c, const struct triple* base,
+                    const mbe_parms* keeping, const mbe_parms* ordinary) {
+    float speech[160], voiced_more[160];
+    mbe_parms model = *keeping, before = base->enh, other = *ordinary, other_before = base->enh;
+    model.noiseSeed = base->cur.noiseSeed;
+    other.noiseSeed = base->cur.noiseSeed;
+    mbe_synthesizeRepeatedSpeechStartf(speech, &model, &before, MBE_VOICED_SYNTHESIS_DVSI, MBE_SYNTHESIS_CONTINUES,
+                                       MBE_OUTPUT_LIMITED_FULL_SCALE);
+    mbe_synthesizeRepeatedSpeechStartf(voiced_more, &other, &other_before, MBE_VOICED_SYNTHESIS_DVSI,
+                                       MBE_SYNTHESIS_CONTINUES, MBE_OUTPUT_LIMITED_FULL_SCALE);
+    assert(span_rms(speech, 80) > 0.0 && far_apart(speech, voiced_more, 0, 80));
+    if (c->kind == SMOOTHED_LOST) {
+        if (!rendered_matches(out, speech, 160, K_LIBRARY_FAST_MATH)) {
+            printf("%s: not the repeated model with the voicing kept\n", c->what);
+            assert(0);
+        }
+        return;
+    }
+    char bits[49];
+    float plain[160];
+    mbe_parms tone_state = base->cur;
+    struct train_oracle train;
+    pack_tone(bits, 126, 32, 180);
+    oracle_tone_start(&tone_state, &base->prev, &base->enh, 32, &train);
+    dstar_path_tone(plain, bits, &tone_state, 32);
+    for (int n = 0; n < 160; ++n) {
+        const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
+        assert_close_sample(out[n], full_scale((gain * plain[n]) + ((1.0f - gain) * speech[n])), c->what, n);
+    }
+}
+
+/*
  * D-STAR's adaptive smoothing voices no band (docs/dvsi-parity.md, "Rate 33
  * and D-STAR: adaptive smoothing voices no band"; issue #240): TIA-102.BABA's
  * eqs 112-113 voice every band whose magnitude passes a threshold the error
@@ -4456,12 +4519,15 @@ smoothing_case_frame(float out[160], const struct smoothing_case* c, struct trip
  * the first tone frame after one (the repeated model's speech under the
  * tone). The model the call leaves as the last synthesized frame keeps the
  * voicing it was handed, Vl[1..56], and carries the energy of eq 111
- * (computed here, and clear of the floor and of the incoming energy; by bits
- * where the library forms it as written, K_ENERGY_AS_WRITTEN, else within 8
- * float epsilons), and the amplitude threshold and the magnitudes of
+ * (computed here, and clear of the floor and of the incoming energy; by bits,
+ * as written or, where the library may contract it, with one product fused:
+ * energy_is_eq_111()), and the amplitude threshold and the magnitudes of
  * TIA-102.BABA's smoothing with the voicing kept
  * (mbe_applyAdaptiveSmoothingKeepingVoicing()), by bits (the magnitudes within
- * 8 float epsilons under fast-math). On
+ * 8 float epsilons under fast-math). A voice frame's word (Vl[0]) is the
+ * decode's, the error level's mute mark set on the muted frame alone. The
+ * lost frame plays, and the tone fades out from, the repeated model with the
+ * voicing kept, synthesized here (check_repeat_speech()). On
  * the cases whose amplitudes lie under both streams' thresholds (no scaling)
  * the frame and a voiced frame after it play bit for bit as the same stream
  * entering at an error rate of 0, whose smoothing voices nothing. One loud
@@ -4472,7 +4538,9 @@ smoothing_case_frame(float out[160], const struct smoothing_case* c, struct trip
  * energy update skipped in the smoother, or another Rm0 handed to it
  * (energy); the amplitude limit at the D-STAR call (the scaled case's
  * magnitudes); the speech under the tone not synthesized (the tone case's
- * energy).
+ * energy), or synthesized with TIA-102.BABA's voicing and the voicing put
+ * back before the model is kept (the tone case's samples); the mute mark
+ * cleared on the model synthesized unheard (the muted case's word).
  */
 static void
 test_dstar_smoothing_voices_no_band(void) {
@@ -4528,12 +4596,19 @@ test_dstar_smoothing_voices_no_band(void) {
                    c->what, voiced_count(left), left->L, voiced_count(&handed));
             assert(0);
         }
-        assert(float_near(left->localEnergy, energy, K_ENERGY_AS_WRITTEN));
-        assert(float_near(keeping.localEnergy, energy, K_ENERGY_AS_WRITTEN));
-        assert(float_near(left->localEnergy, keeping.localEnergy, !K_LIBRARY_FAST_MATH));
+        assert(energy_is_eq_111(left->localEnergy, base.enh.localEnergy, rm0));
+        assert(energy_is_eq_111(keeping.localEnergy, base.enh.localEnergy, rm0));
         assert(left->amplitudeThreshold == keeping.amplitudeThreshold);
         for (int l = 1; l <= handed.L; ++l) {
             assert(float_near(left->Ml[l], keeping.Ml[l], !K_LIBRARY_FAST_MATH));
+        }
+        /* The frame word: the error level's mute mark on the model
+         * synthesized unheard, none on one heard. */
+        if (c->kind == SMOOTHED_VOICE || c->kind == SMOOTHED_MUTED) {
+            assert(left->Vl[0] == handed.Vl[0]);
+            assert(((left->Vl[0] & WORD_FRAME_MUTED) != 0) == (c->kind == SMOOTHED_MUTED));
+        } else {
+            check_repeat_speech(out, c, &base, &keeping, &ordinary);
         }
         const double sum = magnitude_sum(&handed);
         if (sum >= (double)keeping.amplitudeThreshold) {

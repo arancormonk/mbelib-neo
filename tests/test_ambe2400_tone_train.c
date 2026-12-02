@@ -1079,6 +1079,11 @@ test_decoded_voicing(void) {
         assert(l <= t.prev.L && t.enh.Vl[l] == 0);
         t.enh.Vl[l] = 1;
         (void)check_tone_words(&t, 32, 180, 0, 0, "one more voiced harmonic in the synthesized model");
+        /* The same at the last harmonic, L: the check runs through it. */
+        voiced_lead_b1(&t, 42, 8);
+        assert(t.prev.Vl[t.prev.L] == 0 && t.enh.L == t.prev.L && t.enh.Vl[t.enh.L] == 0);
+        t.enh.Vl[t.enh.L] = 1;
+        (void)check_tone_words(&t, 32, 180, 0, 0, "the last harmonic voiced in the synthesized model alone");
     }
     /* A voicing word other than 0 or 1 in the synthesized model at a harmonic
      * the decoded model leaves unvoiced (which the b1 row does not read). */
