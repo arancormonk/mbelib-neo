@@ -1167,6 +1167,13 @@ The CTest suite includes:
   `test_golden_pcm_sse2` and `test_golden_pcm_avx2` force either copy of a run-time AVX2 dispatch build
   and skip (exit 77) where the build or CPU cannot run it; `MBELIB_TEST_REQUIRE_AVX2=ON` makes the AVX2
   skip a failure
+- the public muting thresholds as the floats they store (`test_public_thresholds`): a caller built
+  apart from the library, with GCC in ISO C's excess-precision mode (`-fexcess-precision=standard`,
+  which the project's own targets never use), stores `MBE_MUTING_THRESHOLD_IMBE` and
+  `MBE_MUTING_THRESHOLD_AMBE` in a model and finds each neither above nor below its macro, as
+  `mbe_requiresMuting()` does, and the next float above it muting. It tells the two spellings apart
+  only where float constants are evaluated wider than float (the 32-bit x87 builds); with the
+  decimals 0.0875f or 0.096f it fails there
 - SIMD architecture detection checks, including where the AVX2 dispatch applies
 - run-time AVX2 dispatch (`test_cpu_dispatch`): the CPU probe against the compiler's CPU-feature
   runtime, the ISA selection rules, voiced oscillators that differ between SSE2 and AVX2 only within

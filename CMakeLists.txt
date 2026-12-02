@@ -1360,6 +1360,35 @@ if(MBELIB_BUILD_TESTS)
     endif()
     add_test(NAME test_tetra_shared_api COMMAND test_tetra_shared_api)
 
+    # A caller of the public thresholds compiled apart from the library and,
+    # with GCC, in ISO C's excess-precision mode, which this project's own
+    # targets never use: it shows where float constants are evaluated wider
+    # (32-bit x87) that the macros are the floats they store.
+    add_executable(test_public_thresholds tests/test_public_thresholds.c)
+    target_link_libraries(
+        test_public_thresholds
+        PRIVATE ${MBELIB_EXEC_LINK_TGT}
+    )
+    target_include_directories(
+        test_public_thresholds
+        PRIVATE "${PROJECT_SOURCE_DIR}/include"
+    )
+    target_compile_options(
+        test_public_thresholds
+        PRIVATE $<$<C_COMPILER_ID:GNU>:-fexcess-precision=standard>
+    )
+    if(_SAN_CFLAGS)
+        target_compile_options(test_public_thresholds PRIVATE ${_SAN_CFLAGS})
+    endif()
+    if(_SAN_LDFLAGS)
+        target_link_options(
+            test_public_thresholds
+            BEFORE
+            PRIVATE ${_SAN_LDFLAGS}
+        )
+    endif()
+    add_test(NAME test_public_thresholds COMMAND test_public_thresholds)
+
     add_executable(test_ecc tests/test_ecc.c)
     target_link_libraries(test_ecc PRIVATE ${MBELIB_EXEC_LINK_TGT})
     target_include_directories(
@@ -2345,6 +2374,7 @@ if(MBELIB_BUILD_TESTS)
         test_assertions
         test_api
         test_tetra_shared_api
+        test_public_thresholds
         test_ecc
         test_ambe2400_encoder
         test_ambe2450_encoder
