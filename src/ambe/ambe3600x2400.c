@@ -728,7 +728,17 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     if (ret < 0) {
         return ret;
     }
-    return ambe2400_decode_parms(bits, cur_mp, prev_mp);
+    ret = ambe2400_decode_parms(bits, cur_mp, prev_mp);
+    if (ret == 0) {
+        /* The decoded voice model carries no word of an earlier frame (no
+         * held tone, mute or held history: what a heard voice frame commits),
+         * so that a caller who commits it (mbe_moveMbeParms()) holds no tone
+         * the stream no longer plays. The processing path writes its own word
+         * after the shared decode, and with one state as cur_mp and prev_mp
+         * reads the held tone from there first, so the decode keeps it. */
+        cur_mp->Vl[0] = 0;
+    }
+    return ret;
 }
 
 /**

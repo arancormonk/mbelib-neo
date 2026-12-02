@@ -1066,6 +1066,13 @@ mbe_decodeAmbe2450Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     }
     const int kind = (cur_mp == prev_mp) ? ambe2450_decode_in_place(bits, cur_mp)
                                          : mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
+    if (kind == MBE_AMBE2450_FRAME_VOICE || kind == MBE_AMBE2450_FRAME_SILENCE) {
+        /* A decoded model carries no word of an earlier frame: another codec's
+         * (a D-STAR held tone) would otherwise go with it into prev_mp when
+         * the caller commits it. The processing path writes 0 there too, and
+         * the encoder's model is this decode's. */
+        cur_mp->Vl[0] = 0;
+    }
     return (kind == MBE_AMBE2450_FRAME_SILENCE) ? MBE_AMBE2450_FRAME_VOICE : kind;
 }
 

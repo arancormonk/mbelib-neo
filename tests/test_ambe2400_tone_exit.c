@@ -10,8 +10,10 @@
  * D-STAR keeps a tone it plays in prev_mp's Vl[0] (the index, the volume and
  * the held bit), and the first voice frame after it fades that tone out over
  * its first 80 samples. These tests pin what ends the held tone when another
- * codec's frame runs on the same states: a rate-33 frame ends it, and leaves
- * every other word it finds there as it was.
+ * codec's frame runs on the same states (a rate-33 frame ends it, and leaves
+ * every other word it finds there as it was), and what a model the AMBE
+ * encoders and staged decoders return carries into prev_mp when the caller
+ * commits it (no word: the tone is over).
  */
 
 #include <assert.h>
@@ -96,6 +98,29 @@ pack_r33_tone(char d[49], int id) {
 static void
 pack_r33_erasure(char d[49]) {
     memset(d, 1, 49);
+}
+
+/* Quantizer values b0..b8 of a rate-33 frame packed MSB first into its 49
+ * parameter bits (TIA-102.BABA-1 Table 15's positions). */
+static void
+pack_r33(char d[49], const int b[9]) {
+    static const int b0_bits[] = {0, 1, 2, 3, 37, 38, 39};
+    static const int b1_bits[] = {4, 5, 6, 7, 35};
+    static const int b2_bits[] = {8, 9, 10, 11, 36};
+    static const int b3_bits[] = {12, 13, 14, 15, 16, 17, 18, 19, 40};
+    static const int b4_bits[] = {20, 21, 22, 23, 41, 42, 43};
+    static const int b5_bits[] = {24, 25, 26, 27, 44};
+    static const int b6_bits[] = {28, 29, 30, 45};
+    static const int b7_bits[] = {31, 32, 33, 46};
+    static const int b8_bits[] = {34, 47, 48};
+    static const int* const bits[9] = {b0_bits, b1_bits, b2_bits, b3_bits, b4_bits, b5_bits, b6_bits, b7_bits, b8_bits};
+    static const int counts[9] = {7, 5, 5, 9, 7, 5, 4, 4, 3};
+    memset(d, 0, 49);
+    for (int q = 0; q < 9; ++q) {
+        for (int i = 0; i < counts[q]; ++i) {
+            d[bits[q][i]] = (char)((b[q] >> (counts[q] - 1 - i)) & 1);
+        }
+    }
 }
 
 /* A D-STAR frame through the processing path, with `flags` beside
@@ -490,11 +515,100 @@ test_rejected_rate33_call_keeps_the_states(void) {
     puts("tone exit: an aliased rate-33 call leaves the states as they were");
 }
 
+/* The producers of a model on (cur_mp, prev_mp) other than the processing
+ * paths: both AMBE encoders (on silent input) and the staged D-STAR and
+ * rate-33 decodes (a voice frame; rate 33's silence frame too). */
+enum producer { ENC_DSTAR, ENC_R33, DEC_DSTAR, DEC_R33, DEC_R33_SILENCE, PRODUCERS };
+
+static const char* const producer_names[PRODUCERS] = {
+    "the D-STAR encoder",
+    "the rate-33 encoder",
+    "the staged D-STAR decode",
+    "the staged rate-33 decode",
+    "the staged rate-33 decode of a silence frame",
+};
+
+static void
+produce(enum producer p, mbe_parms* cur, mbe_parms* prev) {
+    static const int r33_voice[9] = {60, 5, 20, 200, 90, 17, 11, 3, 6};
+    static const int r33_silence[9] = {124, 17, 0, 40, 70, 9, 6, 5, 3};
+    const float silent[160] = {0.0f};
+    char d[49];
+    if (p == ENC_DSTAR) {
+        mbe_ambe2400_encoder* enc = mbe_ambe2400EncoderAlloc();
+        assert(enc != NULL);
+        assert_status(mbe_encodeAmbe2400Parms(enc, silent, d, cur, prev), 0);
+        mbe_ambe2400EncoderFree(enc);
+    } else if (p == ENC_R33) {
+        mbe_ambe2450_encoder* enc = mbe_ambe2450EncoderAlloc();
+        assert(enc != NULL);
+        assert_status(mbe_encodeAmbe2450Parms(enc, silent, d, cur, prev), 0);
+        mbe_ambe2450EncoderFree(enc);
+    } else if (p == DEC_DSTAR) {
+        pack_voice(d, 51, 15, 9);
+        assert_status(mbe_decodeAmbe2400Parms(d, cur, prev), 0);
+    } else {
+        pack_r33(d, (p == DEC_R33) ? r33_voice : r33_silence);
+        assert_status(mbe_decodeAmbe2450Parms(d, cur, prev), MBE_AMBE2450_FRAME_VOICE);
+    }
+}
+
+/* After a D-STAR tone, each producer's model on (cur_mp, prev_mp) carries no
+ * word and leaves prev_mp's held tone as it was. Committed (mbe_moveMbeParms()
+ * into prev_mp), the next D-STAR voice frame plays as with prev_mp's word
+ * cleared; not committed, prev_mp still holds the tone, and the voice frame
+ * fades it out over its first 80 samples (a build without tones fades the
+ * voice in from its silent tail alike), there alone different from the
+ * cleared word's. Tone 20's components are even harmonics of its fundamental
+ * (2), so the voice frame's train starts as after any frame. */
+static void
+test_produced_models_carry_no_word(void) {
+    for (int p = 0; p < PRODUCERS; ++p) {
+        for (int commit = 0; commit < 2; ++commit) {
+            struct triple got, want;
+            tone_after_voice(&got, 20, 3);
+            const int held = got.prev.Vl[0];
+            assert((held & MBE_AMBE2400_TONE_HELD) != 0 && (held & 0xFF) == 20);
+            produce((enum producer)p, &got.cur, &got.prev);
+            if (got.cur.Vl[0] != 0 || got.prev.Vl[0] != held) {
+                printf("%s: cur_mp's word %08x, prev_mp's %08x (was %08x)\n", producer_names[p],
+                       (unsigned)got.cur.Vl[0], (unsigned)got.prev.Vl[0], (unsigned)held);
+                assert(0);
+            }
+            if (commit) {
+                mbe_moveMbeParms(&got.cur, &got.prev);
+            }
+            want = got;
+            want.prev.Vl[0] = 0;
+            char d[49];
+            float out_got[160], out_want[160];
+            pack_voice(d, 51, 15, 7);
+            dstar(out_got, d, &got);
+            dstar(out_want, d, &want);
+            int first = 160, last = -1;
+            for (int n = 0; n < 160; ++n) {
+                if (memcmp(&out_got[n], &out_want[n], sizeof(float)) != 0) {
+                    first = (n < first) ? n : first;
+                    last = n;
+                }
+            }
+            const int as_wanted = commit ? (last < 0) : (first == 0 && last == 79);
+            if (!as_wanted) {
+                printf("%s, %s: the voice differs from the cleared word's at samples %d..%d\n", producer_names[p],
+                       commit ? "committed" : "not committed", first, last);
+                assert(0);
+            }
+        }
+    }
+    puts("tone exit: the encoders' and staged decodes' models carry no held tone into prev_mp");
+}
+
 int
 main(void) {
     test_rate33_frame_ends_a_held_tone();
     test_rate33_frame_keeps_other_words();
     test_rate33_keeps_p25_word_in_any_rounding();
     test_rejected_rate33_call_keeps_the_states();
+    test_produced_models_carry_no_word();
     return 0;
 }
