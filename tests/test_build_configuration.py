@@ -10,7 +10,7 @@ assembler requirement.
 
 Then the source tree is configured with Ninja and Ninja Multi-Config, using
 the parent build's PFFFT sources, and the generated compile commands are read
-(only (l) builds anything):
+(only (l) and (m) build anything):
 
   (a) Ninja Multi-Config, LTO on, host tuning off, with or without
       CMAKE_BUILD_TYPE: Release
@@ -48,6 +48,15 @@ the parent build's PFFFT sources, and the generated compile commands are read
       It is skipped, with a note, for a compiler command with flags of its
       own (an argument in CMAKE_C_COMPILER_ARG1 that begins with '-'),
       which can turn those warnings off.
+  (m) with GNU-style Clang whose compiler command, given -std=gnu99 and
+      -ffp-eval-method=double, compiles a unit that requires FLT_EVAL_METHOD
+      1, a build with -ffp-eval-method=double in CMAKE_C_FLAGS builds and
+      runs test_output_clip: a bound spelled as an expression of float
+      constants lies one float off the library's limit there. It is skipped,
+      with a note, before it configures, for any other compiler and for a
+      compiler command with flags of its own (an argument in
+      CMAKE_C_COMPILER_ARG1 that begins with '-'); a launcher and its
+      compiler ("ccache clang") are forwarded.
 
 The parent's CMAKE_OSX_ARCHITECTURES is forwarded to every nested configure,
 so an x86_64 build on Apple Silicon keeps its target and baseline ISA option.
@@ -588,6 +597,61 @@ def parent_project(args, work, *options):
     return nested, parents
 
 
+def scenario_wide_evaluation(args, identity, frontend):
+    """(m) With GNU-style Clang, test_output_clip builds and passes with float arithmetic evaluated in double."""
+    if identity not in ("Clang", "AppleClang") or frontend == "MSVC":
+        print(f"note: {identity} ({frontend or 'no frontend variant'}) is not GNU-style Clang; (m) skipped")
+        return
+    flags = [token for token in tokens_of(args.c_compiler_arg1) if token.startswith("-")]
+    if flags:
+        print(f"note: the compiler command has flags of its own ({' '.join(flags)}); (m) skipped")
+        return
+    # The build runs a program it builds, so it lives in the directory CTest
+    # runs this script in, the build's binary directory, where the project's
+    # test executables run, and not in the system's temporary directory
+    # (which may not allow running programs).
+    with tempfile.TemporaryDirectory(prefix="mbelib-wide-evaluation-", dir=os.getcwd()) as directory:
+        wide_evaluation_build(args, Path(directory))
+
+
+def wide_evaluation_build(args, build):
+    """(m) once the compiler command qualifies: the FLT_EVAL_METHOD unit, then the build and its run."""
+    probe = build / "flt_eval_method_probe.c"
+    probe.write_text("#include <float.h>\n"
+                     "#if !defined(FLT_EVAL_METHOD) || FLT_EVAL_METHOD != 1\n"
+                     "#error FLT_EVAL_METHOD is not 1\n"
+                     "#endif\n"
+                     "int mbe_flt_eval_method_probe(void);\n"
+                     "int mbe_flt_eval_method_probe(void) { return 0; }\n", encoding="utf-8")
+    command = [args.c_compiler, *tokens_of(args.c_compiler_arg1), "-std=gnu99", "-ffp-eval-method=double", "-c",
+               str(probe), "-o", str(build / "flt_eval_method_probe.o")]
+    result = subprocess.run(command, capture_output=True, text=True, timeout=120, env=ENV)
+    if result.returncode != 0:
+        print(f"note: {' '.join(command)} does not evaluate floats in double; (m) skipped\n"
+              + (result.stdout + result.stderr)[-2000:])
+        return
+    # Host tuning off, so that the build does not depend on the host's ISA.
+    # Warnings are not errors in this build alone. It checks run-time
+    # behaviour, and Clang's -Wabsolute-value under -ffp-eval-method=double
+    # fires on fabsf() of float expressions on main (in the library and in
+    # PFFFT), so warnings as errors stay on in every other build.
+    configure(args, build, "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=ON",
+              "-DMBELIB_ENABLE_NATIVE=OFF", "-DMBELIB_WARNINGS_AS_ERRORS=OFF",
+              "-DCMAKE_C_FLAGS=-ffp-eval-method=double")
+    result = subprocess.run([args.cmake, "--build", str(build), "--target", "test_output_clip"], capture_output=True,
+                            text=True, timeout=600, env=ENV)
+    if result.returncode != 0:
+        print(result.stdout[-4000:] + result.stderr[-4000:])
+    check(result.returncode == 0, "(m) test_output_clip builds with -ffp-eval-method=double")
+    if result.returncode != 0:
+        return
+    program = build / ("test_output_clip.exe" if os.name == "nt" else "test_output_clip")
+    run = subprocess.run([str(program)], capture_output=True, text=True, timeout=600, env=ENV)
+    if run.returncode != 0:
+        print(run.stdout[-4000:] + run.stderr[-4000:])
+    check(run.returncode == 0, "(m) test_output_clip passes with -ffp-eval-method=double")
+
+
 def scenario_relwithdebinfo_build(args, work):
     """(l) GCC builds the static library in RelWithDebInfo with warnings as errors."""
     # A compiler command with flags of its own (CC="gcc -Wno-error=...") can
@@ -664,6 +728,7 @@ def main():
         scenario_osx_architectures_elsewhere(args, work)
         scenario_dialect_and_excess_precision(args, work)
         scenario_relwithdebinfo_build(args, work)
+        scenario_wide_evaluation(args, *compiler_id(work / "a"))
     return 0
 
 

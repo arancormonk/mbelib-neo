@@ -1200,10 +1200,21 @@ The CTest suite includes:
   dialect and excess-precision mode of a control target of the parent's that links nothing
   (with GCC the parent's `CMAKE_C_FLAGS` ask for `-fexcess-precision=standard`, which the control
   and every consumer must have last), and,
-  with GCC, `test_public_thresholds` has `-fexcess-precision=standard` last; and, with GCC, a
+  with GCC, `test_public_thresholds` has `-fexcess-precision=standard` last; with GCC, a
   RelWithDebInfo (`-O2`) build of the static library with warnings as errors (GCC's `-O2` analysis
   warns where `-O0` and `-O3` do not, and no other local configuration builds at `-O2`; skipped, with a note,
-  when the compiler command has flags of its own, which can turn those warnings off). Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
+  when the compiler command has flags of its own, which can turn those warnings off); and, with
+  GNU-style Clang only, a build with `-ffp-eval-method=double` in `CMAKE_C_FLAGS` builds and runs
+  `test_output_clip` (a bound spelled as an expression of float constants lies one float off the
+  library's limit there). It is skipped, with a note, when the compiler command has flags of its
+  own (an argument in `CMAKE_C_COMPILER_ARG1` that begins with `-`; a launcher and its compiler,
+  `ccache clang`, are forwarded) or, with `-std=gnu99` and `-ffp-eval-method=double`, cannot
+  compile a unit that requires `FLT_EVAL_METHOD` 1; once that unit compiles, a failure of the
+  configure, the build or the test fails the scenario.
+  That one build has warnings as errors off: it checks run-time behaviour, and Clang's
+  `-Wabsolute-value` under `-ffp-eval-method=double` fires on `fabsf()` of float expressions
+  on main, so warnings as errors stay on in every other build.
+  Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
   are removed from the nested configures' environment
 - quality-tool filesystem helper checks (`test_quality_fs`, built with `MBELIB_BUILD_TOOLS=ON`)
 - quality-tool CLI alignment, accepted/rejected frame widths, and private output
