@@ -957,8 +957,11 @@ The evidence by case:
 - **Right after the error level's mute, a muted frame, a lost frame, one state in two roles**: not
   held, as before. No measurement of any.
 - **When the frame's own model has a voiced band it was not decoded with** (adaptive smoothing could
-  voice one until #240; since then only a caller's state carries such a model) the hold still stands
-  (the mark is read before any voicing rule, as for rate 33's silence frame). No measurement.
+  voice one until #240) the hold still stands (the mark is read before any voicing rule, as for rate
+  33's silence frame). No measurement. Since #240 no processing path reaches it: the decode sets every
+  voicing word of a b0 124 frame to 0, the smoothing keeps them, and no pairing of one state in two
+  roles holds, so only a direct call of the internal renderer hands it such a model (a caller's forged
+  predecessor, case (a) below, is still reached).
 
 **What a held frame leaves**, against the rendering before from the same incoming states. The
 committed history, the mark, the error state, the unvoiced generator's seed and overlap, the low
@@ -2233,6 +2236,20 @@ limit's mute and a continuing tone run no smoothing: from the same entry state t
 but in a stream they follow states the change moves (the 4th repeat's fade renders the state the
 third repeat left).
 
+Where the smoothing acts: a probe at the branch point counted, on D-STAR's three DTX variants and
+eight channel-error vectors (no other file was counted), the synthesis
+calls where TIA-102.BABA's smoothing voices bands the model it is handed did not have, heard and
+unheard syntheses and the speech under a tone alike (frames, and of them frames whose model had no
+voiced band): `clean_dtx` 28 (24), `dam_dtx` 4 (4), `noisy_dtx` 16 (11), `dam_e1_hd` 7 (5),
+`dam_e2_hd` 18 (8), `dam_e5_hd` 37 (6), `dam_e10_hd` 68 (16), `dam_e5_sd` 18 (1), `dam_e10_sd` 64 (6),
+`dam_e1_sd` and `dam_e2_sd` none. These are not the frames whose samples change: on `dam_e10_hd` the
+issue's rule changes no sample and this change 12 frames. Whole-file SNR against DVSI's decode at the
+branch point's best lag (within 320 samples), at the branch point, with the issue's rule and with this
+change: `clean_dtx` 5.48, 25.51, 28.00 dB; `dam_dtx` 11.37, 30.09, 30.09; `noisy_dtx` 9.14, 26.95,
+27.66; `dam_e1_hd` 9.29, 23.84, 30.05; `dam_e2_hd` 6.87, 21.26, 29.93; `dam_e5_hd` 2.81, 3.07, 3.40;
+`dam_e10_hd` -1.04, -1.04, -0.73; `dam_e5_sd` 2.59, 2.60, 2.69; `dam_e10_sd` (lag -53) -3.45, -3.48,
+-3.57; every other D-STAR file the same in all three.
+
 Full length, every `.bit` file of `dstar/`, `p25/` and `r33/` but `irstia` and `mark` (16-bit output of
 the quality tools on DVSI's bits, `--soft` for the `_sd` files), against the branch point: nine D-STAR
 files change (`clean_dtx`, `dam_dtx`, `noisy_dtx`, `dam_e1_hd`, `dam_e2_hd`, `dam_e5_hd`, `dam_e10_hd`,
@@ -2273,10 +2290,11 @@ output bit for bit); under channel errors D-STAR's decode changes on the six vec
 decision changes, and the log-spectral distance from DVSI's decode falls by a mean of 0.166 dB over
 the four hard-decision vectors (every vector lower, `dam_e5_hd` the most, 0.244) and of 0.082 dB
 over the four soft ones (`dam_e10_sd` 0.240; `dam_e1_sd` and `dam_e2_sd` unchanged). It is the
-scoreboard's channel distance: per vector, the mean over the frames that are loud in DVSI's clean
-decode (RMS 300 or more), that DVSI does not mute, that both runs measure, and with no frame at or
-next to them muted by either run or by DVSI after alignment (`dam_e10_sd`: 268 of the 286 loud frames
-DVSI leaves unmuted).
+scoreboard's channel distance (`channel_lsd()`): per vector, the mean over the frames that are loud in
+DVSI's clean decode (RMS 300 or more), that DVSI does not mute (its decode of the errored bits 30 dB or
+more under its clean decode), that both runs measure, with no frame at or next to them that either run
+mutes (after alignment, whatever its level) and none there that is loud and DVSI mutes (`dam_e10_sd`:
+268 of the 286 loud frames DVSI leaves unmuted).
 
 The tone train's eligibility ([D-STAR tone transitions](#d-star-tone-transitions)) read "every harmonic the
 decoded model voices still voiced in the synthesized model", since the smoothing could add voiced
