@@ -135,6 +135,40 @@ jobs:
           if ($null -eq $exe) { throw "example_print_version.exe not found under build/dev-release" }
           ./tools/check_release_hardening.ps1 $dll.FullName
           ./tools/check_release_hardening.ps1 $exe.FullName
+      # Temporary: print the commands MSBuild records for the link-time code
+      # generation settings. These steps only print; a failed build fails
+      # them, the printed records are not judged.
+      - name: Print the RelWithDebInfo link and compile records (Windows, temporary)
+        if: ${{ !cancelled() && env.CI_RUN_CHECK == 'true' && matrix.os == 'windows-latest' && matrix.preset == 'dev-release' }}
+        shell: pwsh
+        run: |
+          cmake --build build/dev-release --config RelWithDebInfo --target test_output_clip
+          if ($LASTEXITCODE -ne 0) { throw "the RelWithDebInfo build exited with $LASTEXITCODE" }
+          $tlogs = @(Get-ChildItem -Path build/dev-release/test_output_clip.dir -Recurse -Filter link.command.1.tlog -ErrorAction SilentlyContinue)
+          $tlogs += @(Get-ChildItem -Path build/dev-release/mbe-static.dir -Recurse -Filter CL.command.1.tlog -ErrorAction SilentlyContinue)
+          Write-Host "$($tlogs.Count) record files"
+          foreach ($tlog in $tlogs) {
+            Write-Host "=== $($tlog.FullName)"
+            Get-Content -LiteralPath $tlog.FullName -Encoding Unicode | ForEach-Object { Write-Host $_ }
+          }
+      - name: Print the PFFFT AVX2 unit's compile record under a /GL configuration (Windows, temporary)
+        if: ${{ !cancelled() && env.CI_RUN_CHECK == 'true' && matrix.os == 'windows-latest' && matrix.preset == 'dev-release' }}
+        shell: pwsh
+        run: |
+          if (Test-Path -LiteralPath build/user-gl) { throw "build/user-gl exists before the configure" }
+          $pffft = (Resolve-Path -LiteralPath build/dev-release/_deps/mbelib_pffft-src).Path
+          cmake -S . -B build/user-gl "-DCMAKE_C_FLAGS_RELEASE=/O2 /Ob2 /DNDEBUG /GL" `
+            -DMBELIB_ENABLE_NATIVE=OFF -DMBELIB_ENABLE_SIMD=ON -DMBELIB_BUILD_TESTS=OFF -DMBELIB_BUILD_EXAMPLES=OFF `
+            "-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT=$pffft" -DFETCHCONTENT_FULLY_DISCONNECTED=ON
+          if ($LASTEXITCODE -ne 0) { throw "the configure exited with $LASTEXITCODE" }
+          cmake --build build/user-gl --config Release --target mbe-pffft-wide
+          if ($LASTEXITCODE -ne 0) { throw "the Release build exited with $LASTEXITCODE" }
+          $tlogs = @(Get-ChildItem -Path build/user-gl/mbe-pffft-wide.dir -Recurse -Filter CL.command.1.tlog -ErrorAction SilentlyContinue)
+          Write-Host "$($tlogs.Count) record files"
+          foreach ($tlog in $tlogs) {
+            Write-Host "=== $($tlog.FullName)"
+            Get-Content -LiteralPath $tlog.FullName -Encoding Unicode | ForEach-Object { Write-Host $_ }
+          }
 
   clang-release-linux:
     needs: [changes, format-check, clang-tidy, cppcheck, lizard, scan-build, semgrep]
