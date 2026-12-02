@@ -683,8 +683,8 @@ static const unsigned short ambe2450_played_steps[MBE_AMBE2450_PITCH_CODES] = {
  * that any build's double arithmetic, x87's wider one and fast-math's reordering
  * included, rounds it to the same float.
  */
-static MBE_NOINLINE void
-ambe2450_code_pitch(int b0, float* f0, float* w0) {
+MBE_NOINLINE void
+mbe_ambe2450_code_pitch(int b0, float* f0, float* w0) {
     *f0 = mbe_ambe2450_f0(b0);
     *w0 = mbe_round_to_float((float)((2.0 * M_PI * (double)ambe2450_played_steps[b0]) / 524288.0));
 }
@@ -752,7 +752,7 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
     if (kind == MBE_AMBE2450_FRAME_SILENCE) {
         ambe2450_set_silence_model(cur_mp, L, f0, silence);
     } else if (kind == MBE_AMBE2450_FRAME_VOICE) {
-        ambe2450_code_pitch(*b0, f0, &cur_mp->w0);
+        mbe_ambe2450_code_pitch(*b0, f0, &cur_mp->w0);
         *L = mbe_ambe2450_harmonic_count(*b0);
         cur_mp->L = *L;
         if (ambe2450_field(ambe_d, 1) >= MBE_AMBE2450_GRID_FIRST_ROW) {

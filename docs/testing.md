@@ -1047,8 +1047,13 @@ The CTest suite includes:
   nominal f0 times 2 pi, and that nominal f0 the law's by bits in the 64-bit Debug builds (dev-debug,
   asan-ubsan-debug, notones-debug, simd-debug, v3-debug) and within 8 ulps in the others (the
   fast-math builds evaluate the law's `exp2f` otherwise, GCC's dev-release by up to 5 ulps; the
-  32-bit builds' excess precision), where a change of the law's value by under 8 ulps would pass; rate
-  33's rows 18 to 31 on the band grid; the series law stated in the test giving every entry but 78
+  32-bit builds' excess precision), where a change of the law's value by under 8 ulps would pass, but
+  for the x87 builds (32-bit Debug and Release, and x87 with fast-math, `-m32 -mfpmath=387`), where
+  every code's nominal f0 is by bits the test's `exp2f` of the exponent rounded to float; rate 33's
+  nominal f0 for all 120 codes, as the library's own code forms it (`mbe_ambe2450_code_pitch()`), in
+  the same way; the silence pitch stored by its bits (`MBE_AMBE_SILENCE_W0_BITS`) by the AMBE default
+  model, a D-STAR b0 124 frame and a rate-33 silence frame under each rounding mode `fesetround()`
+  sets (`test_silence_pitch_in_any_rounding`); rate 33's rows 18 to 31 on the band grid; the series law stated in the test giving every entry but 78
   and 116, 118 codes counted; every code's harmonic count (rate 33 Annex A's but at b0 17, D-STAR the
   base's, pinned) and the decoded voicing of every harmonic of every code at every V/UV row (rate 33)
   and every b1 (D-STAR), pinned by a hash taken at the base; the pulsed state's lookup finding every

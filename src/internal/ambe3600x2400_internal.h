@@ -89,10 +89,17 @@
 #define MBE_AMBE2400_LOG2_F0_OFFSET (-4.24738f)
 #define MBE_AMBE2400_LOG2_F0_SLOPE  0.0217705f
 
-/* Fundamental (cycles per sample) of pitch code b0. */
+/* Fundamental (cycles per sample) of pitch code b0. The exponent and the
+ * result are each rounded to float (mbe_round_to_float()): under x87 with
+ * fast-math, GCC inlines exp2f() as x87 code, and without the rounding it
+ * takes the exponent unrounded and hands every caller the result in 80 bits,
+ * even after storing the rounded float, so the decoder's played pitch, the
+ * harmonic count and the encoder's columns read a value no build stores. */
 static inline float
 mbe_ambe2400_f0(int b0) {
-    return exp2f(MBE_AMBE2400_LOG2_F0_OFFSET - (MBE_AMBE2400_LOG2_F0_SLOPE * ((float)b0 + 0.5f)));
+    const float exponent =
+        mbe_round_to_float(MBE_AMBE2400_LOG2_F0_OFFSET - (MBE_AMBE2400_LOG2_F0_SLOPE * ((float)b0 + 0.5f)));
+    return mbe_round_to_float(exp2f(exponent));
 }
 
 /*

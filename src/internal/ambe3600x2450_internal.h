@@ -13,6 +13,7 @@
 
 #include <math.h>
 
+#include "mbe_math.h"
 #include "mbelib-neo/mbelib.h"
 
 /*
@@ -27,10 +28,13 @@
 #define MBE_AMBE2450_LOG2_F0_SLOPE  0.0220427f
 #define MBE_AMBE2450_PITCH_CODES    120
 
-/* Fundamental (cycles per sample) of voice code b0. */
+/* Fundamental (cycles per sample) of voice code b0, its exponent and result
+ * each rounded to float, as mbe_ambe2400_f0() (x87 with fast-math inlines
+ * exp2f() and would hand the result on in 80 bits). */
 static inline float
 mbe_ambe2450_f0(int b0) {
-    return exp2f(MBE_AMBE2450_LOG2_F0_OFFSET - (MBE_AMBE2450_LOG2_F0_SLOPE * (float)b0));
+    const float exponent = mbe_round_to_float(MBE_AMBE2450_LOG2_F0_OFFSET - (MBE_AMBE2450_LOG2_F0_SLOPE * (float)b0));
+    return mbe_round_to_float(exp2f(exponent));
 }
 
 /*
@@ -70,6 +74,12 @@ int mbe_ambe2450_harmonic_voiced(const int row[8], int l, float f0);
 /* Voice code nearest to f0 (cycles per sample) in log2, as DVSI's encoder
  * quantizes; clamped to 0..119. */
 int mbe_ambe2450_pitch_code(float f0);
+
+/* The pitch voice code b0 (0..119) stores (ambe3600x2450.c): *f0 the code's
+ * nominal fundamental, the law above as the library's own code forms it and
+ * hands it to the decoder, and *w0 the fundamental it plays. Exposed for the
+ * tests; not inlined. */
+void mbe_ambe2450_code_pitch(int b0, float* f0, float* w0);
 
 /*
  * The 49 parameter bits as b0..b8: unpack reads them as the decoder does and

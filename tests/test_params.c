@@ -1221,6 +1221,19 @@ pitch_matches(float stored, float want) {
 #define LAW_INEXACT 0
 #endif
 
+/* Whether the build evaluates float in x87's 80 bits (FLT_EVAL_METHOD 2, no
+ * fused multiply-add): the library's pitch law (mbe_ambe2400_f0()) rounds its
+ * exponent and its result to float, so its nominal f0 is, by bits, this
+ * test's exp2f() of the exponent formed in the same 80 bits and rounded to a
+ * float, with fast-math too, where GCC inlines exp2f() as x87 code (the
+ * 32-bit Debug and Release builds and an x87 fast-math build, -m32
+ * -mfpmath=387 with fast-math, agree on every code). */
+#if defined(FLT_EVAL_METHOD) && (FLT_EVAL_METHOD == 2) && !defined(MBELIB_TEST_LIBRARY_NATIVE_FMA)
+#define LAW_X87 1
+#else
+#define LAW_X87 0
+#endif
+
 /*
  * The fundamentals the rate-33 and D-STAR voice codes play (docs/dvsi-parity.md,
  * "Rate 33: pitch", "D-STAR pitch"): whole numbers N of 2^-19 cycle per sample,
@@ -1321,6 +1334,22 @@ test_ambe2450_played_pitches(void) {
     uint64_t h = 1469598103934665603ull;
     int agree = 0;
     for (int b0 = 0; b0 < 120; ++b0) {
+        /* The nominal f0 the library's own code forms and hands the decoder
+         * (mbe_ambe2450_code_pitch()), against the law formed here: by bits
+         * where this test forms it as the library does (the 64-bit Debug
+         * builds; the x87 builds, LAW_X87, from the exponent rounded to a
+         * float), within 8 ulps elsewhere (LAW_INEXACT); and the played pitch
+         * the table's. In an x87 fast-math build the law handed on unrounded
+         * left 88 of the 120 codes' nominal f0 apart from the law's float. */
+        float nominal, stored;
+        mbe_ambe2450_code_pitch(b0, &nominal, &stored);
+        volatile float r33_law = exp2f(-4.322605f - (0.0220427f * (float)b0));
+        volatile float r33_exponent = -4.322605f - (0.0220427f * (float)b0);
+        volatile float r33_law_x87 = exp2f(r33_exponent);
+        assert(pitch_matches(stored, played_w0(k_r33_played[b0])));
+        assert(!LAW_X87 || same_float_bits(nominal, r33_law_x87));
+        assert(same_float_bits(nominal, r33_law) || (LAW_INEXACT && within_ulps(nominal, (double)r33_law, 8.0)));
+        (void)r33_law_x87;
         const int law = r33_series_steps(b0);
         agree += law == (int)k_r33_played[b0];
         assert(law == (int)k_r33_played[b0] || (b0 == 78 && law == 7957) || (b0 == 116 && law == 4453));
@@ -1385,6 +1414,8 @@ test_dstar_played_pitches(void) {
             h = voicing_hash(h, &cur);
         }
         volatile float law = exp2f(-4.24738f - (0.0217705f * ((float)b0 + 0.5f)));
+        volatile float law_exponent = -4.24738f - (0.0217705f * ((float)b0 + 0.5f));
+        volatile float law_x87 = exp2f(law_exponent);
         volatile float law_w0 = law * (float)2 * M_PI;
         /* A table pitch by bits in every build. A class D pitch (no table
          * entry) by bits, in every build, as the library's own nominal f0
@@ -1400,10 +1431,17 @@ test_dstar_played_pitches(void) {
          * 10 and 3 at 121 and 122, with glibc and musl alike). What the
          * tolerance cannot catch there is a change of the law's own value by
          * under 8 ulps; a class D pitch that departs from the nominal f0 fails
-         * in every build. */
+         * in every build. In the x87 builds (LAW_X87) every code's nominal f0
+         * is the law's by bits, formed from a float exponent, which an x87
+         * fast-math library left unrounded at 87 codes before it rounded the
+         * exponent; that build also formed the class D pitch from the law's
+         * unrounded 80-bit result, 1 ulp off the stored f0's 2 pi at b0 6, 9,
+         * 11, 16, 17, 21, 22, 25, 45, 121 and 122, which the exact comparison
+         * below catches. */
         float nominal, stored;
         mbe_ambe2400_code_pitch(b0, &nominal, &stored);
         assert(same_float_bits(stored, pitch));
+        assert(!LAW_X87 || same_float_bits(nominal, law_x87));
         if (k_dstar_played[b0] != 0) {
             assert(pitch_matches(pitch, played_w0(k_dstar_played[b0])));
         } else {
@@ -1413,6 +1451,7 @@ test_dstar_played_pitches(void) {
             (void)from_nominal;
         }
         (void)law_w0;
+        (void)law_x87;
         const int reserved = (b0 >= 64 && b0 < 120) ? b0 - 64 : -1;
         const int code = mbe_ambe2400_pulsed_code(pitch);
         const int code_below = mbe_ambe2400_pulsed_code(nextafterf(pitch, 0.0f));

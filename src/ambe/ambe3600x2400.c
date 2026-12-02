@@ -258,7 +258,9 @@ mbe_ambe2400_code_pitch(int b0, float* f0, float* w0) {
                                ? ambe2400_played_steps[b0]
                                : 0u;
     if (steps == 0u) {
-        *w0 = *f0 * (float)2 * M_PI;
+        /* The stored f0's 2 pi, the double product rounded to double before
+         * its one cast to float, as in every build without excess precision. */
+        *w0 = (float)mbe_round_to_double((double)(*f0 * (float)2) * M_PI);
         return;
     }
     *w0 = mbe_round_to_float((float)((2.0 * M_PI * (double)steps) / 524288.0));
