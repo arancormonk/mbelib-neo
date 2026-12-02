@@ -12179,8 +12179,8 @@ test_r33_rows_advance(void) {
 
 /*
  * A voiced model is no pulsed-row frame, and rate 33's adaptive smoothing
- * voices no band (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no
- * band"). A grid model of row 20 (code 40) carrying its word, with one loud
+ * voices no band (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing
+ * voices no band"). A grid model of row 20 (code 40) carrying its word, with one loud
  * band and the error count under which TIA-102.BABA's smoothing voices it
  * (P25's rendering, which keeps that smoothing, voices it; D-STAR's does
  * not, docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing voices no
@@ -14184,9 +14184,10 @@ test_low_cut_r33_mutes(void) {
  * computes voices all 15 bands, and of a voice frame of V/UV row 18 at b0 37
  * under a history of 17 47 of its 56 bands (every band of its code's own count
  * before the 56-band grid). Rate 33's smoothing voices no band
- * (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no band"), so the
- * path renders each as decoded, with no voiced band: the silence frame leaves
- * the tracker (its mark, MBE_FRAME_MARK_PREVIOUS_HELD, and the silence model),
+ * (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing voices no
+ * band"), so the path renders each as decoded, with no voiced band: the
+ * silence frame leaves the tracker (its mark, MBE_FRAME_MARK_PREVIOUS_HELD,
+ * and the silence model),
  * at 0.2, muted, synthesized unheard, it leaves it too; a lost frame repeating
  * it (the mark kept) leaves it, and so does an invalid frame muted right after
  * it, whose fade renders its silent copy (the silence model with no mark); the

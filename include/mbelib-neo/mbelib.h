@@ -419,6 +419,11 @@ MBE_API int mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], 
  * @param prev_mp  In/out: previous frame parameters.
  * @param prev_mp_enhanced In/out: enhanced previous parameters for continuity.
  * @return Total error count on success, or a negative `MBE_STATUS_*` code.
+ *
+ * Under channel errors the adaptive smoothing (TIA-102.BABA eqs 111-116, applied to D-STAR by analogy)
+ * tracks the frame energy and scales the amplitudes but voices no band (eqs 112-113 do, DVSI's decoder
+ * does not; since 2.6.13, as for AMBE 3600x2450): every model synthesized keeps the voicing it decodes
+ * or repeats with.
  */
 MBE_API int mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char ambe_d[49],
                                      mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced);

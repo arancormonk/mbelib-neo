@@ -1676,8 +1676,8 @@ struct pulse_train {
  * second (advance_interval()). That is the train store_pulse_train() left.
  * The new case is a row-17 frame rendered with no voiced band: one whose end
  * has a voiced band (a caller's model: rate 33's adaptive smoothing, which
- * voiced such frames under channel errors, voices no band since "Rate 33:
- * adaptive smoothing voices no band") carried the train before the row-17
+ * voiced such frames under channel errors, voices no band since "Rate 33 and
+ * D-STAR: adaptive smoothing voices no band") carried the train before the row-17
  * train change as after. Whether the carried pulses sound depends
  * on the frame after: they do when its mid-frame model is voiced (a frame with
  * a voiced band of its own there, or another row-17 frame), and a frame whose
