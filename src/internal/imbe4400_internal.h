@@ -42,6 +42,19 @@ int mbe_imbe4400_tone_first_row(int b0);
 int mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int* progress);
 
 /*
+ * The P25 tone test's integer bounds (imbe7200x4400.c, imbe_tone_bounded()),
+ * exposed for the tests, on the row of harmonics l1 and l2 (a single tone
+ * where they are equal) at the limit the decoder gives such a row
+ * (imbe_tone_coefficients()): a call-progress row's if `progress` is nonzero,
+ * otherwise a single or a dual tone's. 1 if the bounds prove that the others'
+ * rms is under the limit's share of the tone's, 0 if they prove it is not
+ * (a magnitude that is not finite among them), -1 if the exact test decides;
+ * -2 for a model the decoder never bounds (mp NULL, L outside 9..56, not
+ * 1 <= l1 <= l2 <= L, a tone magnitude not a positive normal float).
+ */
+int mbe_imbe4400_tone_bounded(const mbe_parms* mp, int l1, int l2, int progress);
+
+/*
  * P25's quiet-frame gain (imbe7200x4400.c; docs/dvsi-parity.md, "P25: quiet
  * frames"), exposed for the tests: g = 2^clamp(K (x - X0), FLOOR, 0), x the
  * mean of mp's log2Ml[1..L]. Returns 1 and stores g in *gain where g < 1, and
