@@ -2258,7 +2258,9 @@ decodes byte for byte as before. Residual against DVSI's decode at lag 0 over th
 change (sum of squared differences over DVSI's energy on those frames; the frames the issue's rule
 changes are among them), at the branch point, with the issue's rule and with this change; and a
 log-spectral distance from the input speech over those of the frames whose input (`clean`, `noisy` and
-`dam`, aligned to DVSI's decode by cross-correlation, the `dam` variants at 286 samples) lies at -50
+`dam`, aligned to DVSI's decode by cross-correlation; every `dam` variant at 286 samples, the delay that
+`dam_dtx`, `dam_e1_hd` and `dam_e2_hd` measure, kept where a variant's own correlation peak lies
+elsewhere: `dam_e5_sd`'s, at 416, would select 33 frames and give 10.24 and 10.04 dB) lies at -50
 dBFS or more (100 Hz to 3.8 kHz, 160-sample Hann frames, 512-point FFT; not the scoreboard's
 `lsd_db`):
 
@@ -2291,8 +2293,8 @@ decision changes, and the log-spectral distance from DVSI's decode falls by a me
 the four hard-decision vectors (every vector lower, `dam_e5_hd` the most, 0.244) and of 0.082 dB
 over the four soft ones (`dam_e10_sd` 0.240; `dam_e1_sd` and `dam_e2_sd` unchanged). It is the
 scoreboard's channel distance (`channel_lsd()`): per vector, the mean over the frames that are loud in
-DVSI's clean decode (RMS 300 or more), that DVSI does not mute (its decode of the errored bits 30 dB or
-more under its clean decode), that both runs measure, with no frame at or next to them that either run
+DVSI's clean decode (RMS 300 or more), that DVSI does not mute (its decode of the errored bits more than
+30 dB under its clean decode), that both runs measure, with no frame at or next to them that either run
 mutes (after alignment, whatever its level) and none there that is loud and DVSI mutes (`dam_e10_sd`:
 268 of the 286 loud frames DVSI leaves unmuted).
 
