@@ -111,11 +111,13 @@ old_table_entry(int k) {
 }
 
 /* gamma as the decoder forms it: one float product (exact: times 2) and one
- * float sum, stored. */
+ * float sum, stored, with the offset the float nearest -0.09 (stored too: the
+ * constant -0.09f is -0.09 itself where float constants are evaluated wider). */
 static float
 expected_gamma(float dg) {
     volatile float twice = 2.0f * dg;
-    volatile float gamma = twice + (-0.09f);
+    volatile float offset = -0.09f;
+    volatile float gamma = twice + offset;
     return gamma;
 }
 

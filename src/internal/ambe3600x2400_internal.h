@@ -44,7 +44,18 @@
  * The encoder quantizes the gain against the same levels.
  */
 #define MBE_AMBE2400_GAIN_SCALE     2.0f
-#define MBE_AMBE2400_GAIN_OFFSET    (-0.09f)
+/* -0.09 as the float it is (0xbdb851ec), written out: the encoder reads it from
+ * a float field, the decoder adds it to a float, and where float constants are
+ * evaluated wider (FLT_EVAL_METHOD 2 with ISO C's excess precision, GCC's
+ * -std=c99 or -fexcess-precision=standard on x87) the spelling -0.09f is
+ * -0.09 itself there: the two then formed different gains from the same bits. */
+#define MBE_AMBE2400_GAIN_OFFSET    (-0.0900000035762786865234375f)
+
+/* The unvoiced bands' amplitude factor's numerator, 0.2046 as the float it is
+ * (0x3e5182aa), written out for the same reason: the decoder, the encoder's
+ * decoder-equivalent state and the resume after a mute form 0.2046 / sqrt(w0)
+ * alike in every build. */
+#define MBE_AMBE2400_UNVOICED_SCALE 0.2046000063419342041015625f
 
 /*
  * D-STAR mutes a hard-decision stream while its error level is above

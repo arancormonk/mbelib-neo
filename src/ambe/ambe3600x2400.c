@@ -684,7 +684,7 @@ ambe2400_decode_parms(const char bits[49], mbe_parms* cur_mp, mbe_parms* prev_mp
     }
 
     ambe2400_setup_voice_model(cur_mp, b0, &L, &f0);
-    float unvc = (float)0.2046 / sqrtf(cur_mp->w0);
+    float unvc = MBE_AMBE2400_UNVOICED_SCALE / sqrtf(cur_mp->w0);
 
     ambe2400_decode_vuv(bits, cur_mp, b0, L, f0);
     mbe_ambe2400_mark_unvoiced_pitch(cur_mp, b0);
@@ -1067,7 +1067,7 @@ ambe2400_resume_after_mute(mbe_parms* prev_mp_enhanced, const mbe_parms* history
         return;
     }
     mbe_parms resumed = *prev_mp_enhanced;
-    const float unvoiced_scale = 0.2046f / sqrtf(history->w0);
+    const float unvoiced_scale = MBE_AMBE2400_UNVOICED_SCALE / sqrtf(history->w0);
     resumed.L = history->L;
     resumed.w0 = history->w0;
     /* Its phases come from the history's decoded amplitudes, as any model's
