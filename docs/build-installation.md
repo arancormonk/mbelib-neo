@@ -21,6 +21,29 @@ platform flags based on CMake options, but should not discard user-supplied
 compiler or linker settings. A target ISA in `CMAKE_C_FLAGS` disables the host
 tuning (see [host tuning](#host-tuning-mbelib_enable_native)).
 
+Since 2.6.14, two settings of the project's own targets come after
+`CMAKE_C_FLAGS` on their command lines, so they take precedence over the same
+options there: the C dialect, C99 with the compiler's extensions (`-std=gnu99`
+with GCC and Clang, whatever `CMAKE_C_EXTENSIONS` says), and, with GCC,
+`-fexcess-precision=fast`. The library is tested in that mode only. Where float
+arithmetic is evaluated wider than float (32-bit x87), ISO C's
+`-fexcess-precision=standard` reads a float constant such as `0.0125f` as the
+decimal itself, and computations that must agree bit for bit then differ.
+Neither setting reaches an installed consumer or the targets of a parent
+project that adds this one with `add_subdirectory()`.
+
+The precedence covers `CMAKE_C_FLAGS`, `CMAKE_C_FLAGS_<CONFIG>` and a parent
+project's `CMAKE_C_STANDARD` and `CMAKE_C_EXTENSIONS`. It does not cover:
+
+- sources compiled outside this CMake build, or a toolchain that removes
+  target options: they get neither setting;
+- a parent project's own `add_compile_options()`: a `-std=c99` there follows
+  the dialect CMake writes for these targets and hides `M_PI` again (the
+  build fails), while an `-fexcess-precision=` there comes before the GCC
+  setting and is overridden;
+- the `INTERFACE_COMPILE_OPTIONS` of a library these targets are made to link,
+  which follow their own options.
+
 The example binaries are built locally and are not installed. They accept no path arguments and support pipes: `dstar_encode < input.wav > output.dstar`
 and `dstar_decode < output.dstar > output.wav`. Diagnostics go to stderr. The decoder buffers
 PCM in memory before writing the WAV header and data to stdout.

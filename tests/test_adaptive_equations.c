@@ -327,8 +327,21 @@ test_invalid_smoothing(void) {
     assert(!mbe_isMaxFrameRepeat(NULL));
 }
 
+/* The project's GCC builds evaluate a float constant as a float
+ * (-fexcess-precision=fast, CMakeLists.txt). Where floats are evaluated wider
+ * (x87) and that option is missing or overridden, 0.0125f is read as 0.0125
+ * itself and a stored 0.0125f compares above it. */
+static void
+test_float_constant_evaluation(void) {
+    volatile float stored = 0.0125f;
+    const float value = stored;
+    assert(!(value > 0.0125f));
+    assert(!(value < 0.0125f));
+}
+
 int
 main(void) {
+    test_float_constant_evaluation();
     test_lcg();
     test_seed_reduction();
     test_overlap();

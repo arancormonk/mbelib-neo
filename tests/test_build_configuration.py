@@ -32,6 +32,13 @@ compile commands are read:
       CMake ignores there) keeps the AVX2 dispatch.
   (j) a diagnostic from the native-flag probe declines host tuning and
       keeps the portable AVX2 dispatch available.
+  (k) with CMAKE_C_EXTENSIONS=OFF and an ISO -std=c99 (and, with GCC,
+      -fexcess-precision=standard) in CMAKE_C_FLAGS: the library, a test, a
+      tool and an example still compile as GNU C99 (GCC and Clang) and, with
+      GCC, with -fexcess-precision=fast last; the installed targets carry
+      neither option, and a parent project's own target added after this one
+      keeps its ISO dialect and gets no -fexcess-precision, whether declared
+      before or after this one and linking either library.
 
 The parent's CMAKE_OSX_ARCHITECTURES is forwarded to every nested configure,
 so an x86_64 build on Apple Silicon keeps its target and baseline ISA option.
@@ -194,8 +201,11 @@ def configure(args, build, generator, *options, source=None):
         f"-DCMAKE_C_COMPILER={args.c_compiler}",
         f"-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT={args.pffft_source}",
         "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
-        "-DMBELIB_BUILD_EXAMPLES=OFF",
     ]
+    # The examples stay off unless a scenario asks for them (CMake keeps the
+    # first of two -D settings of one variable).
+    if not any(option.startswith("-DMBELIB_BUILD_EXAMPLES=") for option in options):
+        command.append("-DMBELIB_BUILD_EXAMPLES=OFF")
     # CC can be a launcher ("ccache gcc") or carry arguments ("gcc -pipe");
     # CMake keeps the rest of that command in ARG1.
     if args.c_compiler_arg1.strip():
@@ -271,6 +281,21 @@ def check_dispatch(args, build, log, expect_copies, name, ninja_file=None):
             check("-fno-lto" in tokens, f"{name}: the AVX2 kernel copies compile without LTO")
     else:
         check(not kernels, f"{name}: the AVX2 kernel copies compile empty")
+
+
+def compiler_id(build):
+    for path in (build / "CMakeFiles").glob("*/CMakeCCompiler.cmake"):
+        text = path.read_text(encoding="utf-8")
+        match = re.search(r'set\(CMAKE_C_COMPILER_ID "([^"]*)"\)', text)
+        if match:
+            frontend = re.search(r'set\(CMAKE_C_COMPILER_FRONTEND_VARIANT "([^"]*)"\)', text)
+            return match.group(1), frontend.group(1) if frontend else ""
+    sys.exit(f"no CMAKE_C_COMPILER_ID in {build}")
+
+
+def last_option(tokens, prefix):
+    found = [token for token in tokens if token.startswith(prefix)]
+    return found[-1] if found else None
 
 
 def native_flags_of(log):
@@ -450,6 +475,72 @@ def scenario_native_warning(args, work, flag):
     check_dispatch(args, build, log, True, "(j) native flag diagnostic")
 
 
+def scenario_dialect_and_excess_precision(args, work):
+    """(k) The project's own C dialect and GCC's excess-precision mode, after any user flag."""
+    build = work / "dialect"
+    options = ("-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=ON", "-DMBELIB_BUILD_TOOLS=ON",
+               "-DMBELIB_BUILD_EXAMPLES=ON", "-DCMAKE_C_EXTENSIONS=OFF")
+    configure(args, build, "Ninja", *options)
+    identity, frontend = compiler_id(build)
+    gnu_style = identity in ("GNU", "Clang", "AppleClang") and frontend != "MSVC"
+    if not gnu_style:
+        print(f"note: {identity} ({frontend or 'no frontend variant'}) has no -std or -fexcess-precision; "
+              "(k) checks only that the installed targets carry no compile option")
+    else:
+        user = "-std=c99 -fexcess-precision=standard" if identity == "GNU" else "-std=c99"
+        configure(args, build, "Ninja", *options, f"-DCMAKE_C_FLAGS={user}")
+        units = (("mbe-shared", "src/core/mbelib.c"), ("mbe-static", "src/core/mbelib.c"),
+                 ("test_api", "tests/test_api.c"), ("gen_golden", "tools/gen_golden.c"),
+                 ("example_print_version", "examples/print_version.c"))
+        for target, source in units:
+            tokens = tokens_of(compile_line(commands(args, build, target), source))
+            check(last_option(tokens, "-std=") == "-std=gnu99", f"(k) {target} compiles {source} as GNU C99")
+            precision = last_option(tokens, "-fexcess-precision=")
+            if identity == "GNU":
+                check(precision == "-fexcess-precision=fast",
+                      f"(k) {target} compiles {source} with -fexcess-precision=fast last")
+            else:
+                check(precision is None, f"(k) {target} compiles {source} without -fexcess-precision")
+    # Where CMake stages the installed targets' files depends on its version
+    # (CMakeFiles/Export/<hash>/ or CMakeFiles/Export/lib/cmake/mbe-neo/).
+    targets = sorted((build / "CMakeFiles" / "Export").rglob("mbe-neoTargets.cmake"))
+    check(len(targets) == 1, f"(k) the configure writes the installed targets' file ({len(targets)} found)")
+    for path in sorted(targets[0].parent.glob("*.cmake")):
+        text = path.read_text(encoding="utf-8")
+        check("INTERFACE_COMPILE_OPTIONS" not in text and "excess-precision" not in text
+              and "C_EXTENSIONS" not in text, f"(k) {path.name} carries no compile option or dialect")
+    if not gnu_style:
+        return
+    # A parent project that builds this one with add_subdirectory() keeps its
+    # own dialect, and gets no option of this project's, on targets declared
+    # before and after it that link either library.
+    parent = work / "parent"
+    parent.mkdir()
+    lines = ["cmake_minimum_required(VERSION 3.20)", "project(parent LANGUAGES C)", "set(CMAKE_C_STANDARD 99)",
+             "set(CMAKE_C_EXTENSIONS OFF)"]
+    parents = []
+    for place in ("before", "after"):
+        if place == "after":
+            lines.append(f'add_subdirectory("{Path(args.source).resolve().as_posix()}" mbelib)')
+        for library in ("mbe-static", "mbe-shared"):
+            name = f"parent_{place}_{library.replace('-', '_')}"
+            (parent / f"{name}.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            lines += [f"add_executable({name} {name}.c)", f"target_link_libraries({name} PRIVATE {library})"]
+            parents.append(name)
+    (parent / "CMakeLists.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    nested = work / "parent-build"
+    configure(args, nested, "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=OFF", source=str(parent))
+    for name in parents:
+        tokens = tokens_of(compile_line(commands(args, nested, name), f"{name}.c"))
+        check(last_option(tokens, "-std=") == "-std=c99", f"(k) the parent's {name} keeps ISO C99")
+        check(last_option(tokens, "-fexcess-precision=") is None, f"(k) the parent's {name} gets no -fexcess-precision")
+    library = tokens_of(compile_line(commands(args, nested, "mbe-shared"), "src/core/mbelib.c"))
+    check(last_option(library, "-std=") == "-std=gnu99", "(k) the library inside the parent compiles as GNU C99")
+    if identity == "GNU":
+        check(last_option(library, "-fexcess-precision=") == "-fexcess-precision=fast",
+              "(k) the library inside the parent compiles with -fexcess-precision=fast")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cmake", required=True)
@@ -502,6 +593,7 @@ def main():
         scenario_target_change(args, work)
         scenario_family_change(args, work)
         scenario_osx_architectures_elsewhere(args, work)
+        scenario_dialect_and_excess_precision(args, work)
     return 0
 
 

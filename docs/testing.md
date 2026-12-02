@@ -1185,7 +1185,12 @@ The CTest suite includes:
   `-march` or `MBELIB_ENABLE_NATIVE=OFF` turns it off; and a portable Release keeps its AVX2 copies
   when only Debug targets AVX2; one build directory reconfigured for `-m32` or (Clang) AArch64 probes
   the architecture again; a universal `CMAKE_OSX_ARCHITECTURES` off Apple keeps the dispatch; and the
-  parent's `CMAKE_OSX_ARCHITECTURES` is forwarded. Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
+  parent's `CMAKE_OSX_ARCHITECTURES` is forwarded; with `CMAKE_C_EXTENSIONS=OFF` and `-std=c99` (and,
+  with GCC, `-fexcess-precision=standard`) in `CMAKE_C_FLAGS`, the library, a test, a tool and an
+  example still compile as GNU C99 and, with GCC, with `-fexcess-precision=fast` last, the installed
+  targets' files (found wherever the CMake version stages them) carry neither, and a parent project's
+  own targets, declared before and after this one and linking either library, keep ISO C99 and get no
+  `-fexcess-precision`. Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
   are removed from the nested configures' environment
 - quality-tool filesystem helper checks (`test_quality_fs`, built with `MBELIB_BUILD_TOOLS=ON`)
 - quality-tool CLI alignment, accepted/rejected frame widths, and private output

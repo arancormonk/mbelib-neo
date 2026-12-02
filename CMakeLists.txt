@@ -9,6 +9,11 @@ endif()
 # Language and build defaults
 set(CMAKE_C_STANDARD 99)
 set(CMAKE_C_STANDARD_REQUIRED ON)
+# C99 with the platform's extensions (gnu99 on GCC and Clang) for this
+# project's own targets, whatever CMAKE_C_EXTENSIONS a parent project or the
+# command line sets: the sources use <math.h>'s M_PI and M_SQRT2, which strict
+# ISO C hides. Nothing of it reaches an installed consumer.
+set(CMAKE_C_EXTENSIONS ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
 
 include(CheckCCompilerFlag)
@@ -159,6 +164,21 @@ if(
 )
     add_compile_options($<$<CONFIG:Debug>:-ffp-contract=off>)
 endif()
+
+# GCC's evaluation of float constants pinned to the mode every configuration
+# is tested in: -fexcess-precision=fast, GCC's default for the GNU dialects.
+# Under -fexcess-precision=standard (also GCC's default for an ISO -std=c99),
+# FLT_EVAL_METHOD 2 targets (x87) read a float constant such as 0.0125f as the
+# decimal itself, so a stored float equal to the constant compares above or
+# below it there, and computations that must agree by bits (encoder and
+# decoder, a decision on caller state, a test's pinned value) part. A
+# directory option of this project's targets: it follows CMAKE_C_FLAGS on
+# their command lines, so a -fexcess-precision=standard there is overridden,
+# and it is no interface option of the installed targets. It changes no code
+# where FLT_EVAL_METHOD is 0 (x86-64 SSE, ARM, AArch64). Sources compiled
+# outside this project's CMake get no pin. Clang reads a lone float constant
+# as a float in every mode; MSVC has no such option.
+add_compile_options($<$<C_COMPILER_ID:GNU>:-fexcess-precision=fast>)
 
 set(_mbelib_release_like_config
     "$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>"
