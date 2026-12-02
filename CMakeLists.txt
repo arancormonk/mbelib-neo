@@ -1672,6 +1672,7 @@ if(MBELIB_BUILD_TESTS)
             test_adaptive_equations
             test_ambe2400_frame_types
             test_ambe2400_tone_train
+            test_ambe2400_tone_exit
             test_ambe2450_frame_types
             test_r33_highpass
             test_ambe2450_gain_cap
@@ -1872,6 +1873,7 @@ if(MBELIB_BUILD_TESTS)
                 test_output_clip
                 test_ambe2400_frame_types
                 test_ambe2400_tone_train
+                test_ambe2400_tone_exit
         )
             target_compile_definitions(
                 ${_mbelib_notones_test}
@@ -2413,6 +2415,7 @@ if(MBELIB_BUILD_TESTS)
         test_untrusted_magnitudes
         test_ambe2400_frame_types
         test_ambe2400_tone_train
+        test_ambe2400_tone_exit
         test_p25_tones
         test_p25_quiet_frames
         test_p25_rendering_copies

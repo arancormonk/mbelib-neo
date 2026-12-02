@@ -998,7 +998,7 @@ mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int
 /* The word a tone frame's decode leaves in the otherwise unused Vl[0] (Vl is
  * indexed from 1, and P25 keeps nothing there): the flag, b0 in bits 16-23,
  * l2 in bits 8-15 and l1 in bits 0-7. */
-#define IMBE_TONE_FLAG               (1 << 24)
+#define IMBE_TONE_FLAG               MBE_IMBE4400_TONE_FLAG
 
 /* The frame's voicing word as transmitted, band 1 the most significant bit:
  * band j holds harmonics 3j - 2 .. 3j, the last band the rest

@@ -1105,9 +1105,7 @@ ambe2400_resume_after_mute(mbe_parms* prev_mp_enhanced, const mbe_parms* history
  * It also records the harmonic count of a prediction history that differs from
  * the repeated model (MBE_AMBE2400_HISTORY_HELD).
  */
-#define MBE_AMBE2400_TONE_FADE   80
-#define MBE_AMBE2400_TONE_HELD   (1 << 16)
-#define MBE_AMBE2400_FRAME_MUTED (1 << 17)
+#define MBE_AMBE2400_TONE_FADE 80
 
 static void
 ambe2400_hold_tone(mbe_parms* mp, int index, int volume, int muted, int history) {
@@ -1181,23 +1179,6 @@ ambe2400_take_held_amplitudes(mbe_parms* cur_mp, const mbe_parms* prev_mp, const
 static int
 ambe2400_last_frame_muted(const mbe_parms* prev_mp) {
     return (prev_mp->Vl[0] & MBE_AMBE2400_FRAME_MUTED) != 0;
-}
-
-/* The tone the last frame left sounding, or 0. The only reader of the held
- * tone (a tone's first frame, a volume ramp, a tail, lost frames after a tone):
- * it counts only with an index D-STAR plays, the test a tone frame's index
- * passes (ambe2400_special_frame()). A decoder leaves no other; any other a
- * caller's state holds is no held tone. */
-static int
-ambe2400_held_tone(const mbe_parms* prev_mp, int* index, int* volume) {
-    const int held = prev_mp->Vl[0];
-    float freq1, freq2;
-    if ((held & MBE_AMBE2400_TONE_HELD) == 0) {
-        return 0;
-    }
-    *index = held & 0xFF;
-    *volume = (held >> 8) & 0xFF;
-    return mbe_tone_lookup_dstar_freqs(*index, &freq1, &freq2);
 }
 
 /* Crossfade from `outgoing` to the frame in aout_buf over the first
@@ -1658,7 +1639,7 @@ ambe2400_play_tone(float* aout_buf, mbe_process_result* result, int index, int v
                    const struct ambe2400_amplitudes* amp, mbe_parms* cur_mp, mbe_parms* prev_mp,
                    mbe_parms* prev_mp_enhanced) {
     int held_index, held_volume;
-    const int entering = !ambe2400_held_tone(prev_mp, &held_index, &held_volume);
+    const int entering = !mbe_ambe2400_held_tone(prev_mp, &held_index, &held_volume);
     float speech[160] = {0};
     uint32_t train = 0u;
 #ifndef DISABLE_AMBE_TONES
@@ -1887,7 +1868,7 @@ ambe2400_synthesize_frame(float* aout_buf, mbe_process_result* result, const cha
         return;
     }
     struct ambe2400_tone_tail held = {0, 0, 0, prev_mp->swn, prev_mp->tonePhase};
-    const int leaving = ambe2400_held_tone(prev_mp, &held.index, &held.volume);
+    const int leaving = mbe_ambe2400_held_tone(prev_mp, &held.index, &held.volume);
     const int repeat = (result->flags & MBE_PROCESS_FLAG_REPEAT) != 0u;
     held.audible = !ambe2400_last_frame_muted(prev_mp);
     /* A repeat keeps the prediction history its model carries. */

@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
 #include "ambe_common.h"
@@ -26,6 +27,7 @@
 #include "mbe_compiler.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
+#include "mbe_p25_tone_model.h"
 #include "mbe_pcm_convert.h"
 #include "mbe_pulsed.h"
 #include "mbe_repeat.h"
@@ -1736,6 +1738,25 @@ ambe2450_process_frame(const struct ambe2450_output* out, mbe_process_result* re
                                       prev_mp_enhanced);
     }
     cur_mp->Vl[0] = 0;
+    /* Rate 33 keeps nothing in prev_mp's word and never reads it. A voice
+     * frame commits its model there with the word 0; a tone, invalid or
+     * silence frame leaves the model as it stands, and the word with it, but
+     * for a held D-STAR tone, which no longer sounds after a rate-33 frame:
+     * it ends (mbe_ambe2400_end_held_tone(); the history and mute bits stay,
+     * as they describe the model). Two bit tests decide it: D-STAR's own test
+     * of a held tone (mbe_ambe2400_held_tone(): the flag and an index D-STAR
+     * plays) takes the word, and bit 24, the flag of every tone word P25
+     * writes (MBE_IMBE4400_TONE_FLAG), is clear, so that a P25 word stays as
+     * P25 wrote it. A limit: a held D-STAR tone whose word also holds a
+     * prediction history of 32 or more harmonics (the history's top bit is
+     * bit 24) stays, and the next D-STAR voice frame fades it out once, as
+     * before this test. The processing entry points take three distinct
+     * states (an aliased call is rejected before anything is written), so
+     * this store and the word below are apart. */
+    int held_index, held_volume;
+    if (mbe_ambe2400_held_tone(prev_mp, &held_index, &held_volume) && (prev_mp->Vl[0] & MBE_IMBE4400_TONE_FLAG) == 0) {
+        mbe_ambe2400_end_held_tone(prev_mp);
+    }
     prev_mp_enhanced->Vl[0] = word;
 }
 

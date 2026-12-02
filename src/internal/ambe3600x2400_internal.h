@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "mbe_math.h"
+#include "mbe_tone.h"
 #include "mbe_validation.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -335,6 +336,47 @@ ambe2400_reconstruct_log2Ml(float Tl, float c1, float c2, float Sum43, float Big
 #define MBE_AMBE2400_HISTORY_HELD    (1 << 18)
 #define MBE_AMBE2400_HISTORY_L_SHIFT 19
 #define MBE_AMBE2400_HISTORY_BITS    (MBE_AMBE2400_HISTORY_HELD | (0x3F << MBE_AMBE2400_HISTORY_L_SHIFT))
+
+/*
+ * The rest of the D-STAR word in Vl[0] (ambe3600x2400.c, "Tone
+ * transitions"): a held tone (MBE_AMBE2400_TONE_HELD, its volume in bits 8-15
+ * and its index in bits 0-7), whose phases the state's oscillators carry, and
+ * whether the error level muted the frame (MBE_AMBE2400_FRAME_MUTED).
+ */
+#define MBE_AMBE2400_TONE_HELD       (1 << 16)
+#define MBE_AMBE2400_FRAME_MUTED     (1 << 17)
+
+/*
+ * The tone a D-STAR word in mp leaves sounding, or 0: the one test of a held
+ * tone, for its reader in ambe3600x2400.c (a tone's first frame, a volume
+ * ramp, a tail, lost frames after a tone) and for another codec's frame that
+ * ends it. It counts only with an index D-STAR plays, the test a tone frame's
+ * index passes (ambe2400_special_frame()). A decoder leaves no other; any
+ * other a caller's state holds is no held tone.
+ */
+static inline int
+mbe_ambe2400_held_tone(const mbe_parms* mp, int* index, int* volume) {
+    const int held = mp->Vl[0];
+    float freq1, freq2;
+    if ((held & MBE_AMBE2400_TONE_HELD) == 0) {
+        return 0;
+    }
+    *index = held & 0xFF;
+    *volume = (held >> 8) & 0xFF;
+    return mbe_tone_lookup_dstar_freqs(*index, &freq1, &freq2);
+}
+
+/*
+ * End the tone a D-STAR word holds, for a frame of another codec that leaves
+ * the model in mp as it stands (a rate-33 tone, erasure or silence frame):
+ * the held tone's bits (the flag, its volume and its index) go; the error
+ * level's mute and a held history stay, the history because it describes
+ * mp's log2Ml, which stays too.
+ */
+static inline void
+mbe_ambe2400_end_held_tone(mbe_parms* mp) {
+    mp->Vl[0] &= ~(MBE_AMBE2400_TONE_HELD | 0xFFFF);
+}
 
 static inline int
 mbe_ambe2400_history_held(const mbe_parms* mp) {
