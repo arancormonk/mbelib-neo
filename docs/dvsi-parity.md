@@ -4977,14 +4977,14 @@ DVSI's P25 decodes of its tone vectors and of the 25 development and validation 
   vectors, 13,557 of them clean pairs, and 48 pairs of a frame and a row in the 25 speech vectors.
   The ratio r of the rms of the other decoded magnitudes to the rms of the tone's is at most 0.296
   on those tone frames (99.9% under 0.242) and at least 0.482 on those speech frames. The library's
-  limit is 0.375 (`IMBE_TONE_SHARE_DUAL`). A tone's first frame passes with as little as a third of
+  limit is 0.375 (3/8, `IMBE_TONE_SHARE_DUAL_NUM` / `_DEN`). A tone's first frame passes with as little as a third of
   the frame's energy in the tone's harmonics.
 - **Single tones.** Their pairs of b0 and b1 also hold speech: 292 frames of the 25 speech vectors,
   high voices with a dominant fundamental. Of the 142 speech frames that pass a single-tone row at
   0.375, the isolated ones, ordered by r: at 0.0159, 0.0206, 0.0210, 0.0213 and 0.0234 the tone path
   is closer to DVSI's output than the speech path, or as close; from 0.0236 up (about 65 frames) the
   speech path is closer in nearly every case (one exception, at 0.0289): no clean split, and the
-  limit lies between the two groups. The library's limit is 0.0235 (`IMBE_TONE_SHARE_SINGLE`);
+  limit lies between the two groups. The library's limit is 0.0235 (47/2000, `IMBE_TONE_SHARE_SINGLE_NUM` / `_DEN`);
   98.9% of the 918 loud single-tone frames of the tone vectors lie under it (median 0.003).
 
 The library's table (`imbe_tone_rows` in `src/imbe/imbe7200x4400.c`) holds 120 rows: the 116
@@ -4993,9 +4993,12 @@ distinct rows of b0, b1, l1 and l2 of the DTMF, KNOX and single tones as DVSI's 
 from DVSI's bit streams of its tone vectors), and, since P25's tone path change set, the four
 call-progress rows ("Call-progress tones" below), each row marked with its kind. Left out are three
 single tones (120..122, at b0 2 and 3) whose harmonic 10 lies past the frame's L of 9. Single tones on one code and word share a row's pair
-at several harmonics; the rows of one pair are all dual or all single tones, and of the rows a frame
-passes the one with the smallest r wins. The test reads the decoded magnitudes, before spectral
-enhancement. It runs for P25 only: ProVoice reaches the same data path but has no DVSI reference.
+at several harmonics; the rows of one pair are all dual or all single tones. At most one row can pass:
+the rows a frame fits together are single tones, and two single rows a and b cannot both pass, since
+each one's power is part of the other's others and 0.0235² × 55 < 1; the row that passes is taken.
+The test reads the decoded magnitudes, before spectral enhancement, and since 2.6.14 decides on their
+stored bit patterns exactly ([The P25 tone test on the stored
+magnitudes](#the-p25-tone-test-on-the-stored-magnitudes)). It runs for P25 only: ProVoice reaches the same data path but has no DVSI reference.
 
 **What a tone frame plays**, measured on DVSI's P25 decodes of the tone vectors:
 
@@ -5271,7 +5274,7 @@ both neighbours') of DVSI's bit streams, 46 of each of `cp0`, `cp1`, `cp2` and `
 `alltone`, the two largest decoded magnitudes the harmonics: 160 b0 143, `111000000000`, harmonics 4
 and 5; 161 b0 186, `001111000000`, 6 and 7; 162 b0 92, `0100000000`, 4 and 5; 163 b0 189,
 `111111000000`, 5 and 7. They are rows of their own kind (`IMBE_TONE_PROGRESS`) under a dominance limit
-of their own, 0.33 (`IMBE_TONE_SHARE_PROGRESS`; "The code group" below). Which amplitude each harmonic
+of their own, 0.33 (33/100, `IMBE_TONE_SHARE_PROGRESS_NUM` / `_DEN`; "The code group" below). Which amplitude each harmonic
 takes was chosen by the scoreboard's tone balance and level on DVSI's call-progress vectors (the tone
 partition, P25, freely aligned, on the change set with the first two rules in; the per-vector medians
 of the two errors, dB, and in the last row the means over the 48 and 49 vectors that measure them):
@@ -5468,6 +5471,120 @@ quadratic, which between two frames of one code still differs from the code's pi
 for seconds drifts out of phase with DVSI's (`cp2` in anti-phase); DVSI's decoder holds the pitch, as
 the tone path does. `noisy` 1944 to 1946, the dial tone at code 141 and the two frames after it:
 residual 0.869, 0.249, 0.980 → 0.011, 0.003, 0.002 (the study's scratch build kept 0.58 on 1945).
+
+### The P25 tone test on the stored magnitudes
+
+Since 2.6.14. The tone test ([P25 tones sent as voice frames](#p25-tones-sent-as-voice-frames))
+compares the rms of a frame's other decoded magnitudes with a share of the tone harmonics' rms. Up to
+2.6.13 it computed the shares in double: sums of squares, a division, and the limit squared (0.375² is
+exact in double). A repeat runs the test again on the caller's repeated model
+(`imbe4400_take_tone()`), and the last places of a computed share depend on the build (fast-math
+reassociation, x87 excess precision). So one stored model could play a tone in one build and speech
+in another:
+
+- A history whose share lies 6.6e-17 (relative) under 0.375² played speech in dev-debug, consumer
+  Release and 32-bit Debug, and a tone in dev-release, Clang fast-math LTO and 32-bit Release.
+- Tone harmonics at 16 and 2^-40 against others at 30, 3 and 3 (the others' power 918, the tone's
+  256 + 2^-80, so 128 × 918 = 459 × 256 and the small component alone passes the strict test) played
+  speech in every build.
+- Subnormal others (bit pattern `0x00700000`) under tone magnitudes of `0x01000000`, an exact share
+  of 0.4375, played speech, but a tone where the processor reads subnormal inputs as zero (x86
+  denormals-are-zero). The library now plays speech whatever the processor's mode: an intentional
+  difference from the earlier behaviour.
+
+The test is now decided on the magnitudes' bit patterns and computes no float. With n_t tone
+harmonics (1 or 2), n_o = L - n_t and the limit a fraction num / den (3/8, 47/2000 and 33/100),
+others / n_o < (num / den)² tone / n_t is decided as c_o others < c_t tone, with c_o = n_t den² and
+c_t = num² n_o, both under 2^23. Equality fails.
+
+- **Integer bounds first.** Let u = 2^(E - 12), E the exponent of the larger tone magnitude. Each
+  magnitude gives x = floor(|M| / u) from its bits, so its square lies in [x², (x + 1)²) in units of
+  u², and a zero magnitude gives 0. An off-tone magnitude with an exponent of E + 3 or more fails the
+  row: then others ≥ 2^(2E + 6) and tone < n_t 2^(2E + 2), and passing would need
+  (num / den)² (L - n_t) > 16, while every limit is under 0.38 and L ≤ 56. A magnitude that is not
+  finite fails it too. Otherwise every x is under 2^15, each side's bounds (sums of x² and of
+  2x + 1 over the nonzero magnitudes) stay under 2^36, and every product stays under 2^59. A row
+  passes when c_o others_hi < c_t tone_lo and fails when c_o others_lo ≥ c_t tone_hi.
+- **Exact sums where the bounds overlap.** A finite magnitude is m 2^q, with m < 2^24 its significand
+  and q in [-149, 104]. Its square, m² < 2^48 at bit 2q + 298 in units of 2^-298, is added as three
+  pieces under 2^32 to 18 limbs, with the carries deferred (each limb stays under 2^38). The
+  difference c_o others - c_t tone is formed limb by limb within ±2^61, and the carries run upward by
+  floor division. The difference is negative exactly when the last carry is. Limbs below and above
+  those any square reached are skipped.
+- **At most one row passes.** The rows a frame fits together are single tones. Two single rows a and
+  b cannot both pass: each one's power is part of the other's others, and 0.0235² × 55 < 1. So the
+  first row that passes is taken.
+
+The guarantee is that the same stored magnitudes give the same decision in every build. A fresh
+decode's magnitudes can still differ between builds in their last places, and an exact test cannot
+remove that. Seven frames from a reset state show it at the shipped limit (each frame's 88 bits as
+hex, most significant bit first): `36492ea7fddfe0f55bfc8a`, `364baed5e11be0fa8bff62`,
+`364b9e59fa23e0f5ecfc9a`, `364bae54eb54e0f8623f3a`, `364b3e71e283e0ff92beca`,
+`364b86dff979e0f0255d22`, `3643afd9e063e0ff621e92`. The seventh frame decodes at b0 53 on DTMF 1's
+row (harmonics 4 and 7):
+
+| Build | r of the stored magnitudes | Result |
+|---|---|---|
+| dev-debug | 0.37500016999751 | speech |
+| 32-bit Debug | 0.37500017726594 | speech |
+| dev-release | 0.37499994443478 | tone |
+| consumer Release | 0.37499994916516 | tone |
+| Clang fast-math LTO | 0.37499994425763 | tone |
+| 32-bit Release | 0.37499981251556 | tone |
+
+The earlier arithmetic and the exact test decide alike on this frame in each build: the split is in
+the magnitudes, not in the test.
+
+**Verification.**
+
+- **The 437 P25 vectors.** The study's P25 vectors ([December 2026: DVSI's 2016 P25 vector
+  sets](#december-2026-dvsis-2016-p25-vector-sets)) are tv-rc's clean, protected and no-FEC channel
+  vectors and the 2016 sets' clean, protected and no-FEC channel vectors: 433,757 frames, decoded by
+  `mbe_quality_eval`. Within each of six builds (dev-debug, dev-release, consumer Release, Clang
+  fast-math LTO, 32-bit Release and Debug), the 16-bit output (the WAV file's hash) and each frame's
+  decoded word, flags and synthesis mark are the same as before the change, and all per-frame FNV-1a
+  hashes of the 160 binary32 samples matched. The words, flags and marks are also the same across the six builds. This
+  covers these vectors only: a forged history can change by design, as the one above whose tone power
+  is 256 + 2^-80 now plays the tone in every build.
+- **Forged histories.** 80,000 histories, each played as a repeat on the public data path in each of
+  the six builds, agree with exact rational arithmetic (the share test, and for a call-progress row
+  also the take test's ranges on the stored values). The rows: two dual tones (b0 195 and 53, limit
+  3/8), three single tones (b0 17 harmonics 1 and 2, b0 12 harmonic 3; 47/2000) and the four
+  call-progress rows (b0 143, 186, 189 and 92; 33/100), each class drawn a third of the time. Four
+  groups:
+  - 30,000 over the whole exponent range, with subnormals, signs and non-finite values (for a
+    call-progress row, three quarters drawn inside its take test's range);
+  - 15,000 within one unit of the limit;
+  - 15,000 built to land where the bounds overlap;
+  - 20,000 within 5% of the limit.
+
+  The bounds' outcomes below come from calling them directly on each history (a test hook that
+  derives the row's limit as the decoder does). The hook refuses a history whose tone magnitude is not
+  a positive normal float (31, all in the first group), which the decoder rejects before the bounds;
+  so the counts are not how often the decoder takes each path.
+
+  | Group | Class | Histories | Bounds pass / fail / open | Plays the tone |
+  |---|---|---|---|---|
+  | Whole range | dual | 10,138 | 365 / 9,759 / 0 | 365 |
+  | | single | 9,913 | 580 / 9,318 / 1 | 581 |
+  | | call progress | 9,949 | 848 / 9,097 / 1 | 825 |
+  | Within one unit | dual | 4,955 | 0 / 0 / 4,955 | 1,600 |
+  | | single | 5,046 | 0 / 0 / 5,046 | 1,704 |
+  | | call progress | 4,999 | 0 / 0 / 4,999 | 1,307 |
+  | Bounds overlap | dual | 4,948 | 0 / 13 / 4,935 | 2,288 |
+  | | single | 5,003 | 0 / 32 / 4,971 | 1,677 |
+  | | call progress | 5,049 | 0 / 2 / 5,047 | 1,992 |
+  | Within 5% | dual | 6,497 | 3,222 / 3,252 / 23 | 3,234 |
+  | | single | 6,749 | 3,216 / 3,329 / 204 | 3,317 |
+  | | call progress | 6,754 | 3,262 / 3,474 / 18 | 2,613 |
+
+  The take test admits 7,445, 3,978, 4,045 and 5,381 of the call-progress histories of the four
+  groups; a call-progress history that passes the share test but not the take test plays speech.
+- **Cost.** `mbe_decodeImbe4400Parms` (GCC, Release, SIMD, fast-math, LTO; user-space instructions)
+  takes 7.1 more instructions per frame on a speech mix and 88.2 more on a tone mix (+0.11% and
+  +1.25%). A whole decode by `mbe_quality_eval` costs +0.023% on the 2016 `clean`, +0.028% on the 2016
+  P25X `dtmfvbad` and +0.058% on tv-rc's `dtmfvbad`. Those include code-generation changes in other
+  functions under LTO.
 
 ### The IMBE encoder's tone frames
 
@@ -14903,6 +15020,134 @@ every bit file of DVSI's archive (soft decisions for the `_sd` files); residuals
   -80 dBFS, are the levels the rules gave when they were fitted, to the hundredth of a dB.
 - **Cost.** Release (SIMD, fast-math, LTO) instructions for D-STAR's decode: +0.24% on `clean`, +0.15% on
   the development, validation and hard-decision channel vectors together; wall time within 0.5%.
+
+### December 2026: DVSI's 2016 P25 vector sets
+
+DVSI publishes a second archive, `tv-std.zip` (<https://www.dvsinc.com/get-usb/usbstd/tv-std.zip>,
+linked from <https://www.dvsinc.com/dlapps/appsoft.shtml> as "USB-3000 and P25 Test Vectors"; 1,948,563,554
+bytes). The SHA-256 of the local copy measured here is
+`6d2a98faefdae7dfe11f6df68ceee49e8f553362140a0329015e6d21badc6687`; this is not a published digest. The
+archive is under the same site terms as tv-rc ([DVSI reference vectors](testing.md#dvsi-reference-vectors)):
+only URLs, digests and aggregate figures appear here. The fetcher does not take it.
+
+It holds two P25 sets, called the 2016 sets here after most of their decodes (members are dated 2011 to
+2017). The archive's comparison scripts assign the decoders:
+
+- `p25/`: AMBE3003P25F and AMBE3000P25U, the newer generation, as is tv-rc's `p25/` (AMBE3000RCF).
+- `p25x/`: AMBE3000P25F, the older one.
+
+Each set holds 96 clean vectors, 88 channel-error vectors with FEC (44 hard-decision, 44 soft) and 44
+without FEC (hard decisions, `*_nofec`).
+
+**The files.**
+
+- `p25` and `p25x` differ in 53 vectors: 50 of the tone vectors, the two sine sweeps `sine0_1k` and
+  `sine0_4k`, and `xfer`. The tone vector `cpvbad` is identical in both (`alltone` is not in the 2016
+  sets). Their speech and all their channel files are identical.
+- With and without FEC, the clean decodes are identical in each set, and every channel decode differs (44 in
+  each 2016 set, 8 in tv-rc).
+- Against tv-rc:
+  - 47 are identical in `p25` and tv-rc: 45 tone vectors and the two sine sweeps;
+  - 6 differ in all three (`alert`, `dtmf`, `dtmf60`, `dtmf180`, `dtmfvbad`, `xfer`);
+  - 38 are identical in `p25` and `p25x` but differ from tv-rc (27 scoreboard speech vectors, `cpvbad`,
+    `grbge` and nine pulse trains);
+  - 5 are identical everywhere.
+
+**The decoders agree closely on the observed windows.** On the 53 recordings whose decodes differ between
+the sets there are 4,489 four-frame windows in which a frame and its three predecessors carry the same bits
+in both. The predecessors select the history; what follows is measured on the window's last frame. In 339
+windows that frame is loud (rms 30 or more in `p25`'s decode). Of those, 86 have identical samples on that
+frame, and 57 over all four frames. The largest squared difference on that frame is 3.385e-5 of its energy
+in `p25` (`dtmfvbad` 2002). None of the 339 frames is a tone model, so this says nothing about how closely
+the two decoders render an active tone from the same bits, and it does not establish that the decoders are
+equal on arbitrary histories. Over the 27 speech vectors the pooled residual of the library's decode
+against DVSI's is 0.00362 on the 2016 sets and 0.00391 on tv-rc.
+
+P25's quiet gain ([P25: quiet frames](#p25-quiet-frames)) was compared on the same 27 speech vectors, in the
+2016 `p25` set and tv-rc. Frames were selected without a repeat or mute flag and without a tone model, with
+the frame and both neighbours on one side of the knee (x, the mean of the decoded log2Ml, against -1.73),
+DVSI's frame rms 1 or more and the library's energy positive. DVSI's level over the library's was then taken
+per frame. Above the knee, where the gain is 1, the median is -0.040 dB in each set (46,026 and 46,158
+frames); that compares levels only and does not test the gain. Below the knee, in bins of x 0.25 wide, the
+five bins from -3.00 to -2.00 hold 233 to 1,122 frames each, their medians lie from -0.34 to +0.29 dB, and
+the two sets' medians differ by at most 0.095 dB per bin. Two bins are too sparse to compare: x = -1.75
+(5 frames in each set) and x = -3.25 (+0.046 dB on 4 frames in 2016 against -0.327 dB on 3 in tv-rc).
+
+**The P25X recordings.** On frames that the library renders as a tone model in both sets, with both neighbours
+rendered so too, the median share of the other harmonics is 0.0677 in `p25x` against 0.0183 in `p25`. After a
+tone, `p25x`'s decodes keep the burst into the silence that follows. Over the 53 recordings whose decodes
+differ between the sets, a tone end is a frame j, 1 <= j < frame count - 3, rendered as a tone model whose
+next frame is not, and the ends counted are those whose input rms is under 1 at j and j + 1: 639 in `p25x` and
+637 in `p25` (the window leaves out `dtmf60` frame 1917 in each set, which has no j + 3). Over those, DVSI's
+median rms at j + 2 is 1,130 (about -29 dBFS) in `p25x` and 0.6 in `p25`. These belong to the recorded chains.
+The library's decode of the same bits follows the burst too, which points to the bits, but no common-bit
+comparison isolates the decoder.
+
+**The dual-tone limit.** This was studied for
+[#217](https://github.com/arancormonk/mbelib-neo/issues/217). Each non-repeat frame at a dual-tone row's
+exact code and word with r in (0.28, 0.375) was decoded twice, with the tone refused on that one frame and
+without, from identical prior state. Each rendering was scored by its residual against DVSI's decode over the
+frame and the two after it. A frame favours one rendering when the other is more than 5% worse, and is equal
+otherwise. Frames at a neighbouring code or under another voicing word were not tested.
+
+| r | Newer generation (tv-rc, 2016 `p25`) tone / speech / equal | `p25x` tone / speech | 2016 channel, FEC: tone / speech | 2016 channel, no FEC: tone / speech / equal |
+|---|---|---|---|---|
+| (0.28, 0.30] | 14 / 23 / 53 | 110 / 0 | 9 / 0 | 8 / 2 / 1 |
+| (0.30, 0.32] | 6 / 12 / 62 | 71 / 2 | 1 / 1 | 7 / 3 / 1 |
+| (0.32, 0.34] | 2 / 18 / 81 | 46 / 1 | 2 / 1 | 6 / 1 / 0 |
+| (0.34, 0.35] | 0 / 6 / 30 | 7 / 1 | 1 / 1 | 2 / 2 / 1 |
+| (0.35, 0.35637106] | 0 / 7 / 14 | 4 / 3 | 1 / 1 | 0 / 1 / 0 |
+| (0.35637106, 0.363] | 0 / 4 / 9 | 0 / 3 | 3 / 0 | 0 / 0 / 0 |
+| (0.363, 0.375] | 0 / 16 / 8 | 0 / 5 | 0 / 0 | 1 / 3 / 0 |
+
+Among these sampled exact-row windows, the largest r at which the tone rendering is favoured is:
+
+| Set | Largest r favouring the tone | Where |
+|---|---|---|
+| Newer generation | 0.32138614 | |
+| `p25x` | 0.35637106 | |
+| 2016 channel vectors with FEC | 0.36276717 | |
+| 2016 channel vectors without FEC | 0.36341725 | `dtmf100_e5_hd` 331 |
+
+In 21 of the 39 no-FEC frames, both renderings lie further from DVSI's decode than silence.
+
+**The decision rule.** A decision rule was declared before the candidates were scored on the first 385
+vectors. It was written after an earlier review had reported the `dtmf100_e10` figures, so it is not blind
+to that vector. A candidate limit is not taken if, on any vector, any of these happens:
+
+- the correlation with DVSI's decode falls by more than 1e-4 (the lag-zero normalised dot product of the
+  whole files, without subtracting their means, unlike the single-tone study below);
+- the residual over DVSI's energy rises by more than 1e-4;
+- the residual over the changed frames and the frame after each rises by more than 10% and by more than
+  1e-3.
+
+If no candidate qualifies, the limit stays at 0.375. The unchanged rule was then applied to an expanded
+population, 437 vectors: the 44 no-FEC channel vectors of the 2016 sets and tv-rc's 8 were added. Every
+candidate has a material regression:
+
+| Candidate | Vectors changed | Material regressions |
+|---|---|---|
+| 0.3565 (0.35637107 and 0.35669119 decide alike) | 16 | 2016 `dtmf100_e10_hd` and `_e10_sd` with FEC, `dtmf100_e10_hd` without |
+| 0.363 | 12 | 2016 `dtmf100_e10_hd` without FEC |
+| 0.35 | 18 | 2016 `dtmf100_e10_sd` with FEC; `p25x` `dtmf15n`, `dtmf180`, `dtmf25` |
+
+At 0.363, `dtmf100_e10_hd` without FEC changes 89 frames from frame 383 (r 0.37115193). Its correlation
+falls from 0.03331775 to 0.02926421, and its residual rises from 1.94106213 to 1.94982568. The limit stays
+at 0.375.
+
+**The single-tone limit.** `p25x` plays as tones some onsets at r 0.0247 to 0.0331, which the library
+refuses. A limit of 0.034 would take them, but it makes 11 `p25x` and 12 tv-rc speech vectors worse and
+improves none. Worse here means any decrease in the mean-centred, lag-zero correlation of the whole file with
+DVSI's decode; no minimum drop was imposed, unlike the dual-tone rule above. The limit stays at 0.0235.
+
+**The final partition.** tv-rc's final partition (`irstia`, `mark`) and its 2016 copies, clean and with
+channel errors, were in the population above, where a regression on any vector could veto a candidate. They
+are in-sample, a disclosure and not held-out evidence: their decodes are the same under every candidate, so
+they did not affect the choice, but they cannot validate it. Future candidate comparisons exclude them. The
+change that shipped from the study ([The P25 tone test on the stored
+magnitudes](#the-p25-tone-test-on-the-stored-magnitudes)) leaves the decodes of the 437 vectors as they were
+within each build (the 16-bit output's hash, the decoded words, flags and marks, and all per-frame FNV-1a
+hashes of the 160 binary32 samples), so no partition was scored again.
 
 ### Untrusted magnitudes
 

@@ -771,7 +771,7 @@ mbe_eccImbe7200x4400Data(char imbe_fr[8][23], char* imbe_d) {
  * (an earlier reading, which looked for one amplitude, found none and left
  * them as decoded; that the others are silent and the pitch held cannot be
  * seen on a steady tone whose other harmonics are small), under a dominance
- * limit of their own (IMBE_TONE_SHARE_PROGRESS). The rows are sorted by b0,
+ * limit of their own (IMBE_TONE_SHARE_PROGRESS_*). The rows are sorted by b0,
  * and imbe_tone_first_row indexes them by it.
  */
 /* A row's kind: a tone at one amplitude (DTMF, KNOX, single tones) or a
@@ -967,9 +967,13 @@ mbe_imbe4400_tone_row_of_id(int tone_id, int* b0, int* b1, int* l1, int* l2, int
 }
 
 /* Others over tone: a frame passes a row when the rms of its other decoded
- * magnitudes is under a share of the rms of the tone's. For a dual tone: DVSI's
- * tone frames reach at most 0.296 (99.9% under 0.242) and the frames of the
- * speech vectors whose (b0, b1) is a dual tone's start at 0.482. */
+ * magnitudes is under a share of the rms of the tone's, a fraction num / den
+ * (imbe_tone_word()). For a dual tone: the loud tone frames of DVSI's tone
+ * vectors that the first study selected (docs/dvsi-parity.md, "P25 tones sent
+ * as voice frames") reach at most 0.296 (99.9% under 0.242), and the frames of
+ * the speech vectors whose (b0, b1) is a dual tone's start at 0.482. DVSI's
+ * 2016 vector sets favour the tone path up to 0.3634 on sampled frames and do
+ * not support a lower limit ("December 2026: DVSI's 2016 P25 vector sets"). */
 #define IMBE_TONE_SHARE_DUAL_NUM     3u /* 0.375 = 3 / 8 */
 #define IMBE_TONE_SHARE_DUAL_DEN     8u
 /* For a single tone, whose pairs also hold speech frames of high voices with a
