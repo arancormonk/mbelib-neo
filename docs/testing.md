@@ -1195,11 +1195,14 @@ The CTest suite includes:
   parent's `CMAKE_OSX_ARCHITECTURES` is forwarded; with `CMAKE_C_EXTENSIONS=OFF` and `-std=c99` (and,
   with GCC, `-fexcess-precision=standard`) in `CMAKE_C_FLAGS`, the library, a test, a tool and an
   example still compile as GNU C99 and, with GCC, with `-fexcess-precision=fast` last, the installed
-  targets' files (found wherever the CMake version stages them) carry neither, and a parent project's
-  own targets, declared before and after this one and linking either library, keep ISO C99 and get no
-  `-fexcess-precision`; and, with GCC, a RelWithDebInfo (`-O2`) build of the static library with
-  warnings as errors, the check's one build (GCC's `-O2` analysis warns where `-O0` and `-O3` do
-  not, and no other local configuration builds at `-O2`; skipped, with a note,
+  targets' files (found wherever the CMake version stages them) carry neither, a parent project's
+  own targets, declared before and after this one and linking either library, compile with the
+  dialect and excess-precision mode of a control target of the parent's that links nothing
+  (with GCC the parent's `CMAKE_C_FLAGS` ask for `-fexcess-precision=standard`, which the control
+  and every consumer must have last), and,
+  with GCC, `test_public_thresholds` has `-fexcess-precision=standard` last; and, with GCC, a
+  RelWithDebInfo (`-O2`) build of the static library with warnings as errors (GCC's `-O2` analysis
+  warns where `-O0` and `-O3` do not, and no other local configuration builds at `-O2`; skipped, with a note,
   when the compiler command has flags of its own, which can turn those warnings off). Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
   are removed from the nested configures' environment
 - quality-tool filesystem helper checks (`test_quality_fs`, built with `MBELIB_BUILD_TOOLS=ON`)

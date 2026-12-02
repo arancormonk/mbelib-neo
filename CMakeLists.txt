@@ -174,11 +174,15 @@ endif()
 # decoder, a decision on caller state, a test's pinned value) part. A
 # directory option of this project's targets: it follows CMAKE_C_FLAGS on
 # their command lines, so a -fexcess-precision=standard there is overridden,
-# and it is no interface option of the installed targets. It changes no code
-# where FLT_EVAL_METHOD is 0 (x86-64 SSE, ARM, AArch64). Sources compiled
+# and it is no interface option of the installed targets. Written with
+# SHELL:, so that a plain -fexcess-precision=fast in a parent's
+# add_compile_options() does not make CMake drop it as a repeat; any
+# -fexcess-precision= there can still override it (docs/build-installation.md),
+# which test_adaptive_equations shows in the 32-bit x87 builds. It changes no
+# code where FLT_EVAL_METHOD is 0 (x86-64 SSE, ARM, AArch64). Sources compiled
 # outside this project's CMake get no pin. Clang reads a lone float constant
 # as a float in every mode; MSVC has no such option.
-add_compile_options($<$<C_COMPILER_ID:GNU>:-fexcess-precision=fast>)
+add_compile_options($<$<C_COMPILER_ID:GNU>:SHELL:-fexcess-precision=fast>)
 
 set(_mbelib_release_like_config
     "$<OR:$<CONFIG:Release>,$<CONFIG:RelWithDebInfo>,$<CONFIG:MinSizeRel>>"
@@ -1373,10 +1377,17 @@ if(MBELIB_BUILD_TESTS)
         test_public_thresholds
         PRIVATE "${PROJECT_SOURCE_DIR}/include"
     )
-    target_compile_options(
-        test_public_thresholds
-        PRIVATE $<$<C_COMPILER_ID:GNU>:-fexcess-precision=standard>
-    )
+    # A source option, so that it follows the target's options, the pin
+    # among them, and is not de-duplicated against an inherited
+    # -fexcess-precision=standard that comes before the pin. It depends on
+    # the compiler alone, never on the configuration (Xcode).
+    if(CMAKE_C_COMPILER_ID STREQUAL "GNU")
+        set_property(
+            SOURCE tests/test_public_thresholds.c
+            APPEND
+            PROPERTY COMPILE_OPTIONS -fexcess-precision=standard
+        )
+    endif()
     if(_SAN_CFLAGS)
         target_compile_options(test_public_thresholds PRIVATE ${_SAN_CFLAGS})
     endif()

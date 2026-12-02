@@ -37,10 +37,14 @@ project's `CMAKE_C_STANDARD` and `CMAKE_C_EXTENSIONS`. It does not cover:
 
 - sources compiled outside this CMake build, or a toolchain that removes
   target options: they get neither setting;
-- a parent project's own `add_compile_options()`: a `-std=c99` there follows
-  the dialect CMake writes for these targets and hides `M_PI` again (the
-  build fails), while an `-fexcess-precision=` there comes before the GCC
-  setting and is overridden;
+- a parent project's own `add_compile_options()`: where a `-std=c99` there
+  lands depends on the CMake version, so the dialect is not guaranteed. CMake
+  3.20 to 3.25 write it before the dialect of these targets, which then wins;
+  CMake 3.26 and later write it after, where it hides `M_PI` again and the
+  build fails. An `-fexcess-precision=` there, in any spelling, can override
+  the GCC setting (CMake drops an option that repeats one the target already
+  has). The 32-bit x87 builds catch it: `test_adaptive_equations`
+  (`test_float_constant_evaluation()`) fails there without the setting;
 - the `INTERFACE_COMPILE_OPTIONS` of a library these targets are made to link,
   which follow their own options.
 

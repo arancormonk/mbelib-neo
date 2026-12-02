@@ -36,9 +36,13 @@ the parent build's PFFFT sources, and the generated compile commands are read
       -fexcess-precision=standard) in CMAKE_C_FLAGS: the library, a test, a
       tool and an example still compile as GNU C99 (GCC and Clang) and, with
       GCC, with -fexcess-precision=fast last; the installed targets carry
-      neither option, and a parent project's own target added after this one
-      keeps its ISO dialect and gets no -fexcess-precision, whether declared
-      before or after this one and linking either library.
+      neither option; a parent project's own targets, declared before or
+      after this one and linking either library, compile with the dialect
+      and excess-precision mode of a control target of the parent's that
+      links nothing (with GCC the parent's CMAKE_C_FLAGS ask for
+      -fexcess-precision=standard, which the control and every consumer
+      must have last); and, with GCC, test_public_thresholds compiles with
+      -fexcess-precision=standard last.
   (l) with GCC, RelWithDebInfo (-O2) builds the static library with
       warnings as errors: GCC's -O2 analysis warns where -O0 and -O3 do not.
       It is skipped, with a note, for a compiler command with flags of its
@@ -505,7 +509,16 @@ def scenario_dialect_and_excess_precision(args, work):
                 check(precision == "-fexcess-precision=fast",
                       f"(k) {target} compiles {source} with -fexcess-precision=fast last")
             else:
-                check(precision is None, f"(k) {target} compiles {source} without -fexcess-precision")
+                # Clang gets none of this project's; only what the compiler
+                # command itself carries (CC="clang ...").
+                caller = last_option(tokens_of(args.c_compiler_arg1), "-fexcess-precision=")
+                check(precision == caller, f"(k) {target} compiles {source} with no -fexcess-precision of its own")
+        if identity == "GNU":
+            # The caller of the public thresholds stays in ISO C's mode.
+            thresholds = tokens_of(compile_line(commands(args, build, "test_public_thresholds"),
+                                                "tests/test_public_thresholds.c"))
+            check(last_option(thresholds, "-fexcess-precision=") == "-fexcess-precision=standard",
+                  "(k) test_public_thresholds compiles with -fexcess-precision=standard last")
     # Where CMake stages the installed targets' files depends on its version
     # (CMakeFiles/Export/<hash>/ or CMakeFiles/Export/lib/cmake/mbe-neo/).
     targets = sorted((build / "CMakeFiles" / "Export").rglob("mbe-neoTargets.cmake"))
@@ -517,33 +530,62 @@ def scenario_dialect_and_excess_precision(args, work):
     if not gnu_style:
         return
     # A parent project that builds this one with add_subdirectory() keeps its
-    # own dialect, and gets no option of this project's, on targets declared
-    # before and after it that link either library.
+    # own dialect and excess-precision mode, and gets no option of this
+    # project's, on targets declared before and after it that link either
+    # library: each compiles as a control target of the parent's that links
+    # nothing does (the compiler command may carry its own mode).
+    # With GCC the parent asks for -fexcess-precision=standard in its own
+    # CMAKE_C_FLAGS, and that must stay the last mode of the control and of
+    # every consumer: a mode this project leaked into the parent's flags would
+    # reach the control as well, and agreement alone would not show it.
+    standard = "-fexcess-precision=standard"
+    parent_flags = (f"-DCMAKE_C_FLAGS={standard}",) if identity == "GNU" else ()
+    nested, parents = parent_project(args, work, *parent_flags)
+    control = tokens_of(compile_line(commands(args, nested, "parent_control"), "parent_control.c"))
+    check(last_option(control, "-std=") == "-std=c99", "(k) the parent's control target compiles as ISO C99")
+    if identity == "GNU":
+        check(last_option(control, "-fexcess-precision=") == standard,
+              f"(k) the parent's control target compiles with {standard} last")
+    for name in parents:
+        tokens = tokens_of(compile_line(commands(args, nested, name), f"{name}.c"))
+        for prefix in ("-std=", "-fexcess-precision="):
+            check(last_option(tokens, prefix) == last_option(control, prefix),
+                  f"(k) the parent's {name} has the control target's last {prefix} "
+                  f"({last_option(tokens, prefix)}, {last_option(control, prefix)})")
+        if identity == "GNU":
+            check(last_option(tokens, "-fexcess-precision=") == standard,
+                  f"(k) the parent's {name} compiles with {standard} last")
+    library = tokens_of(compile_line(commands(args, nested, "mbe-shared"), "src/core/mbelib.c"))
+    check(last_option(library, "-std=") == "-std=gnu99", "(k) the library inside the parent compiles as GNU C99")
+    if identity != "GNU":
+        return
+    check(last_option(library, "-fexcess-precision=") == "-fexcess-precision=fast",
+          "(k) the library inside the parent compiles with -fexcess-precision=fast")
+
+
+def parent_project(args, work, *options):
+    """A parent project that adds this one: a control target linking nothing, and
+    targets before and after add_subdirectory() linking either library."""
     parent = work / "parent"
     parent.mkdir()
     lines = ["cmake_minimum_required(VERSION 3.20)", "project(parent LANGUAGES C)", "set(CMAKE_C_STANDARD 99)",
              "set(CMAKE_C_EXTENSIONS OFF)"]
+    (parent / "parent_control.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+    lines.append("add_executable(parent_control parent_control.c)")
     parents = []
     for place in ("before", "after"):
         if place == "after":
             lines.append(f'add_subdirectory("{Path(args.source).resolve().as_posix()}" mbelib)')
         for library in ("mbe-static", "mbe-shared"):
-            name = f"parent_{place}_{library.replace('-', '_')}"
-            (parent / f"{name}.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
-            lines += [f"add_executable({name} {name}.c)", f"target_link_libraries({name} PRIVATE {library})"]
-            parents.append(name)
+            target = f"parent_{place}_{library.replace('-', '_')}"
+            (parent / f"{target}.c").write_text("int main(void) { return 0; }\n", encoding="utf-8")
+            lines += [f"add_executable({target} {target}.c)", f"target_link_libraries({target} PRIVATE {library})"]
+            parents.append(target)
     (parent / "CMakeLists.txt").write_text("\n".join(lines) + "\n", encoding="utf-8")
     nested = work / "parent-build"
-    configure(args, nested, "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=OFF", source=str(parent))
-    for name in parents:
-        tokens = tokens_of(compile_line(commands(args, nested, name), f"{name}.c"))
-        check(last_option(tokens, "-std=") == "-std=c99", f"(k) the parent's {name} keeps ISO C99")
-        check(last_option(tokens, "-fexcess-precision=") is None, f"(k) the parent's {name} gets no -fexcess-precision")
-    library = tokens_of(compile_line(commands(args, nested, "mbe-shared"), "src/core/mbelib.c"))
-    check(last_option(library, "-std=") == "-std=gnu99", "(k) the library inside the parent compiles as GNU C99")
-    if identity == "GNU":
-        check(last_option(library, "-fexcess-precision=") == "-fexcess-precision=fast",
-              "(k) the library inside the parent compiles with -fexcess-precision=fast")
+    configure(args, nested, "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=OFF", *options,
+              source=str(parent))
+    return nested, parents
 
 
 def scenario_relwithdebinfo_build(args, work):
