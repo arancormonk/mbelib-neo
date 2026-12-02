@@ -949,32 +949,42 @@ The evidence by case:
   model. No measurement.
 - **After a lost frame that followed a single-frequency tone** (the tone's tail, then silence, the
   tone word gone): the frame holds a silent model, so its first half is silent and its own model
-  comes in over the second, sample for sample as before the rule unless adaptive smoothing voices a
-  band of that model (below). No measurement. After a dual-frequency tone the lost frame keeps the
+  comes in over the second, sample for sample as before the rule (until #240 adaptive smoothing could
+  voice a band of that model, below; D-STAR's voices none now, [Rate 33 and D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band)). No measurement. After a dual-frequency tone the lost frame keeps the
   tone and its word, and the frame is not held (condition 2).
 - **Right after a tone** and **right after the repeat limit's mute**: not held. Each has a rule of
   its own, measured on the AMBE-3003 ("After a tone and after the repeat limit's mute", below).
 - **Right after the error level's mute, a muted frame, a lost frame, one state in two roles**: not
   held, as before. No measurement of any.
-- **When adaptive smoothing voices a band of the frame's own model** the hold still stands (the mark
-  is read before any voicing rule, as for rate 33's silence frame). No measurement.
+- **When the frame's own model has a voiced band it was not decoded with** (adaptive smoothing could
+  voice one until #240) the hold still stands (the mark is read before any voicing rule, as for rate
+  33's silence frame). No measurement. Since #240 no processing path reaches it: the decode sets every
+  voicing word of a b0 124 frame to 0, the smoothing keeps them, and no pairing of one state in two
+  roles holds, so only a direct call of the internal renderer hands it such a model (a caller's forged
+  predecessor, case (a) below, is still reached).
 
 **What a held frame leaves**, against the rendering before from the same incoming states. The
 committed history, the mark, the error state, the unvoiced generator's seed and overlap, the low
 cut's tracker and corner and the pulsed-state slots are equal, each asserted (docs/testing.md). So is
 the pulse train in the usual case: no 16-bit sample differs between the two builds in the 40 frames
 after the b0 124 frames above, in the 16 voice frames after each of the 17 runs, or in those after
-the null frame from reset. The train differs in two kinds of case: (a) the frame before is voiced
-only in bands that cover no 500 Hz column (adaptive smoothing can leave harmonic 3 alone voiced): the
-rendering before restarted the train, the hold runs it on through the first half, and a frame after
-with a voiced mid-frame continues it; (b) adaptive smoothing voices a band of the b0 124 frame's own
-model: the mid-frame model before the rule lay between the two frames', and the held one is the
-predecessor's. After a voiced frame of another pitch the two run the train at different pitches (the
+the null frame from reset. The train differs in two kinds of case, both reached by adaptive smoothing until #240 (D-STAR's
+smoothing voices no band since, [Rate 33 and D-STAR: adaptive smoothing voices no
+band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band)): (a) the frame before is voiced only in
+bands that cover no 500 Hz column (harmonic 3 alone voiced, say), which a caller's state can still
+hold: the rendering before restarted the train, the hold runs it on through the first half, and a
+frame after with a voiced mid-frame continues it; (b) the b0 124 frame's own model has a voiced band,
+historical on the processing paths: the decode sets every voicing word of a b0 124 frame to 0, the
+smoothing keeps them, and no pairing of one state in two roles holds, so a caller's state cannot
+reach it, only a direct call of the internal renderer: the mid-frame model before the rule lay between the two frames', and the
+held one is the predecessor's. After a voiced frame of another pitch the two run the train at different pitches (the
 silent model a lost frame leaves behind a single-frequency tone is such a model, its magnitudes
-cleared). After a frame with no voiced band the two can differ in where the train starts: on the
-test's loud frame it started with the frame before the rule and starts at mid-frame with it (6
-pulses kept against 3), while on a quiet frame that smoothing voices in its top two harmonics alone
-the two trains are the same (3 pulses each, element for element). In each case the train is that of
+cleared). After a frame with no voiced band the two could differ in where the train starts: on the
+test's loud frame (as the smoothing voiced it before #240) it started with the frame before the rule
+and started at mid-frame with it (6 pulses kept against 3), while on a quiet frame that smoothing
+voiced in its top two harmonics alone the two trains were the same (3 pulses each, element for
+element). With the voicing the decode now leaves, the b0 124 frame of each of those streams plays the
+same train as the rendering before, and the frames after it play alike. In each case the train is that of
 the pulses the frame played, and everything else the frame leaves is still what the rendering before
 left (the tests compare it bit for bit). No measurement covers any of these; tests pin the cases
 named.
@@ -1020,13 +1030,16 @@ from the same streams rebuilt here. The passages are DVSI's frames, so only leve
   and plays from the silent last frame the mute left: -82.0, -83.0 and -86.5 dBFS over the frame; at
   k 393 digital zero over its first 80 samples, then -89.2, -83.3, -78.3 and -75.3 dBFS. It still
   resets the repeat count and commits its decode, so a lost frame after it repeats it at count 1. On
-  the report's streams the voice frame after it plays as before, sample for sample. It need not
-  everywhere: the silent last frame the mute left keeps the voicing that adaptive smoothing gave the
-  last repeat, which the prediction history does not have, and a null frame that no longer starts from
-  the history then carries another pulse train into the frame after. On a constructed stream with
-  channel errors (eight frames at b0 3, b1 0 and b2 52, four lost frames and the null frame, each with
-  one corrected error in C0 and two elsewhere, then a clean voiced frame at b0 40, b1 15) that frame
-  plays at 16-bit RMS 16925.5, against 17173.5 before the rule (-0.13 dB). No unit was measured there.
+  the report's streams the voice frame after it plays as before, sample for sample. When the rule was
+  made (`f1f9e4e`, #234) it did not everywhere: the silent last frame the mute left kept the voicing
+  that adaptive smoothing gave the last repeat, which the prediction history does not have, and a null
+  frame that no longer starts from the history then carried another pulse train into the frame after.
+  On a constructed stream with channel errors (eight frames at b0 3, b1 0 and b2 52, four lost frames
+  and the null frame, each with one corrected error in C0 and two elsewhere, then a clean voiced frame
+  at b0 40, b1 15) that frame played at 16-bit RMS 16925.5, against 17173.5 before the rule (-0.13 dB),
+  as measured then. No unit was measured there. Since #240 D-STAR's smoothing voices no band
+  ([Rate 33 and D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band)): on that stream the silent last frame has no voiced band (a test asserts it), and
+  that cause reaches the frame after only from a caller's state with a voiced band there.
 - Both rules read what the hold reads (conditions 1 and 5 above): the frame's class, its decoded model
   by bit pattern, and three distinct state objects; and in place of conditions 2 to 4 the validated
   held-tone word (at any volume, whether the error level muted the tone or not) or the repeat count of
@@ -1506,11 +1519,12 @@ The rule is fail-closed: the tone continues the train only when every field it r
 decoded model and in the model as synthesized alike, is what a heard, unrepeated D-STAR voice decode
 stores there: Vl[0] 0 (no mute bit, no held history or tone word), a repeat count of 0, the mark word
 the pattern of +0 (a NaN, -0, another codec's mark, rate 33's pulsed-row word all differ), one code's
-pitch (as above) and harmonic count, voicing words of 0 or 1 with a voiced band (a model voiced by
-adaptive smoothing alone has none in its decoded model), the decoded voicing one of the 16 that b1
-gives the code (columns computed in whole numbers from the code's law fundamental), every harmonic it
-voices still voiced in the synthesized model (smoothing adds voiced harmonics and removes none), both
-models of one pitch pattern, a train as the speech renderer stores it in the synthesized one (the
+pitch (as above) and harmonic count, voicing words of 0 or 1 with a voiced band in the decoded model,
+the decoded voicing one of the 16 that b1 gives the code (columns computed in whole numbers from the
+code's law fundamental), the synthesized model's voicing word the decoded model's at every harmonic
+1..L (D-STAR's adaptive smoothing voices no band since #240, so a decode leaves one voicing in both;
+until then the check accepted a synthesized model with more harmonics voiced, which the smoothing could
+add), both models of one pitch pattern, a train as the speech renderer stores it in the synthesized one (the
 subframe rendering's mark, a whole pulse count of 0 to 32 and a phase of [0, 1), by their bits), and
 three distinct state objects. The checks cover the fields a heard, unrepeated D-STAR voice decode
 writes; a hand-made state that passes every one of them can only move the tone's start phase. Every
@@ -1527,8 +1541,8 @@ marked pitch-absent (the b0 34 frames with no voiced band), 744 of the 745 whose
 (a fit residual under 0.5, DVSI's first tone frame above rms 100) start within 0.03 cycle of a fresh start, and
 so does the one such entry within two frames of an earlier tone; of the 427 other entries after a
 heard frame with no voiced band (none of those kinds, its C0 word valid), all 427, every one readable. No tone in DVSI's D-STAR vectors follows a lost frame's
-repeat, a b0 124 frame, a model voiced by smoothing alone or a single tone's tail through a lost
-frame; two follow a frame the error level muted (`dam_e10_hd`), where DVSI's decode is silent (rms
+repeat, a b0 124 frame, a model voiced by smoothing alone (before #240) or a single tone's tail
+through a lost frame; two follow a frame the error level muted (`dam_e10_hd`), where DVSI's decode is silent (rms
 1) and no phase can be read. All of those start fresh, as they did. A tone after a tone goes on from
 its phases and ramps its volume as before.
 
@@ -2133,16 +2147,20 @@ the input speech.
 P25 and D-STAR keep the data-bit counts: on DVSI's vectors full counts make P25 repeat where DVSI's
 output shows none, and make D-STAR repeat at 5% where DVSI does not.
 
-### Rate 33: adaptive smoothing voices no band
+### Rate 33 and D-STAR: adaptive smoothing voices no band
 
 TIA-102.BABA's adaptive smoothing (eqs 111-116, which the rate-33 decoder takes with the rest of
-TIA-102.BABA's synthesis) does two things under channel errors: it tracks the frame energy and an
-amplitude threshold (eqs 111, 114-116), and it voices every band whose magnitude passes a threshold
-the error rate sets (eqs 112-113). DVSI's rate-33 decoder does not do the second. The rate-33
-rendering keeps the smoothing's energy, threshold and scaling as before and leaves the decoded
-voicing as it is: `mbe_applyAdaptiveSmoothingKeepingVoicing()`, which the synthesis core runs in place
-of `mbe_applyAdaptiveSmoothingWithRm0Limit()` for `MBE_VOICED_SYNTHESIS_DVSI_AMBE2450` alone. D-STAR,
-P25, ProVoice and the public `mbe_synthesizeSpeechf()` keep the voicing of eqs 112-113.
+TIA-102.BABA's synthesis, and which the library applies to D-STAR by analogy, no public specification
+covering D-STAR's) does two things under channel errors: it tracks the frame energy and an amplitude
+threshold (eqs 111, 114-116), and it voices every band whose magnitude passes a threshold the error
+rate sets (eqs 112-113). DVSI's rate-33 and D-STAR decoders do not do the second. Their renderings
+keep the smoothing's energy, threshold and scaling as before and leave the voicing of the model they
+are handed as it is: `mbe_applyAdaptiveSmoothingKeepingVoicing()`, which the synthesis core runs in
+place of `mbe_applyAdaptiveSmoothingWithRm0Limit()` for `MBE_VOICED_SYNTHESIS_DVSI_AMBE2450` (since
+#238) and `MBE_VOICED_SYNTHESIS_DVSI` (since #240). P25, ProVoice and the public
+`mbe_synthesizeSpeechf()` keep the voicing of eqs 112-113.
+
+#### Rate 33
 
 The departure was found while moving rows 18 to 31 to 56 bands (issue #219, [Rate 33: V/UV
 vectors](#rate-33-vuv-vectors)): a grid frame that the smoothing voiced drove the pulse train at the
@@ -2194,6 +2212,96 @@ lies at -50 dBFS or more, the log-spectral distance from the input (100 Hz to 3.
 (2.5 dB on the two frames of `dam_e1_hd`); the voicing of eqs 112-113 brought these frames nearer the
 input than DVSI's decoder plays them. The library follows DVSI's decoder here, as it does where the
 two disagree elsewhere.
+
+#### D-STAR
+
+Issue #240 found the same on D-STAR: on DVSI's DTX variants and channel-error vectors a frame decoded
+with no voiced band, under an error rate left high by earlier frames, plays unvoiced in DVSI's decode,
+where the library voiced bands of it. The issue proposed keeping the voicing of such frames alone (a
+decoded model with no voiced band gets no voicing from eqs 112-113) and left open whether DVSI's
+decoder keeps every model's voicing. DVSI's vectors tell the two apart: frames with a voiced band
+under a raised error rate change too, and over the frames that change (successors included; the
+table below) every file comes nearer DVSI's decode than with the issue's rule, or as near
+(`dam_dtx`). That is a result per file, not per frame. Of the frames where the two rules' samples differ
+(squared difference from DVSI's decode at lag 0, frame by frame), this change lies nearer on all of
+them in five files (`clean_dtx` 8, `noisy_dtx` 10, `dam_e1_hd` 4, `dam_e2_hd` 20, `dam_e10_hd` 12;
+`dam_dtx` has none), on 54 of 56 in `dam_e5_hd` and 26 of 32 in `dam_e5_sd`, and on only 46 of 113 in
+`dam_e10_sd` (soft decisions, 10% bit errors), where frames such as 1186, near silent in DVSI's
+decode, play louder than with the issue's rule; that file's pooled residual falls all the same. So D-STAR's rendering keeps the
+voicing of every model it is handed, as rate 33's does: each voice frame (b0 124 and the reserved
+codes 64 to 119 included), the repeats of repeat counts 1 to 3, a lost frame after a single tone, a
+frame the error level mutes (synthesized unheard before the mute noise replaces it) and the repeated
+model's speech under a tone's first frame. The 4th repeat's fade, the scratch renders after the repeat
+limit's mute and a continuing tone run no smoothing: from the same entry state they play as before,
+but in a stream they follow states the change moves (the 4th repeat's fade renders the state the
+third repeat left).
+
+Where the smoothing acts: a probe at the branch point counted, on D-STAR's three DTX variants and
+eight channel-error vectors (no other file was counted), the synthesis
+calls where TIA-102.BABA's smoothing voices bands the model it is handed did not have, heard and
+unheard syntheses and the speech under a tone alike (frames, and of them frames whose model had no
+voiced band): `clean_dtx` 28 (24), `dam_dtx` 4 (4), `noisy_dtx` 16 (11), `dam_e1_hd` 7 (5),
+`dam_e2_hd` 18 (8), `dam_e5_hd` 37 (6), `dam_e10_hd` 68 (16), `dam_e5_sd` 18 (1), `dam_e10_sd` 64 (6),
+`dam_e1_sd` and `dam_e2_sd` none. These are not the frames whose samples change: on `dam_e10_hd` the
+issue's rule changes no sample and this change 12 frames. Whole-file SNR against DVSI's decode at the
+branch point's best lag (within 320 samples), at the branch point, with the issue's rule and with this
+change: `clean_dtx` 5.48, 25.51, 28.00 dB; `dam_dtx` 11.37, 30.09, 30.09; `noisy_dtx` 9.14, 26.95,
+27.66; `dam_e1_hd` 9.29, 23.84, 30.05; `dam_e2_hd` 6.87, 21.26, 29.93; `dam_e5_hd` 2.81, 3.07, 3.40;
+`dam_e10_hd` -1.04, -1.04, -0.73; `dam_e5_sd` 2.59, 2.60, 2.69; `dam_e10_sd` (lag -53) -3.45, -3.48,
+-3.57; every other D-STAR file the same in all three.
+
+Full length, every `.bit` file of `dstar/`, `p25/` and `r33/` but `irstia` and `mark` (16-bit output of
+the quality tools on DVSI's bits, `--soft` for the `_sd` files), against the branch point: nine D-STAR
+files change (`clean_dtx`, `dam_dtx`, `noisy_dtx`, `dam_e1_hd`, `dam_e2_hd`, `dam_e5_hd`, `dam_e10_hd`,
+`dam_e5_sd`, `dam_e10_sd`), their lengths equal; every other D-STAR file and every P25 and rate-33 file
+decodes byte for byte as before. Residual against DVSI's decode at lag 0 over the frames whose samples
+change (sum of squared differences over DVSI's energy on those frames; the frames the issue's rule
+changes are among them), at the branch point, with the issue's rule and with this change; and a
+log-spectral distance from the input speech over those of the frames whose input (`clean`, `noisy` and
+`dam`, aligned to DVSI's decode by cross-correlation; every `dam` variant at 286 samples, the delay that
+`dam_dtx`, `dam_e1_hd` and `dam_e2_hd` measure, kept where a variant's own correlation peak lies
+elsewhere: `dam_e5_sd`'s, at 416, would select 33 frames and give 10.24 and 10.04 dB) lies at -50
+dBFS or more (100 Hz to 3.8 kHz, 160-sample Hann frames, 512-point FFT; not the scoreboard's
+`lsd_db`):
+
+| File | Frames changed | Residual before | Issue's rule | This change | Frames at -50 dBFS or more | Input LSD before (dB) | After |
+|---|---|---|---|---|---|---|---|
+| `clean_dtx` | 142 | 1.9665 | 0.0096 | 0.0010 | 133 | 9.06 | 9.04 |
+| `dam_dtx` | 30 | 1.1359 | 0.0009 | 0.0009 | 30 | 9.40 | 9.29 |
+| `noisy_dtx` | 96 | 1.8337 | 0.0061 | 0.0015 | 96 | 10.22 | 10.35 |
+| `dam_e1_hd` | 25 | 2.1666 | 0.0593 | 0.0011 | 25 | 9.85 | 9.62 |
+| `dam_e2_hd` | 64 | 1.7620 | 0.0568 | 0.0012 | 63 | 8.85 | 8.74 |
+| `dam_e5_hd` | 75 | 0.5673 | 0.3526 | 0.1031 | 75 | 9.25 | 9.20 |
+| `dam_e10_hd` | 12 | 1.5144 | 1.5144 | 1.0075 | 12 | 11.78 | 11.94 |
+| `dam_e5_sd` | 34 | 0.6040 | 0.5962 | 0.4450 | 34 | 8.60 | 8.53 |
+| `dam_e10_sd` | 148 | 2.6187 | 2.6884 | 2.6162 | 131 | 10.40 | 10.47 |
+| pooled | 626 | 1.5770 | 0.5651 | 0.4641 | 599 | | |
+
+Every file comes nearer DVSI's decode on its changed frames, and nearer than with the issue's rule
+but `dam_dtx`, where the two are the same. `dam_e10_sd` (soft decisions, 10% bit errors) barely moves:
+its whole-file SNR at its best lag (-53) goes from -3.45 to -3.57 dB (-3.48 with the issue's rule), at
+lag 0 it stays at -3.83 dB. The `dam_e2_hd` run of frames 441 to 453 that fell out of line with the
+gain levels of odd indices ([November 2026: D-STAR's gain levels at odd
+indices](#november-2026-d-stars-gain-levels-at-odd-indices)) is in line again. Against the input
+speech the change is about even: six files nearer, three farther (`noisy_dtx` +0.13, `dam_e10_hd`
++0.16, `dam_e10_sd` +0.07 dB). On the scoreboard (development, validation, tone and channel
+partitions, both runs at their joint lags; the DTX variants are not scored there): every decode of
+the speech and tone vectors and every encoding of the speech vectors unchanged in the three modes
+(the scoreboard hashes no tone vector's encoding; the differential harness compares every encoder's
+output bit for bit); under channel errors D-STAR's decode changes on the six vectors above, no mute
+decision changes, and the log-spectral distance from DVSI's decode falls by a mean of 0.166 dB over
+the four hard-decision vectors (every vector lower, `dam_e5_hd` the most, 0.244) and of 0.082 dB
+over the four soft ones (`dam_e10_sd` 0.240; `dam_e1_sd` and `dam_e2_sd` unchanged). It is the
+scoreboard's channel distance (`channel_lsd()`): per vector, the mean over the frames that are loud in
+DVSI's clean decode (RMS 300 or more), that DVSI does not mute (it mutes a frame whose decode of the errored
+bits lies more than 30 dB under its clean decode), that both runs measure, with no frame at or next to them that either run
+mutes (after alignment, whatever its level) and none there that is loud and DVSI mutes (`dam_e10_sd`:
+268 of the 286 loud frames DVSI leaves unmuted).
+
+The tone train's eligibility ([D-STAR tone transitions](#d-star-tone-transitions)) read "every harmonic the
+decoded model voices still voiced in the synthesized model", since the smoothing could add voiced
+harmonics; with none added, it reads one voicing word for word in both, and a synthesized model with
+more voiced harmonics (a caller's state) starts the tone fresh. No decode changes by it.
 
 ### Rate 33: V/UV vectors
 
@@ -2301,8 +2409,8 @@ tried: residual against DVSI's decode over its energy on those frames -7.8 -> -1
 or more 0.2413 -> 0.0873, other 0.0805 -> 0.0376. Decoding on L(b0) and resampling to 56 bands, or
 on 56 and resampling back, do worse.
 
-Full length, against the decoder with the smoothing change of [Rate 33: adaptive smoothing voices no
-band](#rate-33-adaptive-smoothing-voices-no-band) and the code's own L (16-bit output, lag 0): 53
+Full length, against the decoder with the smoothing change of [Rate 33 and D-STAR: adaptive smoothing voices no
+band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band) and the code's own L (16-bit output, lag 0): 53
 rate-33 files change, every D-STAR and P25 file decodes byte for byte as before; every development
 and validation speech vector comes nearer DVSI's decode on the frames it changes; over the changed
 frames of every rate-33 file outside the final partition, residual over DVSI's energy 0.03810 ->
@@ -2563,7 +2671,7 @@ phase source both move by 3.5 - gamma in log2, over its 15 harmonics, before the
 (`mbe_ambe2450_silence_mean_shift()`, `read_mid_bands_by_position()`), as the model's magnitudes
 times 2^(3.5 - gamma) and its log2Ml plus 3.5 - gamma would read. The silence model's own model plays
 as synthesized (a band of it can be voiced only in a caller's state: the decode voices none, and rate
-33's adaptive smoothing voices no band, [Rate 33: adaptive smoothing voices no band](#rate-33-adaptive-smoothing-voices-no-band)). The rule takes the silence model whole and
+33's adaptive smoothing voices no band, [Rate 33 and D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band)). The rule takes the silence model whole and
 fails closed: it applies only when every band 1 to 15 lies where a decode puts it, and otherwise there
 is no shift at all and the frame plays the ordinary mean. The bounds come from the decode, in
 binary64: the quantizer tables bound the residual, |T_l| <= 18.147724; a frame's log2Ml has the mean
@@ -3172,9 +3280,9 @@ so the trace is not independent evidence for the rate.
    `T <- T + 0.043 (f0 - T)`, formed in double from the stored floats and rounded to float once,
    kept within 50 to 500 Hz (every pitch code of the three codecs decodes to a fundamental inside
    that range, so only a caller's pitch reaches a bound). Every other frame leaves it. The rule
-   reads the model rendered: a frame decoded at a reserved code that D-STAR's or P25's adaptive
-   smoothing voices in every band is a fully voiced model and moves it (rate 33's smoothing voices no
-   band).
+   reads the model rendered: a frame decoded at a reserved code that P25's adaptive smoothing voices
+   in every band is a fully voiced model and moves it (D-STAR's and rate 33's smoothing voice no band,
+   [Rate 33 and D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band)).
 2. **The corner** a frame applies is `min(T, 200 Hz)` of the tracker the frame before left: the
    ceiling clips the corner, not the tracker, and a frame's own step shows from the next frame on.
    The mid-frame model and the frame's own model take that corner; the last frame's own model takes
@@ -3336,12 +3444,12 @@ behaviour is the library's choice, not a measurement):
 
 | Codec | Frame | Can it be fully voiced? | Tracker | Test, and the histories it uses |
 |---|---|---|---|---|
-| all | a decoded voice frame | as decoded, or after smoothing (D-STAR, P25) | moves if the rendered model is eligible, else holds | `test_low_cut_tracker` (15 kinds of model), the path tests |
-| D-STAR | b0 124, the silence model (250 Hz, 14 bands; decoded with `MBE_FRAME_MARK_PITCH_ABSENT`, rendered with `MBE_FRAME_MARK_PREVIOUS_HELD` where it holds the frame before) | yes: under an error rate above 0.0125, at a high gain and a history that flattens its spectrum, smoothing voices all 14 | holds (the AMBE silence model) | `test_low_cut_dstar_smoothed`, `test_low_cut_range` |
-| D-STAR | a frame with no voiced band at a reserved code (b0 64..119) | yes, the same way | moves when smoothing voices it throughout | `test_low_cut_dstar_smoothed` |
+| all | a decoded voice frame | as decoded, or after smoothing (P25) | moves if the rendered model is eligible, else holds | `test_low_cut_tracker` (15 kinds of model), the path tests |
+| D-STAR | b0 124, the silence model (250 Hz, 14 bands; decoded with `MBE_FRAME_MARK_PITCH_ABSENT`, rendered with `MBE_FRAME_MARK_PREVIOUS_HELD` where it holds the frame before) | no: D-STAR's smoothing voices no band (under an error rate above 0.0125, at a high gain and a history that flattens its spectrum, TIA-102.BABA's would voice all 14; a caller's fully voiced model of that pitch holds) | holds | `test_low_cut_dstar_smoothed`, `test_low_cut_range` |
+| D-STAR | a frame with no voiced band at a reserved code (b0 64..119) | no, the same way | holds | `test_low_cut_dstar_smoothed` |
 | D-STAR | a lost frame (b0 125, 127, a C0 word with four errors), repeating the prediction history's model | as that model | as that model: moves after fully voiced frames; holds on a caller's `PREVIOUS_HELD` on that history | `test_low_cut_dstar_path` (fully voiced history), `test_low_cut_dstar_smoothed`, `test_low_cut_conditional_rows` (the forged mark) |
 | D-STAR | the repeat limit's 4th lost frame, its fade to a silent copy of the repeated model (voicing and mark kept), and the muted repeats after it | as that model | as that model, each frame: moves after fully voiced frames; holds through the fade and the muted repeat after it on a caller's `PREVIOUS_HELD` | `test_low_cut_dstar_path`, `test_low_cut_conditional_rows` |
-| D-STAR | a voice frame the error level mutes (hard decisions), synthesized first | as decoded or smoothed | as its model | `test_low_cut_dstar_path` |
+| D-STAR | a voice frame the error level mutes (hard decisions), synthesized first | as decoded | as its model | `test_low_cut_dstar_path` |
 | D-STAR | the first voice frame after the repeat limit's mute | as decoded | by its own model; the resumed history in the last frame moves nothing | `test_low_cut_dstar_path` |
 | D-STAR | a tone's first frame | the repeat of the last frame under it | after an audible frame the repeat is rendered into the state, as that frame's model: moves after a fully voiced frame, holds after one with no voiced band (b0 40, b1 0); after an inaudible frame (muted by the error level or the repeat limit) no repeat is rendered, and it holds | `test_low_cut_dstar_path`, `test_low_cut_conditional_rows` |
 | D-STAR | a tone's later frames; lost frames playing a dual tone on | no model rendered | holds | `test_low_cut_dstar_path` |
@@ -3366,8 +3474,9 @@ The silent copies that a fade renders and the lost frames after a single D-STAR 
 speech model they copy, at no amplitude: no vector shows what DVSI's tracker does there, and the
 library treats them as the repeat they stand for. The silence models hold because they are no
 speech: a silence frame's pitch is a fixed 250 Hz that would pull the tracker toward it whenever
-smoothing voices it. D-STAR's and P25's reserved codes move it when smoothing voices them because the
-rule is a property of the model rendered, not of the frame's code; rate 33's smoothing voices no band.
+smoothing voices it. P25's reserved codes move it when smoothing voices them because the rule is a
+property of the model rendered, not of the frame's code; D-STAR's and rate 33's smoothing voice no
+band.
 
 **The pulsed bands.** Whether DVSI's decoders cut the bands of the pulsed state cannot be read from a
 pulse's deficit as above. The library's own cut-on against cut-off experiment, two library copies
@@ -3402,9 +3511,10 @@ is exactly 200 Hz; what the tracker does on repeated, muted, silence and fade fr
 (no vector isolates them: the library's choices above); what DVSI plays near the corner in the unvoiced
 bands (above); whether DVSI's decoders cut the pulsed bands as voiced ones (the decodes come nearer with
 it, by little); ProVoice; and what an AMBE-3000 plays on streams from other encoders (the rule reads the
-decoded model only, so it applies to them as written). Under channel errors the adaptive smoothing can
+decoded model only, so it applies to them as written). Under channel errors P25's adaptive smoothing can
 voice every band of a frame: whether DVSI's tracker follows the decoded or the rendered voicing could
-hardly be told apart on DVSI's channel-error vectors ([November 2026: DVSI's low band](#november-2026-dvsis-low-band)).
+hardly be told apart on DVSI's channel-error vectors ([November 2026: DVSI's low band](#november-2026-dvsis-low-band),
+measured when D-STAR's smoothing still voiced bands; since #240 it voices none).
 
 **Tones.** The AMBE tones start at the third-order filter's phase (`tone_start_phase()`,
 `mbelib.c`). On DVSI's rate-33 and D-STAR tone vectors, a tone started after a frame that is not a
@@ -4385,17 +4495,17 @@ its error state; the amplitudes `Ml`, which no decoder predicts from, differ aft
 follows the repeat limit's mute, and the phases and synthesis state stored with them (`PSIl` and
 `PHIl` above element 0, `localEnergy`, the overlaps) are, with one state, the synthesized frame's.
 With three states the PCM and `prev_mp` are identical to the commit before over the same sequences.
-With channel errors the voicing and amplitudes of the model a tone's first frame commits can differ
-between the arrangements, as on main: with one state the speech under the tone's first frame leaves
+With channel errors the amplitudes of the model a tone's first frame commits can differ between the
+arrangements (and until #240 its voicing could too; D-STAR's smoothing voices no band since, [Rate 33 and D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band)): with one state the speech under the tone's first frame leaves
 the state as the repeat it synthesized, enhanced and adaptively smoothed with that frame's error
 state, and that is committed, where three states commit the last frame's model as that frame
 smoothed it (a voice frame at b0 90, b1 0, b2 37 with three C0 and three other corrections, then a
-single tone with two and three: `prev_mp->Vl[30]` is 1 with one state and 0 with three, L 34 in
-both). Over 244,444 sequences of four voice frames followed by up to five such frames (up to four
-where the voice frames have no voiced band), the first four all clean or all with three C0 and three
-other corrections and each later frame either, `log2Ml`, L and w0 never differed; the voicing
-differed in 8,256 of the 22,222 with unvoiced voice frames. Neither value is established against
-DVSI's decoder.
+single tone with two and three: `prev_mp->Vl[30]` was 1 with one state and 0 with three, L 34 in
+both, before #240). Over 244,444 sequences of four voice frames followed by up to five such frames
+(up to four where the voice frames have no voiced band), the first four all clean or all with three
+C0 and three other corrections and each later frame either, `log2Ml`, L and w0 never differed; the
+voicing differed in 8,256 of the 22,222 with unvoiced voice frames, as measured at `e553f10` (#196),
+when the smoothing still voiced bands. Neither value is established against DVSI's decoder.
 
 Two behaviours change with one state only, and both differed from the three-state behaviour on main
 already. The first voice frame after the repeat limit's mute no longer resumes from the history at
@@ -5923,8 +6033,8 @@ rate-33 process functions read it: the public `mbe_synthesizeSpeechf()` has no m
 plays such a model as decoded, all unvoiced, unless its adaptive smoothing, which the error counts
 in
 the state drive, voices some of its harmonics. "No voiced band at the frame's end" is the frame as
-decoded: before [Rate 33: adaptive smoothing voices no
-band](#rate-33-adaptive-smoothing-voices-no-band) the adaptive smoothing could voice harmonics of any
+decoded: before [Rate 33 and D-STAR: adaptive smoothing voices no
+band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band) the adaptive smoothing could voice harmonics of any
 frame under channel errors, a row-17 frame's too (in `dam_e10_sd`, frame 500, row 17, played its
 harmonic 4 voiced at its end, and the voiced frame after it continued that pulse train); now only a
 caller's model can. Such a frame's end is voiced, and its
@@ -6976,7 +7086,8 @@ declaration (clauses 2 and 3); the gain was not measured again.
    read. The pitch is compared by its bit pattern with the decoder's own pitch function for the
    code (P25 `imbe_code_pitch()`; D-STAR `ambe2400_code_pitch()`, one body, not inlined, for the
    decode and this test, so that the two cannot round apart in any build). A frame whose smoothing
-   voices a band has no code; a caller's model at a reserved pitch with no voiced band has the
+   voices a band has no code (P25's smoothing can; D-STAR's voices no band since #240, rate 33's
+   since #238); a caller's model at a reserved pitch with no voiced band has the
    code (it holds nothing that could be forged). In P25 a code is read only while the validity
    counter allows it (clause 8), and the frame before's code only where that frame read it; a code
    that is not read is no code for clauses 2 to 5. In every state a stream reaches, a frame whose
@@ -7969,7 +8080,7 @@ with error-free bits. DVSI's P25 and rate-33 decoders do not: on identical bits,
 within 0.01-0.13 dB (medians) of their unscaled level on DVSI's decoder, where eq 116 left them 2.95
 and 1.05 dB quieter. Those paths, ProVoice's with P25's, now skip the scaling; eqs 111-114 (the
 smoothed energy and the voicing threshold under errors) are unchanged, but for rate 33's voicing
-([Rate 33: adaptive smoothing voices no band](#rate-33-adaptive-smoothing-voices-no-band)). As a numeric guard they
+([Rate 33 and D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band)). As a numeric guard they
 still scale a frame whose amplitudes sum past 10^9, about 94 dB over 20480 and far beyond
 full-scale output. D-STAR keeps it: there its
 frames sit 0.22 dB under DVSI's with the scaling and 0.52 dB over it without, and the loudest
@@ -8646,7 +8757,7 @@ point under either decoder; that is not this change's to correct.
 | Rate-33 tone ID 255 | 7.3 and Table 9: a tone of zero amplitude, whatever AD | a lost frame, as an unusable tone index | DVSI ([Rate 33 lost frames and tones](#rate-33-lost-frames-and-tones)) |
 | Rate-33 frame repeat after a tone | 7.3 with 5.6: the previous frame's decoded model; silent on a tone before it | the tone repeats at its level until the repeat limit's mute fades it out | DVSI ([Rate 33 lost frames and tones](#rate-33-lost-frames-and-tones)) |
 | P25 frames of low decoded magnitudes | eq 117-141 synthesize the enhanced magnitudes at their level | a frame whose decoded mean log2 magnitude is low plays lower, down to a quarter of its level, and the 16-bit output rounds to nearest | DVSI, by a fit to its output read through its rounding ([P25: quiet frames](#p25-quiet-frames)) |
-| Rate-33 voicing under channel errors | eqs 112-113 voice every band whose magnitude passes the error rate's threshold | no band voiced by the smoothing | DVSI ([Rate 33: adaptive smoothing voices no band](#rate-33-adaptive-smoothing-voices-no-band)) |
+| Rate-33 and D-STAR voicing under channel errors | eqs 112-113 voice every band whose magnitude passes the error rate's threshold (D-STAR: TIA-102.BABA's smoothing applied by analogy) | no band voiced by the smoothing | DVSI ([Rate 33 and D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band)) |
 | Amplitude limit (P25, rate 33) | eqs 115-116 scale a frame whose amplitudes sum past 20480 (error-free) | no scaling | DVSI ([Amplitude limit](#amplitude-limit)) |
 | Output limit (D-STAR, P25, rate 33) | none stated | saturates at int16's range, +32767 and -32768 | DVSI: float output limited at 32767 / 7 and the float nearest -32768 / 7, 16-bit output rounded and saturated there; ProVoice and the public synthesizers keep 0.95 of full scale ([The clip level](#the-clip-level)) |
 | Rate-33 output high-pass | eq 127-141 render each harmonic at its decoded amplitude, no output filter; 5.7 a mute is noise alone | a fixed high-pass whose tail rings on after the speech stops (an AMBE-3003, issue #219: after a silence frame and after the repeat limit's fade) | DVSI's third-order Butterworth at 75 Hz run over time on the output (bilinear, prewarped), the rendering multiplied by `H_analog / H_bilinear` (the analog response over the filter's own), tones added after it, one limit ([Rate 33: the high-pass over time](#rate-33-the-high-pass-over-time)) |
@@ -9044,9 +9155,7 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   absolute level of an entry measured on a unit (an AMBE-3003's staircase puts every step between
   neighbouring indices from 1 to 63 within 0.017 dB of this library's, the odd indices below 23 included,
   which DVSI's decodes cover by extension only: [D-STAR gain](#d-star-gain), "A second unit, every
-  step"; steps, not the law's offset); one run of `dam_e2_hd` (frames 441 to 453),
-  where adaptive smoothing voices a harmonic with the corrected levels that it did not voice before and
-  the run falls out of line with DVSI's decode (whole-file correlation 0.920 → 0.896), not tuned for; and
+  step"; steps, not the law's offset); and
   the encoder's output is not bit-identical across builds: its gain decision is pinned, but a frame
   within the builds' analysis differences of a midpoint can still go out as either neighbour.
 - A frame at the largest D-STAR gain and b3 (b2 63, b3 511; `9E B0 6F EE F8 7B 9F FE 74`) held
@@ -9072,8 +9181,9 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   +1.84 to +2.08 dB at b5 5, 10 and 15, frames 2 to 10 of a run; the AMBE-3003's owner reports the
   unit about 2 dB quieter), and the second of three null
   frames after voice plays at RMS 4.5 against the ThumbDV's 123, neither modelled; a b0 124 frame
-  right after a tone, a mute or a lost frame, after an audible repeat, and one whose own model
-  adaptive smoothing voices are not measured on any unit.
+  right after a tone, a mute or a lost frame, after an audible repeat, and one whose own model has a
+  voiced band it was not decoded with (adaptive smoothing could voice one before #240) are not
+  measured on any unit.
 - After a D-STAR b0 124 frame (the null frame among them), a DVMEGA DVstick 30 plays the lost
   frames of a run from the 4th or 5th on at a comfort-noise level that follows the gain field b2
   of the b0 124 frames (up to -2 dBFS after b2 63, b3 511), and plays all lost frames at level
@@ -12826,8 +12936,10 @@ same bits per frame: 441 to 451 from 0.985 to 1.000 before to -0.56 to +0.40, 45
 energy, other frames offsetting part of it. The scoreboard's per-frame spectral distance from DVSI's
 decode of the same bits over frames 441 to 451 rises from 0.809 to 1.614 dB in their mean, while the
 whole vector's common-frame distance (the channel gate's, 603 frames) falls from 0.920 to 0.907 dB. In
-that run DVSI's output is nearer the baseline's rendering; what DVSI's decoder decided there is not
-known. Nothing was tuned for it. `dam_e5_hd`'s residual over the differing frames
+that run DVSI's output is nearer the baseline's rendering; what DVSI's decoder decided there was not
+known then. Nothing was tuned for it. (Since #240 D-STAR's smoothing voices no band, [Rate 33 and D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band),
+and the run is in line again: `dam_e2_hd`'s whole-file correlation 0.896 → 0.9995 at lag 0, its
+correlation over frames 441 to 453 -0.45 → 0.9997.) `dam_e5_hd`'s residual over the differing frames
 falls (0.5674 → 0.5557) while its correlation falls by 0.0013. Tones: 41 of D-STAR's 52 tone decodes
 change (KNOX tones, which D-STAR codes as voice, by -0.0008 to +0.0007 of correlation); `cp0`, `cp2`,
 `dtmf4`, `dtmf4r`, `dtmf8`, `dtmf8r`, `dtmf50`, `dtmf100`, `dtone_5`, `dtone_9` and `dtone_13` not at all.
@@ -14704,8 +14816,8 @@ on DVSI's vectors (Debug builds, the library's own decodes of DVSI's bits):
 
 ### November 2026: the three rate-33 changes of issue #219 together
 
-[Rate 33: the frame after a silence frame](#rate-33-the-frame-after-a-silence-frame), [Rate 33:
-adaptive smoothing voices no band](#rate-33-adaptive-smoothing-voices-no-band) with the 56-band grid of
+[Rate 33: the frame after a silence frame](#rate-33-the-frame-after-a-silence-frame), [Rate 33 and
+D-STAR: adaptive smoothing voices no band](#rate-33-and-d-star-adaptive-smoothing-voices-no-band) with the 56-band grid of
 [Rate 33: V/UV vectors](#rate-33-vuv-vectors), and [the high-pass over
 time](#rate-33-the-high-pass-over-time), checked together before they merged: the chain `3976e58`, the
 silence mean, then the grid and the smoothing, then the high-pass, each step against the one before and

@@ -12179,10 +12179,12 @@ test_r33_rows_advance(void) {
 
 /*
  * A voiced model is no pulsed-row frame, and rate 33's adaptive smoothing
- * voices no band (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no
- * band"). A grid model of row 20 (code 40) carrying its word, with one loud
+ * voices no band (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing
+ * voices no band"). A grid model of row 20 (code 40) carrying its word, with one loud
  * band and the error count under which TIA-102.BABA's smoothing voices it
- * (D-STAR's rendering, which keeps that smoothing, voices it), through the
+ * (P25's rendering, which keeps that smoothing, voices it; D-STAR's does
+ * not, docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing voices no
+ * band"), through the
  * rate-33 synthesis core: it stays unvoiced, keeps its pulse, plays and stores
  * exactly what the same frame without the error count does (its word in the
  * slot and, by its bits, in the returned model's PHIl[0]), and differs from the same model without the word; muted (an error
@@ -12208,11 +12210,17 @@ test_r33_rows_smoothing(void) {
     frame.mutingThreshold = MBE_MUTING_THRESHOLD_AMBE;
     plain = frame;
     frame.PHIl[0] = (float)test_row_word(20, 40, 0);
-    /* D-STAR's rendering keeps TIA-102.BABA's smoothing, which voices the band. */
-    mbe_parms dstar = frame, prev_s = prev;
+    /* P25's rendering keeps TIA-102.BABA's smoothing, which voices the band;
+     * D-STAR's, like rate 33's, keeps the model's voicing. */
+    mbe_parms p25 = frame, prev_s = prev;
+    mbe_synthesizeSpeechWithPreEnhRm0f(out, &p25, &prev_s, 1.0f, MBE_MUTE_NOISE_SPEC, MBE_VOICED_SYNTHESIS_DVSI_IMBE,
+                                       MBE_AMPLITUDE_LIMIT_NONE);
+    assert(reference_voiced(&p25));
+    mbe_parms dstar = frame;
+    prev_s = prev;
     mbe_synthesizeSpeechWithPreEnhRm0f(out, &dstar, &prev_s, 1.0f, MBE_MUTE_NOISE_SPEC, MBE_VOICED_SYNTHESIS_DVSI,
                                        MBE_AMPLITUDE_LIMIT_NONE);
-    assert(reference_voiced(&dstar));
+    assert(!reference_voiced(&dstar));
     first = frame;
     second = plain;
     mbe_parms prev_a = prev, prev_b = prev;
@@ -13897,45 +13905,68 @@ test_low_cut_dstar_path(void) {
 }
 
 /*
- * D-STAR's silence frame and reserved codes that adaptive smoothing voices
- * throughout: under an error rate of 0.08, at the highest gain (b2 63) and a
- * prediction history that flattens the frame's spectrum (low_flatten()), b0
- * 124 (the silence model, 250 Hz and 14 harmonics, with no mark) comes out
- * with every band voiced and leaves the tracker (the AMBE silence model,
- * mbe_subframe.c); without the errors it plays with no voiced band and leaves
- * it too; a frame of no voiced band at reserved code b0 76 so voiced moves it,
- * by the rule on the model rendered. A caller's PREVIOUS_HELD mark on the
- * prediction history, which a lost frame repeats, holds the tracker on a fully
- * voiced repeat, where the same history without the mark moves it.
+ * D-STAR's silence frame and reserved codes under the conditions in which
+ * TIA-102.BABA's adaptive smoothing voices them throughout: an error rate of
+ * 0.08, the highest gain (b2 63) and a prediction history that flattens the
+ * frame's spectrum (low_flatten()). D-STAR's smoothing voices no band
+ * (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing voices no
+ * band"), so b0 124 (the silence model, 250 Hz and 14 harmonics, with no
+ * mark) comes out with no voiced band and leaves the tracker, as it does
+ * without the errors, and a frame of no voiced band at reserved code b0 76
+ * comes out with none and leaves it too (TIA-102.BABA's smoothing voiced it
+ * throughout, and it moved the tracker). The same reserved code with b1 15,
+ * which voices every band, moves it, by the rule on the model rendered. A
+ * caller's PREVIOUS_HELD mark on the prediction history, which a lost frame
+ * repeats, holds the tracker on a fully voiced repeat, where the same history
+ * without the mark moves it.
  */
 static void
 test_low_cut_dstar_smoothed(void) {
     static const int gain_bits[6] = {6, 7, 8, 9, 42, 43};
-    char voiced[49], silence[49], reserved[49], lost[49];
+    char voiced[49], silence[49], reserved[49], reserved_voiced[49], lost[49];
     set_ambe2400(voiced, 40, 15);
     set_ambe2400(silence, 124, 0);
     set_ambe2400(reserved, 76, 0);
+    set_ambe2400(reserved_voiced, 76, 15);
     dstar_special_bits(lost, 125, 0);
     for (int i = 0; i < 6; ++i) {
         silence[gain_bits[i]] = 1;
         reserved[gain_bits[i]] = 1;
+        reserved_voiced[gain_bits[i]] = 1;
     }
-    for (int which = 0; which < 3; ++which) {
+    /* 0: b0 124 under errors; 1: b0 76 b1 0 under errors; 2: b0 124 without
+     * them; 3: b0 76 b1 15 under errors. */
+    for (int which = 0; which < 4; ++which) {
         mbe_parms s[3];
         mbe_initMbeParms(&s[0], &s[1], &s[2]);
         for (int f = 0; f < 3; ++f) {
             (void)low_path_frame(LOW_DSTAR, voiced, s, LOW_MOVES, NULL, -1);
         }
-        const char* bits = (which == 1) ? reserved : silence;
-        if (which < 2) {
+        const char* bits = (which == 1) ? reserved : (which == 3) ? reserved_voiced : silence;
+        if (which != 2) {
             /* Twice: the first at the history's own harmonic count. */
             low_flatten(LOW_DSTAR, bits, s);
             low_flatten(LOW_DSTAR, bits, s);
             low_errors(s, 0.08f);
         }
-        (void)low_path_frame(LOW_DSTAR, bits, s, (which == 1) ? LOW_MOVES : LOW_HOLDS, NULL, -1);
-        assert(fully_voiced(&s[2]) == (which < 2));
-        assert(which == 1 || (s[2].L == 14 && reference_silence_model(&s[2], MBE_VOICED_SYNTHESIS_DVSI)));
+        if (which < 2) {
+            /* The premise: TIA-102.BABA's smoothing (eqs 111-116) of the
+             * frame's decoded, enhanced model, at the error rate the path
+             * computes, voices it throughout. */
+            mbe_parms model = s[0], history = s[1];
+            const int kind = mbe_decodeAmbe2400Parms(bits, &model, &history);
+            assert(kind >= 0);
+            (void)kind;
+            model.errorRate = (0.95f * s[1].errorRate);
+            model.errorCountTotal = 0;
+            const float rm0 = mbe_spectralAmpEnhanceWithRm0(&model, MBE_HIGH_BAND_GAIN_AMBE2400);
+            mbe_applyAdaptiveSmoothingWithRm0Limit(&model, &s[2], rm0, MBE_AMPLITUDE_LIMIT_SPEC);
+            assert(fully_voiced(&model));
+        }
+        (void)low_path_frame(LOW_DSTAR, bits, s, (which == 3) ? LOW_MOVES : LOW_HOLDS, NULL, -1);
+        assert(fully_voiced(&s[2]) == (which == 3));
+        assert((which == 3) || !low_any_voiced(&s[2]));
+        assert(which % 2 == 1 || (s[2].L == 14 && reference_silence_model(&s[2], MBE_VOICED_SYNTHESIS_DVSI)));
     }
     for (int forged = 0; forged < 2; ++forged) {
         mbe_parms s[3];
@@ -14153,9 +14184,10 @@ test_low_cut_r33_mutes(void) {
  * computes voices all 15 bands, and of a voice frame of V/UV row 18 at b0 37
  * under a history of 17 47 of its 56 bands (every band of its code's own count
  * before the 56-band grid). Rate 33's smoothing voices no band
- * (docs/dvsi-parity.md, "Rate 33: adaptive smoothing voices no band"), so the
- * path renders each as decoded, with no voiced band: the silence frame leaves
- * the tracker (its mark, MBE_FRAME_MARK_PREVIOUS_HELD, and the silence model),
+ * (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing voices no
+ * band"), so the path renders each as decoded, with no voiced band: the
+ * silence frame leaves the tracker (its mark, MBE_FRAME_MARK_PREVIOUS_HELD,
+ * and the silence model),
  * at 0.2, muted, synthesized unheard, it leaves it too; a lost frame repeating
  * it (the mark kept) leaves it, and so does an invalid frame muted right after
  * it, whose fade renders its silent copy (the silence model with no mark); the

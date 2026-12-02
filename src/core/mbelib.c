@@ -1963,10 +1963,12 @@ mbe_synthesizeSpeechCore(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp,
     }
 
     /* TIA-102.BABA equations 111-116: advance smoothing state before the
-     * mute decision so a muted frame retains its parameter progression. Rate
-     * 33's rendering keeps the decoded voicing (docs/dvsi-parity.md, "Rate 33:
-     * adaptive smoothing voices no band"). */
-    if (smoothing == MBE_SMOOTHING_PRE_ENH_RM0 && options->voiced == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450) {
+     * mute decision so a muted frame retains its parameter progression.
+     * D-STAR's and rate 33's renderings keep the voicing of the model they are
+     * handed (docs/dvsi-parity.md, "Rate 33 and D-STAR: adaptive smoothing
+     * voices no band"). */
+    if (smoothing == MBE_SMOOTHING_PRE_ENH_RM0
+        && (options->voiced == MBE_VOICED_SYNTHESIS_DVSI || options->voiced == MBE_VOICED_SYNTHESIS_DVSI_AMBE2450)) {
         mbe_applyAdaptiveSmoothingKeepingVoicing(cur_mp, prev_mp, pre_enh_rm0, options->limit);
     } else if (smoothing == MBE_SMOOTHING_PRE_ENH_RM0) {
         mbe_applyAdaptiveSmoothingWithRm0Limit(cur_mp, prev_mp, pre_enh_rm0, options->limit);
