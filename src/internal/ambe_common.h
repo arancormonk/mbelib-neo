@@ -16,6 +16,9 @@
 #ifndef MBELIB_NEO_INTERNAL_AMBE_COMMON_H
 #define MBELIB_NEO_INTERNAL_AMBE_COMMON_H
 
+#include <stdint.h>
+#include <string.h>
+
 #include "mbelib-neo/mbelib.h"
 
 /**
@@ -94,8 +97,29 @@ int mbe_eccAmbe3600DataCounted_common(char fr[4][24], char* out49);
  *         mbe_eccAmbe3600C0SoftCounted_common() does. */
 int mbe_eccAmbe3600DataSoftCounted_common(mbe_soft_bit fr[4][24], char* out49);
 
-/** AMBE+2 silence-frame fundamental 2*pi/32, TIA-102.BABA-1 4.1 eq 1 (radians/sample). */
-#define MBE_AMBE_SILENCE_W0           ((float)0.19634954084936207)
+/** AMBE+2 silence-frame fundamental 2*pi/32, TIA-102.BABA-1 4.1 eq 1 (radians/sample), by its binary32 bits: 2 pi / 32
+ *  rounded to nearest. Every writer stores these bits and every reader compares them, so no rounding mode can move
+ *  the pitch a model is recognised by (a double's conversion to float would round in the mode of the moment). */
+#define MBE_AMBE_SILENCE_W0_BITS UINT32_C(0x3E490FDB)
+
+/** The silence fundamental as a float, from its bits (MBE_AMBE_SILENCE_W0_BITS). */
+static inline float
+mbe_ambe_silence_w0(void) {
+    const uint32_t bits = MBE_AMBE_SILENCE_W0_BITS;
+    float w0;
+    memcpy(&w0, &bits, sizeof(w0));
+    return w0;
+}
+
+/** Whether a model's fundamental is the silence fundamental, by its bits. */
+static inline int
+mbe_ambe_is_silence_w0(const mbe_parms* mp) {
+    uint32_t bits;
+    memcpy(&bits, &mp->w0, sizeof(bits));
+    return bits == MBE_AMBE_SILENCE_W0_BITS;
+}
+
+#define MBE_AMBE_SILENCE_W0           (mbe_ambe_silence_w0())
 /** AMBE+2 silence-frame harmonic count, TIA-102.BABA-1 4.1 eq 2. D-STAR's b0 124
  *  decodes with it; rate 33 plays its silence frames on 15 bands, as DVSI's
  *  decoder does (MBE_AMBE2450_SILENCE_L, below). */

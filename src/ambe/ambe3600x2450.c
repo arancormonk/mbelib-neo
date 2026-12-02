@@ -19,6 +19,7 @@
 #include <stdio.h>
 #include <string.h>
 
+#include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
 #include "ambe_common.h"
@@ -26,6 +27,7 @@
 #include "mbe_compiler.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
+#include "mbe_p25_tone_model.h"
 #include "mbe_pcm_convert.h"
 #include "mbe_pulsed.h"
 #include "mbe_repeat.h"
@@ -681,8 +683,8 @@ static const unsigned short ambe2450_played_steps[MBE_AMBE2450_PITCH_CODES] = {
  * that any build's double arithmetic, x87's wider one and fast-math's reordering
  * included, rounds it to the same float.
  */
-static MBE_NOINLINE void
-ambe2450_code_pitch(int b0, float* f0, float* w0) {
+MBE_NOINLINE void
+mbe_ambe2450_code_pitch(int b0, float* f0, float* w0) {
     *f0 = mbe_ambe2450_f0(b0);
     *w0 = mbe_round_to_float((float)((2.0 * M_PI * (double)ambe2450_played_steps[b0]) / 524288.0));
 }
@@ -750,7 +752,7 @@ ambe2450_setup_frame_model(const char* ambe_d, mbe_parms* cur_mp, int* b0, int* 
     if (kind == MBE_AMBE2450_FRAME_SILENCE) {
         ambe2450_set_silence_model(cur_mp, L, f0, silence);
     } else if (kind == MBE_AMBE2450_FRAME_VOICE) {
-        ambe2450_code_pitch(*b0, f0, &cur_mp->w0);
+        mbe_ambe2450_code_pitch(*b0, f0, &cur_mp->w0);
         *L = mbe_ambe2450_harmonic_count(*b0);
         cur_mp->L = *L;
         if (ambe2450_field(ambe_d, 1) >= MBE_AMBE2450_GRID_FIRST_ROW) {
@@ -921,11 +923,7 @@ ambe2450_silence_bands_decoded(const mbe_parms* mp) {
 
 int
 mbe_ambe2450_silence_mean_shift(const mbe_parms* mp, double* shift) {
-    const float silence_w0 = MBE_AMBE_SILENCE_W0;
-    uint32_t w0_bits, silence_bits;
-    memcpy(&w0_bits, &mp->w0, sizeof(w0_bits));
-    memcpy(&silence_bits, &silence_w0, sizeof(silence_bits));
-    if (mp->L != MBE_AMBE2450_SILENCE_L || w0_bits != silence_bits) {
+    if (mp->L != MBE_AMBE2450_SILENCE_L || !mbe_ambe_is_silence_w0(mp)) {
         return 0;
     }
     if (!ambe2450_bits_within(&mp->gamma, AMBE2450_SILENCE_GAIN_BOTTOM_BITS, AMBE2450_SILENCE_GAIN_TOP_BITS)
@@ -1064,6 +1062,13 @@ mbe_decodeAmbe2450Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     }
     const int kind = (cur_mp == prev_mp) ? ambe2450_decode_in_place(bits, cur_mp)
                                          : mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);
+    if (kind == MBE_AMBE2450_FRAME_VOICE || kind == MBE_AMBE2450_FRAME_SILENCE) {
+        /* A decoded model carries no word of an earlier frame: another codec's
+         * (a D-STAR held tone) would otherwise go with it into prev_mp when
+         * the caller commits it. The processing path writes 0 there too, and
+         * the encoder's model is this decode's. */
+        cur_mp->Vl[0] = 0;
+    }
     return (kind == MBE_AMBE2450_FRAME_SILENCE) ? MBE_AMBE2450_FRAME_VOICE : kind;
 }
 
@@ -1736,6 +1741,25 @@ ambe2450_process_frame(const struct ambe2450_output* out, mbe_process_result* re
                                       prev_mp_enhanced);
     }
     cur_mp->Vl[0] = 0;
+    /* Rate 33 keeps nothing in prev_mp's word and never reads it. A voice
+     * frame commits its model there with the word 0; a tone, invalid or
+     * silence frame leaves the model as it stands, and the word with it, but
+     * for a held D-STAR tone, which no longer sounds after a rate-33 frame:
+     * it ends (mbe_ambe2400_end_held_tone(); the history and mute bits stay,
+     * as they describe the model). Two bit tests decide it: D-STAR's own test
+     * of a held tone (mbe_ambe2400_held_tone(): the flag and an index D-STAR
+     * plays) takes the word, and bit 24, the flag of every tone word P25
+     * writes (MBE_IMBE4400_TONE_FLAG), is clear, so that a P25 word stays as
+     * P25 wrote it. A limit: a held D-STAR tone whose word also holds a
+     * prediction history of 32 or more harmonics (the history's top bit is
+     * bit 24) stays, and the next D-STAR voice frame fades it out once, as
+     * before this test. The processing entry points take three distinct
+     * states (an aliased call is rejected before anything is written), so
+     * this store and the word below are apart. */
+    int held_index, held_volume;
+    if (mbe_ambe2400_held_tone(prev_mp, &held_index, &held_volume) && (prev_mp->Vl[0] & MBE_IMBE4400_TONE_FLAG) == 0) {
+        mbe_ambe2400_end_held_tone(prev_mp);
+    }
     prev_mp_enhanced->Vl[0] = word;
 }
 

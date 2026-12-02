@@ -17,6 +17,7 @@
 #include <stdint.h>
 
 #include "mbe_math.h"
+#include "mbe_tone.h"
 #include "mbe_validation.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -88,10 +89,17 @@
 #define MBE_AMBE2400_LOG2_F0_OFFSET (-4.24738f)
 #define MBE_AMBE2400_LOG2_F0_SLOPE  0.0217705f
 
-/* Fundamental (cycles per sample) of pitch code b0. */
+/* Fundamental (cycles per sample) of pitch code b0. The exponent and the
+ * result are each rounded to float (mbe_round_to_float()): under x87 with
+ * fast-math, GCC inlines exp2f() as x87 code, and without the rounding it
+ * takes the exponent unrounded and hands every caller the result in 80 bits,
+ * even after storing the rounded float, so the decoder's played pitch, the
+ * harmonic count and the encoder's columns read a value no build stores. */
 static inline float
 mbe_ambe2400_f0(int b0) {
-    return exp2f(MBE_AMBE2400_LOG2_F0_OFFSET - (MBE_AMBE2400_LOG2_F0_SLOPE * ((float)b0 + 0.5f)));
+    const float exponent =
+        mbe_round_to_float(MBE_AMBE2400_LOG2_F0_OFFSET - (MBE_AMBE2400_LOG2_F0_SLOPE * ((float)b0 + 0.5f)));
+    return mbe_round_to_float(exp2f(exponent));
 }
 
 /*
@@ -301,6 +309,16 @@ int mbe_ambe2400_null_frame_after_mute(int frame_class, const mbe_parms* cur_mp,
  * call it. */
 int mbe_ambe2400_tone_octave(uint64_t rate, unsigned tone);
 
+/* The octave step of the first interval after a tone (ambe3600x2400.c,
+ * ambe2400_exit_train()): `tone` the tone's fundamental in 2^-35 cycle per
+ * sample (below 2^32: D-STAR's highest, single tone 122's, is under 2^31),
+ * the mid-frame pitch squared q a / b in that unit (q any 64-bit value, a and
+ * b below 2^29; the products are formed in 128 bits); -1 doubles (the tone's fundamental over the
+ * mid-frame pitch strictly inside (0.4, 0.6)), 1 halves (strictly inside
+ * (1.6, 2.4)), 0 glides, decided in whole numbers. Not in a build without
+ * tones (NOTONES). Declared here so that a test can call it. */
+int mbe_ambe2400_exit_octave(uint64_t tone, uint64_t q, uint64_t a, uint64_t b);
+
 /* Preserve the decoder's full update loop, including its previous-spectrum
  * fix-ups and Ml scaling. The encoder passes a private copy of prev_mp. */
 void mbe_ambe2400_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const float Tl[57], float unvc);
@@ -335,6 +353,50 @@ ambe2400_reconstruct_log2Ml(float Tl, float c1, float c2, float Sum43, float Big
 #define MBE_AMBE2400_HISTORY_HELD    (1 << 18)
 #define MBE_AMBE2400_HISTORY_L_SHIFT 19
 #define MBE_AMBE2400_HISTORY_BITS    (MBE_AMBE2400_HISTORY_HELD | (0x3F << MBE_AMBE2400_HISTORY_L_SHIFT))
+/* Bit 24, the top bit of the held history's harmonic count: set for a history
+ * of 32 or more harmonics (and in every tone word P25 writes). */
+#define MBE_AMBE2400_HISTORY_LONG    (32 << MBE_AMBE2400_HISTORY_L_SHIFT)
+
+/*
+ * The rest of the D-STAR word in Vl[0] (ambe3600x2400.c, "Tone
+ * transitions"): a held tone (MBE_AMBE2400_TONE_HELD, its volume in bits 8-15
+ * and its index in bits 0-7), whose phases the state's oscillators carry, and
+ * whether the error level muted the frame (MBE_AMBE2400_FRAME_MUTED).
+ */
+#define MBE_AMBE2400_TONE_HELD       (1 << 16)
+#define MBE_AMBE2400_FRAME_MUTED     (1 << 17)
+
+/*
+ * The tone a D-STAR word in mp leaves sounding, or 0: the one test of a held
+ * tone, for its reader in ambe3600x2400.c (a tone's first frame, a volume
+ * ramp, a tail, lost frames after a tone) and for another codec's frame that
+ * ends it. It counts only with an index D-STAR plays, the test a tone frame's
+ * index passes (ambe2400_special_frame()). A decoder leaves no other; any
+ * other a caller's state holds is no held tone.
+ */
+static inline int
+mbe_ambe2400_held_tone(const mbe_parms* mp, int* index, int* volume) {
+    const int held = mp->Vl[0];
+    float freq1, freq2;
+    if ((held & MBE_AMBE2400_TONE_HELD) == 0) {
+        return 0;
+    }
+    *index = held & 0xFF;
+    *volume = (held >> 8) & 0xFF;
+    return mbe_tone_lookup_dstar_freqs(*index, &freq1, &freq2);
+}
+
+/*
+ * End the tone a D-STAR word holds, for a frame of another codec that leaves
+ * the model in mp as it stands (a rate-33 tone, erasure or silence frame):
+ * the held tone's bits (the flag, its volume and its index) go; the error
+ * level's mute and a held history stay, the history because it describes
+ * mp's log2Ml, which stays too.
+ */
+static inline void
+mbe_ambe2400_end_held_tone(mbe_parms* mp) {
+    mp->Vl[0] &= ~(MBE_AMBE2400_TONE_HELD | 0xFFFF);
+}
 
 static inline int
 mbe_ambe2400_history_held(const mbe_parms* mp) {

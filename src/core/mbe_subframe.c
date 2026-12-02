@@ -2088,11 +2088,7 @@ ambe_silence_model(const mbe_parms* mp, enum mbe_voiced_synthesis rendering) {
     } else {
         return 0;
     }
-    const float silence_w0 = MBE_AMBE_SILENCE_W0;
-    uint32_t have, want;
-    memcpy(&have, &mp->w0, sizeof(have));
-    memcpy(&want, &silence_w0, sizeof(want));
-    return mp->L == silence_l && have == want;
+    return mp->L == silence_l && mbe_ambe_is_silence_w0(mp);
 }
 
 /* Whether a rendered model moves the tracker: speech with every band 1..L
@@ -2945,9 +2941,26 @@ mark_rendered_model(mbe_parms* cur_mp, enum mbe_voiced_synthesis rendering) {
     }
 }
 
+#ifndef DISABLE_AMBE_TONES
+/* Whether the frame takes the start handed over (mbe_synthesize_subframes_from()):
+ * only a frame that continues, with a voiced mid-frame model and a voiced own
+ * model; it then sets the train's phase and drops the pulses carried over. */
+static int
+take_train_start(struct pulse_train* train, const struct mbe_train_start* begin, enum mbe_synthesis_start how,
+                 const struct mbe_subframe_model models[3]) {
+    if (how == MBE_SYNTHESIS_FROM_SILENCE || !models[1].any_voiced || !models[2].any_voiced) {
+        return 0;
+    }
+    train->phase = begin->phase;
+    train->count = 0;
+    return 1;
+}
+#endif
+
 void
-mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* prev_mp, mbe_fft_plan* plan,
-                         float voiced_gain, enum mbe_synthesis_start how, enum mbe_voiced_synthesis rendering) {
+mbe_synthesize_subframes_from(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* prev_mp, mbe_fft_plan* plan,
+                              float voiced_gain, enum mbe_synthesis_start how, enum mbe_voiced_synthesis rendering,
+                              const struct mbe_train_start* begin) {
     struct mbe_subframe_model models[3]; /* the last frame's own, mid-frame, this frame's own */
     struct rendered_model renders[3], pulsed[3];
     struct mbe_unvoiced_subframe noise[2];
@@ -2969,7 +2982,16 @@ mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* pr
     }
     for (int k = 0; k < 2; k++) {
         const float start = (float)(k * SUBFRAME);
-        train_interval(&train, start, &models[k], &models[k + 1], rendering);
+#ifndef DISABLE_AMBE_TONES
+        if (MBE_UNLIKELY(begin != NULL) && k == 0 && take_train_start(&train, begin, how, models)) {
+            /* The first interval from the tone's rate to the mid-frame
+             * model's; the octave was decided by the caller. */
+            interval_pulses(&train, start, begin->from, (double)models[1].w0 / (2.0 * M_PI));
+        } else
+#endif
+        {
+            train_interval(&train, start, &models[k], &models[k + 1], rendering);
+        }
         render_interval(&aout_buf[(size_t)k * SUBFRAME], start, &train, &renders[k], &renders[k + 1]);
         if (reading.emits[k] && !reading.repeat) {
             render_emitted_pulse(&aout_buf[(size_t)k * SUBFRAME], &pulsed[k], &pulsed[k + 1]);
@@ -2987,6 +3009,9 @@ mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* pr
         mbe_dvsi_noise_skip_frame(cur_mp);
     }
     store_pulse_train(cur_mp, &models[2], &train, &reading, &low);
+#ifdef DISABLE_AMBE_TONES
+    (void)begin;
+#endif
 }
 
 void

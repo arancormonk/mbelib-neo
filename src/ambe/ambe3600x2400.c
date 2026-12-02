@@ -258,7 +258,9 @@ mbe_ambe2400_code_pitch(int b0, float* f0, float* w0) {
                                ? ambe2400_played_steps[b0]
                                : 0u;
     if (steps == 0u) {
-        *w0 = *f0 * (float)2 * M_PI;
+        /* The stored f0's 2 pi, the double product rounded to double before
+         * its one cast to float, as in every build without excess precision. */
+        *w0 = (float)mbe_round_to_double((double)(*f0 * (float)2) * M_PI);
         return;
     }
     *w0 = mbe_round_to_float((float)((2.0 * M_PI * (double)steps) / 524288.0));
@@ -728,7 +730,17 @@ mbe_decodeAmbe2400Parms(const char* ambe_d, mbe_parms* cur_mp, mbe_parms* prev_m
     if (ret < 0) {
         return ret;
     }
-    return ambe2400_decode_parms(bits, cur_mp, prev_mp);
+    ret = ambe2400_decode_parms(bits, cur_mp, prev_mp);
+    if (ret == 0) {
+        /* The decoded voice model carries no word of an earlier frame (no
+         * held tone, mute or held history: what a heard voice frame commits),
+         * so that a caller who commits it (mbe_moveMbeParms()) holds no tone
+         * the stream no longer plays. The processing path writes its own word
+         * after the shared decode, and with one state as cur_mp and prev_mp
+         * reads the held tone from there first, so the decode keeps it. */
+        cur_mp->Vl[0] = 0;
+    }
+    return ret;
 }
 
 /**
@@ -1105,9 +1117,7 @@ ambe2400_resume_after_mute(mbe_parms* prev_mp_enhanced, const mbe_parms* history
  * It also records the harmonic count of a prediction history that differs from
  * the repeated model (MBE_AMBE2400_HISTORY_HELD).
  */
-#define MBE_AMBE2400_TONE_FADE   80
-#define MBE_AMBE2400_TONE_HELD   (1 << 16)
-#define MBE_AMBE2400_FRAME_MUTED (1 << 17)
+#define MBE_AMBE2400_TONE_FADE 80
 
 static void
 ambe2400_hold_tone(mbe_parms* mp, int index, int volume, int muted, int history) {
@@ -1183,23 +1193,6 @@ ambe2400_last_frame_muted(const mbe_parms* prev_mp) {
     return (prev_mp->Vl[0] & MBE_AMBE2400_FRAME_MUTED) != 0;
 }
 
-/* The tone the last frame left sounding, or 0. The only reader of the held
- * tone (a tone's first frame, a volume ramp, a tail, lost frames after a tone):
- * it counts only with an index D-STAR plays, the test a tone frame's index
- * passes (ambe2400_special_frame()). A decoder leaves no other; any other a
- * caller's state holds is no held tone. */
-static int
-ambe2400_held_tone(const mbe_parms* prev_mp, int* index, int* volume) {
-    const int held = prev_mp->Vl[0];
-    float freq1, freq2;
-    if ((held & MBE_AMBE2400_TONE_HELD) == 0) {
-        return 0;
-    }
-    *index = held & 0xFF;
-    *volume = (held >> 8) & 0xFF;
-    return mbe_tone_lookup_dstar_freqs(*index, &freq1, &freq2);
-}
-
 /* Crossfade from `outgoing` to the frame in aout_buf over the first
  * MBE_AMBE2400_TONE_FADE samples. The samples after them are not touched: a
  * blend at a gain of 1 is not the frame's own sample in a build whose
@@ -1263,6 +1256,11 @@ mbe_ambe2400_tone_octave(uint64_t rate, unsigned tone) {
 #ifndef DISABLE_AMBE_TONES
 /* Everything from here to the #endif serves the tone's train start, which a
  * build without tones (NOTONES) does not compute: its tones play silence. */
+
+/* 250 Hz in 2^-35 cycle per sample: the train's octave step between a voice
+ * and a tone doubles the voice's pitch (into a tone) or halves the tone's
+ * (into a voice) only with the voice's pitch under it. */
+#define MBE_AMBE2400_OCTAVE_LIMIT_RATE (UINT64_C(1) << 30)
 
 /* x times 2^shift (shift 0..35), rounded to the nearest whole number (a half
  * up), for a float x of [0, 1) given by its bits (below 0x3F800000): exact
@@ -1488,6 +1486,144 @@ ambe2400_voicing_kept(const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhance
     return 1;
 }
 
+/* A voice code's played pitch in 2^-35 cycle per sample: its grid steps
+ * (2^-19 cycle) times 2^16, or a class D code's law f0 times 2^35, a whole
+ * number (ambe2400_train_rate()). */
+static uint64_t
+ambe2400_code_rate(int b0) {
+    const unsigned steps = ambe2400_played_steps[b0];
+    return (steps != 0u) ? ((uint64_t)steps << 16) : ambe2400_scaled(ambe2400_law_f0[b0], 35);
+}
+
+/* The 128-bit product of two 64-bit whole numbers, from 32-bit halves. */
+static void
+ambe2400_mul128(uint64_t a, uint64_t b, uint64_t* hi, uint64_t* lo) {
+    const uint64_t a0 = a & 0xFFFFFFFFu, a1 = a >> 32, b0 = b & 0xFFFFFFFFu, b1 = b >> 32;
+    const uint64_t p00 = a0 * b0, p01 = a0 * b1, p10 = a1 * b0, p11 = a1 * b1;
+    const uint64_t mid = (p00 >> 32) + (p01 & 0xFFFFFFFFu) + (p10 & 0xFFFFFFFFu);
+    *lo = (mid << 32) | (p00 & 0xFFFFFFFFu);
+    *hi = p11 + (p01 >> 32) + (p10 >> 32) + (mid >> 32);
+}
+
+/* Whether a b < c d, in whole numbers. */
+static int
+ambe2400_less128(uint64_t a, uint64_t b, uint64_t c, uint64_t d) {
+    uint64_t h1, l1, h2, l2;
+    ambe2400_mul128(a, b, &h1, &l1);
+    ambe2400_mul128(c, d, &h2, &l2);
+    return h1 < h2 || (h1 == h2 && l1 < l2);
+}
+
+/*
+ * The octave step of the first interval after a tone, as octave_step() takes
+ * it between the tone's fundamental and the mid-frame pitch (the train's rate
+ * over the mid-frame pitch strictly inside (0.4, 0.6) doubles, inside (1.6,
+ * 2.4) halves), decided in whole numbers: `tone` is the tone's fundamental in
+ * 2^-35 cycle per sample, and the mid-frame pitch squared, in the same unit,
+ * is q a / b. Returns 1 to halve, -1 to double, 0 to glide.
+ */
+int
+mbe_ambe2400_exit_octave(uint64_t tone, uint64_t q, uint64_t a, uint64_t b) {
+    const uint64_t t2 = tone * tone;
+    if (ambe2400_less128(4u * a, q, 25u * b, t2) && ambe2400_less128(25u * b, t2, 9u * a, q)) {
+        return -1;
+    }
+    if (ambe2400_less128(64u * a, q, 25u * b, t2) && ambe2400_less128(25u * b, t2, 144u * a, q)) {
+        return 1;
+    }
+    return 0;
+}
+
+/*
+ * Whether a model is one of the two the decoder stores at no code's pitch, by
+ * its stored bits: the reset model (mbe_initAmbeParms_common(): the silence
+ * pitch, MBE_AMBE_INIT_L harmonics, no voiced band, the mark word +0) or a
+ * b0 124 frame's model (the silence pitch, its MBE_AMBE_SILENCE_L harmonics,
+ * no voiced band, MBE_FRAME_MARK_PITCH_ABSENT). Before a voiced frame
+ * neither gives the mid-frame pitch (mid_pitch(): the voiced frame's own).
+ * Any other model at that pitch, a voiced one or one with another count or
+ * mark, is neither.
+ */
+static int
+ambe2400_unpitched_model(const mbe_parms* mp) {
+    if (!mbe_ambe_is_silence_w0(mp)) {
+        return 0;
+    }
+    const uint32_t mark = ambe2400_float_bits(&mp->PHIl[0]);
+    const int reset = mp->L == MBE_AMBE_INIT_L && mark == 0u;
+    const int null = mp->L == MBE_AMBE_SILENCE_L && mbe_frame_mark(mp) == MBE_FRAME_MARK_PITCH_ABSENT;
+    if (!reset && !null) {
+        return 0;
+    }
+    for (int l = 1; l <= mp->L; ++l) {
+        if (mp->Vl[l] != 0) {
+            return 0;
+        }
+    }
+    return 1;
+}
+
+/*
+ * The mid-frame pitch of the first voice frame after a tone, of code b0, as
+ * the renderer takes it (mid_pitch()) from the last synthesized model (the
+ * last speech frame before the tone, prev_mp_enhanced) and the frame's own,
+ * squared as q a / b in (2^-35 cycle per sample)^2 (mbe_ambe2400_exit_octave()):
+ *  - the last model voiced, of the same code and pitch bits: the frame's own
+ *    pitch, q = R^2 (R = ambe2400_code_rate(b0));
+ *  - voiced, of another code: the mean with the renderer's excess, q = P R
+ *    and a / b = 20001^2 / 20000^2 (P the last model's code rate);
+ *  - with no voiced band, marked MBE_FRAME_MARK_PITCH_CARRIES: the plain
+ *    mean, q = P R;
+ *  - with no voiced band otherwise: the frame's own pitch, q = R^2.
+ * The last model may also be one of the two the decoder stores at no code's
+ * pitch, recognised by their stored bits (ambe2400_unpitched_model()): the
+ * frame's own pitch then, q = R^2, case 1.
+ * Returns the case, 1 to 4, or 0 for a last model it does not recognise (a
+ * pitch that is no code's, a harmonic count not the code's, a voicing word
+ * not 0 or 1, the same code with other pitch bits): the exit then plays as
+ * any voice frame.
+ */
+static int
+ambe2400_exit_mid(const mbe_parms* enh, const mbe_parms* cur, int b0, uint64_t* q, uint64_t* a, uint64_t* b) {
+    const uint64_t r = ambe2400_code_rate(b0);
+    *a = 1u;
+    *b = 1u;
+    if (ambe2400_unpitched_model(enh)) {
+        *q = r * r;
+        return 1;
+    }
+    const int bp = ambe2400_stored_code(ambe2400_float_bits(&enh->w0));
+    if (bp < 0 || enh->L != ambe2400_stored_L[bp]) {
+        return 0;
+    }
+    int voiced = 0;
+    for (int l = 1; l <= enh->L; ++l) {
+        if (enh->Vl[l] != 0 && enh->Vl[l] != 1) {
+            return 0;
+        }
+        voiced |= enh->Vl[l];
+    }
+    if (voiced && bp == b0) {
+        if (ambe2400_float_bits(&enh->w0) != ambe2400_float_bits(&cur->w0)) {
+            return 0;
+        }
+        *q = r * r;
+        return 2;
+    }
+    if (voiced) {
+        *q = ambe2400_code_rate(bp) * r;
+        *a = UINT64_C(20001) * 20001u;
+        *b = UINT64_C(20000) * 20000u;
+        return 3;
+    }
+    if (mbe_frame_mark(enh) == MBE_FRAME_MARK_PITCH_CARRIES) {
+        *q = ambe2400_code_rate(bp) * r;
+        return 4;
+    }
+    *q = r * r;
+    return 1;
+}
+
 /*
  * Whether a tone entered now continues the last frame's train, with the
  * train's rate (2^-35 cycle per sample) if it does; else it starts fresh, as
@@ -1558,7 +1694,13 @@ ambe2400_tone_train(int index, const mbe_parms* cur_mp, const mbe_parms* prev_mp
         return 0;
     }
     const uint32_t phi = ambe2400_float_bits(&prev_mp_enhanced->noiseOverlap[MBE_PULSE_PHASE_SLOT]);
-    const int octave = mbe_ambe2400_tone_octave(rate, tone);
+    int octave = mbe_ambe2400_tone_octave(rate, tone);
+    if (octave < 0 && rate >= MBE_AMBE2400_OCTAVE_LIMIT_RATE) {
+        /* Doubled only from a voice pitch under 250 Hz (2^30 of 2^-35 cycle
+         * per sample), as the AMBE-3003 measurements on #218 show: from a
+         * higher voice the train glides to the tone. */
+        octave = 0;
+    }
     /* Halved: phi / 2 and rate / 2 (rate is even); doubled: 2 phi modulo a
      * cycle and 2 rate. */
     const uint64_t phase = ambe2400_scaled(phi, 32 - octave);
@@ -1581,11 +1723,7 @@ ambe2400_tone_train(int index, const mbe_parms* cur_mp, const mbe_parms* prev_mp
  * said. */
 static int
 ambe2400_null_model(const mbe_parms* mp) {
-    const float silence_w0 = MBE_AMBE_SILENCE_W0;
-    uint32_t have, want;
-    memcpy(&have, &mp->w0, sizeof(have));
-    memcpy(&want, &silence_w0, sizeof(want));
-    return mp->L == MBE_AMBE_SILENCE_L && have == want;
+    return mp->L == MBE_AMBE_SILENCE_L && mbe_ambe_is_silence_w0(mp);
 }
 
 /* A decoded b0 124 frame with three distinct state objects: what the three
@@ -1658,7 +1796,7 @@ ambe2400_play_tone(float* aout_buf, mbe_process_result* result, int index, int v
                    const struct ambe2400_amplitudes* amp, mbe_parms* cur_mp, mbe_parms* prev_mp,
                    mbe_parms* prev_mp_enhanced) {
     int held_index, held_volume;
-    const int entering = !ambe2400_held_tone(prev_mp, &held_index, &held_volume);
+    const int entering = !mbe_ambe2400_held_tone(prev_mp, &held_index, &held_volume);
     float speech[160] = {0};
     uint32_t train = 0u;
 #ifndef DISABLE_AMBE_TONES
@@ -1878,6 +2016,119 @@ ambe2400_synthesize_voice(float* aout_buf, mbe_process_result* result, const str
     ambe2400_mute_repeat_limit(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced);
 }
 
+#ifndef DISABLE_AMBE_TONES
+/* The refusals of ambe2400_exit_train() that the states decide alone, before
+ * the tone and the models are read: aliasing, a repeat, the long-history bit. */
+static int
+ambe2400_exit_states_refuse(const mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced) {
+    return cur_mp == prev_mp || cur_mp == prev_mp_enhanced || prev_mp == prev_mp_enhanced
+           || (prev_mp->Vl[0] & MBE_AMBE2400_HISTORY_LONG) != 0 || cur_mp->repeatCount != 0
+           || prev_mp->repeatCount != 0;
+}
+
+/*
+ * The first voice frame after a tone continues the tone's train, as DVSI's
+ * decoder plays it (docs/dvsi-parity.md, "D-STAR tone transitions"): its
+ * pulse train starts at the phase X of the tone's fundamental and from the
+ * tone's rate, after the octave step of its first interval
+ * (mbe_ambe2400_exit_octave(), against the mid-frame pitch ambe2400_exit_mid()
+ * gives; halved only for a voice pitch under 250 Hz, as on entry), and
+ * glides to the mid-frame pitch over that interval. X is read from the
+ * oscillators the fading tail plays (prev_mp's swn and tonePhase,
+ * mbe_toneDstarFundamentalPhase()): the exit continues the phase of that
+ * oscillator, whatever wrote it. Returns 1 with the start in *start, or 0
+ * for every frame that plays as any voice frame (no start handed over):
+ *  - a held tone not heard (muted at the repeat limit or by the error level);
+ *  - states aliased, or this frame or the last one a repeat (repeatCount: a
+ *    lost frame's is at least 1, and the repeat limit's mute leaves the last
+ *    frame's at the limit);
+ *  - prev_mp's word with bit 24 set (MBE_AMBE2400_HISTORY_LONG): a held
+ *    history of 32 or more harmonics, which a rate-33 frame leaves with its
+ *    tone (ambe3600x2450.c); the held tone then fades out under the voice as
+ *    before this rule, once;
+ *  - an index with no tone, an oscillator that gives no X (every harmonic
+ *    number even: a deliberate simplification, see
+ *    mbe_toneDstarFundamentalPhase(); a dual tone's components disagreeing;
+ *    a single tone's second oscillator moved);
+ *  - a model no voice code stores (ambe2400_voice_model_code(): a frame with
+ *    no voiced band; a b0 124 frame, whose model carries the pitch-absent
+ *    mark, so that none of the b0 124 rules meets this path; and the frame
+ *    muted by the error level, whose word carries FRAME_MUTED, set before
+ *    this), or a last model ambe2400_exit_mid() does not recognise.
+ * Every decision is made on stored words and whole numbers.
+ */
+static int
+ambe2400_exit_train(int index, int audible, const mbe_parms* cur_mp, const mbe_parms* prev_mp,
+                    const mbe_parms* prev_mp_enhanced, struct mbe_train_start* start) {
+    unsigned f0, h1, h2;
+    uint32_t x;
+    if (!audible || ambe2400_exit_states_refuse(cur_mp, prev_mp, prev_mp_enhanced)
+        || !mbe_tone_dstar_harmonics(index, &f0, &h1, &h2) || !mbe_toneDstarFundamentalPhase(prev_mp, index, &x)) {
+        return 0;
+    }
+    const int b0 = ambe2400_voice_model_code(cur_mp);
+    uint64_t q, a, b;
+    if (b0 < 0 || ambe2400_exit_mid(prev_mp_enhanced, cur_mp, b0, &q, &a, &b) == 0) {
+        return 0;
+    }
+    const uint64_t tone = (uint64_t)f0 << 16; /* 2^-35 cycle per sample */
+    int octave = mbe_ambe2400_exit_octave(tone, q, a, b);
+    if (octave > 0 && ambe2400_code_rate(b0) >= MBE_AMBE2400_OCTAVE_LIMIT_RATE) {
+        octave = 0;
+    }
+    /* X / 2^32 cycles of the fundamental, halved or doubled with the rate:
+     * each value exact in binary64. */
+    if (octave > 0) {
+        start->phase = (double)x / 8589934592.0;
+        start->from = (double)tone / 68719476736.0;
+    } else if (octave < 0) {
+        start->phase = (double)(x << 1) / 4294967296.0;
+        start->from = (double)tone / 17179869184.0;
+    } else {
+        start->phase = (double)x / 4294967296.0;
+        start->from = (double)tone / 34359738368.0;
+    }
+    return 1;
+}
+
+/* ambe2400_synthesize_voice() for a frame ambe2400_exit_train() accepted (a
+ * decoded voice frame, three distinct states, neither it nor the last frame a
+ * repeat, so none of the b0 124 rules), its train started at *start. The error
+ * level never mutes such a frame: the frame driver records that mute in
+ * cur_mp's word (MBE_AMBE2400_FRAME_MUTED) before the exit is tried, and the
+ * exit takes only a model whose word is 0 (ambe2400_voice_model_code()). */
+static void
+ambe2400_synthesize_voice_after_tone(float* aout_buf, const struct ambe2400_amplitudes* amp, mbe_parms* cur_mp,
+                                     mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced,
+                                     const struct mbe_train_start* start) {
+    ambe2400_commit(cur_mp, prev_mp, amp);
+    memcpy(cur_mp->log2Ml, amp->played, sizeof(cur_mp->log2Ml));
+    const float pre_enh_rm0 = mbe_spectralAmpEnhanceWithRm0(cur_mp, MBE_HIGH_BAND_GAIN_AMBE2400);
+    mbe_synthesizeSpeechAfterTonef(aout_buf, cur_mp, prev_mp_enhanced, pre_enh_rm0, start);
+    mbe_moveMbeParms(cur_mp, prev_mp_enhanced);
+    memcpy(cur_mp->log2Ml, amp->committed, sizeof(cur_mp->log2Ml));
+}
+#endif
+
+/* A voice frame: the first after a tone (held, else NULL) as
+ * ambe2400_exit_train() accepts it, every other as ambe2400_synthesize_voice()
+ * plays it. */
+static void
+ambe2400_synthesize_voice_frame(float* aout_buf, mbe_process_result* result, const struct ambe2400_amplitudes* amp,
+                                mbe_parms* cur_mp, mbe_parms* prev_mp, mbe_parms* prev_mp_enhanced,
+                                const struct ambe2400_tone_tail* held, const struct ambe2400_null_rules* rules) {
+#ifndef DISABLE_AMBE_TONES
+    struct mbe_train_start start;
+    if (held != NULL && ambe2400_exit_train(held->index, held->audible, cur_mp, prev_mp, prev_mp_enhanced, &start)) {
+        ambe2400_synthesize_voice_after_tone(aout_buf, amp, cur_mp, prev_mp, prev_mp_enhanced, &start);
+        return;
+    }
+#else
+    (void)held;
+#endif
+    ambe2400_synthesize_voice(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced, rules);
+}
+
 static void
 ambe2400_synthesize_frame(float* aout_buf, mbe_process_result* result, const char ambe_d[49], int bad,
                           const struct ambe2400_amplitudes* amp, mbe_parms* cur_mp, mbe_parms* prev_mp,
@@ -1887,7 +2138,7 @@ ambe2400_synthesize_frame(float* aout_buf, mbe_process_result* result, const cha
         return;
     }
     struct ambe2400_tone_tail held = {0, 0, 0, prev_mp->swn, prev_mp->tonePhase};
-    const int leaving = ambe2400_held_tone(prev_mp, &held.index, &held.volume);
+    const int leaving = mbe_ambe2400_held_tone(prev_mp, &held.index, &held.volume);
     const int repeat = (result->flags & MBE_PROCESS_FLAG_REPEAT) != 0u;
     held.audible = !ambe2400_last_frame_muted(prev_mp);
     /* A repeat keeps the prediction history its model carries. */
@@ -1908,7 +2159,8 @@ ambe2400_synthesize_frame(float* aout_buf, mbe_process_result* result, const cha
         mbe_ambe2400_null_frame_after_tone(bad, leaving, cur_mp, prev_mp, prev_mp_enhanced),
         mbe_ambe2400_null_frame_after_mute(bad, cur_mp, prev_mp, prev_mp_enhanced),
     };
-    ambe2400_synthesize_voice(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced, &rules);
+    ambe2400_synthesize_voice_frame(aout_buf, result, amp, cur_mp, prev_mp, prev_mp_enhanced, leaving ? &held : NULL,
+                                    &rules);
     /* The tone that went on fades out under the repeat limit's mute. */
     const int fades_out =
         (result->flags & MBE_PROCESS_FLAG_MUTE) == 0u || (outlasts && !ambe2400_error_rate_mutes(result, cur_mp));

@@ -55,4 +55,13 @@
  */
 int mbe_imbe4400_tone_model(const mbe_parms* mp);
 
+/**
+ * @brief The flag of P25's tone word in a model's Vl[0].
+ *
+ * Every word P25's decode writes there is 0 or carries this flag (bit 24),
+ * with a pitch code b0 in bits 16-23 and the tone's harmonics l2 and l1 in
+ * bits 8-15 and 0-7 (imbe_tone_word() in imbe7200x4400.c).
+ */
+#define MBE_IMBE4400_TONE_FLAG (1 << 24)
+
 #endif /* MBEINT_MBE_P25_TONE_MODEL_H */

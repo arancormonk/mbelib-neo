@@ -9,9 +9,11 @@
  */
 
 #include <assert.h>
+#include <fenv.h>
 #include <float.h>
 #include <math.h>
 #include <stdint.h>
+#include <stdio.h>
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
 #endif
@@ -21,6 +23,7 @@
 #include "ambe3600x2400_internal.h"
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
+#include "ambe_common.h"
 #include "mbe_adaptive.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
@@ -1218,6 +1221,19 @@ pitch_matches(float stored, float want) {
 #define LAW_INEXACT 0
 #endif
 
+/* Whether the build evaluates float in x87's 80 bits (FLT_EVAL_METHOD 2, no
+ * fused multiply-add): the library's pitch law (mbe_ambe2400_f0()) rounds its
+ * exponent and its result to float, so its nominal f0 is, by bits, this
+ * test's exp2f() of the exponent formed in the same 80 bits and rounded to a
+ * float, with fast-math too, where GCC inlines exp2f() as x87 code (the
+ * 32-bit Debug and Release builds and an x87 fast-math build, -m32
+ * -mfpmath=387 with fast-math, agree on every code). */
+#if defined(FLT_EVAL_METHOD) && (FLT_EVAL_METHOD == 2) && !defined(MBELIB_TEST_LIBRARY_NATIVE_FMA)
+#define LAW_X87 1
+#else
+#define LAW_X87 0
+#endif
+
 /*
  * The fundamentals the rate-33 and D-STAR voice codes play (docs/dvsi-parity.md,
  * "Rate 33: pitch", "D-STAR pitch"): whole numbers N of 2^-19 cycle per sample,
@@ -1318,6 +1334,22 @@ test_ambe2450_played_pitches(void) {
     uint64_t h = 1469598103934665603ull;
     int agree = 0;
     for (int b0 = 0; b0 < 120; ++b0) {
+        /* The nominal f0 the library's own code forms and hands the decoder
+         * (mbe_ambe2450_code_pitch()), against the law formed here: by bits
+         * where this test forms it as the library does (the 64-bit Debug
+         * builds; the x87 builds, LAW_X87, from the exponent rounded to a
+         * float), within 8 ulps elsewhere (LAW_INEXACT); and the played pitch
+         * the table's. In an x87 fast-math build the law handed on unrounded
+         * left 88 of the 120 codes' nominal f0 apart from the law's float. */
+        float nominal, stored;
+        mbe_ambe2450_code_pitch(b0, &nominal, &stored);
+        volatile float r33_law = exp2f(-4.322605f - (0.0220427f * (float)b0));
+        volatile float r33_exponent = -4.322605f - (0.0220427f * (float)b0);
+        volatile float r33_law_x87 = exp2f(r33_exponent);
+        assert(pitch_matches(stored, played_w0(k_r33_played[b0])));
+        assert(!LAW_X87 || same_float_bits(nominal, r33_law_x87));
+        assert(same_float_bits(nominal, r33_law) || (LAW_INEXACT && within_ulps(nominal, (double)r33_law, 8.0)));
+        (void)r33_law_x87;
         const int law = r33_series_steps(b0);
         agree += law == (int)k_r33_played[b0];
         assert(law == (int)k_r33_played[b0] || (b0 == 78 && law == 7957) || (b0 == 116 && law == 4453));
@@ -1382,6 +1414,8 @@ test_dstar_played_pitches(void) {
             h = voicing_hash(h, &cur);
         }
         volatile float law = exp2f(-4.24738f - (0.0217705f * ((float)b0 + 0.5f)));
+        volatile float law_exponent = -4.24738f - (0.0217705f * ((float)b0 + 0.5f));
+        volatile float law_x87 = exp2f(law_exponent);
         volatile float law_w0 = law * (float)2 * M_PI;
         /* A table pitch by bits in every build. A class D pitch (no table
          * entry) by bits, in every build, as the library's own nominal f0
@@ -1397,10 +1431,17 @@ test_dstar_played_pitches(void) {
          * 10 and 3 at 121 and 122, with glibc and musl alike). What the
          * tolerance cannot catch there is a change of the law's own value by
          * under 8 ulps; a class D pitch that departs from the nominal f0 fails
-         * in every build. */
+         * in every build. In the x87 builds (LAW_X87) every code's nominal f0
+         * is the law's by bits, formed from a float exponent, which an x87
+         * fast-math library left unrounded at 87 codes before it rounded the
+         * exponent; that build also formed the class D pitch from the law's
+         * unrounded 80-bit result, 1 ulp off the stored f0's 2 pi at b0 6, 9,
+         * 11, 16, 17, 21, 22, 25, 45, 121 and 122, which the exact comparison
+         * below catches. */
         float nominal, stored;
         mbe_ambe2400_code_pitch(b0, &nominal, &stored);
         assert(same_float_bits(stored, pitch));
+        assert(!LAW_X87 || same_float_bits(nominal, law_x87));
         if (k_dstar_played[b0] != 0) {
             assert(pitch_matches(pitch, played_w0(k_dstar_played[b0])));
         } else {
@@ -1410,6 +1451,7 @@ test_dstar_played_pitches(void) {
             (void)from_nominal;
         }
         (void)law_w0;
+        (void)law_x87;
         const int reserved = (b0 >= 64 && b0 < 120) ? b0 - 64 : -1;
         const int code = mbe_ambe2400_pulsed_code(pitch);
         const int code_below = mbe_ambe2400_pulsed_code(nextafterf(pitch, 0.0f));
@@ -2350,8 +2392,70 @@ test_ambe2450_muted_onset(void) {
     }
 }
 
+/*
+ * The silence pitch is stored by its binary32 bits (MBE_AMBE_SILENCE_W0_BITS,
+ * 2 pi / 32 rounded to nearest) whatever the rounding mode, as every reader
+ * compares it (mbe_ambe_is_silence_w0()): a build with -frounding-math would
+ * convert a double constant in the mode of the moment, so a model written in
+ * one mode would not be recognised in another. The AMBE default model (the
+ * D-STAR decoder's reset), a D-STAR b0 124 frame and a rate-33 silence frame
+ * (b0 124, b1 16), each written under FE_DOWNWARD and under FE_UPWARD where the C
+ * library defines them and fesetround() sets them, and under the mode the
+ * test starts in.
+ */
+static void
+test_silence_pitch_in_any_rounding(void) {
+    int modes[3] = {fegetround(), -1, -1};
+#ifdef FE_DOWNWARD
+    modes[1] = FE_DOWNWARD;
+#endif
+#ifdef FE_UPWARD
+    modes[2] = FE_UPWARD;
+#endif
+    const int saved = modes[0];
+    int ran = 0;
+    for (int m = 0; m < 3; ++m) {
+        if (modes[m] < 0 || fesetround(modes[m]) != 0) {
+            continue;
+        }
+        mbe_parms reset, cur, prev, dummy;
+        char ambe_d[49];
+        mbe_setAmbeDefaultModel_common(&reset);
+        mbe_initMbeParms(&cur, &prev, &dummy);
+        set_bits_zero(ambe_d, 49);
+        for (int i = 0; i < 6; ++i) {
+            ambe_d[i] = (char)((124 >> (6 - i)) & 1);
+        }
+        ambe_d[48] = (char)(124 & 1);
+        const int dstar_rc = mbe_decodeAmbe2400Parms(ambe_d, &cur, &prev);
+        uint32_t reset_bits, dstar_bits, r33_bits;
+        memcpy(&reset_bits, &reset.w0, sizeof(reset_bits));
+        memcpy(&dstar_bits, &cur.w0, sizeof(dstar_bits));
+        const int dstar_L = cur.L;
+        mbe_initMbeParms(&cur, &prev, &dummy);
+        const int r33_b[9] = {124, 16, 0, 0, 0, 0, 0, 0, 0}; /* b1 16: a silence row */
+        mbe_ambe2450_pack(r33_b, ambe_d);
+        const int r33_rc = mbe_decodeAmbe2450Parms(ambe_d, &cur, &prev);
+        memcpy(&r33_bits, &cur.w0, sizeof(r33_bits));
+        const int restored = fesetround(saved);
+        assert(restored == 0);
+        (void)restored;
+        if (reset_bits != MBE_AMBE_SILENCE_W0_BITS || dstar_rc != 0 || dstar_L != MBE_AMBE_SILENCE_L
+            || dstar_bits != MBE_AMBE_SILENCE_W0_BITS || r33_rc != 0 || cur.L != MBE_AMBE2450_SILENCE_L
+            || r33_bits != MBE_AMBE_SILENCE_W0_BITS) {
+            printf("silence pitch, mode %d: reset %08x, D-STAR b0 124 %08x (rc %d, L %d), rate 33 %08x (rc %d, L %d)\n",
+                   m, (unsigned)reset_bits, (unsigned)dstar_bits, dstar_rc, dstar_L, (unsigned)r33_bits, r33_rc, cur.L);
+            assert(0);
+        }
+        ++ran;
+    }
+    assert(ran >= 1);
+    printf("silence pitch stored by its bits in %d rounding modes\n", ran);
+}
+
 int
 main(void) {
+    test_silence_pitch_in_any_rounding();
     test_ambe2450_layout();
     test_ambe2450_prba_reconstruction();
     test_ambe2450_pitch_law();

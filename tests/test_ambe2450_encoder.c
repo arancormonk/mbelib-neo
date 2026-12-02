@@ -5,6 +5,7 @@
 
 /* AMBE+2 3600x2450 encoder: frame FEC, the quantizers against the decoder,
  * tone frames, and the codec-neutral checks of encoder_test_support.h. */
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
