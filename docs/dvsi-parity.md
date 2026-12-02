@@ -2293,8 +2293,8 @@ decision changes, and the log-spectral distance from DVSI's decode falls by a me
 the four hard-decision vectors (every vector lower, `dam_e5_hd` the most, 0.244) and of 0.082 dB
 over the four soft ones (`dam_e10_sd` 0.240; `dam_e1_sd` and `dam_e2_sd` unchanged). It is the
 scoreboard's channel distance (`channel_lsd()`): per vector, the mean over the frames that are loud in
-DVSI's clean decode (RMS 300 or more), that DVSI does not mute (its decode of the errored bits more than
-30 dB under its clean decode), that both runs measure, with no frame at or next to them that either run
+DVSI's clean decode (RMS 300 or more), that DVSI does not mute (it mutes a frame whose decode of the errored
+bits lies more than 30 dB under its clean decode), that both runs measure, with no frame at or next to them that either run
 mutes (after alignment, whatever its level) and none there that is loud and DVSI mutes (`dam_e10_sd`:
 268 of the 286 loud frames DVSI leaves unmuted).
 
