@@ -1114,12 +1114,15 @@ elseif(MBELIB_ENABLE_LTO)
             # mbe-static's objects are compiled with /GL in these
             # configurations, so every link of it is a link-time code
             # generation: the tests, tools and examples ask for /LTCG
-            # rather than have the linker find the /GL objects and restart.
-            # Build tree only: an installed consumer chooses its own link.
+            # rather than have the linker find the /GL objects and restart,
+            # with /INCREMENTAL:NO as CMake's own IPO link has it
+            # (RelWithDebInfo links incrementally by default, and /LTCG is not
+            # valid with /INCREMENTAL: LNK4075). Build tree only: an
+            # installed consumer chooses its own link.
             target_link_options(
                 mbe-static
                 INTERFACE
-                    "$<BUILD_INTERFACE:$<$<CONFIG:Release,RelWithDebInfo>:/LTCG>>"
+                    "$<BUILD_INTERFACE:$<$<CONFIG:Release,RelWithDebInfo>:/INCREMENTAL:NO;/LTCG>>"
             )
         endif()
     else()
