@@ -8,9 +8,9 @@ device SDK, foreign or several OSX architectures, a target ISA in the compiler
 command, the C flags or MSVC's CL/_CL_ environment), and the MinGW/Cygwin GCC
 assembler requirement.
 
-Then the source tree is configured, configure-only, with Ninja and Ninja
-Multi-Config, using the parent build's PFFFT sources, and the generated
-compile commands are read:
+Then the source tree is configured with Ninja and Ninja Multi-Config, using
+the parent build's PFFFT sources, and the generated compile commands are read
+(only (l) builds anything):
 
   (a) Ninja Multi-Config, LTO on, host tuning off, with or without
       CMAKE_BUILD_TYPE: Release
@@ -39,6 +39,11 @@ compile commands are read:
       neither option, and a parent project's own target added after this one
       keeps its ISO dialect and gets no -fexcess-precision, whether declared
       before or after this one and linking either library.
+  (l) with GCC, RelWithDebInfo (-O2) builds the static library with
+      warnings as errors: GCC's -O2 analysis warns where -O0 and -O3 do not.
+      It is skipped, with a note, for a compiler command with flags of its
+      own (an argument in CMAKE_C_COMPILER_ARG1 that begins with '-'),
+      which can turn those warnings off.
 
 The parent's CMAKE_OSX_ARCHITECTURES is forwarded to every nested configure,
 so an x86_64 build on Apple Silicon keeps its target and baseline ISA option.
@@ -541,6 +546,28 @@ def scenario_dialect_and_excess_precision(args, work):
               "(k) the library inside the parent compiles with -fexcess-precision=fast")
 
 
+def scenario_relwithdebinfo_build(args, work):
+    """(l) GCC builds the static library in RelWithDebInfo with warnings as errors."""
+    # A compiler command with flags of its own (CC="gcc -Wno-error=...") can
+    # turn off the diagnostics this build exists to keep fatal.
+    flags = [token for token in tokens_of(args.c_compiler_arg1) if token.startswith("-")]
+    if flags:
+        print(f"note: the compiler command has flags of its own ({' '.join(flags)}); (l) skipped")
+        return
+    build = work / "relwithdebinfo"
+    configure(args, build, "Ninja", "-DCMAKE_BUILD_TYPE=RelWithDebInfo", "-DMBELIB_BUILD_TESTS=OFF",
+              "-DMBELIB_WARNINGS_AS_ERRORS=ON")
+    identity, _ = compiler_id(build)
+    if identity != "GNU":
+        print(f"note: {identity} is not GCC; (l) skipped")
+        return
+    result = subprocess.run([args.cmake, "--build", str(build), "--target", "mbe-static"], capture_output=True,
+                            text=True, timeout=600, env=ENV)
+    if result.returncode != 0:
+        print(result.stdout[-4000:] + result.stderr[-4000:])
+    check(result.returncode == 0, "(l) RelWithDebInfo builds mbe-static with warnings as errors")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--cmake", required=True)
@@ -594,6 +621,7 @@ def main():
         scenario_family_change(args, work)
         scenario_osx_architectures_elsewhere(args, work)
         scenario_dialect_and_excess_precision(args, work)
+        scenario_relwithdebinfo_build(args, work)
     return 0
 
 

@@ -1197,7 +1197,10 @@ The CTest suite includes:
   example still compile as GNU C99 and, with GCC, with `-fexcess-precision=fast` last, the installed
   targets' files (found wherever the CMake version stages them) carry neither, and a parent project's
   own targets, declared before and after this one and linking either library, keep ISO C99 and get no
-  `-fexcess-precision`. Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
+  `-fexcess-precision`; and, with GCC, a RelWithDebInfo (`-O2`) build of the static library with
+  warnings as errors, the check's one build (GCC's `-O2` analysis warns where `-O0` and `-O3` do
+  not, and no other local configuration builds at `-O2`; skipped, with a note,
+  when the compiler command has flags of its own, which can turn those warnings off). Exported build settings (`CFLAGS`, `CL`, `CMAKE_GENERATOR`, ...)
   are removed from the nested configures' environment
 - quality-tool filesystem helper checks (`test_quality_fs`, built with `MBELIB_BUILD_TOOLS=ON`)
 - quality-tool CLI alignment, accepted/rejected frame widths, and private output
