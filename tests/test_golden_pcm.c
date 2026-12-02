@@ -130,8 +130,14 @@
  * are exact where the AMBE sequences are, their hashes taken from 71dfaeb,
  * before the rules of a b0 124 frame after a tone or the repeat limit, which
  * they do not reach (with tones built out, NOTONES, the tone sequence's own
- * hashes, also 71dfaeb's); every build also compares each sequence's
- * transition window with 71dfaeb's level per 20 samples (check_dstar_window()).
+ * hashes, also 71dfaeb's), but for the two whose voice follows a tone: since
+ * 2.6.14 that voice continues the tone's train, and their hashes with tones
+ * are the library's with that rule (6664f37's: the tone after unvoiced speech
+ * f32 0x03EE0626 scalar, 0xAA2FF7EE SSE2 and AVX2, s16 0x90DE53D3; the voice
+ * after the tone f32 0x684AE12D scalar, 0x65ACA9C3 SSE2 and AVX2, s16
+ * 0xDD3EF1B4 scalar, 0xD1457B7B SSE2 and AVX2, NOTONES's still); every build
+ * also compares each sequence's transition window with a reference level per
+ * 20 samples (check_dstar_window()).
  * The late-pulse sequences (#231): the D-STAR one exact where the AMBE
  * sequences are, its hashes the library's with the rules of the late pulses
  * (ae52647's differ: f32 0x03DA382B scalar, 0xE26ED8CF SSE2 and AVX2, s16
@@ -213,13 +219,15 @@ golden_ambe_expected(int isa, int method) {
         e.imbe_tone_f32 = 0x441625C9u;
 #ifdef MBELIB_TEST_NOTONES
         e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x538CB187u;
+        e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x65ACA9C3u;
+        e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xD1457B7Bu;
 #else
-        e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0xAA2FF7EEu;
+        e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x96B690ACu;
+        e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xF3536786u;
+        e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xC5494C43u;
 #endif
         e.dstar_f32[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x9297BD44u;
-        e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x65ACA9C3u;
         e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0xA4A535BEu;
-        e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xD1457B7Bu;
         e.dstar_late_f32 = 0x58F4DC45u;
         e.dstar_late_s16 = 0x2F1ED5C9u;
         e.imbe_late_f32[0] = 0x249A7AA2u;
@@ -235,13 +243,15 @@ golden_ambe_expected(int isa, int method) {
         e.imbe_tone_f32 = 0x38BFE8B1u;
 #ifdef MBELIB_TEST_NOTONES
         e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0xADD17F89u;
+        e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x684AE12Du;
+        e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xDD3EF1B4u;
 #else
-        e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x03EE0626u;
+        e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0xCC9F426Eu;
+        e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x926C5794u;
+        e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x0F59578Cu;
 #endif
         e.dstar_f32[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x49B441FDu;
-        e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x684AE12Du;
         e.dstar_s16[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x4A35C87Bu;
-        e.dstar_s16[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0xDD3EF1B4u;
         e.dstar_late_f32 = 0xAE510E39u;
         e.dstar_late_s16 = 0xA661DCCCu;
         e.imbe_late_f32[0] = 0x843191CDu;
@@ -251,7 +261,7 @@ golden_ambe_expected(int isa, int method) {
     /* Built without tones (NOTONES): the tone frames play silence, the first under the speech fading out. */
     e.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x6C403152u;
 #else
-    e.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x90DE53D3u;
+    e.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x2173D140u;
 #endif
     e.imbe_loud_s16 = 0xA081D020u;
     e.imbe_late_s16[0] = 0x17541C4Fu;
@@ -318,7 +328,11 @@ check_ambe_sequence(const char* name, const struct golden_ambe_codec* codec, uin
  * Each D-STAR sequence's transition window (golden_dstar_window_rms(): the
  * tone frames after unvoiced speech, the null frame after speech, the voiced
  * frame after the tone from its sample 80), its RMS per 20 samples on 71dfaeb's
- * scalar Debug build, with tones and without (NOTONES). Every build compares
+ * scalar Debug build, with tones and without (NOTONES); the voiced frame's
+ * after the tone, with tones, on the scalar Debug build of the library since
+ * its exit continues the tone's train (2.6.14: the pulses move, the blocks'
+ * levels by -4.3% to +3.0% against 71dfaeb's, the window's mean square by
+ * -2.4%). Every build compares
  * the window with it, the hashes' builds too: within 1e-4 of the block's level
  * plus 0.01 (on the float scale, 0.07 of an int16 step). Over eleven builds of
  * 71dfaeb (Debug, NOTONES, SIMD Debug with each kernel, dev-release and its
@@ -343,7 +357,11 @@ static const double golden_dstar_tone_window[2][GOLDEN_DSTAR_BLOCKS_MAX] = {
 };
 static const double golden_dstar_null_window[8] = {3.101261552e+03, 3.066630611e+03, 3.164270618e+03, 2.978764464e+03,
                                                    2.713354045e+03, 1.911531442e+03, 1.320816255e+03, 5.245265911e+02};
-static const double golden_dstar_voice_window[4] = {2.877725736e+03, 3.006608521e+03, 3.108151110e+03, 3.122854103e+03};
+static const double golden_dstar_voice_window[2][4] = {
+    {2.964466710e+03, 2.878389635e+03, 3.008868137e+03, 3.119543817e+03},
+    /* NOTONES */
+    {2.877725736e+03, 3.006608521e+03, 3.108151110e+03, 3.122854103e+03},
+};
 
 /** The reference window of a sequence and its block count. */
 static const double*
@@ -356,7 +374,12 @@ golden_dstar_reference(enum golden_dstar_transition which, int* blocks) {
             return golden_dstar_tone_window[0];
 #endif
         case GOLDEN_DSTAR_NULL_AFTER_SPEECH: *blocks = 8; return golden_dstar_null_window;
-        default: *blocks = 4; return golden_dstar_voice_window;
+        default: *blocks = 4;
+#ifdef MBELIB_TEST_NOTONES
+            return golden_dstar_voice_window[1];
+#else
+            return golden_dstar_voice_window[0];
+#endif
     }
 }
 

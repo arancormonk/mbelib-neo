@@ -10,7 +10,8 @@
  * each component by its harmonic number of f_t, phi the train's phase at the
  * voiced frame's end and f_v its pitch, both after the octave step (halved at
  * a ratio f_v / f_t strictly inside (1.6, 2.4), doubled strictly inside
- * (0.4, 0.6)). Here in binary64: the voice code is found by trying every code
+ * (0.4, 0.6) and only with f_v under 250 Hz, ORACLE_OCTAVE_LIMIT). Here in
+ * binary64: the voice code is found by trying every code
  * (a code of the table by its stored pitch's bits, a code off the grid within
  * ORACLE_LAW_ULPS of the law's pitch as this file computes it), the pitch the
  * offset uses read back from the stored pitch (the whole number of 2^-19 cycle
@@ -30,6 +31,7 @@
 
 #include "ambe3600x2400_internal.h"
 #include "mbe_adaptive.h"
+#include "mbe_math.h"
 #include "mbe_subframe.h"
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
@@ -49,6 +51,11 @@
  * decode may (checked, a quarter of the window). */
 #define ORACLE_LAW_ULPS       32u
 #define ORACLE_LAW_BUILD_ULPS 16u
+
+/* 250 Hz in 2^-19 cycle per sample (2^19 / 32): the octave step between a
+ * voice and a tone doubles the voice's pitch into a tone, or halves the
+ * tone's into a voice, only with the voice's pitch under it. */
+#define ORACLE_OCTAVE_LIMIT   16384.0
 
 struct train_oracle {
     int continues;   /* whether the tone continues the train */
@@ -80,8 +87,11 @@ oracle_law(int b0, float* f0, float* w0) {
      * constants are evaluated wider their spelling is the decimal itself. */
     const double offset = (double)(float)MBE_AMBE2400_LOG2_F0_OFFSET;
     const double slope = (double)(float)MBE_AMBE2400_LOG2_F0_SLOPE;
-    *f0 = (float)exp2(offset - (slope * ((double)b0 + 0.5)));
-    *w0 = (float)(2.0 * M_PI * (double)*f0);
+    /* Each rounded to float where it is stored (mbe_round_to_float()): under
+     * x87 excess precision with fast-math on this file too, the cast and the
+     * store can leave the binary64 result in a register for the next use. */
+    *f0 = mbe_round_to_float((float)exp2(offset - (slope * ((double)b0 + 0.5))));
+    *w0 = mbe_round_to_float((float)(2.0 * M_PI * (double)*f0));
 }
 
 /* A code's stored pitch as this file computes it (the centre the decoder's
@@ -128,6 +138,25 @@ oracle_code(const mbe_parms* mp, double* rate, int* on_grid) {
         }
     }
     return -1;
+}
+
+/* Whether a last model is one the decoder stores at no code's pitch, by its
+ * bits, written out here: pi / 16 rounded to float (0x3E490FDB), no voiced
+ * band, and either the reset model's 15 harmonics and the mark word +0 or a
+ * b0 124 frame's 14 harmonics and the pitch-absent mark (2.0f, 0x40000000).
+ * After either, the mid-frame pitch is the voice's own. */
+static int
+oracle_unpitched(const mbe_parms* mp) {
+    const uint32_t mark = oracle_bits(&mp->PHIl[0]);
+    if (oracle_bits(&mp->w0) != 0x3E490FDBu || !((mp->L == 15 && mark == 0u) || (mp->L == 14 && mark == 0x40000000u))) {
+        return 0;
+    }
+    for (int l = 1; l <= mp->L; ++l) {
+        if (mp->Vl[l] != 0) {
+            return 0;
+        }
+    }
+    return 1;
 }
 
 static int
@@ -277,7 +306,7 @@ oracle_train(const mbe_parms* prev, const mbe_parms* enh, int index, struct trai
         o->octave = 1;
         scale *= 0.5;
         rate *= 0.5;
-    } else if (o->ratio > 0.4 && o->ratio < 0.6) {
+    } else if (o->ratio > 0.4 && o->ratio < 0.6 && o->rate < ORACLE_OCTAVE_LIMIT) {
         o->octave = -1;
         scale *= 2.0;
         rate *= 2.0;
@@ -319,6 +348,137 @@ oracle_tone_start(mbe_parms* tone_state, const mbe_parms* prev, const mbe_parms*
     if (use->h2 != use->h1) {
         tone_state->tonePhase += use->h2 * use->offset;
     }
+}
+
+/*
+ * The train's start of the first voice frame after a tone (docs/dvsi-parity.md,
+ * "D-STAR tone transitions"), computed here apart from the decoder's code, in
+ * binary64: X, the phase of the tone's fundamental in 2^-32 cycle from the
+ * index's fresh start, the entry's offset (oracle_train(), 0 for a fresh
+ * start) moved on 160 tone steps of the fundamental (2^13 times its 2^-19
+ * steps, in 2^-32 cycle) per tone frame played; the mid-frame pitch the
+ * renderer takes from the last speech model (`enh`, P) and the voice's own
+ * (R): R after a voiced model of the same code, the geometric mean of the two
+ * with the renderer's excess 20001 / 20000 after a voiced model of another
+ * code, the plain mean after one with no voiced band marked
+ * MBE_FRAME_MARK_PITCH_CARRIES, else R; the octave step of the first interval
+ * from the tone's fundamental to it (doubled strictly inside 0.4 to 0.6 of
+ * it, halved strictly inside 1.6 to 2.4 and only with R under 250 Hz, the
+ * ratio compared in floating point at least ORACLE_EXIT_MARGIN from the
+ * brackets, relative to the bracket (oracle_margin()), checked); and the
+ * phase and rate the first interval starts from in cycles. The pitches are
+ * the codes' (a whole number of 2^-19 cycle, or the law's float), not the
+ * stored ones, so the ratio's error is binary64's (under 1e-15 of it). The
+ * nearest exits the library serves: tone 139 between codes 12 and 17 lies
+ * 6.61e-7 above 0.4 (1.65e-6 of 0.4), the least nonzero distance on the
+ * excess-mean branch; on the plain-mean branch tone 96 between codes 1 and 58
+ * lies 1.95e-6 below 1.6 (1.22e-6 of 1.6); on the voice's own pitch the least
+ * is 1.72e-5 of a bracket. A ratio on a bracket exactly (tone 134 at code 48,
+ * after a model with no voiced band: 3/5) is no case for this oracle, which
+ * decides in floating point; oracle_exit_parts() and oracle_exit_start() give
+ * that exit's start with the step its test specifies. Served only where the
+ * oscillators give X: a component's harmonic number odd.
+ */
+#define ORACLE_EXIT_MARGIN 1.0e-9
+
+struct exit_oracle {
+    int served;    /* whether the exit continues the tone's train */
+    uint32_t x;    /* the fundamental's phase, 2^-32 cycle */
+    int octave;    /* 1 halved, -1 doubled, 0 glides */
+    double tone;   /* the tone's fundamental, 2^-19 cycle per sample */
+    double mid;    /* the mid-frame pitch, 2^-19 cycle per sample */
+    double own;    /* the voice's own pitch, 2^-19 cycle per sample */
+    double phase;  /* the first interval's start phase, cycles */
+    double from;   /* the rate it starts from, cycles per sample */
+    double margin; /* the ratio's least relative distance from the brackets */
+};
+
+/* The parts of an exit the octave step does not change: X, the tone's
+ * fundamental, the mid-frame pitch and the voice's own; returns 0 where the
+ * oscillators give no X (every harmonic number even, or no tone). */
+static inline int
+oracle_exit_parts(const struct train_oracle* entry, int index, int frames, const mbe_parms* enh, const mbe_parms* voice,
+                  struct exit_oracle* e) {
+    unsigned tone, h1, h2;
+    double p_rate, r_rate;
+    int p_grid, r_grid;
+    memset(e, 0, sizeof(*e));
+    if (!oracle_tone(index, &tone, &h1, &h2) || ((h1 & 1u) == 0u && (h2 & 1u) == 0u)) {
+        return 0;
+    }
+    const int code = oracle_code(voice, &r_rate, &r_grid);
+    const int last = oracle_code(enh, &p_rate, &p_grid);
+    const int unpitched = last < 0 && oracle_unpitched(enh);
+    assert(code >= 0 && (last >= 0 || unpitched));
+    const uint32_t start = (entry != NULL && entry->continues) ? entry->offset : 0u;
+    e->x = start + ((uint32_t)frames * 160u * (tone << 13));
+    e->tone = (double)tone;
+    e->own = r_rate;
+    if (unpitched) {
+        e->mid = r_rate;
+    } else if (oracle_voiced(enh)) {
+        e->mid = (last == code) ? r_rate : sqrt(p_rate * r_rate) * (20001.0 / 20000.0);
+    } else {
+        e->mid = (mbe_frame_mark(enh) == MBE_FRAME_MARK_PITCH_CARRIES) ? sqrt(p_rate * r_rate) : r_rate;
+    }
+    return 1;
+}
+
+/* The start of a served exit with octave step `octave` (1 halved, -1
+ * doubled, 0 glides). */
+static inline void
+oracle_exit_start(struct exit_oracle* e, int octave) {
+    double phase = (double)e->x / 4294967296.0;
+    double from = e->tone;
+    if (octave < 0) {
+        phase = 2.0 * phase - floor(2.0 * phase);
+        from *= 2.0;
+    } else if (octave > 0) {
+        phase *= 0.5;
+        from *= 0.5;
+    }
+    e->octave = octave;
+    e->served = 1;
+    e->phase = phase;
+    e->from = from / 524288.0;
+}
+
+static inline void
+oracle_exit(const struct train_oracle* entry, int index, int frames, const mbe_parms* enh, const mbe_parms* voice,
+            struct exit_oracle* e) {
+    if (!oracle_exit_parts(entry, index, frames, enh, voice, e)) {
+        return;
+    }
+    const double ratio = e->tone / e->mid;
+    e->margin = oracle_margin(ratio);
+    assert(e->margin >= ORACLE_EXIT_MARGIN);
+    int octave = 0;
+    if (ratio > 0.4 && ratio < 0.6) {
+        octave = -1;
+    } else if (ratio > 1.6 && ratio < 2.4 && e->own < ORACLE_OCTAVE_LIMIT) {
+        octave = 1;
+    }
+    oracle_exit_start(e, octave);
+}
+
+/* Whether a stored train phase is a fraction of a cycle in [0, 1), by its bit
+ * pattern: +0 up to the float below 1 (not a NaN, an infinity, a negative
+ * value or one of 1 or more). */
+static inline int
+oracle_unit_phase(const float* x) {
+    return oracle_bits(x) < 0x3F800000u;
+}
+
+/* The train's phase at the exit frame's end, in cycles: the first interval
+ * gliding from e->from to the mid-frame pitch, the second from that to the
+ * voice's own (no octave step between the two: checked), 80 samples each. */
+static inline double
+oracle_exit_end_phase(const struct exit_oracle* e) {
+    const double ratio = e->mid / e->own;
+    assert(oracle_margin(ratio) >= ORACLE_OCTAVE_MARGIN && ratio > 0.6 && ratio < 1.6);
+    const double mid = e->mid / 524288.0, own = e->own / 524288.0;
+    const double end = e->phase + (40.0 * (e->from + mid)) + (40.0 * (mid + own));
+    return end - floor(end);
 }
 
 #endif /* MBELIB_TESTS_DSTAR_TONE_TRAIN_ORACLE_H */

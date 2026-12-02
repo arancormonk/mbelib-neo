@@ -1511,6 +1511,53 @@ mbe_startToneDstar(mbe_parms* mp, int index) {
 #endif
 }
 
+#ifndef DISABLE_AMBE_TONES
+/* The inverse of an odd number modulo 2^32 (Newton's iteration: each step
+ * doubles the bits that are right, from 3 for x = a; five steps give 96). */
+static uint32_t
+inverse_odd(uint32_t a) {
+    uint32_t x = a;
+    for (int i = 0; i < 5; ++i) {
+        x *= 2u - (a * x);
+    }
+    return x;
+}
+
+int
+mbe_toneDstarFundamentalPhase(const mbe_parms* mp, int index, uint32_t* x) {
+    unsigned f0, h1, h2;
+    if (mp == NULL || x == NULL || index < 0 || index >= 148 || !mbe_tone_dstar_harmonics(index, &f0, &h1, &h2)) {
+        return 0;
+    }
+    uint32_t p1;
+    memcpy(&p1, &mp->swn, sizeof(p1));
+    const uint32_t u1 = p1 - dstar_tone_start[index][0];
+    const uint32_t u2 = mp->tonePhase - dstar_tone_start[index][1];
+    uint32_t value;
+    if (h2 == h1) {
+        /* A single tone: its second oscillator stays at its start. */
+        if (u2 != 0u || (h1 & 1u) == 0u) {
+            return 0;
+        }
+        value = inverse_odd(h1) * u1;
+    } else if ((h1 & 1u) != 0u) {
+        value = inverse_odd(h1) * u1;
+        if ((uint32_t)(h2 * value) != u2) {
+            return 0;
+        }
+    } else if ((h2 & 1u) != 0u) {
+        value = inverse_odd(h2) * u2;
+        if ((uint32_t)(h1 * value) != u1) {
+            return 0;
+        }
+    } else {
+        return 0;
+    }
+    *x = value;
+    return 1;
+}
+#endif
+
 void
 mbe_startToneDstarAt(mbe_parms* mp, int index, uint32_t offset) {
 #ifdef DISABLE_AMBE_TONES
@@ -1983,6 +2030,9 @@ struct mbe_speech_options {
     /* A gain on the magnitudes the frame renders, after adaptive smoothing
      * (P25's quiet frames, mbe_synthesizeSpeechScaledf()); NULL for none. */
     const double* magnitude_gain;
+    /* The pulse train's start D-STAR's first voice frame after a tone hands
+     * over (mbe_synthesize_subframes_from()); NULL on every other frame. */
+    const struct mbe_train_start* begin;
 };
 
 /* Every magnitude of the model the core renders or advances, times gain: each
@@ -2049,8 +2099,8 @@ mbe_synthesizeSpeechCore(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp,
     memset(aout_buf, 0, N * sizeof(float));
     if (options->voiced != MBE_VOICED_SYNTHESIS_SPEC) {
         /* The codec paths render the frame in DVSI's subframes, each its codec's way. */
-        mbe_synthesize_subframes(aout_buf, cur_mp, prev_mp, mbe_get_fft_plan(), MBE_RENDER_VOICED_GAIN_DVSI,
-                                 options->start, options->voiced);
+        mbe_synthesize_subframes_from(aout_buf, cur_mp, prev_mp, mbe_get_fft_plan(), MBE_RENDER_VOICED_GAIN_DVSI,
+                                      options->start, options->voiced, options->begin);
     } else {
         mbe_render_spec_frame(aout_buf, cur_mp, prev_mp, N);
     }
@@ -2068,8 +2118,8 @@ void
 mbe_synthesizeSpeechScaledf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0, double magnitude_gain,
                             enum mbe_mute_noise mute_noise, enum mbe_voiced_synthesis voiced,
                             enum mbe_amplitude_limit limit, enum mbe_output_limit output) {
-    const struct mbe_speech_options options = {mute_noise, voiced,         limit, MBE_SYNTHESIS_CONTINUES,
-                                               output,     &magnitude_gain};
+    const struct mbe_speech_options options = {mute_noise, voiced,          limit, MBE_SYNTHESIS_CONTINUES,
+                                               output,     &magnitude_gain, NULL};
     mbe_synthesizeSpeechCore(aout_buf, cur_mp, prev_mp, MBE_SMOOTHING_PRE_ENH_RM0, rm0, &options);
 }
 
@@ -2078,9 +2128,24 @@ mbe_synthesizeSpeechWithPreEnhRm0Startf(float* aout_buf, mbe_parms* cur_mp, mbe_
                                         enum mbe_mute_noise mute_noise, enum mbe_voiced_synthesis voiced,
                                         enum mbe_amplitude_limit limit, enum mbe_synthesis_start start,
                                         enum mbe_output_limit output) {
-    const struct mbe_speech_options options = {mute_noise, voiced, limit, start, output, NULL};
+    const struct mbe_speech_options options = {mute_noise, voiced, limit, start, output, NULL, NULL};
     mbe_synthesizeSpeechCore(aout_buf, cur_mp, prev_mp, MBE_SMOOTHING_PRE_ENH_RM0, rm0, &options);
 }
+
+#ifndef DISABLE_AMBE_TONES
+void
+mbe_synthesizeSpeechAfterTonef(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0,
+                               const struct mbe_train_start* start) {
+    const struct mbe_speech_options options = {MBE_MUTE_NOISE_COMFORT,
+                                               MBE_VOICED_SYNTHESIS_DVSI,
+                                               MBE_AMPLITUDE_LIMIT_SPEC,
+                                               MBE_SYNTHESIS_CONTINUES,
+                                               MBE_OUTPUT_LIMITED_FULL_SCALE,
+                                               NULL,
+                                               start};
+    mbe_synthesizeSpeechCore(aout_buf, cur_mp, prev_mp, MBE_SMOOTHING_PRE_ENH_RM0, rm0, &options);
+}
+#endif
 
 void
 mbe_synthesizeSpeechWithPreEnhRm0f(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0,
@@ -2096,7 +2161,7 @@ mbe_synthesizeRepeatedSpeechStartf(float* aout_buf, mbe_parms* cur_mp, mbe_parms
                                    enum mbe_output_limit output) {
     /* Repeat paths, which never mute inside synthesis. */
     const struct mbe_speech_options options = {
-        MBE_MUTE_NOISE_SPEC, voiced, MBE_AMPLITUDE_LIMIT_SPEC, start, output, NULL};
+        MBE_MUTE_NOISE_SPEC, voiced, MBE_AMPLITUDE_LIMIT_SPEC, start, output, NULL, NULL};
     mbe_synthesizeSpeechCore(aout_buf, cur_mp, prev_mp, MBE_SMOOTHING_NONE, 0.0f, &options);
 }
 
@@ -2120,9 +2185,13 @@ mbe_synthesizeSpeechf(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp) {
         && mbe_harmonic_count_is_valid(cur_mp->L) && mbe_harmonic_count_is_valid(prev_mp->L)) {
         mbe_clear_untrusted_magnitudes(prev_mp);
     }
-    const struct mbe_speech_options options = {MBE_MUTE_NOISE_COMFORT,   MBE_VOICED_SYNTHESIS_SPEC,
-                                               MBE_AMPLITUDE_LIMIT_SPEC, MBE_SYNTHESIS_CONTINUES,
-                                               MBE_OUTPUT_LIMITED,       NULL};
+    const struct mbe_speech_options options = {MBE_MUTE_NOISE_COMFORT,
+                                               MBE_VOICED_SYNTHESIS_SPEC,
+                                               MBE_AMPLITUDE_LIMIT_SPEC,
+                                               MBE_SYNTHESIS_CONTINUES,
+                                               MBE_OUTPUT_LIMITED,
+                                               NULL,
+                                               NULL};
     mbe_synthesizeSpeechCore(aout_buf, cur_mp, prev_mp, MBE_SMOOTHING_FROM_MODEL, 0.0f, &options);
 }
 

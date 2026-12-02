@@ -302,6 +302,16 @@ int mbe_ambe2400_null_frame_after_mute(int frame_class, const mbe_parms* cur_mp,
  * call it. */
 int mbe_ambe2400_tone_octave(uint64_t rate, unsigned tone);
 
+/* The octave step of the first interval after a tone (ambe3600x2400.c,
+ * ambe2400_exit_train()): `tone` the tone's fundamental in 2^-35 cycle per
+ * sample (below 2^32: D-STAR's highest, single tone 122's, is under 2^31),
+ * the mid-frame pitch squared q a / b in that unit (q any 64-bit value, a and
+ * b below 2^29; the products are formed in 128 bits); -1 doubles (the tone's fundamental over the
+ * mid-frame pitch strictly inside (0.4, 0.6)), 1 halves (strictly inside
+ * (1.6, 2.4)), 0 glides, decided in whole numbers. Not in a build without
+ * tones (NOTONES). Declared here so that a test can call it. */
+int mbe_ambe2400_exit_octave(uint64_t tone, uint64_t q, uint64_t a, uint64_t b);
+
 /* Preserve the decoder's full update loop, including its previous-spectrum
  * fix-ups and Ml scaling. The encoder passes a private copy of prev_mp. */
 void mbe_ambe2400_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const float Tl[57], float unvc);
@@ -336,6 +346,9 @@ ambe2400_reconstruct_log2Ml(float Tl, float c1, float c2, float Sum43, float Big
 #define MBE_AMBE2400_HISTORY_HELD    (1 << 18)
 #define MBE_AMBE2400_HISTORY_L_SHIFT 19
 #define MBE_AMBE2400_HISTORY_BITS    (MBE_AMBE2400_HISTORY_HELD | (0x3F << MBE_AMBE2400_HISTORY_L_SHIFT))
+/* Bit 24, the top bit of the held history's harmonic count: set for a history
+ * of 32 or more harmonics (and in every tone word P25 writes). */
+#define MBE_AMBE2400_HISTORY_LONG    (32 << MBE_AMBE2400_HISTORY_L_SHIFT)
 
 /*
  * The rest of the D-STAR word in Vl[0] (ambe3600x2400.c, "Tone

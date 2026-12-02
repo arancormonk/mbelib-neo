@@ -642,6 +642,32 @@ void mbe_startToneDstar(mbe_parms* mp, int index);
  */
 void mbe_startToneDstarAt(mbe_parms* mp, int index, uint32_t offset);
 
+#ifndef DISABLE_AMBE_TONES
+/**
+ * @brief The phase X of a D-STAR tone's fundamental (2^-32 cycle, from the
+ * index's fresh start) that @p mp's oscillators hold: swn's bits are the
+ * start's first word plus h1 X and tonePhase its second plus h2 X, modulo
+ * 2^32 (mbe_tone_dstar_harmonics(); a single tone's second oscillator at its
+ * start). Given only where the oscillators determine X: a harmonic number
+ * odd (an even one gives X modulo 2^31 at most), a dual tone's two
+ * components agreeing on it. Returns 1 and writes *x if they do, 0 otherwise
+ * (and for an index with no tone).
+ */
+int mbe_toneDstarFundamentalPhase(const mbe_parms* mp, int index, uint32_t* x);
+
+struct mbe_train_start;
+
+/**
+ * @brief The synthesis D-STAR's voice path calls
+ * (mbe_synthesizeSpeechWithPreEnhRm0Startf(): comfort mute noise, DVSI's
+ * rendering, the spec's amplitude limit, continuing, int16 full scale), its
+ * pulse train started at @p start (mbe_synthesize_subframes_from()): the
+ * first voice frame after a tone (ambe3600x2400.c, ambe2400_exit_train()).
+ */
+void mbe_synthesizeSpeechAfterTonef(float* aout_buf, mbe_parms* cur_mp, mbe_parms* prev_mp, float rm0,
+                                    const struct mbe_train_start* start);
+#endif
+
 /**
  * Mute-noise amplitude of TIA-102.BABA 7.8 (IMBE) and TIA-102.BABA-1 5.7
  * (AMBE 3600x2450): uniform in [-5, 5] on the synthesized-speech scale s(n).

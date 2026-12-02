@@ -1292,11 +1292,110 @@ test_one_state_held_history(void) {
     puts("state: a held history plays and predicts alike with one state as current and last");
 }
 
+/* A voice frame staged on copies of a stream's three states, as the D-STAR
+ * path renders a heard voice frame: the staged decode, the enhancement with
+ * its pre-enhancement rm0, and the synthesis against the last synthesized
+ * frame, its train started at *begin (the first voice frame after a tone,
+ * mbe_synthesizeSpeechAfterTonef()) or, with begin NULL, as any voice frame.
+ * *decoded gets the decoded model, *played the model as synthesized. */
+static void
+staged_voice(float out[160], const char d[49], const mbe_parms* cur, const mbe_parms* prev, const mbe_parms* enh,
+             const struct mbe_train_start* begin, mbe_parms* decoded, mbe_parms* played) {
+    mbe_parms c = *cur, p = *prev, e = *enh;
+    assert_status(mbe_decodeAmbe2400Parms(d, &c, &p), 0);
+    *decoded = c;
+    const float rm0 = mbe_spectralAmpEnhanceWithRm0(&c, MBE_HIGH_BAND_GAIN_AMBE2400);
+#ifndef MBELIB_TEST_NOTONES
+    if (begin != NULL) {
+        mbe_synthesizeSpeechAfterTonef(out, &c, &e, rm0, begin);
+        *played = c;
+        return;
+    }
+#else
+    assert(begin == NULL);
+#endif
+    mbe_synthesizeSpeechWithPreEnhRm0Startf(out, &c, &e, rm0, MBE_MUTE_NOISE_COMFORT, MBE_VOICED_SYNTHESIS_DVSI,
+                                            MBE_AMPLITUDE_LIMIT_SPEC, MBE_SYNTHESIS_CONTINUES,
+                                            MBE_OUTPUT_LIMITED_FULL_SCALE);
+    *played = c;
+}
+
+/* The voice the first voice frame `d` after `frames` frames of tone `index`
+ * fades in (out), from the stream's states before it (`cur`, `prev`, `enh`):
+ * where the exit oracle serves it (oracle_exit(), `entry` the tone's entry),
+ * the staged voice from the oracle's start, else the staged voice as any
+ * (and in a build without tones). *plain gets the staged voice as any, *e the
+ * oracle's start, *played the model as synthesized. */
+static void
+exit_voice(float out[160], float plain[160], const char d[49], const struct train_oracle* entry, int index, int frames,
+           const mbe_parms* cur, const mbe_parms* prev, const mbe_parms* enh, struct exit_oracle* e,
+           mbe_parms* played) {
+    mbe_parms decoded;
+    staged_voice(plain, d, cur, prev, enh, NULL, &decoded, played);
+    oracle_exit(entry, index, frames, enh, &decoded, e);
+#ifndef MBELIB_TEST_NOTONES
+    if (e->served) {
+        const struct mbe_train_start begin = {e->phase, e->from};
+        staged_voice(out, d, cur, prev, enh, &begin, &decoded, played);
+        return;
+    }
+#endif
+    e->served = 0;
+    memcpy(out, plain, 160 * sizeof(float));
+}
+
+/* Copy the pulse train a frame left (the pulses and the phase in noiseOverlap,
+ * the harmonic phases PSIl and PHIl after the mark word) from one state to
+ * another. */
+static void
+copy_train_words(mbe_parms* to, const mbe_parms* from) {
+    memcpy(to->noiseOverlap, from->noiseOverlap, (MBE_PULSE_PHASE_SLOT + 1) * sizeof(float));
+    memcpy(&to->PSIl[1], &from->PSIl[1], 56 * sizeof(float));
+    memcpy(&to->PHIl[1], &from->PHIl[1], 56 * sizeof(float));
+}
+
+static void assert_same_state(const mbe_parms* a, const mbe_parms* b, const char* what);
+
+/* After the first voice frame after a tone: the train phase it stored is the
+ * oracle's end phase (oracle_exit_end_phase(), within 1e-6 cycle) where the
+ * exit continues the tone's train, else the one the same frame stores after
+ * the lost frame (`lost`); and the two streams' last synthesized frames differ
+ * at most in their train words and the tone's oscillators, which the stream
+ * after the tone carries on unread by speech. */
+static void
+check_exit_train(const struct exit_oracle* e, const mbe_parms* enh, const mbe_parms* lost) {
+    const float* stored = &enh->noiseOverlap[MBE_PULSE_PHASE_SLOT];
+    if (e->served) {
+        const double want = oracle_exit_end_phase(e);
+        const int in_unit = oracle_unit_phase(stored);
+        double gap = 1.0;
+        if (in_unit) {
+            gap = fabs((double)*stored - want);
+            gap = (gap > 0.5) ? 1.0 - gap : gap;
+        }
+        if (!in_unit || gap > 1.0e-6) {
+            printf("exit train: stored end phase %08x, the oracle's %.9f\n", (unsigned)oracle_bits(stored), want);
+            assert(0);
+        }
+    } else {
+        assert_same_pcm(&enh->noiseOverlap[MBE_PULSE_PHASE_SLOT], &lost->noiseOverlap[MBE_PULSE_PHASE_SLOT], 1,
+                        "exit train phase");
+    }
+    mbe_parms a = *enh;
+    copy_train_words(&a, lost);
+    a.swn = lost->swn;
+    a.tonePhase = lost->tonePhase;
+    assert_same_state(&a, lost, "the last synthesized frame after the exit");
+}
+
 /*
  * Tone transitions, as on DVSI's decoder: the first tone frame crossfades
  * linearly over its first 80 samples from the last frame repeated (what a lost
  * frame plays there) to the tone, and the first voice frame after it from the
- * tone, which goes on, to the voice (what it plays after that lost frame).
+ * tone, which goes on, to the voice. That voice continues the tone's train
+ * (oracle_exit(): from the phase of the tone's fundamental, at the tone's
+ * rate); otherwise it is what the frame plays after that lost frame, and so is
+ * the voice after it once the train words are alike.
  * Outside the crossfades the output is the plain tone and the plain voice.
  * At volume 255 the tone passes full scale: its tail fades out from full
  * scale, and each crossfade is limited after the blend (full_scale()). After
@@ -1347,6 +1446,14 @@ tone_transitions_at(int volume) {
     assert_same_pcm(&cur.noiseSeed, &seed_before_lost, 1, "noise seed through a tone frame");
     lcur.noiseSeed = seed_before_lost;
     lenh.noiseSeed = seed_before_lost;
+    float voice_after[160], voice_plain[160], lost_plain[160];
+    struct exit_oracle exit;
+    mbe_parms played, lost_decoded, lost_played;
+    exit_voice(voice_after, voice_plain, voice[4], &train, 130, 1, &cur, &prev, &enh, &exit, &played);
+    staged_voice(lost_plain, voice[4], &lcur, &lprev, &lenh, NULL, &lost_decoded, &lost_played);
+#ifndef MBELIB_TEST_NOTONES
+    assert(exit.served);
+#endif
     /* The voice after it: the tone going on and fading out, the voice fading in. */
     int tail_past = 0;
     dstar_path_tone(plain, tone, &tone_state, 130);
@@ -1355,6 +1462,13 @@ tone_transitions_at(int volume) {
     assert((r.flags & (MBE_PROCESS_FLAG_TONE | MBE_PROCESS_FLAG_MUTE)) == 0u);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(ref, &r, voice[4], &lcur, &lprev, &lenh), 0);
+    /* The staged voice is the voice after the lost frame, bit for bit, and so
+     * from the states after the tone; the voice faded in is the oracle's. */
+    assert_same_pcm(lost_plain, ref, 160, "staged voice after the lost frame");
+    for (int n = 0; n < 160; ++n) {
+        assert_close_sample(voice_plain[n], ref[n], "staged voice after the tone", n);
+    }
+    memcpy(ref, voice_after, sizeof(ref));
     for (int n = 0; n < 160; ++n) {
         const float gain = (n >= 80) ? 1.0f : (float)n / 80.0f;
         const float want = full_scale((gain * ref[n]) + ((1.0f - gain) * plain[n]));
@@ -1364,7 +1478,12 @@ tone_transitions_at(int volume) {
          * are evaluated wider, and a tail limited there would count as past. */
         tail_past += (n < 80) && (fabsf(plain[n]) > 4446.9501953125f);
     }
-    /* And the voice after that plays as after the lost frame. */
+    /* And the voice after that plays as after the lost frame, given the train
+     * the staged exit (exit_voice()'s model as synthesized) leaves, not the
+     * one the stream under test stored. */
+    check_exit_train(&exit, &enh, &lenh);
+    copy_train_words(&lcur, &played);
+    copy_train_words(&lenh, &played);
     make_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, voice[5], &cur, &prev, &enh), 0);
     make_result(&r, 0);

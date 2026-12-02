@@ -38,6 +38,8 @@
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
 
+#include <stddef.h>
+
 /* Samples from a pitch pulse to the peak of the response it plays, and the
  * length of each raised-cosine end of the response's window. */
 #define MBE_PULSE_PEAK                 16
@@ -351,6 +353,18 @@ void mbe_subframe_mid_model(const mbe_parms* prev_mp, const mbe_parms* cur_mp, i
  */
 int mbe_ambe2450_silence_mean_shift(const mbe_parms* mp, double* shift);
 
+/*
+ * The pulse train's start D-STAR's first voice frame after a tone hands to
+ * its synthesis (ambe3600x2400.c, ambe2400_exit_train()), call-local: the
+ * phase in cycles [0, 1) of the train's first interval, after the octave step
+ * D-STAR decided in whole numbers, and the rate (cycles per sample) that
+ * interval starts from; it glides from there to the mid-frame model's.
+ */
+struct mbe_train_start {
+    double phase;
+    double from;
+};
+
 /**
  * @brief Synthesize one frame in subframes.
  *
@@ -470,9 +484,23 @@ int mbe_ambe2450_silence_mean_shift(const mbe_parms* mp, double* shift);
  * @param voiced_gain  Render gain of the voiced harmonics.
  * @param how          How the frame starts (mbe_synthesis_start).
  * @param rendering    The codec's subframe rendering (mbe_subframe_mid_model()).
+ * @param begin        The train's start D-STAR's first voice frame after a
+ *                     tone hands over (struct mbe_train_start), or NULL for
+ *                     every other frame. Taken only by a frame that continues
+ *                     (not MBE_SYNTHESIS_FROM_SILENCE) with a voiced mid-frame
+ *                     model and a voiced own model; any other frame renders as
+ *                     with NULL. A build without tones (NOTONES) ignores it.
  */
-void mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* prev_mp, mbe_fft_plan* plan,
-                              float voiced_gain, enum mbe_synthesis_start how, enum mbe_voiced_synthesis rendering);
+void mbe_synthesize_subframes_from(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* prev_mp, mbe_fft_plan* plan,
+                                   float voiced_gain, enum mbe_synthesis_start how, enum mbe_voiced_synthesis rendering,
+                                   const struct mbe_train_start* begin);
+
+/** @brief mbe_synthesize_subframes_from() with no start handed over. */
+static inline void
+mbe_synthesize_subframes(float* aout_buf, mbe_parms* cur_mp, const mbe_parms* prev_mp, mbe_fft_plan* plan,
+                         float voiced_gain, enum mbe_synthesis_start how, enum mbe_voiced_synthesis rendering) {
+    mbe_synthesize_subframes_from(aout_buf, cur_mp, prev_mp, plan, voiced_gain, how, rendering, NULL);
+}
 
 /**
  * @brief Move a stream's synthesis state one frame on without rendering it.
