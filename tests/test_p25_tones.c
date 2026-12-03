@@ -30,6 +30,7 @@
 #include "mbe_p25_tone_model.h"
 #include "mbe_subframe.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -207,8 +208,8 @@ test_tone_test(void) {
         const double share = others_over_tone(&frame, 4, 7);
         const int passes = share < 0.375;
         assert((frame.Vl[0] == tone_word(53, 4, 7)) == passes);
-        highest_pass = passes ? fmax(highest_pass, share) : highest_pass;
-        lowest_fail = passes ? lowest_fail : fmin(lowest_fail, share);
+        highest_pass = passes ? running_max(highest_pass, share) : highest_pass;
+        lowest_fail = passes ? lowest_fail : running_min(lowest_fail, share);
     }
     assert(highest_pass > 0.3 && lowest_fail < 0.45);
 
@@ -239,8 +240,8 @@ test_tone_test(void) {
         const double share = others_over_tone(&frame, 3, 3);
         const int passes = share < 0.0235;
         assert((frame.Vl[0] == tone_word(12, 3, 3)) == passes);
-        highest_pass = passes ? fmax(highest_pass, share) : highest_pass;
-        lowest_fail = passes ? lowest_fail : fmin(lowest_fail, share);
+        highest_pass = passes ? running_max(highest_pass, share) : highest_pass;
+        lowest_fail = passes ? lowest_fail : running_min(lowest_fail, share);
     }
     assert(highest_pass > 0.021 && lowest_fail < 0.026);
     puts("p25 tones: the table's pairs, the voicing word, the 0.375 and 0.0235 shares and the call-progress pairs");
@@ -495,9 +496,9 @@ test_tone_run_renders(void) {
     double peak = 0.0, worst = 0.0;
     for (int n = 0; n < 160; ++n) {
         const double tone = components_at(&steady, cycles, n + 80);
-        peak = fmax(peak, fabs(tone));
+        peak = running_max(peak, fabs(tone));
         if (n < 80) {
-            worst = fmax(worst, fabs((double)out[3][n] - ((1.0 - (double)n / 80.0) * tone)));
+            worst = running_max(worst, fabs((double)out[3][n] - ((1.0 - (double)n / 80.0) * tone)));
         }
     }
     assert(worst < 0.03 * peak);
@@ -1330,8 +1331,8 @@ test_call_progress_rows(void) {
             const double share = others_over_tone(&frame, l1, l2);
             const int passes = share < 0.33;
             assert((frame.Vl[0] == tone_word(b0, l1, l2)) == passes);
-            highest_pass = passes ? fmax(highest_pass, share) : highest_pass;
-            lowest_fail = passes ? lowest_fail : fmin(lowest_fail, share);
+            highest_pass = passes ? running_max(highest_pass, share) : highest_pass;
+            lowest_fail = passes ? lowest_fail : running_min(lowest_fail, share);
         }
         assert(highest_pass > 0.31 && lowest_fail < 0.35);
 

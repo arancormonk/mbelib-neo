@@ -15,6 +15,7 @@
 
 #include "mbe_adaptive.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -875,7 +876,7 @@ enc_test_reachable_history(const struct enc_codec* c, void* enc) {
         mbe_moveMbeParms(&cur, &prev);
     }
     for (int l = 1; l <= prev.L; l++) {
-        peak = fmax(peak, (double)prev.log2Ml[l]);
+        peak = running_max(peak, (double)prev.log2Ml[l]);
     }
     c->reset(enc);
     for (int f = 0; f < 2; f++) {
@@ -916,7 +917,7 @@ enc_test_quiet_input(const struct enc_codec* c, void* enc) {
         }
         mbe_moveMbeParms(&ec, &ep);
         for (int i = 0; i < 160; i++) {
-            peak = fmax(peak, fabs(7.0 * (double)out[i]));
+            peak = running_max(peak, fabs(7.0 * (double)out[i]));
         }
     }
     printf("%s quiet input: voice frames, decoded peak %.1f\n", c->name, peak);
@@ -1278,8 +1279,8 @@ enc_test_unvoiced_noise(const struct enc_codec* c, void* enc, const struct enc_u
         if (!enc_double_finite(&offset) || offset > 1e8 || unvoiced < 80 || fabs(offset) > 3.0) {
             return 1;
         }
-        lo = fmin(lo, offset);
-        hi = fmax(hi, offset);
+        lo = running_min(lo, offset);
+        hi = running_max(hi, offset);
     }
     if (hi - lo > 2.5) {
         printf("%s unvoiced noise: decoded levels spread over %.2f dB\n", c->name, hi - lo);
@@ -1505,7 +1506,7 @@ enc_band_margins(const struct enc_codec* c, void* enc, const struct enc_unvoiced
             if (!enc_double_finite(&margin)) {
                 return -1; /* fmin() would pass over a NaN margin */
             }
-            *least_db = fmin(*least_db, margin);
+            *least_db = running_min(*least_db, margin);
             total += margin;
             counted++;
         }

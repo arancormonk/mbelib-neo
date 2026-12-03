@@ -42,6 +42,7 @@
 #include "mbe_adaptive.h"
 #include "mbe_tone.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -682,7 +683,7 @@ tones_sound(void) {
     mbe_synthesizeTonef(out, d, &phases);
     float peak = 0.0f;
     for (int n = 0; n < 160; ++n) {
-        peak = fmaxf(peak, fabsf(out[n]));
+        peak = running_maxf(peak, fabsf(out[n]));
     }
     return peak > 1000.0f;
 }

@@ -17,6 +17,7 @@
 #include "mbe_speech_analysis.h"
 #include "mbe_tone_detect.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 static void*
 codec_alloc(void) {
@@ -216,7 +217,7 @@ test_requantize(void) {
             return 1;
         }
         for (int l = 1; l <= decoded.L; l++) {
-            worst = fmax(worst, fabs((double)redecoded.log2Ml[l] - (double)decoded.log2Ml[l]));
+            worst = running_max(worst, fabs((double)redecoded.log2Ml[l] - (double)decoded.log2Ml[l]));
             if (redecoded.Vl[l] != decoded.Vl[l]) {
                 return 1;
             }

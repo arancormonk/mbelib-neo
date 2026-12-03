@@ -267,6 +267,7 @@ main(int argc, char** argv) {
 #include "mbe_encoder.h"
 #include "mbe_tone.h"
 #include "mbe_tone_detect.h"
+#include "running_extrema.h"
 
 static int
 float_bits_equal(float a, float b) {
@@ -1460,7 +1461,7 @@ test_quiet_input(mbe_ambe2400_encoder* enc) {
         }
         mbe_moveMbeParms(&ec, &ep);
         for (int i = 0; i < 160; i++) {
-            peak = fmax(peak, fabs(7.0 * (double)out[i]));
+            peak = running_max(peak, fabs(7.0 * (double)out[i]));
         }
     }
     printf("quiet input: voice frames, decoded peak %.1f\n", peak);
@@ -1695,7 +1696,7 @@ test_tones(mbe_ambe2400_encoder* enc) {
 #else
             double components = (cases[k].f2 > 0.0) ? 2.0 : 1.0;
             double error = level_db - (10.0 * log10(components * 3000.0 * 3000.0 / 2.0));
-            worst = fmax(worst, fabs(error));
+            worst = running_max(worst, fabs(error));
             if (fabs(error) > 0.5) {
                 printf("  %s (index %d): decoded %.2f dB from the input\n", cases[k].name, cases[k].index, error);
                 return 1;

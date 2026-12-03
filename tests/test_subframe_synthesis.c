@@ -32,6 +32,7 @@
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -3662,7 +3663,7 @@ test_phases_follow_decoded_amplitudes(void) {
             assert(phase_apart(end_phase(out[k], hz), stored) < 0.02);
         }
         assert(phase_apart(end_phase(out[0], hz), end_phase(out[1], hz)) < 0.02);
-        moved = fmax(moved, phase_apart(end_phase(out[0], hz), end_phase(out[2], hz)));
+        moved = running_max(moved, phase_apart(end_phase(out[0], hz), end_phase(out[2], hz)));
     }
     assert(moved > 0.3);
 }
@@ -4154,7 +4155,7 @@ test_subframes_crossfade_linearly(void) {
     next_frame(out, &to_silence, &silent);
     double peak = 0.0;
     for (int n = 0; n < 160; ++n) {
-        peak = fmax(peak, fabs((double)flat[n]));
+        peak = running_max(peak, fabs((double)flat[n]));
     }
     assert(peak > 1.0);
     for (int n = 0; n < 160; ++n) {
@@ -4969,7 +4970,7 @@ static float
 peak_of(const float* x) {
     float m = 0.0f;
     for (int n = 0; n < 160; ++n) {
-        m = fmaxf(m, fabsf(x[n]));
+        m = running_maxf(m, fabsf(x[n]));
     }
     return m;
 }
@@ -5066,7 +5067,7 @@ test_from_silence(void) {
     next_frame_from(other, &emptied, &model, 1);
     double peak = 0.0;
     for (int n = 0; n < 160; ++n) {
-        peak = fmax(peak, fabs((double)steady[n]));
+        peak = running_max(peak, fabs((double)steady[n]));
     }
     assert(peak > 1.0);
     for (int n = 0; n < 160; ++n) {
@@ -5197,7 +5198,7 @@ static int
 same_or_close(const float* a, const float* b, int n) {
     double peak = 0.0;
     for (int i = 0; i < n; ++i) {
-        peak = fmax(peak, fabs((double)b[i]));
+        peak = running_max(peak, fabs((double)b[i]));
     }
     const double bound = 1e-5 * (1.0 + peak);
     for (int i = 0; i < n; ++i) {
@@ -6038,7 +6039,7 @@ test_p25_onset_edges(void) {
                 const double hz = 505.0 + (500.0 * (k % 7)) - ((k < 7) ? 0.0 : 250.0);
                 const double position = hz * M_PI / (4000.0 * (double)enhanced.w0);
                 const double margin = fabs(position - floor(position + 0.5));
-                least[provoice] = fmin(least[provoice], margin);
+                least[provoice] = running_min(least[provoice], margin);
             }
         }
     }
@@ -6502,8 +6503,8 @@ test_dstar_column_edges(void) {
                 reach_apart++;
             }
             const double x = (double)position;
-            least_whole = fmin(least_whole, fabs(x - floor(x + 0.5)));
-            least_half = fmin(least_half, fabs(x + 0.5 - floor(x + 1.0)));
+            least_whole = running_min(least_whole, fabs(x - floor(x + 0.5)));
+            least_half = running_min(least_half, fabs(x + 0.5 - floor(x + 1.0)));
         }
     }
     assert(reach_apart == 1);
@@ -7723,7 +7724,7 @@ test_p25_phase_source(int tolerant) {
     double apart = 0.0;
     for (int l = 1; l <= mid.L; ++l) {
         assert(fabs((double)mid.phase[l] - reference[l]) < 2.0e-5);
-        apart = fmax(apart, fabs((double)mid.phase[l] - unshifted[l]));
+        apart = running_max(apart, fabs((double)mid.phase[l] - unshifted[l]));
     }
     assert(apart > 0.05);
 
@@ -9645,7 +9646,7 @@ path_unvoiced_b0(enum path_codec codec, int b0, uint32_t* rng, mbe_parms s[3], s
         unvoiced_frame_bits(codec, b0, rng, &s[1], bits);
         path_frame(codec, bits, s, step);
         for (int n = 0; n < 160; ++n) {
-            peak = fmaxf(peak, fabsf(step->out[n]));
+            peak = running_maxf(peak, fabsf(step->out[n]));
         }
         if (peak < 2000.0f) {
             if (played != NULL) {
@@ -12133,7 +12134,7 @@ test_r33_rows_under_tone(void) {
         double scale = 0.0;
         float diff[160];
         for (int n = 0; n < 160; ++n) {
-            scale = fmax(scale, fmax(fabs((double)speech[0][n]), fabs((double)out[n])));
+            scale = running_max(scale, fmax(fabs((double)speech[0][n]), fabs((double)out[n])));
             diff[n] =
                 (n < 80) ? (float)((1.0 - ((double)n / 80.0)) * ((double)speech[0][n] - (double)speech[1][n])) : 0.0f;
         }
@@ -12956,7 +12957,7 @@ test_r33_pulsed_magnitude_cap(void) {
     next_frame_with_word(out, &last, &model, 0, MBE_VOICED_SYNTHESIS_DVSI_AMBE2450);
     double peak = 0.0;
     for (int n = 0; n < 160; ++n) {
-        peak = fmax(peak, fabs(want[n]));
+        peak = running_max(peak, fabs(want[n]));
     }
     assert(peak > 1.0e30);
     for (int n = 0; n < 160; ++n) {
@@ -13125,7 +13126,7 @@ test_r33_pulse_times_by_bits(void) {
              * the parts, which the float-times mutation passes. */
             float peak = 0.0f;
             for (int n = 0; n < 160; ++n) {
-                peak = fmaxf(peak, fmaxf(fabsf(want[n]), fabsf(next_want[n])));
+                peak = running_maxf(peak, fmaxf(fabsf(want[n]), fabsf(next_want[n])));
             }
             for (int n = 0; n < 160; ++n) {
                 if (PULSE_REPLICA_EXACT) {

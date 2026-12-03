@@ -32,6 +32,7 @@
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 /* A call's status, at least 0: the call is made by the caller, outside assert(). */
 static void
@@ -1626,7 +1627,7 @@ test_imbe_pitch_law(void) {
         const double f0 = (double)cur.w0 / (2.0 * M_PI);
         const double nominal_f0 = 4.0 / (double)((2 * b0) + 79);
         assert(f0 <= nominal_f0 * (1.0 + 1.0e-7) && f0 > nominal_f0 - (1.0 / 524288.0));
-        deficit = fmax(deficit, 1.0 - (f0 / nominal_f0));
+        deficit = running_max(deficit, 1.0 - (f0 / nominal_f0));
 
         /* The data path: P25 stores the same pitch, ProVoice the nominal one. */
         for (int provoice = 0; provoice < 2; ++provoice) {
@@ -1758,8 +1759,8 @@ test_ambe2400_error_rate_mute(void) {
                 /* Comfort noise where the soft stream plays the frame's speech. */
                 float hard_peak = 0.0f, soft_peak = 0.0f;
                 for (int n = 0; n < 160; ++n) {
-                    hard_peak = fmaxf(hard_peak, fabsf(hard_out[f][n]));
-                    soft_peak = fmaxf(soft_peak, fabsf(out[n]));
+                    hard_peak = running_maxf(hard_peak, fabsf(hard_out[f][n]));
+                    soft_peak = running_maxf(soft_peak, fabsf(out[n]));
                 }
                 assert(hard_peak <= comfort && soft_peak > 10.0f * comfort);
                 muted++;
@@ -2959,7 +2960,7 @@ main(void) {
         assert((result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
         float peak = 0.0f;
         for (int i = 0; i < 160; ++i) {
-            peak = fmaxf(peak, fabsf(out[i]));
+            peak = running_maxf(peak, fabsf(out[i]));
         }
         /* Comfort noise is uniform in about [-14, 14]. */
         assert(peak > 5.0f && peak < 15.0f);

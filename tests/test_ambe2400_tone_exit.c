@@ -46,6 +46,7 @@
 #include "mbe_subframe.h"
 #include "mbe_tone.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 struct triple {
     mbe_parms cur, prev, enh;
@@ -924,7 +925,7 @@ samples_apart(const float* got, const float* want, int n) {
     assert_finite_pcm(got, want, (size_t)n);
     float peak = 10.0f;
     for (int i = 0; i < n; ++i) {
-        peak = fmaxf(peak, fabsf(want[i]));
+        peak = running_maxf(peak, fabsf(want[i]));
     }
     const float tolerance = 1e-5f * peak;
     int apart = 0;

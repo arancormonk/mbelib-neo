@@ -32,6 +32,15 @@ typedef struct {
 static Metric metrics[64];
 static size_t metric_count;
 
+/* A loop's running maximum, kept by a comparison rather than as
+ * m = fmax(m, v): GCC 12.1 and 12.2 for AArch64 crash compiling such an
+ * fmax() reduction when the loop also handles a narrower type (GCC PR
+ * 108608). A NaN v leaves m, as fmax() does. */
+static double
+running_max(double m, double v) {
+    return (v > m) ? v : m;
+}
+
 typedef struct {
     int lag;
     double corr;
@@ -587,7 +596,7 @@ inspect_float(DecodeStats* stats, const float* audio, size_t frame, int full_sca
             continue;
         }
         const double value = (double)audio[i];
-        stats->peak = fmax(stats->peak, fabs(value));
+        stats->peak = running_max(stats->peak, fabs(value));
         stats->clips += value >= upper || value <= lower;
     }
     if (stats->nonfinite) {
@@ -727,7 +736,7 @@ alignment_envelope(const Signal* s) {
         size_t end = i + 80 < s->count ? i + 80 : s->count;
         double v = sqrt(energy(s->samples + start, end - start) / (double)(end - start));
         append(&e, v);
-        maximum = fmax(maximum, v);
+        maximum = running_max(maximum, v);
     }
     double floor_value = fmax(maximum * 1e-4, 1e-12);
     for (size_t i = 0; i < e.count; ++i) {
@@ -937,7 +946,7 @@ static double
 crest(const double* x) {
     double peak = 0;
     for (size_t i = 0; i < 160; ++i) {
-        peak = fmax(peak, fabs(x[i]));
+        peak = running_max(peak, fabs(x[i]));
     }
     return db_ratio(peak * peak, energy(x, 160) / 160);
 }
@@ -949,7 +958,7 @@ measure(const Signal* dec, const Signal* reference, int forced_lag, int have_lag
     size_t rails = 0, run = 0, max_run = 0;
     for (size_t i = 0; i < dec->count; ++i) {
         double magnitude = fabs(dec->samples[i]);
-        pcm_peak = fmax(pcm_peak, magnitude);
+        pcm_peak = running_max(pcm_peak, magnitude);
         if (magnitude >= 31128) {
             ++rails;
             ++run;
@@ -1001,7 +1010,7 @@ measure(const Signal* dec, const Signal* reference, int forced_lag, int have_lag
     /* Use reference energy to select active 20 ms frames; without a reference,
      * decoded energy supports only the absolute, non-comparative metrics. */
     for (size_t f = 0; f < nf; ++f) {
-        maximum = fmax(maximum, energy(r + f * 160, 160));
+        maximum = running_max(maximum, energy(r + f * 160, 160));
     }
     double er = 0, ed = 0;
     size_t count = 0;
@@ -1068,8 +1077,8 @@ measure(const Signal* dec, const Signal* reference, int forced_lag, int have_lag
             double vd = sqrt(energy(d + f * 160 + j, 40) / 40);
             append(&envr, vr);
             append(&envd, vd);
-            maxr = fmax(maxr, vr);
-            maxd = fmax(maxd, vd);
+            maxr = running_max(maxr, vr);
+            maxd = running_max(maxd, vd);
         }
     }
     for (size_t i = 0; i < envr.count; ++i) {
@@ -1091,7 +1100,7 @@ measure(const Signal* dec, const Signal* reference, int forced_lag, int have_lag
     for (size_t i = 0; i + FFT_N <= n; i += 80) {
         spectrum(r + i, pr);
         for (size_t k = 0; k <= 128; ++k) {
-            max_power = fmax(max_power, pr[k]);
+            max_power = running_max(max_power, pr[k]);
         }
     }
     double epsilon = fmax(max_power * 1e-6, 1e-20);

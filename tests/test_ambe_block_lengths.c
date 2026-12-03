@@ -52,6 +52,7 @@
 #include "ambe3600x2450_internal.h"
 #include "ambe_encoder.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 /* TIA-102.BABA-1 v1.0.5 Annex C, J1..J4 for L = 9..56, as printed. The one
  * row the library departs from is L = 20 (4, 4, 6, 6 here). */
@@ -255,7 +256,7 @@ max_difference(const struct history* a, const struct history* b) {
         if (!finite_double(d)) {
             return -1.0;
         }
-        worst = fmax(worst, d);
+        worst = running_max(worst, d);
     }
     return worst;
 }
@@ -325,7 +326,7 @@ check_frame(int dstar, const int b[9], int L, mbe_parms* cur, mbe_parms* prev, s
         reference_frame(dstar, b, L, alt[a], ref_history, &other);
         const double margin = max_difference(&expected, &other);
         if (margin >= 0.0) {
-            *least_margin = fmin(*least_margin, margin);
+            *least_margin = running_min(*least_margin, margin);
         }
         if (!(margin > MARGIN)) {
             printf("%s L %d: rows %d %d %d %d lie only %.3g from the expected decode\n", dstar ? "D-STAR" : "rate 33",
@@ -584,7 +585,7 @@ check_exact(int dstar, int exact, const int b[9], int L, mbe_parms* cur, mbe_par
             continue;
         }
         const double diff = fabs((double)got - (double)ref);
-        *worst = fmax(*worst, diff);
+        *worst = running_max(*worst, diff);
         if (exact ? !float_bits_equal(got, ref) : !(diff <= EXACT_BOUND)) {
             fails++;
         }
@@ -847,7 +848,7 @@ test_round_trip(int dstar) {
             bad++;
             continue;
         }
-        worst_own = fmax(worst_own, e_own);
+        worst_own = running_max(worst_own, e_own);
         sum_annex += e_annex;
     }
     const double mean_annex = sum_annex / frames;

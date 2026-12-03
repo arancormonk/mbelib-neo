@@ -23,6 +23,7 @@
 #include "mbe_speech_analysis.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 static struct mbe_analysis_tables tables;
 static uint32_t rng = 0x5EEDu;
@@ -467,9 +468,9 @@ measure_margins(const float* m, int harmonics, double offset, double* error, dou
     *side = 1e9;
     for (int c = 0; c < MEASURE_TONES; c++) {
         const int l = measure_tone[c];
-        *error = fmax(*error, fabs(level[l] - (20.0 * log10(measure_amp[c]) + offset)));
-        *side = fmin(*side, fmin(level[l] - level[l - 1], level[l] - level[l + 1]));
-        weakest = fmin(weakest, level[l]);
+        *error = running_max(*error, fabs(level[l] - (20.0 * log10(measure_amp[c]) + offset)));
+        *side = running_min(*side, fmin(level[l] - level[l - 1], level[l] - level[l + 1]));
+        weakest = running_min(weakest, level[l]);
     }
     *rest = 1e9;
     for (int l = 1; l <= harmonics; l++) {
@@ -478,7 +479,7 @@ measure_margins(const float* m, int harmonics, double offset, double* error, dou
             near_tone |= abs(l - measure_tone[c]) <= 1;
         }
         if (!near_tone) {
-            *rest = fmin(*rest, weakest - level[l]);
+            *rest = running_min(*rest, weakest - level[l]);
         }
     }
     return 1;
@@ -549,9 +550,9 @@ test_measure_at(mbe_fft_plan* fft, mbe_acf_plan* acf) {
         assert(side >= 10.0);
         assert(rest >= 25.0);
         (void)magnitude_ok;
-        worst_error = fmax(worst_error, error);
-        worst_side = fmin(worst_side, side);
-        worst_rest = fmin(worst_rest, rest);
+        worst_error = running_max(worst_error, error);
+        worst_side = running_min(worst_side, side);
+        worst_rest = running_min(worst_rest, rest);
 
         /* eq (44) on its own scale: relative to the loudest tone (harmonic 9). */
         const int loudest = measure_tone[1];
@@ -563,9 +564,9 @@ test_measure_at(mbe_fft_plan* fft, mbe_acf_plan* acf) {
         assert(side >= 10.0);
         assert(rest >= 25.0);
         (void)noise_ok;
-        worst_error = fmax(worst_error, error);
-        worst_side = fmin(worst_side, side);
-        worst_rest = fmin(worst_rest, rest);
+        worst_error = running_max(worst_error, error);
+        worst_side = running_min(worst_side, side);
+        worst_rest = running_min(worst_rest, rest);
     }
     printf("measure_at: tone levels within %.2f dB, %.1f dB above their neighbours, %.1f dB above the rest\n",
            worst_error, worst_side, worst_rest);

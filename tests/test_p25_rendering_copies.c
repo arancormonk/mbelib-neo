@@ -51,6 +51,7 @@
 #include "mbe_math.h"
 #include "mbe_subframe.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 /* Whether two floats have the same bits. */
 static int
@@ -129,8 +130,8 @@ subframe_apart(const struct mbe_subframe_model* a, const struct mbe_subframe_mod
         if (a->voiced[l] != b->voiced[l]) {
             return -1.0;
         }
-        apart =
-            fmax(apart, fmax(float_apart(&a->magnitude[l], &b->magnitude[l]), float_apart(&a->phase[l], &b->phase[l])));
+        apart = running_max(
+            apart, fmax(float_apart(&a->magnitude[l], &b->magnitude[l]), float_apart(&a->phase[l], &b->phase[l])));
     }
     return apart;
 }
