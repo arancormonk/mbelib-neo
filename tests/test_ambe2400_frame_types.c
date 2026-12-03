@@ -2819,7 +2819,9 @@ test_tone_played_frequencies(void) {
         assert(has == played[i].has && first == played[i].first && second == played[i].second);
     }
     for (int index = 0; index < 256; ++index) {
-        float f1, f2;
+        /* Set first: the lookup may leave them unwritten for an index without a tone. */
+        float f1 = 0.0f;
+        float f2 = 0.0f;
         const int has = mbe_tone_dstar_played_steps(index, &first, &second);
         const int nominal = mbe_tone_lookup_dstar_freqs(index, &f1, &f2);
         assert(has == nominal);
