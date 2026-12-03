@@ -68,8 +68,8 @@ groups enforce the budget across workflows and overlapping PR/main runs.
 | `ci-worker-02` | Linux Release, optimized GCC tests, Linux install/consumer |
 | `ci-worker-03` | Linux NOTONES, consumer-defaults GCC tests, GCC 9 x86_64 tests, warnings build |
 | `ci-worker-04` | macOS Debug, macOS install/consumer, macOS release package |
-| `ci-worker-05` | macOS Release, GCC 9 aarch64 tests |
-| `ci-worker-06` | macOS NOTONES |
+| `ci-worker-05` | macOS Release, GCC 9 aarch64 tests, GCC 12.2 aarch64 tests |
+| `ci-worker-06` | macOS NOTONES, GCC 11.4 aarch64 tests |
 | `ci-worker-07` | Windows Debug, Windows install/consumer, Windows release package |
 | `ci-worker-08` | Windows Release, ARM32 default-FPU tests |
 | `ci-worker-09` | Windows NOTONES, ARM32 NEON tests |
@@ -133,6 +133,14 @@ The repository intentionally blocks or flags patterns that are easy to reintrodu
 - Keep CI fallback container images pinned by digest and covered by `tools/check_workflow_download_pins.sh`.
 - Keep workflow scripts defensive: pass untrusted context through environment variables or action inputs, not direct expression interpolation in `run:` blocks.
 - Keep analyzer and linter output actionable. Prefer fixing root causes over widening suppressions.
+- Keep a loop's running maximum or minimum as `running_max()`, `running_min()` or `running_maxf()`
+  (`tests/running_extrema.h`) in tests and tools, not as `m = fmax(m, v)` or `fmin()`. In the library, an
+  `fmax()`/`fmin()` loop reduction is kept only over values of the reduction's own width (a float peak of float
+  samples, not a double one). GCC 12.1 and 12.2 for AArch64, the compiler of Debian 12 and Raspberry Pi OS, stop with
+  an internal compiler error on such a reduction when the loop also handles a narrower type (GCC PR 108608), and
+  which loops crash depends on the target options and the optimization level. Equal widths are what the code
+  compiles with today, not a guarantee: the `GCC 12.2, Debian 12, aarch64` CI job, which builds native, portable,
+  fast-math with LTO, and SVE at `-O3` and `-O2` (`tools/ci_gcc_aarch64.sh`), is the check.
 - Compare computed floating-point values with a domain-appropriate tolerance. Exact
   reproducibility checks should compare object bytes; literal sentinel checks and
   IEEE NaN self-comparisons remain allowed. The Semgrep rule covers same-function

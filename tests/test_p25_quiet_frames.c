@@ -60,6 +60,7 @@
 #include "imbe4400_internal.h"
 #include "mbe_adaptive.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -503,7 +504,7 @@ static double
 peak(const float* x, int n) {
     double m = 0.0;
     for (int i = 0; i < n; ++i) {
-        m = fmax(m, fabs((double)x[i]));
+        m = running_max(m, fabs((double)x[i]));
     }
     return m;
 }

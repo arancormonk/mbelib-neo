@@ -37,6 +37,7 @@
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 #define NVOICE 6
 
@@ -607,7 +608,7 @@ static double
 rendered_phase_gap(const mbe_parms* state, const float phase[57]) {
     double gap = 0.0;
     for (int l = 1; l <= state->L; ++l) {
-        gap = fmax(gap, phase_distance((double)state->PHIl[l] - (double)state->PSIl[l], (double)phase[l]));
+        gap = running_max(gap, phase_distance((double)state->PHIl[l] - (double)state->PSIl[l], (double)phase[l]));
     }
     return gap;
 }
@@ -617,7 +618,7 @@ static double
 phase_gap(const float a[57], const float b[57], int L) {
     double gap = 0.0;
     for (int l = 1; l <= L; ++l) {
-        gap = fmax(gap, phase_distance((double)a[l], (double)b[l]));
+        gap = running_max(gap, phase_distance((double)a[l], (double)b[l]));
     }
     return gap;
 }
@@ -2497,7 +2498,7 @@ test_hard_tone_with_corrections(void) {
              * by a few ulps of the tone's peak. */
             float peak = 0.0f;
             for (int n = 80; n < 160; ++n) {
-                peak = fmaxf(peak, fabsf(want[0][n]));
+                peak = running_maxf(peak, fabsf(want[0][n]));
             }
             for (int n = 80; n < 160; ++n) {
                 if (fabsf(got[0][n] - want[0][n]) > 1e-5f * peak) {
@@ -2818,7 +2819,9 @@ test_tone_played_frequencies(void) {
         assert(has == played[i].has && first == played[i].first && second == played[i].second);
     }
     for (int index = 0; index < 256; ++index) {
-        float f1, f2;
+        /* Set first: the lookup may leave them unwritten for an index without a tone. */
+        float f1 = 0.0f;
+        float f2 = 0.0f;
         const int has = mbe_tone_dstar_played_steps(index, &first, &second);
         const int nominal = mbe_tone_lookup_dstar_freqs(index, &f1, &f2);
         assert(has == nominal);
@@ -3042,7 +3045,7 @@ static int
 rendered_matches(const float* out, const float* want, int n, int tolerant) {
     double peak = 0.0;
     for (int i = 0; i < n; ++i) {
-        peak = fmax(peak, fabs((double)want[i]));
+        peak = running_max(peak, fabs((double)want[i]));
     }
     const double bound = 8.0 * (double)FLT_EPSILON * peak;
     for (int i = 0; i < n; ++i) {
@@ -4634,7 +4637,7 @@ check_repeat_speech(const float out[160], const struct smoothing_case* c, const 
      * carries that bound in the share the speech still has. */
     double peak = 0.0;
     for (int n = 0; n < 80; ++n) {
-        peak = fmax(peak, fabs((double)speech[n]));
+        peak = running_max(peak, fabs((double)speech[n]));
     }
     const double speech_bound = K_LIBRARY_FAST_MATH ? 8.0 * (double)FLT_EPSILON * peak : 0.0;
     for (int n = 0; n < 160; ++n) {

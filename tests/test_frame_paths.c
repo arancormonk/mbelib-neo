@@ -16,6 +16,7 @@
 
 #include "mbe_quality_frames.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 #ifndef M_PI
 #define M_PI 3.14159265358979323846
@@ -868,7 +869,7 @@ static int
 samples_match_reference(const float* out, const float* want, size_t count, int tolerant) {
     double peak = 0.0;
     for (size_t i = 0; i < count; ++i) {
-        peak = fmax(peak, fabs((double)want[i]));
+        peak = running_max(peak, fabs((double)want[i]));
     }
     const double bound = 1e-5 * (1.0 + peak);
     for (size_t i = 0; i < count; ++i) {

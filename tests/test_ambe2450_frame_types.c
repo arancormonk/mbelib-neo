@@ -37,6 +37,7 @@
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 /* Bit positions of quantizer values b0..b8 in the 49-bit parameter vector. */
 static const int k_b0_bits[] = {0, 1, 2, 3, 37, 38, 39};
@@ -174,7 +175,7 @@ static double
 peak_of(const float* x, int n) {
     double m = 0.0;
     for (int i = 0; i < n; ++i) {
-        m = fmax(m, fabs((double)x[i]));
+        m = running_max(m, fabs((double)x[i]));
     }
     return m;
 }
@@ -404,7 +405,7 @@ static float
 peak_abs(const float* x) {
     float m = 0.0f;
     for (int i = 0; i < 160; ++i) {
-        m = fmaxf(m, fabsf(x[i]));
+        m = running_maxf(m, fabsf(x[i]));
     }
     return m;
 }
@@ -3751,7 +3752,7 @@ test_train_through_row17(void) {
              * the first new pulse. */
             double before_first = 0.0;
             for (int n = 0; (double)n < want_first && n < 160; ++n) {
-                before_first = fmax(before_first, fabs((double)s.out[n] - (double)dropped.out[n]));
+                before_first = running_max(before_first, fabs((double)s.out[n] - (double)dropped.out[n]));
             }
             if (k_after_mid_voiced[t] && !muted) {
                 assert(before_first > 1.0);

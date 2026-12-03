@@ -22,6 +22,7 @@
 #include "ambe3600x2450_internal.h"
 #include "ambe_encoder.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 struct codec {
     const char* name;
@@ -214,7 +215,7 @@ test_model_is_decoder(const struct codec* c) {
                     printf("%s model: L %d, harmonic %d is not finite\n", c->name, L, l);
                     return 1;
                 }
-                worst = fmax(worst, difference);
+                worst = running_max(worst, difference);
             }
         }
     }

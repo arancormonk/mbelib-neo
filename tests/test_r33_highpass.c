@@ -53,6 +53,7 @@
 #include "mbe_tone.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 /* The input bound, 2^100 (MBE_HIGHPASS_INPUT_BOUND_BITS). */
 #define X_BOUND 1267650600228229401496703205376.0
@@ -176,7 +177,7 @@ static double
 peak(const float* x, int n) {
     double m = 0.0;
     for (int i = 0; i < n; ++i) {
-        m = fmax(m, fabs((double)x[i]));
+        m = running_max(m, fabs((double)x[i]));
     }
     return m;
 }
@@ -413,7 +414,7 @@ test_filter_across_frames(void) {
     double in_peak = 0.0;
     for (int n = 0; n < 320; ++n) {
         want[n] = oracle_step(&o, (double)x[n]);
-        in_peak = fmax(in_peak, fabs((double)x[n]));
+        in_peak = running_max(in_peak, fabs((double)x[n]));
     }
     memcpy(y, x, sizeof(y));
     mbe_parms cur, prev, enh;
@@ -438,7 +439,7 @@ test_filter_across_frames(void) {
         const double ulp = (double)nextafterf(rounded, INFINITY) - (double)rounded;
         const double bound = (2.0 * ulp) + (1e-9 * in_peak);
         assert(fabs((double)y[n] - want[n]) <= bound);
-        worst = fmax(worst, fabs((double)y[n] - want[n]));
+        worst = running_max(worst, fabs((double)y[n] - want[n]));
     }
     /* The second frame started from rest instead would not be the oracle's. */
     float fresh[160];
@@ -495,7 +496,7 @@ test_stored_delays(void) {
         free_response(delta[0], delta[1], delta[2], response, 320);
         double response_peak = 0.0;
         for (int n = 0; n < 320; ++n) {
-            response_peak = fmax(response_peak, fabs(response[n]));
+            response_peak = running_max(response_peak, fabs(response[n]));
         }
         for (int f = 0; f < 2; ++f) {
             float out_a[160], out_b[160];
@@ -979,7 +980,7 @@ test_tones_from_reset(void) {
     double ring_peak = 0.0;
     for (int n = 0; n < 160; ++n) {
         assert(fabs((double)second[n] - (double)full_scale(want[n] + ring[n])) <= 1e-5 * 4681.0);
-        ring_peak = fmax(ring_peak, fabs((double)ring[n]));
+        ring_peak = running_max(ring_peak, fabs((double)ring[n]));
     }
     /* A twin whose delays were lost (zeroed) plays the second frame otherwise. */
     struct stream lost = at;

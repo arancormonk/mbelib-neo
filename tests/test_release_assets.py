@@ -146,6 +146,29 @@ class Recovery(unittest.TestCase):
         jobs = [{"name": name, "conclusion": "success"} for name in recovery.tag_checks("2.6.9")]
         recovery.validate_run(run, jobs, "v2.6.9", self.commit, rebuild=True)
         recovery.validate_run(run, jobs, "v2.6.9", self.commit, aur_only=True)
+    def test_recovery_requires_the_aarch64_gcc_checks_from_the_release_that_has_them(self):
+        aarch64 = {
+            "linux • Release • ctest (GCC 12.2, Debian 12, aarch64)",
+            "linux • Release • ctest (GCC 11.4, Ubuntu 22.04, aarch64)",
+        }
+        self.assertTrue(aarch64.isdisjoint(recovery.tag_checks("2.6.14")))
+        self.assertLessEqual(aarch64, recovery.tag_checks("2.6.15"))
+        self.assertLessEqual(aarch64, recovery.tag_checks("3.0.0"))
+        run = {**self.run, "head_branch": "v2.6.15"}
+        jobs = [{"name": name, "conclusion": "success"} for name in recovery.tag_checks("2.6.15")]
+        for name in sorted(aarch64):
+            for options in ({"rebuild": True}, {"aur_only": True}):
+                with self.subTest(name=name, options=options):
+                    recovery.validate_run(run, jobs, "v2.6.15", self.commit, **options)
+                    without = [j for j in jobs if j["name"] != name]
+                    with self.assertRaisesRegex(ValueError, "lacks successful"):
+                        recovery.validate_run(run, without, "v2.6.15", self.commit, **options)
+        # 2.6.14's tag run had no AArch64 GCC jobs and stays recoverable without them.
+        run = {**self.run, "head_branch": "v2.6.14"}
+        jobs = [{"name": name, "conclusion": "success"} for name in recovery.tag_checks("2.6.14")]
+        recovery.validate_run(run, jobs, "v2.6.14", self.commit, rebuild=True)
+        recovery.validate_run(run, jobs, "v2.6.14", self.commit, aur_only=True)
+
     def test_rebuild_identity_requires_reviewed_main_workflow(self):
         run = {"event": "workflow_dispatch", "head_branch": "main", "path": recovery.WORKFLOW, "head_sha": "b" * 40}
         with patch.object(recovery, "gh_json", side_effect=[run, {"status": "ahead"}]):

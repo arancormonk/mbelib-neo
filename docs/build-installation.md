@@ -153,6 +153,24 @@ SSE2 code generation and requires an SSE2-capable CPU. Leave the option OFF for
 baseline i386 portability. Measure scalar and SIMD performance on your own core
 with a representative workload before choosing a configuration.
 
+### AArch64 with the distributions' GCC
+
+From 2.6.15 the library and its tests build with the GCC that Debian 12 and
+Raspberry Pi OS ship for AArch64 (12.2) and with Ubuntu 22.04's (11.4); CI
+builds and tests both on an Arm runner. In 2.6.14, and in the library since
+2.4.0, a Release build (`-O3`) stops with an internal compiler error under GCC
+12.1 and 12.2 (GCC PR 108608, fixed in 12.3), and the tests of 2.6.13 and
+2.6.14 do not build with GCC 11.4 for AArch64.
+
+SVE builds with GCC 12.2 or 12.3 are not supported: those compilers generate
+wrong code for parts of the AMBE encoders when SVE is enabled (#250). GCC
+12.4.0, 13.3.0 and 14.2.0 were checked and do not; GCC 13.1 and 13.2 predate
+the upstream fix of one of the two. A build without SVE is not affected, but
+note that a Release-like build tunes for the host by default: on a host with
+SVE (Neoverse N2, V1 or V2, for example) `MBELIB_ENABLE_NATIVE` enables it.
+Raspberry Pi boards have no SVE. With GCC 12.2 or 12.3 on an SVE host,
+configure with `-DMBELIB_ENABLE_NATIVE=OFF` and no SVE option of your own.
+
 ## Debug Information
 
 The install rules do not strip binaries. If users request debug information

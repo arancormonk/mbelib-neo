@@ -15,6 +15,7 @@
 #include "mbe_adaptive.h"
 #include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 static void
 test_generator(void) {
@@ -377,7 +378,7 @@ test_dvsi_subframes_match_equations(mbe_fft_plan* plan) {
     reference_subframe(noise + 80, &own_uncut, own_out);
     double moved = 0.0;
     for (int n = 0; n < 160; ++n) {
-        moved = fmax(moved, fabs((double)output[n] - mid_out[n] - ((n >= 80) ? own_out[n - 80] : 0.0)));
+        moved = running_max(moved, fabs((double)output[n] - mid_out[n] - ((n >= 80) ? own_out[n - 80] : 0.0)));
     }
     assert(moved > 1.0);
     /* A corner exactly at a bin's centre keeps that bin: at 62.5 Hz bin 2 and
@@ -406,7 +407,8 @@ test_dvsi_subframes_match_equations(mbe_fft_plan* plan) {
         double edge_moved = 0.0;
         for (int n = 0; n < 160; ++n) {
             const double expected = mid_out[n] + ((n >= 80) ? own_out[n - 80] : 0.0);
-            edge_moved = fmax(edge_moved, fabs((double)output[n] - expected) / (0.01 + (2.0e-4 * fabs(expected))));
+            edge_moved =
+                running_max(edge_moved, fabs((double)output[n] - expected) / (0.01 + (2.0e-4 * fabs(expected))));
         }
         assert(edge_moved > 4.0);
     }
@@ -463,7 +465,7 @@ test_ratio_subframes_match_equations(mbe_fft_plan* plan) {
         reference_subframe(noise + 80, &own_dvsi, own_out);
         double moved = 0.0;
         for (int n = 0; n < 160; ++n) {
-            moved = fmax(moved, fabs((double)output[n] - mid_out[n] - ((n >= 80) ? own_out[n - 80] : 0.0)));
+            moved = running_max(moved, fabs((double)output[n] - mid_out[n] - ((n >= 80) ? own_out[n - 80] : 0.0)));
         }
         assert(moved > 1.0);
     }

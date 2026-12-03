@@ -15,6 +15,7 @@
 #include "mbe_ecc.h"
 #include "mbe_tone.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
 
 static void*
 codec_alloc(void) {
@@ -848,7 +849,7 @@ test_progress_over_the_knee_on_own_histories(void* enc) {
             for (int f = 3; f + 1 < TONE_FRAMES; f++) {
                 if (r.b0[f] == b0 && r.bands[f] == b1 && r.b0[f + 1] == b0) {
                     taken++;
-                    least = fmin(least, r.mean[f] + 1.73);
+                    least = running_min(least, r.mean[f] + 1.73);
                     fails += !(r.mean[f] >= -1.73 + 0.5);
                 }
             }
