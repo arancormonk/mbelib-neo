@@ -463,6 +463,104 @@ jobs:
             ctest --test-dir /work/build --output-on-failure --parallel "$(nproc)"
           '
 
+  # The distributions' own GCC on AArch64. GCC 12.1 and 12.2 (Debian 12 and
+  # Raspberry Pi OS) crash compiling an fmax()/fmin() loop reduction whose loop
+  # also handles a narrower type (GCC PR 108608); which loops crash depends on
+  # the target options and the optimization level, so tools/ci_gcc_aarch64.sh
+  # builds native, portable, fast-math with LTO, and SVE at -O3 and at -O2.
+  # The SVE builds are not tested: GCC 12.2 and 12.3 generate wrong code for
+  # SVE, an unsupported combination (#250).
+  # GCC 11 (Ubuntu 22.04) diagnoses -Wmaybe-uninitialized on AArch64 where x86
+  # does not. The script checks the compiler, the options of named units and
+  # that named tests ran and passed.
+  consumer-release-gcc-aarch64:
+    needs: [changes, format-check, clang-tidy, cppcheck, lizard, scan-build, semgrep]
+    if: >-
+      !cancelled() &&
+      (needs.format-check.result == 'success' || needs.format-check.result == 'skipped') &&
+      (needs.clang-tidy.result == 'success' || needs.clang-tidy.result == 'skipped') &&
+      (needs.cppcheck.result == 'success' || needs.cppcheck.result == 'skipped') &&
+      (needs.lizard.result == 'success' || needs.lizard.result == 'skipped') &&
+      (needs.scan-build.result == 'success' || needs.scan-build.result == 'skipped') &&
+      (needs.semgrep.result == 'success' || needs.semgrep.result == 'skipped')
+    name: linux • Release • ctest (GCC ${{ matrix.gcc }}, ${{ matrix.distro }}, aarch64)
+    runs-on: ubuntu-24.04-arm
+    concurrency:
+      group: ${{ matrix.ci_group }}
+      cancel-in-progress: false
+      queue: max
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - gcc: "12.2"
+            distro: Debian 12
+            gcc_version: 12.2.0
+            plan: full
+            image_var: DEBIAN_12_ARM64_IMAGE
+            ci_group: ci-worker-05
+          - gcc: "11.4"
+            distro: Ubuntu 22.04
+            gcc_version: 11.4.0
+            plan: release
+            image_var: UBUNTU_2204_ARM64_IMAGE
+            ci_group: ci-worker-06
+    env:
+      CI_RUN_CHECK: ${{ needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false' }}
+    steps:
+      # Expand every matrix entry so required checks retain their exact names.
+      - name: No relevant changes
+        if: env.CI_RUN_CHECK != 'true'
+        run: echo "No relevant changes for this check."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: env.CI_RUN_CHECK == 'true'
+      - name: Check Docker Hub credentials
+        id: dockerhub
+        if: env.CI_RUN_CHECK == 'true'
+        # Dependabot and fork PRs get no Docker Hub secrets. The login is then skipped
+        # and the pull goes out anonymously.
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        run: |
+          if [ -n "$DOCKERHUB_USERNAME" ] && [ -n "$DOCKERHUB_TOKEN" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "Docker Hub secrets are not set for this run; pulling anonymously."
+          fi
+      - name: Login to Docker Hub (optional)
+        # The distribution image below is pulled with `docker` inside a step, so it
+        # needs a login of its own.
+        if: env.CI_RUN_CHECK == 'true' && steps.dockerhub.outputs.available == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550
+        continue-on-error: true
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+        with:
+          username: ${{ env.DOCKERHUB_USERNAME }}
+          password: ${{ env.DOCKERHUB_TOKEN }}
+      - name: Build and test (GCC ${{ matrix.gcc }}, ${{ matrix.distro }})
+        if: env.CI_RUN_CHECK == 'true'
+        env:
+          GCC_VERSION: ${{ matrix.gcc_version }}
+          PLAN: ${{ matrix.plan }}
+          IMAGE_VAR: ${{ matrix.image_var }}
+        run: |
+          set -euo pipefail
+          source tools/ci-dependency-pins.env
+          image=${!IMAGE_VAR}
+          docker run --rm -v "$PWD:/src:ro" -e GCC_VERSION -e PLAN "$image" bash -euc '
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update -qq
+            apt-get install -y -qq --no-install-recommends build-essential ca-certificates cmake git ninja-build \
+              python3 > /dev/null
+            cp -a /src /work
+            /work/tools/ci_gcc_aarch64.sh "$GCC_VERSION" "$PLAN" /work /work/ci
+          '
+
   # The same suite built by a current Clang, the macOS toolchain's compiler
   # family, which treats fast-math more aggressively than GCC or Ubuntu's Clang:
   # it folds bit tests on floats it computed or took as arguments (an
@@ -1722,7 +1820,7 @@ jobs:
 
   package-release:
     name: package release (${{ matrix.os }})
-    needs: [validate-release-tag, build-test, clang-release-linux, cross-arm32, sanitize-linux, install-and-consume, install-and-consume-win, optimized-v3-ctest, optimized-v3-ctest-clang, consumer-release-gcc, consumer-release-musl, consumer-release-gcc9, lto-link-v4, dispatch-debug]
+    needs: [validate-release-tag, build-test, clang-release-linux, cross-arm32, sanitize-linux, install-and-consume, install-and-consume-win, optimized-v3-ctest, optimized-v3-ctest-clang, consumer-release-gcc, consumer-release-musl, consumer-release-gcc9, consumer-release-gcc-aarch64, lto-link-v4, dispatch-debug]
     # The PR-only classifier is skipped on tags. Explicit result checks avoid
     # success() propagating that skip through otherwise successful native jobs.
     if: >-
@@ -1732,7 +1830,7 @@ jobs:
       needs.install-and-consume.result == 'success' && needs.install-and-consume-win.result == 'success' &&
       needs.optimized-v3-ctest.result == 'success' && needs.optimized-v3-ctest-clang.result == 'success' &&
       needs.consumer-release-gcc.result == 'success' && needs.consumer-release-musl.result == 'success' &&
-      needs.consumer-release-gcc9.result == 'success' &&
+      needs.consumer-release-gcc9.result == 'success' && needs.consumer-release-gcc-aarch64.result == 'success' &&
       needs.lto-link-v4.result == 'success' && needs.dispatch-debug.result == 'success' &&
       (startsWith(github.ref, 'refs/tags/v') ||
        (github.event_name == 'workflow_dispatch' && inputs.rebuild_packages))
