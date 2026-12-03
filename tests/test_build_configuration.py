@@ -57,7 +57,14 @@ the parent build's PFFFT sources, and the generated compile commands are read
       compiler command with flags of its own (an argument in
       CMAKE_C_COMPILER_ARG1 that begins with '-'); a launcher and its
       compiler ("ccache clang") are forwarded.
+  (n) off Windows, an argument with a colon added to the compiler command
+      (a definition, -DMBELIB_COLON_PROBE=a:b) reaches the library's compile
+      command as one argument, and from CMake 3.25 one with an escaped
+      semicolon (-DMBELIB_SEMICOLON_PROBE=a\\;b) too.
 
+The parent's compiler command (a launcher or arguments, CMAKE_C_COMPILER_ARG1)
+is forwarded to every nested configure, with any argument a scenario adds after
+it: as CMAKE_C_COMPILER_ARG1 from CMake 3.25, as the configure's CC before.
 The parent's CMAKE_OSX_ARCHITECTURES is forwarded to every nested configure,
 so an x86_64 build on Apple Silicon keeps its target and baseline ISA option.
 
@@ -212,31 +219,53 @@ def check_rules(args):
             check("-muse-unaligned-vector-move" in result["WHY"], f"compose {variables} says why: {result['WHY']!r}")
 
 
-def configure(args, build, generator, *options, source=None):
+def cmake_version(args):
+    if not hasattr(args, "cmake_version"):
+        out = subprocess.run([args.cmake, "--version"], capture_output=True, text=True, check=True, timeout=60,
+                             env=ENV).stdout
+        match = re.search(r"version (\d+)\.(\d+)", out)
+        args.cmake_version = (int(match.group(1)), int(match.group(2))) if match else (0, 0)
+    return args.cmake_version
+
+
+def configure(args, build, generator, *options, source=None, compiler_args=()):
+    # CC can be a launcher ("ccache gcc") or carry arguments ("gcc -pipe");
+    # CMake keeps the rest of that command in ARG1. A command with arguments
+    # (the parent's, then compiler_args) reaches the nested configure as
+    # CMAKE_C_COMPILER_ARG1 beside CMAKE_C_COMPILER from CMake 3.25, as
+    # written. CMake 3.20 to 3.22 ignore an ARG1 set that way (3.23 and 3.24
+    # were not tried), so there it goes as the nested configure's CC, as a
+    # user gives it: an argument with an escaped semicolon is then not
+    # forwarded as written. A CMAKE_C_COMPILER list would split it at colons.
+    tail = " ".join(part for part in (args.c_compiler_arg1.strip(), *compiler_args) if part)
+    env = ENV
     command = [
         args.cmake, "-S", source or args.source, "-B", str(build), "-G", generator,
         f"-DCMAKE_MAKE_PROGRAM={args.ninja}",
-        f"-DCMAKE_C_COMPILER={args.c_compiler}",
         f"-DFETCHCONTENT_SOURCE_DIR_MBELIB_PFFFT={args.pffft_source}",
         "-DFETCHCONTENT_FULLY_DISCONNECTED=ON",
     ]
+    if tail and cmake_version(args) < (3, 25):
+        # The executable is quoted, as CMake's CC parser takes a path with a
+        # space only quoted; the arguments stay as written.
+        env = {**ENV, "CC": f'"{args.c_compiler}" {tail}'}
+    else:
+        command.append(f"-DCMAKE_C_COMPILER={args.c_compiler}")
+        if tail:
+            command.append(f"-DCMAKE_C_COMPILER_ARG1= {tail}")
     # The examples stay off unless a scenario asks for them (CMake keeps the
     # first of two -D settings of one variable).
     if not any(option.startswith("-DMBELIB_BUILD_EXAMPLES=") for option in options):
         command.append("-DMBELIB_BUILD_EXAMPLES=OFF")
-    # CC can be a launcher ("ccache gcc") or carry arguments ("gcc -pipe");
-    # CMake keeps the rest of that command in ARG1.
-    if args.c_compiler_arg1.strip():
-        command.append(f"-DCMAKE_C_COMPILER_ARG1={args.c_compiler_arg1}")
     # The parent's macOS architectures (x86_64 on Apple Silicon) pick the
     # target the baseline ISA option was chosen for.
     if args.osx_architectures:
         command.append(f"-DCMAKE_OSX_ARCHITECTURES={args.osx_architectures.replace(',', ';')}")
     command += options
-    result = subprocess.run(command, capture_output=True, text=True, timeout=600, env=ENV)
+    result = subprocess.run(command, capture_output=True, text=True, timeout=600, env=env)
     log = result.stdout + result.stderr
     if result.returncode != 0:
-        sys.exit(f"configure failed: {' '.join(command)}\n{log}")
+        sys.exit(f"configure failed: {' '.join(command)} (CC={env.get('CC', '')!r})\n{log}")
     return log
 
 
@@ -464,9 +493,10 @@ def scenario_release(args, work):
     return flag
 
 
-def scenario_no_native(args, work, flag, name, *options, requested=""):
+def scenario_no_native(args, work, flag, name, *options, requested="", compiler_args=()):
     build = work / re.sub(r"\W+", "-", name)
-    log = configure(args, build, "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=OFF", *options)
+    log = configure(args, build, "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=OFF", *options,
+                    compiler_args=compiler_args)
     check(native_flags_of(log) is None, f"{name}: configure reports no native flag")
     if flag:
         # The user may request the very option tuning would add (/arch:AVX on
@@ -475,6 +505,32 @@ def scenario_no_native(args, work, flag, name, *options, requested=""):
         count = library_tokens(args, build).count(flag)
         check(count == expected, f"{name}: library compiles with {flag} {count} times, as requested ({expected})")
     return build, log
+
+
+def scenario_compiler_arguments(args, work):
+    """(n) An argument of the compiler command reaches a nested build unchanged."""
+    # A definition, which every GNU-style compiler accepts in CMake's
+    # compile-only compiler check, unlike a linker option under -Werror.
+    if sys.platform == "win32" or args.user_isa.startswith("/"):
+        print("note: no GNU-style compiler command here; (n) skipped")
+        return
+    argument = "-DMBELIB_COLON_PROBE=/opt/mbelib-a:/opt/mbelib-b"
+    build = work / "n-compiler-arguments"
+    configure(args, build, "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=OFF",
+              compiler_args=(argument,))
+    tokens = library_tokens(args, build)
+    check(argument in tokens, "(n) a compiler argument with a colon reaches the library's compile command intact")
+    check("/opt/mbelib-b" not in tokens and "-DMBELIB_COLON_PROBE=/opt/mbelib-a" not in tokens,
+          "(n) the argument is not split")
+    if cmake_version(args) < (3, 25):
+        print("note: CMake before 3.25 takes the arguments from CC; (n) escaped-semicolon check skipped")
+        return
+    build = work / "n-semicolon"
+    configure(args, build, "Ninja", "-DCMAKE_BUILD_TYPE=Release", "-DMBELIB_BUILD_TESTS=OFF",
+              compiler_args=("-DMBELIB_SEMICOLON_PROBE=a\\;b",))
+    tokens = library_tokens(args, build)
+    check("-DMBELIB_SEMICOLON_PROBE=a;b" in tokens,
+          "(n) a compiler argument with an escaped semicolon reaches the library's compile command as one argument")
 
 
 def scenario_native_warning(args, work, flag):
@@ -714,8 +770,7 @@ def main():
             scenario_no_native(args, work, flag, "(c) user target ISA", f"-DCMAKE_C_FLAGS={args.user_isa}",
                                requested=args.user_isa)
             scenario_no_native(args, work, flag, "(c) ISA in the compiler command",
-                               f"-DCMAKE_C_COMPILER_ARG1={args.c_compiler_arg1} {args.user_isa}",
-                               requested=args.user_isa)
+                               compiler_args=(args.user_isa,), requested=args.user_isa)
         else:
             print("note: no known baseline target ISA option for this compiler; (c) skipped")
         build, log = scenario_no_native(args, work, flag, "(d) MBELIB_ENABLE_NATIVE=OFF",
@@ -729,6 +784,7 @@ def main():
         scenario_dialect_and_excess_precision(args, work)
         scenario_relwithdebinfo_build(args, work)
         scenario_wide_evaluation(args, *compiler_id(work / "a"))
+        scenario_compiler_arguments(args, work)
     return 0
 
 
