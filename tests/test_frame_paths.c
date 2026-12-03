@@ -423,8 +423,10 @@ assert_same_result(const mbe_process_result* hard, const mbe_process_result* oth
 
 static void
 assert_decoded_fixture(enum fixture_mode mode, const char* frame, const char* expected, int c0, int protected, int c4) {
+    /* Each decode starts on a buffer of no bits, so that the comparison shows it wrote every one. */
     char data[88];
     mbe_process_result hard, soft;
+    memset(data, 2, sizeof(data));
     int ret = decode_fixture(mode, frame, data, &hard, 0);
     assert_result_total(&hard, ret);
     assert(ret == c0 + protected);
@@ -435,6 +437,7 @@ assert_decoded_fixture(enum fixture_mode mode, const char* frame, const char* ex
            == (MBE_PROCESS_FLAG_C0_VALID | (mode <= IMBE7100 ? MBE_PROCESS_FLAG_C4_VALID : 0u)
                | (mode == IMBE7100 ? MBE_PROCESS_FLAG_PROVOICE : 0u)));
     assert(memcmp(data, expected, fixture_modes[mode].data_count) == 0);
+    memset(data, 2, sizeof(data));
     ret = decode_fixture(mode, frame, data, &soft, 1);
     assert_result_total(&soft, ret);
     assert_same_result(&hard, &soft, 1);
@@ -516,6 +519,54 @@ test_fixture_ecc(void) {
                     }
                     assert_decoded_fixture((enum fixture_mode)mode, damaged, data, row == 0 ? errors : 0,
                                            row != 0 ? errors : 0, mode <= IMBE7100 && row == 4);
+                }
+            }
+        }
+    }
+}
+
+/*
+ * Every pattern of two and of three bit errors in each Golay (23,12) vector of
+ * a P25 frame decodes to the parameter bits that were sent, by hard decisions
+ * and by fully reliable soft ones (test_fixture_ecc() holds the single
+ * errors). The frame comes from the public encoder. An error in c1..c3 is a
+ * flip of a modulated bit, which the demodulation leaves at its place. The
+ * counts are those the library reports for these vectors, the corrected data
+ * bits (columns 11 to 22). Three errors are what the code is sure to correct
+ * by hard decisions, and by soft ones that are all equally reliable, so this
+ * is every pattern within that radius; what the soft decoder recovers beyond
+ * it from unequal reliabilities is test_ecc's.
+ *
+ * With hard decisions DVSI's decoder often does not play a frame of its P25
+ * test vectors as sent when one of the frame's Golay vectors holds exactly two
+ * bit errors; this library does not follow it there (docs/dvsi-parity.md,
+ * "December 2026: P25 under channel errors").
+ */
+static void
+test_imbe7200_golay_error_patterns(void) {
+    /* The damaged frame is one object of 8 x 23 bits, as the decoders read it. */
+    char data[88], frame[8][23], damaged[184];
+    for (unsigned tag = 0; tag < 3; ++tag) {
+        tagged_data(data, sizeof(data), 0x25u + tag);
+        const int status = mbe_encodeImbe7200x4400Frame(data, frame);
+        assert_status_ok(status);
+        for (size_t row = 0; row < 4; ++row) {
+            char* const vector = damaged + (row * 23u);
+            for (size_t a = 0; a < 23; ++a) {
+                for (size_t b = a + 1; b < 23; ++b) {
+                    /* c == b: the pair alone; c > b: the triple. */
+                    for (size_t c = b; c < 23; ++c) {
+                        memcpy(damaged, frame, sizeof(damaged));
+                        vector[a] ^= 1;
+                        vector[b] ^= 1;
+                        int errors = (a >= 11) + (b >= 11);
+                        if (c > b) {
+                            vector[c] ^= 1;
+                            errors += (c >= 11);
+                        }
+                        assert_decoded_fixture(IMBE7200, damaged, data, row == 0 ? errors : 0, row != 0 ? errors : 0,
+                                               0);
+                    }
                 }
             }
         }
@@ -1427,6 +1478,7 @@ main(void) {
     test_imbe7100_frame_paths();
     test_fixture_validation();
     test_fixture_ecc();
+    test_imbe7200_golay_error_patterns();
     test_imbe7200_equivalence();
     test_imbe7100_equivalence();
     test_ambe2450_equivalence();
