@@ -853,6 +853,70 @@ def frame_lsd(decoded, reference, lag, gain):
     return [total / n if n else None for total, n in zip(sums, counts)]
 
 
+def frames_with_spectrum(samples):
+    """Per frame of a signal of `samples` samples, whether frame_lsd() centres a spectrum in it at lag 0: its
+    256-sample windows start every 80 samples, so the last frame of a recording of a whole number of frames holds
+    none (one that ends inside a further frame can give its last whole frame a window)."""
+    count = samples // FRAME
+    held = [False] * count
+    for position in range(0, samples - 255, 80):
+        frame = (position + 128) // FRAME
+        if frame < count:
+            held[frame] = True
+    return held
+
+
+# What clean_distance_metrics() reports for a channel-error vector, as channel.<hd|sd>.<key> in the gates.
+CLEAN_DISTANCE_KEYS = ("own_clean_lsd_db", "dvsi_clean_lsd_db", "own_over_3db", "own_over_6db", "dvsi_over_3db",
+                       "dvsi_over_6db", "clean_lsd_coverage")
+
+
+def clean_distance_metrics(dvsi_clean, dvsi_errored, ours_clean, ours_errored):
+    """How far the channel errors move each decoder from its own decode of the clean bits.
+
+    Two per-frame distances by frame_lsd() at lag 0 and unit gain: our decode of the errored bits from our decode
+    of the clean bits (own_), and DVSI's decode of the errored bits from DVSI's decode of the clean bits (dvsi_).
+    Neither takes the other decoder's errored output as its reference, which a decoder that handles errors badly
+    would make a poor one. Both are taken over DVSI's clean recording and no further: our clean decode is cut to
+    its length, and frame_lsd()'s windows never reach past their reference, so the two distances have the same
+    windows and each spectral floor comes from a whole clean decode. The frames are the loud frames of that
+    recording that hold a spectrum's centre (frames_with_spectrum()); muted frames are among them. Per prefix:
+    the mean over those frames (`_clean_lsd_db`) and the share of them strictly over 3 dB and over 6 dB
+    (`_over_3db`, `_over_6db`, from 0 to 1).
+
+    A vector is measured in full or not at all. `clean_lsd_coverage` is 1 when it is, and 0, with the six others
+    None, when one of the other three signals stops short of DVSI's clean recording or a loud frame has no finite
+    value in one of the distances: a decode cut short is never scored on the frames it kept. All seven are None
+    when the recording has no loud frame with a spectrum.
+    """
+    import numpy as np
+
+    clean = np.asarray(dvsi_clean, dtype=np.float64)
+    span = len(clean)
+    centred = frames_with_spectrum(span)
+    frames = [f for f in range(span // FRAME)
+              if centred[f] and float(np.sum(clean[f * FRAME:(f + 1) * FRAME] ** 2)) >= LOUD_FRAME_ENERGY]
+    metrics = dict.fromkeys(CLEAN_DISTANCE_KEYS)
+    if not frames:
+        return metrics
+    metrics["clean_lsd_coverage"] = 0.0
+    if min(len(dvsi_errored), len(ours_clean), len(ours_errored)) < span:
+        return metrics
+    measured = {}
+    for prefix, errored, reference in (("own", ours_errored, ours_clean[:span]), ("dvsi", dvsi_errored, clean)):
+        values = frame_lsd(errored, reference, 0, 1.0)
+        distances = [values[f] for f in frames]
+        if any(d is None or not math.isfinite(d) for d in distances):
+            return metrics
+        measured[prefix] = distances
+    for prefix, distances in measured.items():
+        metrics[f"{prefix}_clean_lsd_db"] = sum(distances) / len(distances)
+        for threshold in (3, 6):
+            metrics[f"{prefix}_over_{threshold}db"] = sum(1 for d in distances if d > threshold) / len(distances)
+    metrics["clean_lsd_coverage"] = 1.0
+    return metrics
+
+
 def finite_pair(value, previous):
     """Whether two measurements and their difference are finite numbers."""
     try:
@@ -933,25 +997,33 @@ def channel_lsd(*runs):
     return [sum(run["frames"]["lsd"][g] for g in chosen) / len(chosen) for run in runs], coverage
 
 
+def channel_clean_decode(work, mode):
+    """Where channel_reference() leaves our decode of dam's clean bits."""
+    return Path(f"{work / f'{mode}_channel_dam'}_ours.wav")
+
+
 @functools.lru_cache(maxsize=None)
 def channel_reference(tools, vectors, mode, work, lag):
     """(lag, gain, alignment correlation) aligning and level-matching our decodes of dam's bits with
-    DVSI's, from the clean bits; `lag` fixes the lag when not None."""
+    DVSI's, from the clean bits; `lag` fixes the lag when not None. Our decode of the clean bits stays in
+    channel_clean_decode()."""
     codec = MODES[mode]
     base = work / f"{mode}_channel_dam"
     dvsi_pcm = Path(f"{base}_dvsi.raw")
     shutil.copyfile(vectors / mode / "dam.pcm", dvsi_pcm)
     run([tools / "mbe_quality_reframe", "--codec", codec, "--from-dvsi", vectors / mode / "dam.bit",
          "--out", f"{base}.frames"])
-    run([tools / "mbe_quality_eval", "--codec", codec, "--frames", f"{base}.frames", "--out", f"{base}_ours.wav"])
-    run([tools / "mbe_quality_eval", "--decoded", f"{base}_ours.wav", "--ref", dvsi_pcm,
+    run([tools / "mbe_quality_eval", "--codec", codec, "--frames", f"{base}.frames", "--out",
+         channel_clean_decode(work, mode)])
+    run([tools / "mbe_quality_eval", "--decoded", channel_clean_decode(work, mode), "--ref", dvsi_pcm,
          "--json", f"{base}_vs_dvsi.json"] + lag_option({"clean": lag}, "clean"))
     versus = aligned(load_json(f"{base}_vs_dvsi.json"), f"{base.name}_vs_dvsi")
     return versus["lag_samples"], 10.0 ** (-versus["level_offset_db"] / 20.0), versus["alignment_corr"]
 
 
 def score_channel_vector(tools, vectors, mode, name, work, lags=None):
-    """Our decode of one of dam's channel-error vectors against DVSI's decode of the same bits."""
+    """Our decode of one of dam's channel-error vectors against DVSI's decode of the same bits, and each of the
+    two against its own decoder's decode of the clean bits (clean_distance_metrics())."""
     codec = MODES[mode]
     kind = name.rsplit("_", 1)[1]
     lag, gain, corr = channel_reference(tools, vectors, mode, work, (lags or {}).get("clean_vs_dvsi"))
@@ -961,17 +1033,20 @@ def score_channel_vector(tools, vectors, mode, name, work, lags=None):
     run([tools / "mbe_quality_eval", "--codec", codec, "--frames", f"{base}.frames", "--out", f"{base}_ours.wav",
          "--params", f"{base}_ours.jsonl"] + (["--soft"] if kind == "sd" else []))
     records = load_records(f"{base}_ours.jsonl")
-    dvsi_errored = read_pcm(vectors / mode / f"{name}.pcm")
-    loud, dvsi_muted = channel_frames(read_pcm(vectors / mode / "dam.pcm"), dvsi_errored)
+    dvsi_clean, dvsi_errored = read_pcm(vectors / mode / "dam.pcm"), read_pcm(vectors / mode / f"{name}.pcm")
+    ours_errored = read_pcm(f"{base}_ours.wav")
+    loud, dvsi_muted = channel_frames(dvsi_clean, dvsi_errored)
     muted = [bool(record["flags"] & MUTE_FLAG) for record in records]
     metrics = mute_metrics(loud, dvsi_muted, muted)
     metrics["repeat_rate"] = sum(1 for r in records if r["flags"] & REPEAT_FLAG) / len(records) if records else None
     metrics["errors_per_frame"] = mean([record["errors"] for record in records])
+    metrics.update(clean_distance_metrics(dvsi_clean, dvsi_errored, read_pcm(channel_clean_decode(work, mode)),
+                                          ours_errored))
     return {"mode": mode, "name": name, "partition": "channel", "kind": kind, "channel": metrics,
             "lags": {"clean_vs_dvsi": lag}, "alignment": {"clean_vs_dvsi": corr},
             "pcm_sha256": pcm_sha256(f"{base}_ours.wav"),
             "frames": {"loud": loud, "dvsi_muted": dvsi_muted, "muted": muted, "decoded": len(records),
-                       "lsd": frame_lsd(read_pcm(f"{base}_ours.wav"), dvsi_errored, lag, gain)}}
+                       "lsd": frame_lsd(ours_errored, dvsi_errored, lag, gain)}}
 
 
 # --------------------------------------------------------------------------------------------
@@ -1436,7 +1511,8 @@ def markdown(summary):
         lines.append(f"### {group} ({len(entry['vectors'])} vectors)\n")
         if group.endswith("/channel"):
             columns = ("mute_agreement", "false_mute_rate", "missed_mute_rate", "mute_rate", "dvsi_mute_rate",
-                       "first_mute_frame", "dvsi_first_mute_frame", "repeat_rate", "lsd_db", "lsd_coverage")
+                       "first_mute_frame", "dvsi_first_mute_frame", "repeat_rate", "lsd_db",
+                       "lsd_coverage") + CLEAN_DISTANCE_KEYS
             lines.append("| Vector | " + " | ".join(columns) + " |")
             lines.append("|---" * (len(columns) + 1) + "|")
             for name, flat in entry.get("rows", {}).items():
@@ -1444,6 +1520,17 @@ def markdown(summary):
                 cells = [flat.get(prefix + column) for column in columns]
                 lines.append(f"| {name} | " + " | ".join("" if v is None else f"{v:.4g}" for v in cells) + " |")
             lines.append("")
+            if group.startswith("p25/"):
+                lines.append("For P25 the columns that compare with DVSI's decode of the errored bits "
+                             "(`mute_agreement`, `false_mute_rate`, `missed_mute_rate`, `lsd_db`) record parity, not "
+                             "quality: on the vectors it read, the study of December 2026 found DVSI's P25 output "
+                             "further from its own decode of the clean bits under errors than this library's from "
+                             "its own (docs/dvsi-parity.md, \"December 2026: P25 under channel errors\"). "
+                             "`own_clean_lsd_db`, `dvsi_clean_lsd_db` and the four `_over_3db` and `_over_6db` "
+                             "shares measure each decoder against its own decode of the clean bits in this run; "
+                             "`clean_lsd_coverage` is 1 where a vector is measured and 0 where it could not be "
+                             "measured in full (blank, with the six others, for a recording with no loud frame "
+                             "that holds a spectrum).\n")
             continue
         if group.endswith("/tones"):
             lines.append("| Metric | Worst vector |")
@@ -1532,7 +1619,8 @@ def main():
         for partition in args.partitions.split(","):
             for name in PARTITIONS[partition]:
                 needed = [vectors / mode / f"{name}.bit", vectors / mode / f"{name}.pcm"]
-                # A channel-error vector is measured against DVSI's decode of the clean bits.
+                # A channel-error vector needs dam's clean bits and DVSI's decode of them too: the loud frames,
+                # the alignment, and each decoder's distance from its own clean decode come from them.
                 needed += ([vectors / mode / "dam.bit", vectors / mode / "dam.pcm"] if partition == "channel"
                            else [vectors / f"{name}.pcm"])
                 if not all(path.is_file() for path in needed):
