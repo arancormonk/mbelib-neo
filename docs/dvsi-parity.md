@@ -30,7 +30,11 @@ appear here.
   of one mode into another, so they show in the target mode's terms (pitch code, gain index,
   vector indices) what DVSI's decoder made of the source bits.
 - **Channel errors.** `dam`'s bits at 1.1, 2.2, 4.9 and 10.6% bit errors, as hard decisions and
-  as 4-bit soft decisions, show when DVSI repeats and mutes frames.
+  as 4-bit soft decisions, show when DVSI's D-STAR and rate-33 decoders repeat and mute frames. For
+  P25 they show first how its decoder plays a frame that holds a Golay vector with two bit errors,
+  and which frames it repeats could not be read from them; the 2016 archive holds the channel-error
+  vectors of eleven P25 recordings, ten of which were read ([December 2026: P25 under channel
+  errors](#december-2026-p25-under-channel-errors)).
 - **Scoreboard.** `tools/quality/dvsi_scoreboard.py` measures every change on all of it
   ([DVSI scoreboard](testing.md#dvsi-scoreboard)). Its development and validation partitions
   were examined while these changes were made, so their results are retrospective; for the
@@ -2289,7 +2293,12 @@ that condition holds, and dropping it brings the frames we play closer to both D
 the input speech.
 
 P25 and D-STAR keep the data-bit counts: on DVSI's vectors full counts make P25 repeat where DVSI's
-output shows none, and make D-STAR repeat at 5% where DVSI does not.
+output shows none, and make D-STAR repeat at 5% where DVSI does not. For P25 that reason no longer
+holds, since DVSI's P25 output under channel errors is no guide to a repeat rule ([December 2026: P25
+under channel errors](#december-2026-p25-under-channel-errors)); measured there on the library's own
+decode, whole-word counts for the Golay vectors trade a little with hard decisions (fewer loud frames
+over 6 dB from the clean decode at 4.9 and 10.6%, more at 1.1%) and mute nearly every frame at 10.6%
+with soft ones, and the data-bit counts stay.
 
 ### Rate 33 and D-STAR: adaptive smoothing voices no band
 
@@ -8350,6 +8359,17 @@ frames sit 0.22 dB under DVSI's with the scaling and 0.52 dB over it without, an
 D-STAR frames already play louder than a DVstick 30 (see [Known differences](#known-differences)).
 The public `mbe_synthesizeSpeechf()` keeps eq 116.
 
+Under channel errors nothing measured asks for P25's scaling back, and nothing measured tests it.
+With a candidate for DVSI's handling of two-error Golay vectors emulated, with hard decisions,
+DVSI's least-squares gain on this library's frames has medians of -0.03 to -0.31 dB on the speech
+frames whose shapes agree (this library's repeat rule; frames neither repeated nor muted, at a
+correlation of 0.95 or more) and, by the frame's count of corrected errors from 0 to 12 over tones
+and speech with frame repeats off (frames at a correlation of 0.90 or more), of -0.33 to +0.15 dB at
+1.1 and 2.2% and of -0.92 to -0.24 dB at 4.9 and 10.6%. Neither reading tests eqs 115-116, on those
+frames or on the others: a limiter acting on a minority of the frames would leave such medians where
+they are (the selections in full: [December 2026: P25 under channel
+errors](#december-2026-p25-under-channel-errors)).
+
 On the scoreboard, against the commit before it: the level offset from DVSI's decoder falls from
 a mean of 0.332 to 0.065 dB on rate-33 development (`lvl` -3.55 to +0.22 dB, `dam_10ov` -2.02 to
 -0.02) and from 0.195 to 0.131 on P25; log-spectral distance against DVSI falls 0.082 and 0.016 dB
@@ -9006,7 +9026,7 @@ point under either decoder; that is not this change's to correct.
 | Rate-33 harmonic count, b0 17 | Annex A: 11 | 12 | DVSI |
 | Rate-33 gain | the gain recursion `gamma(0) = Dg[b2] + 0.5 gamma(-1)`, unbounded | `min(13, Dg[b2] + 0.5 gamma(-1))`, the capped value carried; a silence frame plays the sum (an AMBE-3003) | DVSI ([Rate 33: the gain cap](#rate-33-the-gain-cap)) |
 | Rate-33 repeat | eq 57-58: `eps_0 >= 4`, or `eps_0 >= 2` and `eps_T >= 6` | `eps_0 >= 4` | DVSI |
-| P25 output under channel errors | eq 112-116 | attenuates progressively | specification |
+| P25 under channel errors | 7.6-7.8 (error counts, repeats, mute) and eqs 111-116; a Golay (23,12) vector corrects up to three bit errors | in its output on the vectors read, with hard decisions: a frame holding a Golay vector with exactly two bit errors is often not played as its sent bits, and the output then recovers over several frames (the figures, each with its selection, are in the linked section); what its Golay decoding returns there was not observed | specification, without eq 116's scaling ([Amplitude limit](#amplitude-limit)) and with a Golay vector's errors counted on its twelve data bits, not on the whole word ([Rate 33: error counts and repeats](#rate-33-error-counts-and-repeats)): with hard decisions every pattern of up to three errors in a Golay vector is corrected ([December 2026: P25 under channel errors](#december-2026-p25-under-channel-errors)) |
 | Unvoiced synthesis (P25, and rate 33, whose synthesis TIA-102.BABA-1 takes from TIA-102.BABA) | eq 117-126: the 11.2 noise generator, one 256-sample window per frame | a 16-bit generator, `x <- 173 x + 13849`, and 10 ms subframes under a square-root triangular window | DVSI ([Unvoiced synthesis](#unvoiced-synthesis)) |
 | Voiced synthesis (P25, rate 33) | eq 127-141: a frame in one piece; harmonics 1-7 at steady pitch interpolate linearly, the others crossfade with `wS`; the phase advances by `l 80 (w0(-1) + w0(0))` per frame, through unvoiced frames too | two 10 ms subframes around a mid-frame model, linear crossfades, a train of pitch pulses that starts afresh after an unvoiced subframe, harmonic phases regenerated from the decoded log2 amplitudes | DVSI ([Synthesis in subframes](#synthesis-in-subframes), [Phase regeneration](#phase-regeneration)) |
 | Frames with no voiced band at a reserved pitch code (P25 b0 128..183; D-STAR b0 64..119, which no TIA text covers) | TIA-102.BABA eq 117-126: every unvoiced band plays noise, whatever the pitch code | each code names, for the frame's own subframe and its mid-frame subframe, pulsed 500 Hz channels, whose bands play the response to one pulse in place of noise | DVSI ([D-STAR and P25: the pulsed state](#d-star-and-p25-the-pulsed-state)) |
@@ -9030,10 +9050,20 @@ point under either decoder; that is not this change's to correct.
 | Encoder spectral vectors (D-STAR, rate 33) | TIA-102.BABA-1 4.3.1 and 4.3.2: each of b3..b8 the row closest to its own target (minimum mean-squared error) | appears to follow the text (its re-quantizations pick this library's nearest PRBA rows on 84-91% of frames) | the nearest rows, then the six refined together to lower the amplitude-weighted error of the residual the decoder reconstructs ([Joint choice of the AMBE spectral vectors](#joint-choice-of-the-ambe-spectral-vectors)) |
 | Encoder voicing over background noise | eq (37) decides voicing from the fit error and E(P) alone | suppresses background noise by default (documented); voices far less of it at low pitches | at pitches below about 90 Hz a 500 Hz column holding little more than the learned background noise is unvoiced ([Encoder voicing over background noise](#encoder-voicing-over-background-noise)) |
 
-The P25 attenuation is not adopted: no rule tried (eq 112-116 as printed, and instantaneous,
-clamped or leaky variants of it) explains it, and under channel errors our output stays closer to
-the input speech than DVSI's (log-spectral distance from the input at 10% bit errors 10.4 against
-12.1 dB).
+Under channel errors DVSI's P25 output falls in level and moves away from the input. No rule of eq
+112-116's kind explained that when it was first measured (eq 112-116 as printed, and instantaneous,
+clamped or leaky variants of it), and our output stays closer to the input speech than DVSI's
+(log-spectral distance from the input at 10% bit errors 10.4 against 12.1 dB). One contributor is
+now known, of a size not measured: on the vectors read, with hard decisions, DVSI's decoder often
+does not play a frame as sent when one of the frame's Golay vectors holds exactly two bit errors,
+and the frames after it recover over several frames ([December 2026: P25 under channel
+errors](#december-2026-p25-under-channel-errors)). What its Golay decoding returns there was not
+observed, and whether an amplitude rule acts besides is not settled. It is not adopted: a Golay
+vector with two errors is correctable (this library corrects it, and returns all 88 sent bits on the
+28 frames selected for it, which hold no other channel error; on 23 of them DVSI's own soft-decision
+frame correlates 0.95 or more with its clean frame), and by each decoder's distance from its own
+error-free decode fewer loud speech frames stand over 3 dB, and over 6 dB, in this library's decode
+than in DVSI's at every rate measured.
 
 ## Known differences
 
@@ -9338,10 +9368,41 @@ the input speech than DVSI's (log-spectral distance from the input at 10% bit er
   stores (there an 80-bit value just under 1 passed `< 1` and stored 1.0, which an octave step after
   it turned into a lost pulse). The shared function is the branch point's, left untouched for the
   other renderings' inlining; whether its form can reach a stored 1.0 was not examined.
+- P25 under channel errors ([December 2026: P25 under channel
+  errors](#december-2026-p25-under-channel-errors)). On the vectors read, with hard decisions,
+  DVSI's decoder often does not play a frame as sent when one of the frame's Golay (23,12) vectors
+  holds exactly two bit errors, which the code corrects: on the 28 loud frames of its vectors at 1.1
+  and 2.2% that hold two errors in c0 and none elsewhere, after three frames that each correlate
+  0.98 or more with its clean decode, its frame correlates under 0.90 with its own clean frame every
+  time, where this library returns the 88 sent bits every time. By another measure, on the speech
+  vectors at the same rates, with c0 clean and exactly two errors in one of c1 to c3 (fewer than two
+  in the other two of them; errors in the Hamming vectors and the uncoded bits admitted), the frame
+  left the line of the two errored decodes (after four or more frames at a correlation of 0.98 or
+  more and a gain within 0.5 dB) in all 24 cases for c1, all 8 for c2 and 13 of 41 for c3; DVSI's
+  frame is under 0.90 of its own clean frame in 13, 3 and 1 of those. Its output was observed, never
+  its bits. Not established: what its Golay decoding returns there (a wrong code word is the reading
+  the study worked with: with a candidate forced for c0, the sent code word XOR the weight-7 code
+  word through the two error positions and the two lowest other positions, this library's decode
+  correlates 0.95 or more with DVSI's over the frame and the two after it in 5 of 16 hand-picked
+  cases, four pairs of positions; that shows a wrong word can reproduce those stretches, not which
+  word its decoding returned in any, and a right word with other error handling behind it was not
+  searched), the error counts it then holds, which frames it repeats, what its soft-decision decoder
+  does (on the speech vectors about as many frames stand over 3 dB from its clean decode as with
+  hard decisions, on the tones more at the three lower rates), and whether an amplitude rule acts
+  besides. By the distance of each decoder's errored decode from its own clean decode, fewer loud
+  speech frames are over 3 dB, and over 6 dB, in this library's decode than in DVSI's at every rate,
+  hard and soft (over 3 dB on the four 2016 speech vectors at the four rates: 3.7, 9.6, 34.9 and
+  95.7% against 19.3, 49.0, 90.4 and 99.6% hard; 1.3, 5.9, 15.3 and 78.1% against 19.5, 50.7, 94.4
+  and 99.8% soft). It is not reproduced: a Golay vector with two errors is correctable, and this
+  library corrects it; on the 28 frames, which hold no other channel error, it returns all 88 sent
+  bits. The scoreboard's P25 channel columns against DVSI's decode of the errored bits are for that
+  reason a record of parity and no measure of quality ([DVSI
+  scoreboard](testing.md#dvsi-scoreboard)).
 - P25 soft-decision channel errors: on `dam_e10_sd` the whole-file correlation with DVSI's decode
   falls with the four rules, 0.056314 → 0.032881 (0.032918 with the floored means; the other three
   soft-decision files and all four hard-decision ones rise), while the scoreboard's distance on the
-  loud frames falls on it. Not examined.
+  loud frames falls on it. Not examined (the study of P25 under channel errors, above, measures
+  DVSI's soft-decision decode against its own clean decode and leaves this fall open).
 - P25's own model by columns ([D-STAR and P25: mid-frame voicing by
   columns](#d-star-and-p25-mid-frame-voicing-by-columns)): whether the column reading is DVSI's rule
   or the nearest the library's constants come to it (it leaves about a third of the bands'
@@ -15297,6 +15358,285 @@ change that shipped from the study ([The P25 tone test on the stored
 magnitudes](#the-p25-tone-test-on-the-stored-magnitudes)) leaves the decodes of the 437 vectors as they were
 within each build (the 16-bit output's hash, the decoded words, flags and marks, and all per-frame FNV-1a
 hashes of the 160 binary32 samples), so no partition was scored again.
+
+### December 2026: P25 under channel errors
+
+No decoder changes. This library's P25 decode of errored bits stands far from DVSI's decode of them.
+On `dam` the scoreboard's parity distance (`lsd_db`: between the two decodes of the errored bits, at
+the lag and gain of the clean decodes, on the loud frames that have no muted frame of either decoder
+at or beside them) is 1.78, 3.53, 6.48 and 7.13 dB at 1.1, 2.2, 4.9 and 10.6% bit errors with hard
+decisions and 1.64, 3.29, 7.65 and 9.98 dB with soft ones, where D-STAR's are 0.5 to 4.3 dB and rate
+33's 0.5 to 3.0 dB on the frames their mutes leave (at 10.6% with hard decisions both decoders mute
+531 of D-STAR's 603 loud frames). The study that asked why found one contributor on DVSI's side, of
+a size not measured: on the vectors read, with hard decisions, its decoder often does not play a
+frame as sent when one of the frame's Golay vectors holds exactly two bit errors, which the code
+corrects and this library returns. By each decoder's distance from its own error-free decode, DVSI's
+P25 output also stands further off under errors than this library's, at every rate measured, with
+hard and with soft decisions. Those two distances do not divide the distance between the two errored
+decodes between the decoders: at 10.6% both stand far from their clean decodes, and the three are
+side by side under "Each decoder against its own clean decode" below. The library keeps its decoding
+([Departures from the specification](#departures-from-the-specification), [Known
+differences](#known-differences)). What changed with it: this record; a test that holds the
+library's behaviour (`test_frame_paths`: every pattern of two and of three bit errors in each Golay
+vector of a P25 frame decodes to the sent bits, by hard decisions and by fully reliable soft ones);
+and the scoreboard, which now also measures each decoder against its own decode of the clean bits
+([DVSI scoreboard](testing.md#dvsi-scoreboard)).
+
+**Material.** tv-rc's `p25/dam` with its eight channel-error vectors (1.1, 2.2, 4.9 and 10.6% bit
+errors, hard and soft decisions), and from the 2016 archive ([December 2026: DVSI's 2016 P25 vector
+sets](#december-2026-dvsis-2016-p25-vector-sets)) the channel-error vectors of ten recordings of
+`p25/`, 80 vectors whose files are dated 2011: the speech vectors `clean`, `dam`, `dam10` and `dam20`
+(two source recordings: the last two are versions of `dam`) and the tone vectors `cp0`, `cp1`, `cp2`,
+`cp31`, `sine0_4k` and `dtmf100`. The channel vectors of `mark` and everything of `irstia`, the final
+partition, were left unread. Each errored file pairs with the clean file it was made from, the speech
+ones with `p25/`'s and the tone ones with `p25x/`'s (the bits of the pair differ at the nominal rate,
+0.9 to 11.1% by file; against `p25/`'s clean tone files, at 45%), so the channel errors of every frame
+are known per code vector. The two archives' `dam` files share part of their errors (the whole-frame
+error patterns differ on 380, 535, 672 and 770 of the 1,275 frames at the four rates), so tv-rc's set
+is no independent sample. On the clean bits this library's decode correlates with DVSI's at 0.9960 to
+0.9995 over each of the five speech vectors, 0.974 to 0.998 on the call-progress tones, 0.979 on
+`dtmf100` and 0.862 on `sine0_4k`. Everything below is at lag 0 on 160-sample frames, and a loud frame
+has an rms of 300 or more in DVSI's decode of the clean bits unless another level is given. Nothing
+among the ten recordings was held out, no gate was declared, and the thresholds were fixed before the
+counts they select were read. DVSI's output was observed, never its bits.
+
+**Two bit errors in a Golay vector.** A Golay (23,12) vector corrects any three bit errors, and this
+library's hard-decision decode returns the sent data bits for every pattern of up to three (all
+2,048 of them, replayed from its tables on 64 sent words; `test_frame_paths` holds it for whole
+frames). Taken at 1.1 and 2.2% bit errors: the loud frames whose three frames before correlate 0.98
+or more with DVSI's own clean decode in its hard-decision decode, with exactly two channel errors in
+c0 and no other channel error in the frame. There are 26 in the 2016 set and 2 in tv-rc's, on 16
+distinct pairs of positions. In all 28 this library returns the 88 parameter bits that were sent,
+and in all 28 DVSI's hard-decision frame correlates under 0.90 with its own clean frame; its
+soft-decision frame of the same bits correlates 0.95 or more in 23. (The condition on the three
+frames before is on the waveform: in 5 of the 28 one of them stands more than 1 dB from the clean
+decode in level.) That is an observation of the output: the frame is not played as its sent bits.
+What the Golay decoding returned in it the output does not show (below). With other errors allowed
+in the frame, fewer than two in each of c1 to c3, and split by the channel errors in c0, the share
+of frames that correlate 0.95 or more with the same decoder's clean frame:
+
+| Set | Errors in c0 | Frames | DVSI, hard decisions | This library, hard decisions |
+|---|---|---|---|---|
+| 2016 | 0 | 1,306 | 97.5% | 93.5% |
+| 2016 | 1 | 546 | 97.3% | 92.7% |
+| 2016 | 2 | 93 | 5.4% | 90.3% |
+| 2016 | 3 | 13 | 84.6% | 76.9% |
+| tv-rc | 0 | 260 | 98.8% | 95.8% |
+| tv-rc | 1 | 110 | 99.1% | 96.4% |
+| tv-rc | 2 | 17 | 11.8% | 100% |
+| tv-rc | 3 | 2 | 1 of 2 | 2 of 2 |
+
+The selection is on DVSI's hard-decision history, which favours that column: the library's own
+history is not selected, and the frame may hold errors in other vectors (the library's 88 parameter
+bits equal the clean frame's on 77 to 100% of a row's frames). By spectra instead (the
+frame-confined distance defined under "Each decoder against its own clean decode" below), with all
+four Golay vectors and each decode on its own history: the loud frames of the five speech vectors at
+1.1 and 2.2% whose three frames before lie within 2 dB of the same decode's clean decode, by the
+largest number of hard-decision channel errors in one of the frame's Golay vectors; the share over 3
+dB, frames in brackets (four or more errors in a vector are too few to give):
+
+| Worst Golay vector | DVSI hard | DVSI soft | This library hard | This library soft |
+|---|---|---|---|---|
+| no error | 2.4% (782) | 6.4% (676) | 1.7% (1,302) | 0.9% (1,393) |
+| 1 error | 2.3% (1,711) | 8.9% (1,378) | 1.6% (3,325) | 0.9% (3,591) |
+| 2 errors | 51.9% (385) | 18.1% (298) | 2.1% (936) | 1.4% (1,020) |
+| 3 errors | 12.9% (62) | 36.2% (47) | 0.8% (130) | 2.0% (149) |
+
+The columns are not the same frames. On the frames that pass both of DVSI's history conditions, 182
+hold two errors in their worst vector: its hard-decision decode is over 3 dB on 101 of them, and on 72
+of those 101 its soft-decision decode is at or under 3 dB.
+
+Where the two errors sit does not decide it: of the 28, 9 hold both in parity bits, 12 one in each
+and 7 both in data bits. With both in parity bits the twelve data bits arrive untouched and DVSI's
+frame departs all the same. For the other Golay vectors another measure was taken, the line of the
+two errored decodes, which also admits frames with errors elsewhere. Over the speech vectors at 1.1
+and 2.2% (hard decisions; loud here: this library's errored decode at an rms of 300 or more and
+DVSI's at 30 or more; in line: the frame correlation of the two errored decodes 0.98 or more and
+DVSI's least-squares gain on ours within 0.5 dB; quiet frames skipped), a frame that leaves the line
+after four or more in-line frames is an event and an in-line frame after four or more a control.
+With c0 clean and exactly two errors in one of c1 to c3 (fewer in the other two), events against
+controls are 24 to 0 for c1, 8 to 0 for c2 and 13 to 28 for c3, which carries twelve of the less
+significant parameter bits (why most such frames stay in line was not examined); with three errors
+in one of them, 0 to 8. By the errors in c0: none 118 to 1,010, one 43 to 442, two 78 to 2, three 2
+to 8. That line is not the measure of the 28. By theirs, on the 24, 8 and 13 event frames: DVSI's
+frame correlates under 0.90 with its own clean frame in 13, 3 and 1, and this library returns all 88
+sent bits in 20, 5 and 11. The clear case is c0.
+
+What DVSI's Golay decoding returns for such a vector was not established: the vectors hold its
+output only. The reading the study worked with is a wrong code word, and a candidate for it was
+scored by fit. On 16 frames with two errors in c0, picked by hand from the 1.1% files of `clean` and
+`dam` before any was tried (frames 38, 369, 465, 591, 953, 970, 984, 1262, 1719 and 1738 of
+`clean_e1_hd` and 25, 185, 294, 465, 885 and 1207 of `dam_e1_hd` in the 2016 archive, counted from
+0), each of the 4,095 other data words was forced for c0 in a scratch build and the decode was
+scored against DVSI's over that frame and the two after it, by the residual (the energy of the
+difference over the energy of DVSI's output) and by the correlation. The descrambling of c1 to c6
+follows the forced word; their decoding and counts are this library's, and c0's own count stays what
+this library counted for the sent word (recounting it from the forced word would be another
+experiment). The candidate is the sent code word XOR the code word of weight 7 that holds the two
+error positions and the two lowest positions of the vector outside them, a code word 5 bits from the
+received one. By residual it ranks first of the 4,095 in 7 of the 16: with a correlation of 0.956 to
+0.998 in 5 (where this library's own decode stands at 0.21 to 0.77; four pairs of positions; in one
+of the 5 two more words pass 0.95) and of 0.88 and 0.90 in 2. In 2 it has the highest correlation of
+all and not the lowest residual, at another level than DVSI's frame: 0.87 at rank 4,084 by residual
+and 0.89 at rank 18. In 4 it ranks 2nd, 3rd, 3rd and 11th by residual, its correlation 0.003 to
+0.057 under the best word's and its residual 1.1 to 2.3 times the best. In 3 it ranks 285th to
+2,220th, and no word passes 0.94. All of these figures are over the three frames, 480 samples, and
+not the one frame alone. So with this library's handling of the rest of the frame a wrong word can
+reproduce DVSI's output over that stretch in 5 of the 16. That does not show which word DVSI's
+decoding returned in any of the 16: a right word with other error handling behind it was not
+searched.
+
+For whole streams the candidate was emulated in all four Golay vectors by what a decoder sees, in a
+scratch build: wherever a received vector lies two bits from its nearest code word, the decode
+returns the candidate for that code word (the code word of weight 7 through the two differing
+positions and the two lowest others, added to it) and counts the data bits in which the returned
+word differs from the received one, where the search above kept c0's count. The decoder sees c1 to
+c3 after descrambling them with the c0 it returned, so a replaced c0 changes what they are, and the
+vectors the emulation acts on are not those with two channel errors: over the eleven hard-decision
+vectors of a rate it acts on 923, 3,095, 7,979 and 9,526 vectors at the four rates, where 832,
+2,939, 8,560 and 11,376 hold exactly two channel errors; 105, 279, 728 and 1,719 of those it acts on
+do not hold exactly two, and 14, 123, 1,309 and 3,569 two-error vectors it leaves alone. With it,
+the frame correlation of the two errored decodes reaches 0.95 on 34 of the 93 and 8 of the 17
+two-error frames of the table above (37 and 10 with this library's frame repeats switched off; 5 and
+2 without the emulation), and over all loud frames of `dam` at 1.1, 2.2 and 4.9% the share at 0.95
+or more goes from 0.772, 0.362 and 0.068 to 0.937, 0.659 and 0.312 (2016) and from 0.746, 0.340 and
+0.061 to 0.924, 0.572 and 0.279 (tv-rc). The rest is not explained: nothing here shows the error
+counts DVSI's decoder holds after such a vector or which frames it repeats. Three other
+explanations, each tried in one form as a scratch decode, are not complete ones (the share over all
+44 hard-decision vectors, 0.214 unchanged, 0.391 with the candidate): a frame repeat wherever c0
+holds two or more raw errors (0.202; a repeat on exactly two was not tried), a flat prediction
+history there (0.206), and the decoded voicing kept in place of eqs 112-113's (0.222).
+
+**The level.** After a two-error frame DVSI's output recovers over several frames, as a spectrum
+wrongly left in the prediction history would decay (the predictor keeps up to 0.7 of it a frame). On
+the 28 frames above and the frames after each, while loud and until a later frame has a Golay vector
+with two or more errors, the median of DVSI's hard-decision decode's distance from its clean decode
+(the frame-confined distance defined below, not the scoreboard's, whose windows reach into the
+neighbouring frames) is 7.9, 9.1, 3.9, 1.8, 1.5 and 1.6 dB at 0 to 5 frames after (28, 20, 18, 15,
+13 and 11 frames; over 3 dB on all of the first two rows, 83%, 40%, 8% and 9% after), where this
+library's is 0.0 to 0.1 dB throughout. Such frames are frequent: of the 10,251 frames of the eleven
+hard-decision vectors of a rate, 816, 2,661, 6,152 and 7,439 hold exactly two channel errors in at
+least one Golay vector (8, 26, 60 and 73%). On the six tone recordings (frames of a clean rms over
+1,000) DVSI's hard-decision output lies a median 0 to 1.1, 0.5 to 2.5, 5.4 to 10.2 and 17.0 to 22.4
+dB under its clean decode at the four rates, the range being over the six recordings. On the four
+2016 speech vectors pooled, at 2.2, 4.9 and 10.6% (1.1% was not run), the frames were binned by the
+clean frame's rms: 30 to under 100, then to under 300, 1,000, 2,000, 4,000, 8,000 and 40,000 (483,
+1,419, 1,098, 704, 755, 316 and 20 frames; a bin needed 20). The median of the errored frame's rms
+over the clean frame's falls as the bin's level rises, as a trend and not from each bin to the next:
+0.00, +0.07, -0.06, -0.14, -0.07, -0.23 and -0.91 dB at 2.2%; +0.31, +0.67, -0.52, -1.52, -1.66,
+-3.04 and -10.39 dB at 4.9%; +2.99, +2.15, -1.47, -4.09, -6.27, -8.48 and -10.63 dB at 10.6%. That
+is the fall in level the record had as an attenuation ([Departures from the
+specification](#departures-from-the-specification)). How much of it the frames that are not played
+as sent account for was not measured, and an amplitude rule beside them is not excluded.
+
+Two readings of DVSI's least-squares gain on this library's frame, with the candidate emulated, show
+no such rule in their medians. Over tones and speech with frame repeats off, 6,801 of 9,886 frames
+at 1.1 and 2.2% and 2,492 of 10,774 at 4.9 and 10.6% correlate 0.90 or more (frames at an rms of 300
+or more in the emulating decode and 30 or more in DVSI's errored decode, neither repeated nor muted,
+hard decisions). On those, by the frame's count of corrected errors for the counts 0 to 12 (15 or
+more frames a count at the lower rates, 12 or more at the higher; the counts above hold 2 and 10
+frames, with medians from -0.65 to +0.14 dB), the median gain lies between -0.33 and +0.15 dB at the
+lower rates and between -0.92 and -0.24 dB at the higher, and the share of a count's frames more
+than 1 dB down between 4.5 and 33% and between 23 and 47%. Over the five speech vectors with this
+library's repeat rule, of the frames at an rms of 100 or more in the emulating decode that are
+neither repeated nor muted, 76 to 94% by vector at 1.1% and 9 to 21% at 10.6% correlate 0.95 or
+more, and over those the median gain is -0.03 to -0.31 dB by vector and rate. Neither tests eqs
+115-116, whose threshold carries history and whose scale depends on the frame's summed amplitudes: a
+limiter acting on a minority of the frames would leave such medians near zero.
+
+**Each decoder against its own clean decode.** The scoreboard's measure ([DVSI
+scoreboard](testing.md#dvsi-scoreboard)) on tv-rc's `dam`: the mean distance, in dB, of a decoder's
+decode of the errored bits from the same decoder's decode of the clean bits over the loud frames (591
+for P25, 603 for D-STAR, 589 for rate 33), this library's before DVSI's:
+
+| Mode | Decisions | 1.1% | 2.2% | 4.9% | 10.6% |
+|---|---|---|---|---|---|
+| P25 | hard | 0.26 / 1.56 | 0.73 / 3.65 | 2.55 / 7.20 | 7.85 / 10.39 |
+| P25 | soft | 0.13 / 1.56 | 0.47 / 3.51 | 1.20 / 7.76 | 5.18 / 10.69 |
+| D-STAR | hard | 1.06 / 1.08 | 1.48 / 1.50 | 3.06 / 3.13 | 15.33 / 15.37 |
+| D-STAR | soft | 1.06 / 1.08 | 1.48 / 1.50 | 2.72 / 2.61 | 5.99 / 11.43 |
+| Rate 33 | hard | 0.87 / 0.89 | 1.38 / 1.42 | 2.65 / 2.73 | 10.09 / 9.97 |
+| Rate 33 | soft | 0.86 / 0.88 | 1.35 / 1.39 | 2.43 / 2.49 | 5.40 / 5.50 |
+
+For P25, the same distance between the two decodes of the errored bits beside the two, on the same
+591 frames at lag 0 and unit gain (the parity distance of the opening differs from it by the gain of
+the clean decodes and by the frames at or beside a mute): the mean in dB, and in brackets the share
+of the frames over 3 dB.
+
+| Bit errors | Decisions | This library from its clean decode | DVSI from its clean decode | Between the two errored decodes |
+|---|---|---|---|---|
+| 1.1% | hard | 0.26 (1.5%) | 1.56 (14.6%) | 1.78 (13.4%) |
+| 2.2% | hard | 0.73 (5.1%) | 3.65 (45.3%) | 3.53 (41.6%) |
+| 4.9% | hard | 2.55 (28.4%) | 7.20 (86.0%) | 6.51 (78.8%) |
+| 10.6% | hard | 7.85 (93.6%) | 10.39 (99.3%) | 7.17 (90.5%) |
+| 1.1% | soft | 0.13 (1.0%) | 1.56 (14.0%) | 1.64 (12.5%) |
+| 2.2% | soft | 0.47 (3.7%) | 3.51 (43.1%) | 3.29 (39.3%) |
+| 4.9% | soft | 1.20 (9.8%) | 7.76 (90.7%) | 7.75 (90.7%) |
+| 10.6% | soft | 5.18 (75.1%) | 10.69 (99.8%) | 10.28 (99.5%) |
+
+The first two columns do not divide the third between the decoders. At the two lower rates this
+library's mean distance from its clean decode is 0.13 to 0.73 dB, and the distance between the
+errored decodes is about DVSI's from its own clean decode (1.78 against 1.56 and 3.53 against 3.65
+dB with hard decisions); at 10.6% with hard decisions both stand far from their clean decodes, and
+how much of the 7.17 dB is whose is not measured.
+
+On the 2016 speech vectors, which the scoreboard does not fetch, the same comparison by a
+frame-confined distance (the 256-point spectrum of the Hann-windowed 160-sample frame from 94 to 3,750
+Hz, floored 60 dB under the largest such bin of that decoder's clean recording, levels not matched;
+muted frames count, and a change of voicing can move it either way): the share of the 2,893 loud
+frames of the four vectors over 3 dB, and in brackets over 6 dB:
+
+| Bit errors | DVSI hard | This library hard | DVSI soft | This library soft |
+|---|---|---|---|---|
+| 1.1% | 19.3% (7.7%) | 3.7% (0.2%) | 19.5% (3.5%) | 1.3% (0.2%) |
+| 2.2% | 49.0% (20.0%) | 9.6% (1.3%) | 50.7% (15.2%) | 5.9% (1.0%) |
+| 4.9% | 90.4% (56.4%) | 34.9% (7.7%) | 94.4% (66.3%) | 15.3% (2.2%) |
+| 10.6% | 99.6% (91.9%) | 95.7% (64.8%) | 99.8% (93.3%) | 78.1% (28.7%) |
+
+Fewer frames cross either threshold in this library's decode than in DVSI's at every rate, hard and
+soft; at 10.6% with hard decisions nearly all cross 3 dB in both. It is not a subset: at 1.1% with
+hard decisions 23 frames cross 3 dB for this library alone, 474 for DVSI alone and 85 for both. On
+the six tone recordings (1,418 loud frames) the shares over 3 dB are 3.8, 12.1, 38.2 and 89.2%
+against 15.3, 48.2, 88.9 and 99.9% hard and 2.5, 8.6, 24.3 and 70.8% against 32.7, 56.8, 93.9 and
+99.9% soft. On the speech vectors DVSI's soft-decision P25 decode stands over 3 dB about as often as
+its hard one (within 4 points at each rate; over 6 dB less often at the two lower rates and more
+often at 4.9%), and on the tones more often at the three lower rates. What its soft decoder does was
+not studied.
+
+The three modes by that frame-confined distance on tv-rc's `dam` (591 loud frames for P25, 603 for
+D-STAR, 589 for rate 33): the share of the loud frames over 3 dB and in brackets over 6 dB, in
+percent, this library's before DVSI's:
+
+| Mode | Decisions | 1.1% | 2.2% | 4.9% | 10.6% |
+|---|---|---|---|---|---|
+| P25 | hard | 1.9 (0.0) / 15.7 (7.1) | 6.8 (0.5) / 46.7 (18.8) | 30.3 (7.4) / 89.0 (57.0) | 94.6 (61.9) / 99.3 (89.5) |
+| P25 | soft | 0.5 (0.0) / 17.1 (3.6) | 3.0 (0.5) / 47.7 (16.6) | 8.8 (2.0) / 92.7 (62.1) | 75.6 (27.4) / 99.8 (91.7) |
+| D-STAR | hard | 6.6 (0.2) / 6.5 (0.2) | 10.4 (0.2) / 11.3 (0.3) | 46.9 (5.0) / 48.8 (6.3) | 99.5 (96.4) / 99.5 (97.2) |
+| D-STAR | soft | 6.6 (0.2) / 6.5 (0.2) | 10.4 (0.2) / 11.3 (0.3) | 38.1 (2.7) / 38.6 (1.5) | 90.5 (43.8) / 93.0 (70.5) |
+| Rate 33 | hard | 4.9 (0.7) / 4.9 (0.7) | 9.3 (1.2) / 9.3 (1.5) | 32.3 (6.3) / 33.4 (6.8) | 93.0 (69.9) / 94.2 (68.9) |
+| Rate 33 | soft | 4.9 (0.7) / 4.9 (0.7) | 8.8 (1.2) / 8.8 (1.2) | 24.8 (4.1) / 26.8 (4.1) | 80.0 (31.4) / 82.5 (33.4) |
+
+In D-STAR and rate 33 the two decoders stand level on this one recording (within 3 points over 3 dB
+and within 2 over 6 dB), but for D-STAR's soft decisions at 10.6%, where DVSI's output has an rms
+under 3 on 317 of the 603 loud frames and this library's on 2 ([Known
+differences](#known-differences)). Level totals do not test for an anomaly at particular error
+patterns: for D-STAR a unit's measurements do
+([#155](https://github.com/arancormonk/mbelib-neo/issues/155): frames with two corrections in each
+word play as the clean frame), for rate 33 nothing here does.
+
+**This library's own choices under errors**, by the frame-confined distance on the 2016 speech
+vectors. Its P25 error counts are the corrected data bits of the Golay vectors and every correction
+of the Hamming vectors ([Rate 33: error counts and repeats](#rate-33-error-counts-and-repeats)).
+With the Golay vectors' parity-bit corrections counted too, in a scratch build, the share over 6 dB
+with hard decisions goes from 0.2, 1.3, 7.7 and 64.8% to 0.6, 1.3, 5.3 and 56.3% (frames repeated at
+4.9 and 10.6%, over these vectors and tv-rc's `dam`, 8,800 frames a rate: 26 to 180 and 236 to
+1,978; 111 muted at 10.6%), and with soft decisions at 10.6% 8,475 of the 8,800 frames mute, the
+soft decoder changing many unreliable bits (the share of the 2,893 loud frames of the 2016 vectors
+over 6 dB goes from 28.7 to 98.0%). With the decoded voicing kept in place of eqs 112-113's, the
+share over 3 dB goes from 3.7, 9.6, 34.9 and 95.7% to 3.4, 7.1, 35.3 and 96.0% with hard decisions
+and from 1.3, 5.9, 15.3 and 78.1% to 0.8, 2.9, 13.2 and 78.9% with soft ones; the distance counts
+any change from the clean decode and does not say which sounds better, and whether DVSI's P25
+decoder applies that voicing could not be told. Neither is changed.
 
 ### Untrusted magnitudes
 

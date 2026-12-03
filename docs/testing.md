@@ -2666,6 +2666,41 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   vectors need a baseline build whose tools read them (`--from-dvsi` of an
   `_sd.bit` file and `mbe_quality_eval --soft`): for an older library, build it
   with this checkout's `tools/quality` sources.
+  Each vector is also measured without the other decoder's errored output as
+  its reference: two per-frame distances by the same spectra at lag 0 and unit
+  gain, our decode of the errored bits from our decode of the clean bits
+  (`own_`) and DVSI's decode of the errored bits from DVSI's decode of the
+  clean bits (`dvsi_`), both over DVSI's clean recording and no further. The
+  frames are the loud frames of that recording that hold a spectrum's centre
+  (the last frame of a recording of a whole number of frames holds none),
+  muted frames among them. Per
+  vector: the mean over those frames (`channel.hd.own_clean_lsd_db`,
+  `dvsi_clean_lsd_db`) and the share of them strictly over 3 dB and over 6 dB
+  (`own_over_3db`, `own_over_6db`, `dvsi_over_3db`, `dvsi_over_6db`, from 0 to
+  1). A vector is measured in full or not at all: `clean_lsd_coverage` is 1
+  when it is, and 0, with no value for the six others, when one of the other
+  three decodes stops short of DVSI's clean recording (a decode cut short is
+  never scored on the frames it kept) or a loud frame has no finite distance.
+  A recording with no loud frame that holds a spectrum has no value for any
+  of the seven. A vector's record in `scoreboard.json` carries all seven
+  keys, `null` where there is no value, and the gates' namespace leaves a
+  `null` out: a group's mean is then over the vectors that have a value, and
+  a paired check without `require_vectors` passes over a vector that neither
+  run measured. The parity columns stay for the comparisons that ask about
+  parity. For P25 they are a record and no measure of quality: on the vectors
+  studied, DVSI's P25 output under errors stands further from its own clean
+  decode than this library's does from its own, and with hard decisions its
+  decoder often does not play a frame as sent when one of the frame's Golay
+  vectors holds exactly two bit errors
+  ([DVSI parity](dvsi-parity.md#december-2026-p25-under-channel-errors)),
+  so a change that handled P25's errors better could score worse on them. A
+  gate on such a change uses the `own_` keys with two safeguards: each paired
+  check names the four rates in `require_vectors`, so that a vector which one
+  run or both left unmeasured fails it, and a `min` 1.0 on
+  `clean_lsd_coverage` stands beside any check on a group's mean (`max`,
+  `min`), which an unmeasured vector would otherwise drop out of. It goes with the
+  clean-decode metrics of the speech partitions, since a change that degraded
+  the clean and the errored decode alike would lower an own-clean distance.
 - **Partitions** are by source recording. Several vectors are one recording
   through different filters, noise or levels (found by matching 3 s blocks of
   the inputs at any lag): `dam` and its variants (`lvl` among them),

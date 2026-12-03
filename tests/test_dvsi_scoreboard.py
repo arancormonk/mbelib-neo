@@ -901,6 +901,7 @@ class FakeTools:
     def __init__(self):
         self.commands = []
         self.bits = "0" * 49  # every decoded frame's parameter bits
+        self.damaged = None  # part of a frames file's name: that decode comes out with frame 3 silent
 
     def __call__(self, command):
         command = [str(part) for part in command]
@@ -917,6 +918,8 @@ class FakeTools:
         elif tool == "mbe_quality_eval":
             if "--out" in options:
                 samples = [int(1000 * math.sin(n / 5.0)) for n in range(1600)]
+                if self.damaged and self.damaged in Path(options.get("--frames", "")).name:
+                    samples[480:640] = [0] * 160
                 Path(options["--out"]).write_bytes(struct.pack(f"<{len(samples)}h", *samples))
             if "--params" in options:
                 records = [{"f": f, "flags": 0, "errors": 0, "bits": self.bits, "decoded": {"status": 0}}
@@ -988,6 +991,22 @@ def check_scoring_commands(board):
         # Its decode of DVSI's bits is hashed by its samples, for channel.pcm_changed_vectors.
         assert result["pcm_sha256"] == board.pcm_sha256(work / "r33_dam_e10_sd_ours.wav"), result
         assert len(result["pcm_sha256"]) == 64, result
+
+        # A channel vector also carries each decoder's distance from its own decode of the clean bits: here our
+        # errored decode differs from our clean one in one frame and DVSI's from DVSI's in three.
+        loud = [int(3000 * math.sin(n / 7.0)) for n in range(1600)]
+        (vectors / "r33" / "dam.pcm").write_bytes(struct.pack("<1600h", *loud))
+        loud[800:1280] = [0] * 480
+        (vectors / "r33" / "dam_e5_hd.pcm").write_bytes(struct.pack("<1600h", *loud))
+        (vectors / "r33" / "dam_e5_hd.bit").write_bytes(silence)
+        fake.damaged = "dam_e5_hd"
+        result = board.score_channel_vector(tools, vectors, "r33", "dam_e5_hd", work)
+        fake.damaged = None
+        channel = result["channel"]
+        assert all(key in channel for key in board.CLEAN_DISTANCE_KEYS), channel
+        assert channel["clean_lsd_coverage"] == 1.0, channel
+        assert 1 / 9 <= channel["own_over_6db"] <= 3 / 9 < channel["dvsi_over_6db"] <= 5 / 9, channel
+        assert channel["dvsi_clean_lsd_db"] > channel["own_clean_lsd_db"] > 0.0, channel
 
         # A tone vector records its lag and the encoder-tone frame shift it chose, and a later run
         # measures at the baseline's.
@@ -1084,6 +1103,199 @@ def check_channel(board):
     assert board.check_gates(gate, {}, comparison)[0]
 
 
+def check_clean_distance(board):
+    # Each decoder's decode of the errored bits against its own decode of the clean bits, on the loud frames of
+    # DVSI's clean recording that hold a spectrum's centre. A vector is measured in full or not at all.
+    rng = random.Random(11)
+    frames = 12
+    clean = [rng.gauss(0, 3000.0) for _ in range(160 * 10)] + [rng.gauss(0, 20.0) for _ in range(160 * 2)]
+    ours_clean = [0.9 * x for x in clean]  # another decoder: each is measured against its own clean decode
+    keys = ("own_clean_lsd_db", "dvsi_clean_lsd_db", "own_over_3db", "own_over_6db", "dvsi_over_3db",
+            "dvsi_over_6db", "clean_lsd_coverage")
+    assert board.CLEAN_DISTANCE_KEYS == keys, board.CLEAN_DISTANCE_KEYS
+
+    def unmeasured(metrics):
+        return metrics["clean_lsd_coverage"] == 0.0 and all(metrics[key] is None for key in keys[:6])
+
+    # frame_lsd()'s windows give every frame a value but the last of a recording of a whole number of frames
+    # (one that ends inside a further frame can give its last whole frame a window), and frames_with_spectrum()
+    # says which.
+    assert board.frames_with_spectrum(len(clean)) == [True] * (frames - 1) + [False]
+    for samples, held in ((0, []), (255, [False]), (256, [True]), (400, [True, True]), (480, [True, True, False]),
+                          (1500, [True] * 9), (1680, [True] * 10), (1760, [True] * 10 + [False])):
+        assert board.frames_with_spectrum(samples) == held, (samples, held)
+        assert [value is not None for value in board.frame_lsd(clean[:samples], clean[:samples], 0, 1.0)] == held
+
+    # Identical decodes: no distance, no frame over a threshold, the vector measured.
+    same = board.clean_distance_metrics(clean, clean, ours_clean, ours_clean)
+    assert set(same) == set(keys), same
+    assert same["own_clean_lsd_db"] < 1e-9 and same["dvsi_clean_lsd_db"] < 1e-9, same
+    assert same["own_over_3db"] == 0.0 and same["dvsi_over_6db"] == 0.0 and same["clean_lsd_coverage"] == 1.0, same
+
+    # A change confined to frame 4 of our decode: that frame, and at most its two neighbours (the 256-sample
+    # windows overlap), go over; DVSI's side is untouched. Ten loud frames hold a centre.
+    ours_errored = list(ours_clean)
+    ours_errored[160 * 4:160 * 5] = [rng.gauss(0, 30.0) for _ in range(160)]
+    one = board.clean_distance_metrics(clean, clean, ours_clean, ours_errored)
+    assert 1 / 10 <= one["own_over_6db"] <= 3 / 10 and one["own_over_3db"] >= one["own_over_6db"], one
+    assert one["dvsi_over_3db"] == 0.0 and one["dvsi_clean_lsd_db"] < 1e-9 and one["own_clean_lsd_db"] > 0.5, one
+    assert one["clean_lsd_coverage"] == 1.0, one
+    per_frame = board.frame_lsd(ours_errored, ours_clean, 0, 1.0)
+    assert per_frame[4] > 6.0 and max(per_frame[:3] + per_frame[6:11]) < 1e-9, per_frame
+    assert abs(one["own_clean_lsd_db"] - sum(per_frame[:10]) / 10) < 1e-12, one  # the mean over the ten loud frames
+    # Only loud frames count: the same change in a quiet frame moves nothing.
+    quiet_change = list(ours_clean)
+    quiet_change[160 * 10:160 * 11] = [0.0] * 160
+    assert board.clean_distance_metrics(clean, clean, ours_clean, quiet_change)["own_over_3db"] == 0.0
+
+    # A muted loud frame is no exception: it is counted, and it is over both thresholds.
+    dvsi_errored = list(clean)
+    dvsi_errored[160 * 6:160 * 7] = [0.0] * 160
+    muted = board.clean_distance_metrics(clean, dvsi_errored, ours_clean, ours_clean)
+    assert muted["dvsi_over_6db"] >= 1 / 10 and muted["own_over_3db"] == 0.0, muted
+    assert muted["clean_lsd_coverage"] == 1.0, muted
+
+    # Each distance is the errored decode's from the clean one, whose strongest bin sets the spectral floor, and
+    # not the reverse. A tone over faint noise has most of its bins near that floor; with more noise in the
+    # errored decode and a burst far over the tone at its end, the two orders give different distances.
+    tone = [3000.0 * math.sin(2 * math.pi * 500 * n / 8000) for n in range(160 * frames)]
+    faint = [x + rng.gauss(0, 60.0) for x in tone]
+    noisy = [x + rng.gauss(0, 240.0) for x in tone]
+    noisy[160 * 11:] = [rng.gauss(0, 30000.0) for _ in range(160)]
+    forward = sum(board.frame_lsd(noisy, faint, 0, 1.0)[:11]) / 11
+    reverse = sum(board.frame_lsd(faint, noisy, 0, 1.0)[:11]) / 11
+    assert forward - reverse > 0.5, (forward, reverse)
+    assert abs(board.clean_distance_metrics(faint, noisy, faint, faint)["dvsi_clean_lsd_db"] - forward) < 1e-12
+    assert abs(board.clean_distance_metrics(faint, faint, faint, noisy)["own_clean_lsd_db"] - forward) < 1e-12
+
+    # A decode that stops short of DVSI's clean recording leaves the vector unmeasured, whichever of the three
+    # it is and wherever it stops: inside a loud frame, in the quiet tail where no loud frame is lost, or one
+    # sample short. It is never scored on the frames it kept.
+    for stop in (1500, 160 * 10 + 80, len(clean) - 1, 0):
+        for cut in range(3):
+            signals = [clean, ours_clean, ours_errored]
+            signals[cut] = signals[cut][:stop]
+            assert unmeasured(board.clean_distance_metrics(clean, *signals)), (stop, cut)
+    # A decode that runs past it is cut to it: what lies beyond changes nothing. The recording here ends inside
+    # a frame, so its last loud frame holds one window where a longer signal alone would give it two.
+    part = [rng.gauss(0, 3000.0) for _ in range(1680)]  # ten loud frames and half of an eleventh
+    ours_part = [0.9 * x for x in part]
+    changed = list(ours_part)
+    changed[160 * 3:160 * 4] = [rng.gauss(0, 30.0) for _ in range(160)]
+    exact = board.clean_distance_metrics(part, part, ours_part, changed)
+    assert exact["clean_lsd_coverage"] == 1.0 and exact["own_clean_lsd_db"] > 0.5, exact
+    tail = [rng.gauss(0, 9000.0) for _ in range(240)]
+    assert board.clean_distance_metrics(part, part + tail, ours_part + tail[::-1], changed + tail) == exact
+    assert board.clean_distance_metrics(part, part, ours_part + tail, changed + [0.0] * 80) == exact
+    # A short DVSI clean recording would be another recording: the frames are its own.
+    assert board.clean_distance_metrics(clean[:160 * 6], clean, ours_clean, ours_clean)["clean_lsd_coverage"] == 1.0
+    # A sample that is no number leaves the vector unmeasured too.
+    broken = list(ours_errored)
+    broken[160 * 2 + 5] = math.nan
+    assert unmeasured(board.clean_distance_metrics(clean, clean, ours_clean, broken))
+    assert unmeasured(board.clean_distance_metrics(clean, broken, ours_clean, ours_clean))
+    # No loud frame with a spectrum (a quiet recording, or one loud frame, too short to hold a centre): no value
+    # for any of the seven.
+    quiet = [rng.gauss(0, 20.0) for _ in range(160 * 6)]
+    for recording in (quiet, clean[:160], []):
+        silent = board.clean_distance_metrics(recording, recording, recording, recording)
+        assert all(silent[key] is None for key in keys), silent
+
+    # Known distances, in place of frame_lsd(): the thresholds are strict and apart, and each prefix has its own
+    # distances. A loud frame without a finite value in either distance leaves the vector unmeasured.
+    real = board.frame_lsd
+
+    def with_distances(own, dvsi):
+        series = iter((own, dvsi))  # clean_distance_metrics() asks for ours first
+        board.frame_lsd = lambda *_: list(next(series))
+        try:
+            return board.clean_distance_metrics(clean, clean, ours_clean, ours_clean)
+        finally:
+            board.frame_lsd = real
+
+    own = [3.0, 3.000001, 4.5, 6.0, 6.000001, 0.0, 0.0, 0.0, 0.0, 9.0, 50.0, None]
+    dvsi = [0.0] * 4 + [5.0] * 6 + [50.0, None]
+    known = with_distances(own, dvsi)
+    assert known["own_over_3db"] == 5 / 10 and known["own_over_6db"] == 2 / 10, known
+    assert known["dvsi_over_3db"] == 6 / 10 and known["dvsi_over_6db"] == 0.0, known
+    assert abs(known["own_clean_lsd_db"] - sum(own[:10]) / 10) < 1e-12 and known["dvsi_clean_lsd_db"] == 3.0, known
+    assert known["clean_lsd_coverage"] == 1.0, known
+    for position in range(10):
+        for bad in (None, math.nan, math.inf):
+            gap = list(own)
+            gap[position] = bad
+            assert unmeasured(with_distances(gap, dvsi)) and unmeasured(with_distances(dvsi, gap)), (position, bad)
+    # The quiet frame's and the last frame's values are not asked for.
+    assert with_distances(own[:10] + [None, None], dvsi[:10] + [math.nan, None]) == known
+
+    # The keys reach the gates' namespace under the vector's kind; one without a value is left out.
+    def result(name, metrics):
+        return {"mode": "p25", "name": name, "partition": "channel", "kind": name.rsplit("_", 1)[1],
+                "channel": dict({"mute_agreement": 1.0}, **metrics), "lags": {"clean_vs_dvsi": 0},
+                "frames": {"loud": [True] * 4, "dvsi_muted": [False] * 4, "muted": [False] * 4, "decoded": 4,
+                           "lsd": [1.0] * 4}}
+
+    none = board.clean_distance_metrics(clean, clean[:1500], ours_clean, ours_clean)
+    assert unmeasured(none)
+    flat = board.flatten(result("dam_e1_sd", one))
+    assert abs(flat["channel.sd.own_over_6db"] - one["own_over_6db"]) < 1e-12 and "channel.hd.own_over_6db" not in flat
+    assert all(f"channel.sd.{key}" in flat for key in keys), flat
+    assert "channel.hd.own_clean_lsd_db" not in board.flatten(result("dam_e1_hd", none))
+    assert board.flatten(result("dam_e1_hd", none))["channel.hd.clean_lsd_coverage"] == 0.0
+
+    # The report's table has the seven columns, with each vector's values in its row; an unmeasured vector's
+    # cells are empty but for its coverage. Under P25's table alone it says which columns record parity.
+    names = [f"dam_e{rate}_hd" for rate in (1, 2, 5, 10)]
+    marks = dict(zip(keys, (1.234, 5.678, 0.321, 0.123, 0.765, 0.567, 1.0)))
+    text = board.markdown(board.aggregate([result(names[0], marks), result(names[1], none)]
+                                          + [result(name, one) for name in names[2:]]))
+    table = [[cell.strip() for cell in line.strip().strip("|").split("|")] for line in text.splitlines()
+             if line.startswith("|")]
+    header = next(row for row in table if row[0] == "Vector")
+    assert all(header.count(key) == 1 for key in keys), header
+    rows = {row[0]: dict(zip(header, row)) for row in table if row[0] in names}
+    assert set(rows) == set(names), rows
+    for key, value in marks.items():
+        assert float(rows[names[0]][key]) == value, (key, rows[names[0]])
+    assert all(rows[names[1]][key] == "" for key in keys[:6]) and float(rows[names[1]]["clean_lsd_coverage"]) == 0.0
+    note = "record parity, not quality"
+    assert note in text, text
+    assert note not in board.markdown(board.aggregate([dict(result(name, one), mode="r33") for name in names]))
+
+    # Against a baseline scored before the measure existed the comparison still runs: the new keys are unpaired,
+    # with no mean delta, and a gate that needs one of them fails.
+    old = [result(name, {}) for name in names]
+    new = [result(name, one) for name in names]
+    comparison = board.compare({"vectors": new}, {"vectors": old})
+    entry = comparison["p25/channel"]["channel.hd.own_clean_lsd_db"]
+    assert entry["mean"] is None and entry["unpaired"] == names and entry["n"] == 0, entry
+    assert comparison["p25/channel"]["channel.hd.mute_agreement"]["mean"] == 0.0
+    plain = {"partition": "channel", "checks": [
+        {"mode": "p25", "metric": "channel.hd.own_clean_lsd_db", "rule": "all_no_increase"}]}
+    assert not board.check_gates(plain, board.aggregate(new), comparison)[0]
+
+    # A gate on the measure names its vectors and asks for every vector's coverage (docs/testing.md). With the
+    # distance alone, a vector unmeasured in both runs drops out of a paired check and of a group's mean without
+    # a trace; the two additions each fail it. A vector unmeasured in one run fails the paired check as it is.
+    guarded = {"partition": "channel", "checks": [
+        dict(plain["checks"][0], require_vectors=names),
+        {"mode": "p25", "metric": "channel.hd.own_clean_lsd_db", "rule": "max", "value": 99.0},
+        {"mode": "p25", "metric": "channel.hd.clean_lsd_coverage", "rule": "min", "value": 1.0}]}
+    named, level, covered = ({"partition": "channel", "checks": [check]} for check in guarded["checks"])
+    gap = new[:3] + [result(names[3], none)]
+
+    def passes(gates, candidate, baseline):
+        return board.check_gates(gates, board.aggregate(candidate), board.compare({"vectors": candidate},
+                                                                                  {"vectors": baseline}))[0]
+
+    assert passes(plain, new, new) and passes(guarded, new, new)
+    assert passes(plain, gap, gap) and passes(level, gap, gap)  # the hole: three vectors judged, four asked for
+    assert not passes(named, gap, gap) and not passes(covered, gap, gap) and not passes(guarded, gap, gap)
+    assert not passes(plain, gap, new) and not passes(plain, new, gap)  # unpaired
+    assert not passes(guarded, gap, new) and not passes(guarded, new, gap)
+    assert passes(level, gap, new) and not passes(covered, gap, new)  # a group mean hides the candidate's gap
+
+
 def check_unscored_vectors(board):
     # A gate judges its whole partition: every vector of it must be scored, for every mode it gates, in
     # both runs, or the gate set fails.
@@ -1144,6 +1356,7 @@ def main():
     check_tone_comparison(board)
     check_review_regressions(board)
     check_channel(board)
+    check_clean_distance(board)
     check_scoring_commands(board)
     return 0
 
