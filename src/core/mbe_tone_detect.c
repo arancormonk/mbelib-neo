@@ -119,13 +119,17 @@ tone_refine(const struct tone_span* s, struct tone_fit* fit) {
  * that starts or stops inside a block would otherwise fail its purity test. */
 static void
 tone_trim_edges(const float span[MBE_TONE_SPAN], int first, int last, int* lo, int* hi) {
-    double top = 0.0;
+    /* The largest magnitude is kept in float, the samples' type: GCC 12.1 and
+     * 12.2 for AArch64 crash compiling an fmax() reduction whose loop also
+     * handles a narrower type, such as these samples read into a double
+     * (GCC PR 108608). The float maximum, widened, is the double one. */
+    float top = 0.0f;
     *lo = first * TONE_BLOCK;
     *hi = (last + 1) * TONE_BLOCK;
     for (int i = *lo; i < *hi; i++) {
-        top = fmax(top, fabs((double)span[i]));
+        top = fmaxf(top, fabsf(span[i]));
     }
-    const double edge = TONE_EDGE_RATIO * top;
+    const double edge = TONE_EDGE_RATIO * (double)top;
     while (*lo < (first + 1) * TONE_BLOCK && fabs((double)span[*lo]) < edge) {
         (*lo)++;
     }
