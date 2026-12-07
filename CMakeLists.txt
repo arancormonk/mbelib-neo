@@ -2143,6 +2143,12 @@ if(MBELIB_BUILD_TESTS)
                 ${PROJECT_SOURCE_DIR}/tests/test_release_assets.py
         )
         add_test(
+            NAME test_release_hardening
+            COMMAND
+                ${Python3_EXECUTABLE} -I
+                ${PROJECT_SOURCE_DIR}/tests/test_release_hardening.py
+        )
+        add_test(
             NAME test_pffft_metadata
             COMMAND
                 ${Python3_EXECUTABLE}
