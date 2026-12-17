@@ -692,6 +692,26 @@ test_invalid_arguments(mbe_ambe2400_encoder* enc) {
         }
         d[i] = 0;
     }
+    /* A frame cell that is not 0 or 1 (2 would pack as 0, 3 as 1) is refused
+     * before anything is written: the bytes keep what they held. */
+    static const char bad_cells[] = {2, 3, (char)0x7f};
+    for (int cell = 0; cell < 96; cell++) {
+        for (size_t v = 0; v < sizeof(bad_cells); v++) {
+            char frame[4][24] = {{0}};
+            unsigned char packed[9];
+            unsigned char before[9];
+            for (int k = 0; k < 9; k++) {
+                packed[k] = (unsigned char)(0xA5u ^ (unsigned)(k * 17));
+            }
+            memcpy(before, packed, sizeof(before));
+            frame[cell / 24][cell % 24] = bad_cells[v];
+            if (mbe_encodeDStarDVData((const char (*)[24])frame, packed) != MBE_STATUS_INVALID_BITS
+                || memcmp(packed, before, sizeof(before)) != 0) {
+                printf("invalid arguments: DV encode accepted %d in cell %d or wrote its bytes\n", bad_cells[v], cell);
+                return 1;
+            }
+        }
+    }
     return 0;
 }
 

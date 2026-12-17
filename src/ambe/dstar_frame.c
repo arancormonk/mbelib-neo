@@ -14,6 +14,7 @@
 
 #include <string.h>
 
+#include "mbe_result.h"
 #include "mbelib-neo/mbelib.h"
 
 /*
@@ -42,12 +43,20 @@ static const int dstar_dX[72] = {
  *
  * @param ambe_fr  Input frame as 4x24 bitplanes.
  * @param bytes9   Output 9 bytes (72 bits).
- * @return 0 on success.
+ * @return 0 on success, or a negative `MBE_STATUS_*` code
+ *         (`MBE_STATUS_INVALID_BITS` when a cell of the frame is not 0 or 1,
+ *         with `bytes9` left as it was).
  */
 int
 mbe_encodeDStarDVData(const char ambe_fr[4][24], unsigned char bytes9[9]) {
     if (ambe_fr == NULL || bytes9 == NULL) {
         return MBE_STATUS_INVALID_ARGUMENT;
+    }
+    /* Every cell is 0 or 1, as every frame entry point requires; nothing is
+     * written otherwise. */
+    const int ret = mbe_validate_bits((const char*)ambe_fr, (size_t)4u * 24u);
+    if (ret < 0) {
+        return ret;
     }
 
     memset(bytes9, 0, 9);
