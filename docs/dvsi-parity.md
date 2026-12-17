@@ -14694,7 +14694,8 @@ call: the result, which a frame decoder clears before it reads its frame, or a h
 (`mbe_golay2312()`, `mbe_softBitsFromHard()`, `mbe_softBitsFromLlr()`, `mbe_encodeDStarDVData()`,
 `mbe_formatProcessResult()`). None has an input in the states, no parameter-bit entry point is among
 them, and no sanitizer ends one. They stay as they are: an output laid over the call's own input
-replaces it. Output buffers laid over one another are not guarded either (the sample buffer on a
+replaces it (since #253 `mbe_golay2312()` takes its count from the received word, so in place it
+returns what it returns into another buffer). Output buffers laid over one another are not guarded either (the sample buffer on a
 state: the third and fourth rows show no sanitizer report, and the samples and states are then
 whatever the writes leave). Not swept: more than one buffer out of place at a time, and state
 objects that overlap in part.

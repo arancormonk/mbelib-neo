@@ -474,6 +474,61 @@ test_soft_overrides_hard_decision(void) {
     }
 }
 
+/* Decode `word` with mbe_golay2312() in place and into a separate buffer:
+ * both must give the same count and the same 23 bits. */
+static void
+check_golay_in_place(const char word[23]) {
+    char separate[23];
+    char in_place[23];
+    memcpy(in_place, word, sizeof(in_place));
+    const int separate_errs = mbe_golay2312(word, separate);
+    const int in_place_errs = mbe_golay2312(in_place, in_place);
+    assert(separate_errs >= 0);
+    assert(in_place_errs == separate_errs);
+    assert(memcmp(in_place, separate, sizeof(separate)) == 0);
+    (void)separate_errs;
+    (void)in_place_errs;
+}
+
+/* mbe_golay2312(x, x) returns the corrections it made: every pattern of one,
+ * two and three flipped bits among the 23, for several data words, decodes in
+ * place exactly as into a separate buffer (count and bits). */
+static void
+test_golay2312_in_place(void) {
+    static const unsigned data_words[] = {0x000u, 0xFFFu, 0xA55u, 0x123u, 0x800u, 0x001u};
+    for (size_t w = 0; w < sizeof(data_words) / sizeof(data_words[0]); ++w) {
+        const unsigned data = data_words[w];
+        unsigned ecc = 0u;
+        for (int i = 0; i < 12; ++i) {
+            if ((data >> (11 - i)) & 1u) {
+                ecc ^= (unsigned)golayGenerator[i];
+            }
+        }
+        const unsigned block = (data << 11) | ecc;
+        char code[23];
+        for (int j = 0; j < 23; ++j) {
+            code[j] = (char)((block >> j) & 1u);
+        }
+        check_golay_in_place(code);
+        for (int a = 0; a < 23; ++a) {
+            char word[23];
+            memcpy(word, code, sizeof(word));
+            flip_bit(word, a);
+            check_golay_in_place(word);
+            for (int b = a + 1; b < 23; ++b) {
+                flip_bit(word, b);
+                check_golay_in_place(word);
+                for (int c = b + 1; c < 23; ++c) {
+                    flip_bit(word, c);
+                    check_golay_in_place(word);
+                    flip_bit(word, c);
+                }
+                flip_bit(word, b);
+            }
+        }
+    }
+}
+
 /**
  * @brief Test entry: exercises Hamming and Golay decoders.
  */
@@ -483,6 +538,7 @@ main(void) {
     test_soft_clean_words();
     test_soft_zero_weight_flips();
     test_soft_overrides_hard_decision();
+    test_golay2312_in_place();
     setvbuf(stderr, NULL, _IONBF, 0);
 
     // Hamming (15,11): fixed-point and data invariance under single-bit errors
