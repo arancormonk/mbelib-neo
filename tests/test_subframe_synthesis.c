@@ -8025,26 +8025,70 @@ same_stream_state(const mbe_parms* a, const mbe_parms* b) {
     return same;
 }
 
-/* A Golay (23,12) word whose data bits 11..22 are set in `word`: the parity
- * bits 0..10 for which the decoder corrects nothing and gives the data back. */
+/* A Golay (23,12) word whose data bits 11..22 are set in `word`: its parity
+ * bits 0..10, the remainder of the data times x^11 divided by the code's
+ * generator polynomial x^11 + x^10 + x^6 + x^5 + x^4 + x^2 + 1 (0xC75). */
 static void
 golay_parity(char word[23]) {
-    for (int parity = 0; parity < 2048; ++parity) {
-        char out[23];
-        for (int j = 0; j < 11; ++j) {
-            word[j] = (char)((parity >> j) & 1);
-        }
-        if (mbe_golay2312(word, out) == 0) {
-            int same = 1;
-            for (int j = 11; j < 23; ++j) {
-                same &= out[j] == word[j];
-            }
-            if (same) {
-                return;
-            }
+    uint32_t v = 0u;
+    for (int j = 22; j >= 11; --j) {
+        v = (v << 1) | (uint32_t)(word[j] & 1);
+    }
+    v <<= 11;
+    for (int bit = 22; bit >= 11; --bit) {
+        if (((v >> bit) & 1u) != 0u) {
+            v ^= 0xC75u << (bit - 11);
         }
     }
-    assert(0);
+    for (int j = 0; j < 11; ++j) {
+        word[j] = (char)((v >> j) & 1u);
+    }
+}
+
+/* `received` decodes back to the data of code word `word`, each of its
+ * flipped data bits counted as corrected. */
+static void
+check_golay_decodes_to(const char word[23], const char received[23]) {
+    char out[23];
+    int data_flips = 0;
+    for (int j = 11; j < 23; ++j) {
+        data_flips += received[j] != word[j];
+    }
+    const int corrected = mbe_golay2312(received, out);
+    assert(corrected == data_flips);
+    assert(memcmp(out + 11, word + 11, 12) == 0);
+    (void)corrected;
+    (void)data_flips;
+}
+
+/* golay_parity() builds code words: every pattern of up to three flipped bits
+ * of a built word decodes back to its data. */
+static void
+test_golay_parity_code_words(void) {
+    for (unsigned data = 0u; data < 4096u; data += 37u) {
+        char word[23], received[23];
+        for (int j = 0; j < 12; ++j) {
+            word[11 + j] = (char)((data >> j) & 1u);
+        }
+        golay_parity(word);
+        memcpy(received, word, sizeof(received));
+        check_golay_decodes_to(word, received);
+        for (int a = 0; a < 23; ++a) {
+            received[a] ^= 1;
+            check_golay_decodes_to(word, received);
+            for (int b = a + 1; b < 23; ++b) {
+                received[b] ^= 1;
+                check_golay_decodes_to(word, received);
+                for (int c = b + 1; c < 23; ++c) {
+                    received[c] ^= 1;
+                    check_golay_decodes_to(word, received);
+                    received[c] ^= 1;
+                }
+                received[b] ^= 1;
+            }
+            received[a] ^= 1;
+        }
+    }
 }
 
 /* A ProVoice (15,11) Hamming word with data bits 4..14 set: its parity bits. */
@@ -14456,6 +14500,7 @@ test_low_cut_caller_pitches(void) {
 
 int
 main(void) {
+    test_golay_parity_code_words();
     test_p25_train_by_steps();
     test_p25_train_ownership();
     test_frame_marks();
