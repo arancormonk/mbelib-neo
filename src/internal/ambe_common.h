@@ -22,19 +22,6 @@
 #include "mbelib-neo/mbelib.h"
 
 /**
- * @brief Correct C0 for AMBE 3600x{2400,2450} with Golay24 parity behavior.
- *
- * Applies Golay(23,12) decoding to `fr[0][1..23]` and then applies
- * Golay24 parity-bit correction on `fr[0][0]` when the protected
- * 23-bit codeword has zero syndrome.
- *
- * @param fr AMBE frame as 4x24 bitplanes (modified).
- * @return Number of corrected bit errors in C0.
- */
-int mbe_eccAmbe3600C0_common(char fr[4][24]);
-int mbe_eccAmbe3600C0Soft_common(mbe_soft_bit fr[4][24]);
-
-/**
  * @brief Correct C0 and count its errors as TIA-102.BABA-1 5.5 does.
  *
  * Corrects the Golay(23,12) codeword in `fr[0][1..23]`, parity bits

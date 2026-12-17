@@ -20,32 +20,6 @@
 #include "mbe_ecc.h"
 #include "mbelib-neo/mbelib.h"
 
-int
-mbe_eccAmbe3600C0_common(char fr[4][24]) {
-    int j, errs;
-    char in[23], out[23];
-    for (j = 0; j < 23; j++) {
-        in[j] = fr[0][j + 1];
-    }
-    errs = mbe_golay2312(in, out);
-    for (j = 0; j < 23; j++) {
-        fr[0][j + 1] = out[j];
-    }
-    /* D-STAR C0 uses Golay24: when the protected 23-bit codeword has no
-     * syndrome, enforce even parity by correcting the extra parity bit. */
-    if (errs == 0) {
-        int ones = 0;
-        for (j = 0; j < 24; j++) {
-            ones += (fr[0][j] & 1);
-        }
-        if ((ones & 1) != 0) {
-            fr[0][0] ^= 1;
-            errs = 1;
-        }
-    }
-    return errs;
-}
-
 /* The Golay(23,12) codeword of the data bits a decode left in out[11..22]
  * (MSB at 22). */
 static void
@@ -121,33 +95,6 @@ mbe_eccAmbe3600C0SoftCounted_common(mbe_soft_bit fr[4][24]) {
         fr[0][0].bit = (uint8_t)parity;
     }
     return ambe_soft_cost(in, codeword, 23, extra);
-}
-
-int
-mbe_eccAmbe3600C0Soft_common(mbe_soft_bit fr[4][24]) {
-    int j, errs;
-    mbe_soft_bit in[23];
-    char out[23];
-
-    for (j = 0; j < 23; j++) {
-        in[j] = fr[0][j + 1];
-    }
-    errs = mbe_golay2312Soft(in, out);
-    for (j = 0; j < 23; j++) {
-        fr[0][j + 1].bit = (uint8_t)(out[j] & 1);
-    }
-
-    if (errs == 0) {
-        int ones = 0;
-        for (j = 0; j < 24; j++) {
-            ones += (int)(fr[0][j].bit & 1u);
-        }
-        if ((ones & 1) != 0) {
-            fr[0][0].bit ^= 1u;
-            errs = 1;
-        }
-    }
-    return errs;
 }
 
 void

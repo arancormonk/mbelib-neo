@@ -1183,6 +1183,89 @@ test_ambe_error_counts(void) {
     assert(result.c0_errors == 2);
 }
 
+/* Flip `count` distinct cells of a row among its first `width`. */
+static void
+flip_distinct_cells(char* row, int width, int count, uint32_t* rng) {
+    uint32_t flipped = 0u;
+    int done = 0;
+    while (done < count) {
+        *rng = (*rng * 1664525u) + 1013904223u;
+        const int cell = (int)((*rng >> 16) % (uint32_t)width);
+        if ((flipped & (1u << cell)) == 0u) {
+            flipped |= 1u << cell;
+            row[cell] ^= 1;
+            ++done;
+        }
+    }
+}
+
+/* D-STAR's public C0 and data ECC helpers count as its frame decoder does:
+ * every corrected or detected bit of the word, parity bits included. A parity
+ * cell alone wrong is corrected and counted, and the extended cell is left
+ * alone when it is right. */
+static void
+test_ambe2400_counted_ecc_helpers(void) {
+    char ambe_d[49], clean[4][24], frame[4][24], data[49];
+    ambe_voice_bits(ambe_d);
+    assert_status(mbe_encodeAmbe3600x2400Frame(ambe_d, clean), 0);
+
+    /* One Golay parity cell of C0 (cell 1): restored, cell 0 untouched. */
+    memcpy(frame, clean, sizeof(frame));
+    frame[0][1] ^= 1;
+    assert_status(mbe_eccAmbe3600x2400C0(frame), 1);
+    assert(memcmp(frame[0], clean[0], sizeof(frame[0])) == 0);
+
+    /* Two parity cells. */
+    memcpy(frame, clean, sizeof(frame));
+    frame[0][1] ^= 1;
+    frame[0][2] ^= 1;
+    assert_status(mbe_eccAmbe3600x2400C0(frame), 2);
+    assert(memcmp(frame[0], clean[0], sizeof(frame[0])) == 0);
+
+    /* Three errors plus the extended cell: the detected, uncorrectable 4. */
+    memcpy(frame, clean, sizeof(frame));
+    frame[0][2] ^= 1;
+    frame[0][9] ^= 1;
+    frame[0][20] ^= 1;
+    frame[0][0] ^= 1;
+    assert_status(mbe_eccAmbe3600x2400C0(frame), 4);
+
+    /* One wrong parity cell of C1 (a scrambled cell flips the same bit of the
+     * demodulated word): counted, and the 49 bits come out right. */
+    memcpy(frame, clean, sizeof(frame));
+    frame[1][3] ^= 1;
+    assert_status(mbe_eccAmbe3600x2400C0(frame), 0);
+    assert_status(mbe_demodulateAmbe3600x2400Data(frame), 0);
+    assert_status(mbe_eccAmbe3600x2400Data(frame, data), 1);
+    assert(memcmp(data, ambe_d, sizeof(data)) == 0);
+
+    /* Random frames with up to three errors a word: the helpers report what
+     * the frame decoder does. The clean frame's decode is the reference (the
+     * spare bit, ambe_d[24], carries C1's scrambled parity on air). */
+    uint32_t rng = 0x5a17c3e9u;
+    for (int trial = 0; trial < 2048; ++trial) {
+        char bits[49], want[49];
+        for (int i = 0; i < 49; ++i) {
+            rng = (rng * 1664525u) + 1013904223u;
+            bits[i] = (char)(rng >> 31);
+        }
+        assert_status(mbe_encodeAmbe3600x2400Frame(bits, frame), 0);
+        assert_status(mbe_decodeAmbe3600x2400Frame((const char (*)[24])frame, bits, NULL), 0);
+        const int n0 = trial % 4;
+        const int n1 = (trial / 4) % 4;
+        flip_distinct_cells(frame[0], 24, n0, &rng);
+        flip_distinct_cells(frame[1], 23, n1, &rng);
+        mbe_process_result result;
+        assert_status(mbe_decodeAmbe3600x2400Frame((const char (*)[24])frame, want, &result), n0 + n1);
+        assert(result.c0_errors == n0 && result.protected_errors == n1);
+        assert(memcmp(want, bits, sizeof(want)) == 0);
+        assert_status(mbe_eccAmbe3600x2400C0(frame), result.c0_errors);
+        assert_status(mbe_demodulateAmbe3600x2400Data(frame), 0);
+        assert_status(mbe_eccAmbe3600x2400Data(frame, data), result.protected_errors);
+        assert(memcmp(data, want, sizeof(data)) == 0);
+    }
+}
+
 /* Fully reliable soft decisions count as hard ones; an unreliable flip counts
  * by its reliability (rounded), so a lone weak flip is not an error. */
 static void
@@ -1473,6 +1556,7 @@ main(void) {
     test_ambe2450_ecc_alias();
     test_ambe2450_counted_codewords();
     test_ambe_error_counts();
+    test_ambe2400_counted_ecc_helpers();
     test_ambe2450_soft_error_counts();
     test_ambe2400_frame_paths();
     test_imbe7200_frame_paths();

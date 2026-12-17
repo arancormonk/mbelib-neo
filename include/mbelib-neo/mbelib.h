@@ -357,14 +357,19 @@ MBE_API void mbe_dumpAmbe3600x2400Frame(const char ambe_fr[4][24]);
 /**
  * @brief Apply ECC to AMBE 3600x2400 C0 and update in-place.
  * @param ambe_fr AMBE frame as 4x24 bitplanes.
- * @return Number of corrected errors in C0.
+ * @return Bit errors in C0 as mbe_decodeAmbe3600x2400Frame() counts them
+ *         (received bits, parity included, that differ from the corrected
+ *         codeword, plus the extended parity bit when it disagrees; 4 is
+ *         detected but uncorrectable), or a negative `MBE_STATUS_*` code.
  */
 MBE_API int mbe_eccAmbe3600x2400C0(char ambe_fr[4][24]);
 /**
  * @brief Apply ECC to AMBE 3600x2400 data and pack parameters.
  * @param ambe_fr AMBE frame as 4x24 bitplanes.
  * @param ambe_d  Output parameter bits (49).
- * @return Number of corrected errors in protected fields.
+ * @return Bit errors in C1, parity included, as
+ *         mbe_decodeAmbe3600x2400Frame() counts them, or a negative
+ *         `MBE_STATUS_*` code.
  */
 MBE_API int mbe_eccAmbe3600x2400Data(char ambe_fr[4][24], char* ambe_d);
 /**

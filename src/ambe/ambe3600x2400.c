@@ -136,7 +136,9 @@ mbe_dumpAmbe3600x2400Frame(const char ambe_fr[4][24]) {
 /**
  * @brief Apply ECC to AMBE 3600x2400 C0 and update in-place.
  * @param ambe_fr Frame as 4x24 bitplanes.
- * @return Number of corrected errors in C0.
+ * @return Bit errors corrected or detected in C0, parity bits included, as
+ *         mbe_decodeAmbe3600x2400Frame() counts them: 0..3, or 4 when the
+ *         extended parity reveals an uncorrectable pattern.
  */
 int
 mbe_eccAmbe3600x2400C0(char ambe_fr[4][24]) {
@@ -144,14 +146,15 @@ mbe_eccAmbe3600x2400C0(char ambe_fr[4][24]) {
     if (ret < 0) {
         return ret;
     }
-    return mbe_eccAmbe3600C0_common(ambe_fr);
+    return mbe_eccAmbe3600C0Counted_common(ambe_fr);
 }
 
 /**
  * @brief Apply ECC to AMBE 3600x2400 data and pack parameter bits.
  * @param ambe_fr Frame as 4x24 bitplanes.
  * @param ambe_d  Output parameter bits (49).
- * @return Number of corrected errors in protected fields.
+ * @return Bit errors corrected in C1, parity bits included, as
+ *         mbe_decodeAmbe3600x2400Frame() counts them.
  */
 int
 mbe_eccAmbe3600x2400Data(char ambe_fr[4][24], char* ambe_d) {
@@ -162,7 +165,7 @@ mbe_eccAmbe3600x2400Data(char ambe_fr[4][24], char* ambe_d) {
     if (ret < 0) {
         return ret;
     }
-    return mbe_eccAmbe3600Data_common(ambe_fr, ambe_d);
+    return mbe_eccAmbe3600DataCounted_common(ambe_fr, ambe_d);
 }
 
 static int
