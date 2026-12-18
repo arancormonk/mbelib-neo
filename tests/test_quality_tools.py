@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import re
 import shutil
 import stat
 import struct
@@ -702,16 +703,17 @@ def verify_link_gates(evaluator, reframer, root):
     out = root / "gates"
     common = ["--tools", tools, "--baseline-lib", tools, "--out", out, "--claim", "gain"]
     if platform.system() != "Linux":
-        assert "requires Linux" in gate_error(gates, ["--vectors", root] + common)
+        message = gate_error(gates, ["--vectors", root] + common)
+        assert "requires Linux" in message, message
         return
-    assert "--sets" in gate_error(gates, ["--vectors", root, "--sets", "links,bogus"] + common)
-    assert "--sets" in gate_error(gates, ["--vectors", root, "--sets", "links,links"] + common)
-    assert "--jobs" in gate_error(gates, ["--vectors", root, "--jobs", "0"] + common)
-    assert "--claim" in gate_error(gates, ["--vectors", root] + common[:-2])
-    assert "invalid choice" in gate_error(gates, ["--vectors", root, "--material", "heldout"] + common)
-    assert "links and kinds sets only" in gate_error(gates, ["--vectors", root, "--material", "final",
-                                                             "--sets", "links,hard-dstar"] + common)
-    assert "invalid choice" in gate_error(gates, ["--vectors", root] + common[:-1] + ["better"])
+    for argv, expected in ((["--sets", "links,bogus"] + common, "--sets"),
+                           (["--sets", "links,links"] + common, "--sets"),
+                           (["--jobs", "0"] + common, "--jobs"), (common[:-2], "--claim"),
+                           (["--material", "heldout"] + common, "invalid choice"),
+                           (["--material", "final", "--sets", "links,hard-dstar"] + common,
+                            "links and kinds sets only"), (common[:-1] + ["better"], "invalid choice")):
+        message = gate_error(gates, ["--vectors", root] + argv)
+        assert expected in message, (argv, message)
     message = gate_error(gates, ["--vectors", root] + common)
     assert "missing DVSI vectors" in message and "dstar/dam.bit" in message, message
     vectors = root / "vectors" / "tv-rc"
@@ -736,8 +738,9 @@ def verify_link_gates(evaluator, reframer, root):
     (vectors / "dstar" / "mark.bit").write_bytes(bytes(9 * 922))
     # The development material never reads the held-out recordings.
     assert not {path.stem for path, _ in gates.vector_files(vectors, gates.SETS)} & {"irstia", "mark"}
-    assert "missing executable" in gate_error(gates, ["--vectors", vectors.parent, "--tools", root,
-                                                      "--baseline-lib", tools, "--out", out, "--claim", "gain"])
+    message = gate_error(gates, ["--vectors", vectors.parent, "--tools", root, "--baseline-lib", tools, "--out", out,
+                                 "--claim", "gain"])
+    assert "missing executable" in message, message
     saved = sys.modules.get("pesq")
     sys.modules["pesq"] = None  # import pesq now fails
     try:
@@ -775,9 +778,10 @@ def fnv1a(cells):
 def verify_dstar_air_order(gates, reframer, root):
     """The tool sends D-STAR's bits in air order, bit i & 7 of DV data byte i >> 3: its cells are the ones
     tests/test_quality_dvsi.c pins for the "ambe2400" layout (hash 0x77B5C5C4), where each air bit's cell is
-    the one mbe_decodeDStarDVData() sets for that bit. DVSI's D-STAR file bytes, read MSB first by the
-    importer (mbe_quality_reframe --from-dvsi), are those bytes. Rate 33's bits go in the order of its file
-    bytes, MSB first."""
+    the one mbe_decodeDStarDVData() sets for that bit. DVSI's D-STAR file bytes are those DV data bytes: the
+    importer (mbe_quality_reframe --from-dvsi) hands them to mbe_decodeDStarDVData(), which reads each byte
+    LSB first. file_cells() numbers the file's bit positions MSB first, so file bit 8 (i >> 3) + 7 - (i & 7)
+    is air bit i. Rate 33's bits go in the order of its file bytes, MSB first."""
     import numpy as np
     import radio_links as rl
 
@@ -787,7 +791,9 @@ def verify_dstar_air_order(gates, reframer, root):
     sent = gates.sent_cells(reframer, "ambe2400", work)
     assert fnv1a(sent) == 0x77B5C5C4, hex(fnv1a(sent))
     assert all(imported[8 * (i >> 3) + 7 - (i & 7)] == sent[i] for i in range(72))
-    assert gates.sent_cells(reframer, "ambe2450", work) == gates.file_cells(reframer, "ambe2450", work)
+    rate33_sent, rate33_file = gates.sent_cells(reframer, "ambe2450", work), gates.file_cells(reframer, "ambe2450",
+                                                                                                work)
+    assert rate33_sent == rate33_file
     # load_bits() hands the links each frame's bits in the order sent.
     vectors = root / "air-vectors"
     for directory in ("dstar", "r33"):
@@ -858,8 +864,9 @@ def verify_estoi_seed(gates, root):
     reference = {"pcm": speech.reshape(-1, 160), "flags": [0] * 200, "bits": ["0" * 49] * 200}
     decoded = {"pcm": muted.reshape(-1, 160), "flags": [0] * 200, "bits": ["0" * 49] * 200}
     first = gates.score(reference, decoded, False, 1234)["estoi"]
-    assert gates.score(reference, decoded, False, 1234)["estoi"] == first
-    assert gates.score(reference, decoded, False, 1235)["estoi"] != first
+    again = gates.score(reference, decoded, False, 1234)["estoi"]
+    other = gates.score(reference, decoded, False, 1235)["estoi"]
+    assert again == first and other != first, (first, again, other)
     np.save(root / "speech.npy", speech)
     np.save(root / "muted.npy", muted)
     program = (
@@ -973,41 +980,78 @@ def verify_identity_check(gates, root):
         assert str(second.resolve()) in message and str(first.resolve()) not in message, message
 
 
-def verify_run_identities(gates, evaluator, vectors, root):
-    """A run whose reframer changes between the first and the last decode stops with status 2, naming the file,
-    and writes no report; unchanged, the same run reports. Copies of the tools and the library stand for a
-    build, the plan is stubbed to no streams."""
-    tools = Path(evaluator).resolve().parent
-    copied = root / "copied-tools"
-    copied.mkdir(exist_ok=True)
+def copy_build(tools, copied):
+    """The evaluator, the reframer and the library files and links of `tools` copied into `copied`, links as
+    links; returns the SONAME link (libmbe-neo.so.N), which the evaluator asks the loader for."""
+    soname = None
     for path in [tools / "mbe_quality_eval", tools / "mbe_quality_reframe"] + sorted(tools.glob("libmbe-neo.so*")):
-        shutil.copy(path, copied / path.name)
-    reframer = copied / "mbe_quality_reframe"
-    saved = gates.plan
+        if path.is_symlink():
+            os.symlink(os.readlink(path), copied / path.name)
+            if re.fullmatch(r"libmbe-neo\.so\.[0-9]+", path.name):
+                soname = copied / path.name
+        else:
+            shutil.copy(path, copied / path.name)
+    assert soname is not None, sorted(path.name for path in copied.iterdir())
+    return soname
 
-    def rebuilt(sets, material="development"):
-        with open(reframer, "ab") as stream:
-            stream.write(b"\0")
-        return []
 
-    def unchanged(sets, material="development"):
-        return []
+def identity_run(gates, stub, copied, vectors, out):
+    """A run of `copied` with gates.plan stubbed by `stub`: its status and what it printed on stderr."""
+    args = argparse.Namespace(vectors=vectors / "tv-rc", tools=copied, baseline_lib=copied, out=out,
+                              sets=("links",), jobs=1, claim="gain", material="development")
+    stream, saved = io.StringIO(), gates.plan
+    gates.plan = stub
+    try:
+        with contextlib.redirect_stderr(stream), contextlib.redirect_stdout(io.StringIO()):
+            status = gates.guarded(lambda: gates.run(args))
+    finally:
+        gates.plan = saved
+    return status, stream.getvalue()
 
-    for stub, expected in ((rebuilt, 2), (unchanged, 0)):
-        out = root / f"identity-run-{expected}"
-        args = argparse.Namespace(vectors=vectors / "tv-rc", tools=copied, baseline_lib=copied, out=out,
-                                  sets=("links",), jobs=1, claim="gain", material="development")
-        stream = io.StringIO()
-        gates.plan = stub
-        try:
-            with contextlib.redirect_stderr(stream), contextlib.redirect_stdout(io.StringIO()):
-                status = gates.guarded(lambda: gates.run(args))
-        finally:
-            gates.plan = saved
-        assert status == expected, (status, stream.getvalue())
-        assert (out / "link_gates.md").is_file() == (expected == 0), list(out.iterdir())
-        named = "changed during the run" in stream.getvalue() and str(reframer.resolve()) in stream.getvalue()
-        assert named == (expected == 2), stream.getvalue()
+
+def verify_run_identities(gates, evaluator, vectors, root):
+    """A run whose reframer changes, or whose SONAME link is repointed to another library file (the old one left
+    in place), between the first and the last decode stops with status 2, naming the file or the selection,
+    and writes no report; unchanged, the same run reports. Copies of the tools and the library stand for a
+    build, in a private directory beside the build's own (not under the temporary root, which may be
+    mounted noexec); the plan is stubbed to no streams."""
+    tools = Path(evaluator).resolve().parent
+    copied = Path(tempfile.mkdtemp(prefix="link-gates-identity-", dir=tools))
+    try:
+        soname = copy_build(tools, copied)
+        reframer = copied / "mbe_quality_reframe"
+        original = soname.resolve()
+        other = copied / f"{original.name}.other"
+        shutil.copy(original, other)
+
+        def rebuilt(sets, material="development"):
+            with open(reframer, "ab") as stream:
+                stream.write(b"\0")
+            return []
+
+        def repointed(sets, material="development"):
+            link = copied / "repointed.link"
+            os.symlink(other.name, link)
+            os.replace(link, soname)
+            return []
+
+        def unchanged(sets, material="development"):
+            return []
+
+        status, message = identity_run(gates, rebuilt, copied, vectors, root / "identity-run-rebuilt")
+        assert status == 2 and "changed during the run" in message and str(reframer.resolve()) in message, message
+        assert not (root / "identity-run-rebuilt" / "link_gates.md").exists()
+        status, message = identity_run(gates, repointed, copied, vectors, root / "identity-run-repointed")
+        assert status == 2, (status, message)
+        assert "baseline: the loader selected" in message and str(original) in message and str(other) in message, \
+            message
+        assert original.is_file() and soname.resolve() == other.resolve()
+        assert not (root / "identity-run-repointed" / "link_gates.md").exists()
+        status, message = identity_run(gates, unchanged, copied, vectors, root / "identity-run-unchanged")
+        assert status == 0, (status, message)
+        assert (root / "identity-run-unchanged" / "link_gates.md").is_file()
+    finally:
+        shutil.rmtree(copied)
 
 
 def verify_radio_links(gates, reframer, root):
@@ -1029,12 +1073,14 @@ def verify_radio_links(gates, reframer, root):
         assert low <= (hard != bits).mean() <= high, (link, (hard != bits).mean())
         assert confidence[hard != bits].mean() < confidence[hard == bits].mean(), link
         again = rl.transmit(link, bits, snr, 10, np.random.default_rng(7))
-        assert all(np.array_equal(a, b) for a, b in zip(again, rl.transmit(link, bits, snr, 10,
-                                                                           np.random.default_rng(7)))), link
-        assert not np.array_equal(again[1], rl.transmit(link, bits, snr, 10, np.random.default_rng(8))[1]), link
-    assert np.array_equal(rl.hard_channel(bits, 0.8, 1, np.random.default_rng(3)),
-                          rl.hard_channel(bits, 0.8, 1, np.random.default_rng(3)))
-    assert 0.08 < (rl.hard_channel(bits, 0.8, 0, np.random.default_rng(3)) != bits).mean() < 0.13
+        repeated = rl.transmit(link, bits, snr, 10, np.random.default_rng(7))
+        reseeded = rl.transmit(link, bits, snr, 10, np.random.default_rng(8))
+        assert all(np.array_equal(a, b) for a, b in zip(again, repeated)), link
+        assert not np.array_equal(again[1], reseeded[1]), link
+    faded = [rl.hard_channel(bits, 0.8, 1, np.random.default_rng(3)) for _ in range(2)]
+    steady = rl.hard_channel(bits, 0.8, 0, np.random.default_rng(3))
+    assert np.array_equal(faded[0], faded[1])
+    assert 0.08 < (steady != bits).mean() < 0.13
     # Four-level symbols: both metrics 255 at a nominal level; 0.5 (half way to the sign boundary) and 2.2
     # (near the size boundary) by hand: |min(d1, d3) - min(d2, d4)| x 255 / 4 rounded, d the squared
     # distances from 1, 3, -1 and -3.

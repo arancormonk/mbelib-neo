@@ -48,6 +48,13 @@ codec order the bits their own way. The links that send three or four frames a
 burst score each recording's whole bursts only: the report gives the frames
 scored and left out per set and link.
 
+Binaries: before the first decode the run records the library file the loader
+selects for each role and the SHA-256 of both libraries, the evaluator and the
+reframer; after the last decode it traces the selections again and hashes the
+files again, and stops with status 2, naming the role or the file, when any
+differs. A file or link changed and put back within one run is not seen, so
+nothing may rebuild the libraries or the tools while a run is going.
+
 Material: --material development (the default) scores the twelve recordings;
 --material final scores the held-out recordings irstia and mark instead, in the
 links and kinds sets, once per change set and never for tuning. The fading-wins
@@ -705,6 +712,16 @@ def file_identities(paths):
     return {str(Path(path).resolve()): file_sha256(path) for path in paths}
 
 
+def check_selections(evaluator, libs, loaded):
+    """Trace the loader's choice for each role again (check_library()) and raise RuntimeError naming the role
+    and both files when it is not the file `loaded` recorded: a library link repointed during the run."""
+    for role, libdir in libs.items():
+        now = check_library(evaluator, libdir, role)
+        if now != loaded[role]:
+            raise RuntimeError(f"{role}: the loader selected {loaded[role]} before the first decode and {now} "
+                               "after the last")
+
+
 def check_unchanged(before):
     """Raise RuntimeError naming every file of `before` (file_identities()) whose content is no longer what it
     was: results decoded by two builds of a binary must not be reported under one hash."""
@@ -879,6 +896,7 @@ def run(args):
                 results += records
                 if done % 20 == 0 or done == len(tasks):
                     print(f"{done}/{len(tasks)} tasks, {time.monotonic() - started:.0f} s", file=sys.stderr)
+        check_selections(evaluator, libs, loaded)
         check_unchanged(identities)
     finally:
         shutil.rmtree(work, ignore_errors=True)
