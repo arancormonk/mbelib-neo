@@ -9506,11 +9506,13 @@ quantization at each cell's centre and 0.4 of a step either side, and beyond the
 are packed by the test's own scan of clause 7.1 from its copies of Annex F and of Annex G's and
 Annex J's rows of the three counts, which a fourth part compares with the library's tables. Before
 the change it fails with the entry named (2 of 240 table checks, 864 of 2,736 decoder checks, 276 of
-942 encoder checks). Eight mutations each fail the parts they should and no other: the 0.068 back
+942 encoder checks). Nine mutations each fail the parts they should and no other: the 0.068 back
 (all three), a 0.068 read by the decoder alone or by the encoder alone (that part alone), 0.058
 written over another element's step at L = 22 or 24 (all three), a bit count changed with its step
 left (all three), two of the decoder's bit positions swapped (the decoder alone), a step one
-millionth off (the table alone). `test_golden_pcm`: the two sequences that hold frames of 23
+millionth off (the table alone), and a bit count that is not whole, 10.5 at L = 9 (the table alone:
+the table holds the counts as floats and the decoder raises 2 to them, so they are compared by bit
+pattern, not after a cast). `test_golden_pcm`: the two sequences that hold frames of 23
 harmonics, `imbe-loud` (three) and `imbe-tone` (two), take new hashes; every other sequence keeps
 its own. No test pinned the entry before: decoder and encoder tests passed with either value,
 because both sides read one table.
@@ -9575,11 +9577,11 @@ crosses a quantizer's boundary.
 **Run time.** None that is measured. The limit is one compare a harmonic, where there was one
 against the array's bound before. On the replay benchmark (DVSI's `dam` stream of each codec,
 portable Release build with SIMD, fast-math and LTO, the commit before the limit against the final
-form) the user-space instructions of a run are within the counter's own spread of 0.02% (-0.02 to
-0.00% for the three decoders, -0.01% for the three encoders), and the times within 0.25% either way
-with overlapping ranges. The first form of the limit tested each harmonic twice and cost 0.07 to
-0.10% of a decoded frame in instructions ([Testing](testing.md#the-predictions-upper-edge) has the
-figures).
+form) the user-space instructions of a run are lower by up to 0.02% (0.000 to 0.020% for the three
+decoders, 0.006 to 0.011% for the three encoders; two runs of one build differ by up to 0.016%),
+and the times are within 0.25% either way with overlapping ranges. The first form of the limit
+tested each harmonic twice and cost 0.07 to 0.10% of a decoded frame in instructions
+([Testing](testing.md#the-predictions-upper-edge) has the figures).
 
 **Tests.** `test_prediction_edge`, on every pair of a previous and a frame's count from 9 to 56, in
 two kinds of comparison. Each path against itself: each decoder's frame (P25, D-STAR and rate 33,
@@ -9591,12 +9593,14 @@ each AMBE prediction, the 1,059 and the 44, and 44 in the IMBE encoder, which is
 only. That shows that nothing above the count is read, not which value is read in its place, so
 each path is also held to the equations: the AMBE encoders' interpolated history to the test's own
 interpolation of a shaped model extended as the equations say (by bit pattern where the build
-evaluates float arithmetic as written, within 4 float steps elsewhere), and the three decoders and
-the IMBE encoder's residuals to `rho (w - mean w) 2^17` after a previous model that is zero but for
-a top amplitude of 2^17, w the weight of the previous top amplitude in each harmonic (within three
-float steps of `rho 2^17`; the largest difference measured is 1.7, and a tap that took zero would be
-3.2 to 3.9 times the bound off at the one pair of the smallest weight and 5.3 to 17 times at the
-other 43). The comparisons with the equations read the last place of a position, which a fast-math
+evaluates float arithmetic as written, which is GCC's and Clang's Debug builds without excess
+precision, and within 4 float steps elsewhere), and the three decoders and the IMBE encoder to the
+term `rho (w - mean w) 2^17` after a previous model that is zero but for a top amplitude of 2^17,
+w the weight of the previous top amplitude in each harmonic: a decoder adds the term to what it
+decodes after zeros, and the encoder's residual is the frame's log2 amplitude less the term (within
+three float steps of `rho 2^17`; the largest difference measured is 1.7, and a tap that took zero
+would be 3.2 to 3.9 times the bound off at the one pair of the smallest weight and 5.3 to 17 times
+at the other 43). The comparisons with the equations read the last place of a position, which a fast-math
 build does not fix, so they are left out of such builds. Nineteen mutations each fail their own
 path: the limit out of either pass of a decoder or out of an encoder fails both kinds of comparison
 (eight), and a tap at the limit that reads another slot or takes zero, a limit one slot off and an
@@ -9605,8 +9609,9 @@ extension written as zero where the count rises fail the comparison with the equ
 harmonics after 14, a weight of 9.5e-7) and take new float hashes; their 16-bit hashes and every
 other sequence stay. `test_ambe_block_lengths`, whose replica of the AMBE decoders reads the upper
 tap as before, extends its copy of the history in every slot so that it reads what the decoders now
-do; its results are unchanged, by bit pattern where it compares so (the Debug builds without excess
-precision) and within its bound of 1.6e-5 elsewhere, where an error of a few float steps would pass.
+do; its results are unchanged, by bit pattern where it compares so (GCC's and Clang's Debug builds
+without excess precision) and within its bound of 1.6e-5 elsewhere, MSVC's Debug build included,
+where an error of a few float steps would pass.
 
 ## Departures from the specification
 
@@ -17068,10 +17073,11 @@ codec over forged and coded streams with each call's samples and states hashed, 
 470,279 lines for `3fbe954` and `0841347` in ten configurations: the four presets, SIMD and
 x86-64-v3 Debug, Clang release with fast-math and LTO in both variants, and 32-bit Release and
 Debug). `2054880` is the limit on the upper tap as first committed, with two compares a harmonic,
-and `358d1f6` its final form, with one. The prediction's edge was scored twice: `2054880` first,
-and then, after the review of the branch, the final form with the gate sets as amended below. The
-two candidates' reports hold the same 255 vector records, every measure and every hash, and the
-figures here are both runs'. Each comparison is of two builds of `git archive` exports (Debug, the
+and `358d1f6` its final form, with one. The prediction's edge was scored on `2054880` first, and
+then, after the review of the branch, on the final form with the gate sets as amended below; both
+comparisons were scored a third time when the sets were amended again. The candidates' reports hold
+the same 255 vector records each time, every measure and every hash, and the figures here are all
+three runs'. Each comparison is of two builds of `git archive` exports (Debug, the
 tools on), both aligning freely first and then scored at their joint lags, both runs' encodings
 decoded by the candidate's decoder.
 
@@ -17094,7 +17100,14 @@ required on every speech vector, and the channel set of the prediction's edge al
 of loud frames more than 3 dB and more than 6 dB from the decoder's own clean decode. With a tone
 measure, a rail count or a share removed from both reports the set concerned now fails. Two
 statements in the sets' descriptions were corrected at the same time (how far a distance moved in
-the builds measured before the declaration, and the rail allowance of the final set).
+the builds measured before the declaration, and the rail allowance of the final set). A second
+review found two more checks of the kind, and the sets were amended once more, again with no limit
+changed. The count of changed speech decodes takes a decode without a hash for a changed one, so a
+declared number of changed decodes could be met by a missing hash: the scoreboard now also counts
+the speech decodes without a hash in either run (`speech.pcm_unhashed_vectors`), and the speech sets
+hold that to 0. And the minimum on the mean coverage of the clean comparison passed with one rate
+missing from both runs: the channel sets now require it on the four rates of each decision type and
+hold it as it was.
 
 **The gain step: decoding DVSI's bits (P25).** Partition means, the mean paired change and its
 extremes. D-STAR and rate 33 read other tables: every one of their measurements, decode hashes and
@@ -17161,9 +17174,10 @@ each decoder's own clean decode and from DVSI's move by 3.2e-6 dB at the most. N
 changes in any mode (75 encodings in the speech partitions; beside the scoreboard, the three
 encoders' rows for the 52 tone inputs were compared too and are the same).
 
-**Gates.** All eight sets of the four partitions pass, as declared on the first scoring and as
-amended on the second (228 of 228 checks then): `imbe-gain-step-development`, `-validation`,
-`-tones` and `-channel`, and `prediction-edge-development`, `-validation`, `-tones` and `-channel`.
+**Gates.** All eight sets of the four partitions pass on each scoring, as declared on the first and
+as amended on the second (228 of 228 checks) and on the third (248 of 248):
+`imbe-gain-step-development`, `-validation`, `-tones` and `-channel`, and
+`prediction-edge-development`, `-validation`, `-tones` and `-channel`.
 
 **Tone words.** Beside the scoreboard, a harness on the public frame entry points compared, frame by
 frame, the status, the result flags, the tone word of the decoded model, that of the synthesized
@@ -17611,8 +17625,10 @@ commit, `951e78e`: builds of `git archive 98eaa18` against `3fbe954` for the gai
 `3fbe954` against `2054880` for the prediction's edge, all eight sets passing. After the review of
 the branch both were scored again, the gain step with the same two builds and the prediction's edge
 with the final form of its limit (`0d35e3f`), at the sets as amended for coverage with no limit
-changed: all eight pass again, 228 of 228 checks, and each candidate's report holds the same 255
-vector records as on the first scoring. Before the declaration the study's builds outside the
+changed: all eight pass again, 228 of 228 checks. After a second review the sets were amended for
+coverage once more, with the scoreboard's count of speech decodes without a hash, and the same
+builds were scored a third time: all eight pass, 248 of 248 checks. Each candidate's report holds
+the same 255 vector records on every scoring. Before the declaration the study's builds outside the
 repository had been measured on those four partitions with the scoreboard's own measures, and the
 limits were set with those figures known ([December 2026: the P25 gain step and the prediction's
 upper edge](#december-2026-the-p25-gain-step-and-the-predictions-upper-edge)).
