@@ -9370,8 +9370,11 @@ the 0.058 and the 0.068 decode differ in any 16-bit sample:
 The shape error of the strong harmonics against DVSI's decode, split by harmonic count (the measure
 and the frame selection of [AMBE block lengths at 20 harmonics](#ambe-block-lengths-at-20-harmonics),
 "The measure", on P25: standard deviation in dB, the strong harmonics measured, on the 22 vectors of
-300 rms or more), shows the entry as that measure showed the block lengths, as a peak at one count
-with its neighbours raised by the prediction's memory:
+300 rms or more; as run here a harmonic counts when its band ends under 4 kHz, the frame's mean is
+weighted by DVSI's energy in each band, a frame counts with four coherent harmonics or more, and
+strong is strictly within 3 of the frame's largest decoded log2 magnitude), shows the entry as that
+measure showed the block lengths, as a peak at one count with its neighbours raised by the
+prediction's memory:
 
 | L | Before (`98eaa18`) | Entry corrected (`3fbe954`) |
 |---|---|---|
@@ -9418,8 +9421,11 @@ library's edge value 0.937 +- 0.037: all on the 0.058 side. It shows which grid 
 field reading are checked on the library itself: fed a decode's own amplitudes they return the
 table's step times the quantizer value's distance on 275,578 values within 6.9e-7, and on the 777 G5
 values of L = 23 within 3.8e-7 (0.058 from the corrected decode, 0.068 from main's). The bits alone
-do not decide it: the spread of b6 about its centre at L = 23 is 0.952 +- 0.070 of its spread at
-L = 22 and 24, where an encoder at 0.068 would give 0.853 and one at 0.058 1.
+do not decide it. Another calculation, on DVSI's bits without the input: the RMS distance of b6
+from the centre of its range over the frames of L = 23, divided by the mean of the same RMS
+distance at L = 22 and at L = 24, is 0.952 +- 0.070 (jackknife over the 12 recordings; 0.954 +-
+0.062 with the standard deviation in place of the RMS distance), where an encoder at 0.068 would
+give 0.853 and one at 0.058 1.
 
 **The method finds a departure where there is one.** The decoder comparison above, run between the
 library and a build outside the repository that predicts with eq 78's M_0(-1) = 1 as printed, over
@@ -9455,10 +9461,11 @@ frames after such a row. 23 of the 25 encodings change, all but `t03`'s and `t04
   that follows the annex already reconstructed their G5 14.7% short, and from this change this
   library does too; new encodings played by an older copy of this library, or by another tree with
   the 0.068, come out 17.2% long in that coefficient. Nothing in a frame says which grid it was
-  written on. Over whole files it is not heard as a different file: old bits through the new
-  decoder, new bits through the old decoder and new through new each lie within 0.0003 dB of old
-  through old on the mean distance from the input over the 25 inputs, and within 0.0033 dB on any
-  one input (the dated entry has the table).
+  written on. Measured over whole files, by each decode's distance from the input: old bits through
+  the new decoder, new bits through the old decoder and new through new each lie within 0.0003 dB
+  of old through old on the mean over the 25 inputs, and within 0.0033 dB on any one input (the
+  dated entry has the table). That is a distance of each decode from the input, not of the decodes
+  from each other on the frames concerned, and no listening result.
 - The four-bit grid now reaches +-0.435 where the old one reached +-0.510: a larger G5 clamps
   earlier, as it does in every encoder that follows the annex.
 - ProVoice shares the entry. There is no ProVoice reference to measure against, and nothing known
@@ -9478,9 +9485,12 @@ voicing word 0x080). Two tone vectors decode to different 16-bit samples, `allto
 six of its seven frames of 23 harmonics are that tone) and `cpvbad` (in 138), by at most 27.8 dB
 under the frame's energy. `cpvbad` moves toward DVSI's decode (a residual of 0.00065 against 0.00083 of DVSI's
 energy on those frames); `alltone`'s tones are not in phase with DVSI's at lag 0, so its waveform
-residual says nothing (0.892 either way), and its level does: the five steady frames of tone 5 play
-within 0.10 dB of DVSI's level with the corrected entry (-0.04, -0.05, -0.09, +0.07 and -0.01 dB)
-and 0.19 to 0.40 dB over it with 0.068. The test itself can turn on the limit: in a constructed case
+residual says nothing (0.892 either way), and its level does. Tone 5 plays in two runs of three
+frames, 226 to 228 and 232 to 234. Their levels against DVSI's, frame by frame, with the corrected
+entry: -0.20, -0.04 and -0.05 dB, then -0.09, +0.07 and -0.01 dB; with 0.068: -0.01, +0.19 and
++0.24 dB, then +0.22, +0.40 and +0.30 dB. So five of the six frames lie nearer DVSI's level at 0.058
+and one, the first frame of the first run, at 0.068 (0.20 dB under against 0.01); the mean distance
+over the six is 0.08 dB against 0.23. The test itself can turn on the limit: in a constructed case
 of three frames at b0 63 whose other harmonics stand at 0.02349 and 0.02408 of the tone's, either
 side of the test's 0.0235, the frame is taken as a tone with 0.068 and as voice with 0.058. No frame
 of DVSI's vectors or of this library's encodings of them is such a case.
@@ -9542,13 +9552,17 @@ caller's state can hold such a value there.
 hold the previous top amplitude, `mbe_prediction_top()`: the frame's count where the count rises
 (the decoder has just written the extension), the previous count otherwise; else the upper tap is
 the lower tap itself, which is the previous top amplitude there. Both passes of each decoder read it
-so (the mean of eq 77's sum, and the amplitudes). The encoders' copies of the previous amplitudes are
-extended in every slot above the previous count, which comes to the same values. The lower edge is
-untouched.
+so (the mean of eq 77's sum, and the amplitudes), and so do the two encoder paths, whose copies of
+the previous amplitudes are extended where the count rises, as the decoders' models are. The lower
+edge is untouched. Nothing more is written into the previous model than before: the decoders do
+write the top amplitude above the previous count where the count rises, but the slots above a
+model's count are not free in D-STAR, which keeps its held history there, so the edge is settled
+where the taps are read.
 
 **Size.** Small, and no bound is claimed beyond what was measured. With states the library itself
-produces, on DVSI's vectors (development, validation, tones and channel errors; the head against
-the commit before it): the decoded log2 amplitudes move by at most 3.0e-5 (D-STAR's development
+produces, on DVSI's vectors (development, validation, tones and channel errors; `2054880`, the limit
+as first committed, against the commit before it, and the final form decodes and encodes every one
+of them the same): the decoded log2 amplitudes move by at most 3.0e-5 (D-STAR's development
 vectors; 2.4e-5 in P25, 2.1e-5 in rate 33), about 0.00018 dB, in 15,170 of D-STAR's 55,296 speech
 frames, 5,719 of P25's and 7,469 of rate 33's, counting every frame whose record differs through
 the prediction's memory too. That reaches the 16-bit output: the samples of 23 of the 25 D-STAR
@@ -9558,19 +9572,41 @@ encoder row changes: the three encoders' bits for all 77 inputs (25 speech, 52 t
 before and after. An encoder's bit could change in principle, where a difference in the last place
 crosses a quantizer's boundary.
 
-**Tests.** `test_prediction_edge`: for every pair of a previous and a frame's count from 9 to 56,
-each decoder's frame (P25, D-STAR and rate 33, through the public parameter decoders, at a pitch
-code of each count), the IMBE encoder's bits and the AMBE encoders' prediction with both tables are
-the same, by bit pattern, whether the previous model holds its top amplitude above its count, large
-values of either sign, or (for the decoders and the AMBE prediction) a NaN. Before the change 1,103
-of the 2,304 pairs differ in each decoder and in each AMBE prediction, the 1,059 and the 44, and 44
-in the IMBE encoder, which is given finite values only. Taking the limit out of either pass of one
-decoder, or the extension out of one encoder, fails that part alone (eight mutations).
-`test_golden_pcm`: the P25 quiet sequence and its ProVoice twin hold one such pair (13 harmonics
-after 14, a weight of 9.5e-7) and take new float hashes; their 16-bit hashes and every other
-sequence stay. `test_ambe_block_lengths`, whose exact replica of the AMBE decoders compares by bit
-pattern, extends its copy of the history in every slot, as the decoders now read it, with unchanged
-results.
+**Run time.** None that is measured. The limit is one compare a harmonic, where there was one
+against the array's bound before. On the replay benchmark (DVSI's `dam` stream of each codec,
+portable Release build with SIMD, fast-math and LTO, the commit before the limit against the final
+form) the user-space instructions of a run are within the counter's own spread of 0.02% (-0.02 to
+0.00% for the three decoders, -0.01% for the three encoders), and the times within 0.25% either way
+with overlapping ranges. The first form of the limit tested each harmonic twice and cost 0.07 to
+0.10% of a decoded frame in instructions ([Testing](testing.md#the-predictions-upper-edge) has the
+figures).
+
+**Tests.** `test_prediction_edge`, on every pair of a previous and a frame's count from 9 to 56, in
+two kinds of comparison. Each path against itself: each decoder's frame (P25, D-STAR and rate 33,
+through the public parameter decoders, at a pitch code of each count), the IMBE encoder's bits and
+the AMBE encoders' prediction with both tables are the same, by bit pattern, whether the previous
+model holds its top amplitude above its count, large values of either sign, or (for the decoders and
+the AMBE prediction) a NaN. Before the change 1,103 of the 2,304 pairs differ in each decoder and in
+each AMBE prediction, the 1,059 and the 44, and 44 in the IMBE encoder, which is given finite values
+only. That shows that nothing above the count is read, not which value is read in its place, so
+each path is also held to the equations: the AMBE encoders' interpolated history to the test's own
+interpolation of a shaped model extended as the equations say (by bit pattern where the build
+evaluates float arithmetic as written, within 4 float steps elsewhere), and the three decoders and
+the IMBE encoder's residuals to `rho (w - mean w) 2^17` after a previous model that is zero but for
+a top amplitude of 2^17, w the weight of the previous top amplitude in each harmonic (within three
+float steps of `rho 2^17`; the largest difference measured is 1.7, and a tap that took zero would be
+3.2 to 3.9 times the bound off at the one pair of the smallest weight and 5.3 to 17 times at the
+other 43). The comparisons with the equations read the last place of a position, which a fast-math
+build does not fix, so they are left out of such builds. Nineteen mutations each fail their own
+path: the limit out of either pass of a decoder or out of an encoder fails both kinds of comparison
+(eight), and a tap at the limit that reads another slot or takes zero, a limit one slot off and an
+extension written as zero where the count rises fail the comparison with the equations alone
+(eleven). `test_golden_pcm`: the P25 quiet sequence and its ProVoice twin hold one such pair (13
+harmonics after 14, a weight of 9.5e-7) and take new float hashes; their 16-bit hashes and every
+other sequence stay. `test_ambe_block_lengths`, whose replica of the AMBE decoders reads the upper
+tap as before, extends its copy of the history in every slot so that it reads what the decoders now
+do; its results are unchanged, by bit pattern where it compares so (the Debug builds without excess
+precision) and within its bound of 1.6e-5 elsewhere, where an error of a few float steps would pass.
 
 ## Departures from the specification
 
@@ -17024,15 +17060,20 @@ for this change is a fail of those seven rows.
 
 Two changes, scored apart: [P25: the gain step at 23 harmonics](#p25-the-gain-step-at-23-harmonics),
 main (`98eaa18`) against the library with only the entry of Annex F corrected (`3fbe954`), and [The
-prediction's upper edge](#the-predictions-upper-edge), that commit against the branch's library head
-(`2054880`). Between the two lies one more commit, `0841347`, which reads the two IMBE tables by
-index where the decoder stepped a pointer across their rows; it changes no output (a differential
-program outside the repository, calls of the public and private entry points of every codec over
-forged and coded streams with each call's samples and states hashed, prints the same 470,279 lines
-for `3fbe954` and `0841347` in ten configurations: the four presets, SIMD and x86-64-v3 Debug, Clang
-release with fast-math and LTO in both variants, and 32-bit Release and Debug). Each comparison is of two
-builds of `git archive` exports (Debug, the tools on), both aligning freely first and then scored at
-their joint lags, both runs' encodings decoded by the candidate's decoder.
+prediction's upper edge](#the-predictions-upper-edge), that commit against the branch's library
+(a build of `0d35e3f`). Between the two lie three library commits. `0841347` reads the two IMBE
+tables by index where the decoder stepped a pointer across their rows; it changes no output (a
+differential program outside the repository, calls of the public and private entry points of every
+codec over forged and coded streams with each call's samples and states hashed, prints the same
+470,279 lines for `3fbe954` and `0841347` in ten configurations: the four presets, SIMD and
+x86-64-v3 Debug, Clang release with fast-math and LTO in both variants, and 32-bit Release and
+Debug). `2054880` is the limit on the upper tap as first committed, with two compares a harmonic,
+and `358d1f6` its final form, with one. The prediction's edge was scored twice: `2054880` first,
+and then, after the review of the branch, the final form with the gate sets as amended below. The
+two candidates' reports hold the same 255 vector records, every measure and every hash, and the
+figures here are both runs'. Each comparison is of two builds of `git archive` exports (Debug, the
+tools on), both aligning freely first and then scored at their joint lags, both runs' encodings
+decoded by the candidate's decoder.
 
 The gate sets (`imbe-gain-step-*` and `prediction-edge-*`, five partitions each) were declared in
 the branch's first commit, `951e78e`, before the entry was changed on the branch. They are not blind
@@ -17043,6 +17084,17 @@ figures known (the encoder's tolerances among them: 0.001 dB on a mean and 0.005
 its two spectral distances, 0.01 dB on a vector for its level gap). On those partitions the gates
 say that the committed code does what the study measured and that nothing else moved. The study
 never read `irstia` or `mark`.
+
+The review of the branch found that some checks could pass with a measurement missing from both
+runs, and the sets were amended before the second scoring, with no limit changed: the tone measures
+that only some vectors have are required on the vectors that have them (level, frequency and
+wrong-tone share on 49 of the 52 tone vectors in P25 and at rate 33 and on 44 in D-STAR, twist on
+one fewer, the encoders' tone agreement on the 35 and 51 the scoreboard pairs), the rail counts are
+required on every speech vector, and the channel set of the prediction's edge also holds the shares
+of loud frames more than 3 dB and more than 6 dB from the decoder's own clean decode. With a tone
+measure, a rail count or a share removed from both reports the set concerned now fails. Two
+statements in the sets' descriptions were corrected at the same time (how far a distance moved in
+the builds measured before the declaration, and the rail allowance of the final set).
 
 **The gain step: decoding DVSI's bits (P25).** Partition means, the mean paired change and its
 extremes. D-STAR and rate 33 read other tables: every one of their measurements, decode hashes and
@@ -17082,9 +17134,10 @@ agree on 24 inputs, and `ucarf15a`'s align at 160 or 168 samples):
 | 0.058 | 0.068 | 5.21047 | +0.00029; from `dam40` -0.00320 to `t01` +0.00324 |
 | 0.058 | 0.058 | 5.21013 | -0.00005; from `dam40` -0.00266 to `tambf22b` +0.00086 |
 
-This is a measure over whole files, in which the rows of 23 harmonics are 1.1% (610 of 55,321): it
-says that bits written on one grid and read on the other are not heard as a different file, not that
-the mismatch is nothing on its frames, where G5 comes out 14.7% short or 17.2% long.
+This is each decode's distance from the input over a whole file, in which the rows of 23 harmonics
+are 1.1% (610 of 55,321). It is not the distance between two decodes, it is no listening result, and
+it does not say that the mismatch is nothing on its frames, where G5 comes out 14.7% short or 17.2%
+long.
 
 **The gain step: tones and channel errors.** Of the 156 tone decodes (52 vectors, three modes) two
 change, P25's `alltone` and `cpvbad`, the two declared; every tone measure of the P25 tone vectors
@@ -17108,16 +17161,17 @@ each decoder's own clean decode and from DVSI's move by 3.2e-6 dB at the most. N
 changes in any mode (75 encodings in the speech partitions; beside the scoreboard, the three
 encoders' rows for the 52 tone inputs were compared too and are the same).
 
-**Gates.** All eight sets of the four partitions pass: `imbe-gain-step-development`, `-validation`,
+**Gates.** All eight sets of the four partitions pass, as declared on the first scoring and as
+amended on the second (228 of 228 checks then): `imbe-gain-step-development`, `-validation`,
 `-tones` and `-channel`, and `prediction-edge-development`, `-validation`, `-tones` and `-channel`.
 
 **Tone words.** Beside the scoreboard, a harness on the public frame entry points compared, frame by
 frame, the status, the result flags, the tone word of the decoded model, that of the synthesized
-model and both mark words between main, `3fbe954` and `2054880`, on DVSI's P25 bits of the 52 tone
-vectors, the 25 speech vectors and the 8 channel-error vectors (the soft-decision files through the
-soft entry point) and on this library's encodings of the 52 tone inputs and the 25 speech inputs, by
-main's encoder and by the head's: 254,842 frames in all, none differing in any of the five between
-any two of the three builds. The
+model and both mark words between main, `3fbe954` and the branch's library (`2054880`, and again
+the final form), on DVSI's P25 bits of the 52 tone vectors, the 25 speech vectors and the 8
+channel-error vectors (the soft-decision files through the soft entry point) and on this library's
+encodings of the 52 tone inputs and the 25 speech inputs, by main's encoder and by the head's:
+254,842 frames in all, none differing in any of the five between any two of the three builds. The
 same run places each change: between main and `3fbe954` every file that changes does so first at its
 first frame of 23 harmonics, and no file with such a frame is unchanged.
 
@@ -17551,11 +17605,14 @@ dB, D-STAR's and rate 33's measurements and every encoder row unchanged, all six
 hashes: the conversion's, showing no harm and unable to show the gain ([November 2026: P25's quiet
 frames](#november-2026-p25s-quiet-frames)).
 
-The P25 gain step at 23 harmonics and the prediction's upper edge (December 2026) were each scored
-once on the development, validation, tone and channel partitions, at gate sets declared in the
-branch's first commit, `951e78e`: builds of `git archive 98eaa18` against `3fbe954` for the gain
-step, and of `3fbe954` against `2054880` for the prediction's edge, all eight sets passing. Before
-the declaration the study's builds outside the repository had been measured on those four partitions
-with the scoreboard's own measures, and the limits were set with those figures known ([December
-2026: the P25 gain step and the prediction's upper
-edge](#december-2026-the-p25-gain-step-and-the-predictions-upper-edge)).
+The P25 gain step at 23 harmonics and the prediction's upper edge (December 2026) were scored on the
+development, validation, tone and channel partitions at gate sets declared in the branch's first
+commit, `951e78e`: builds of `git archive 98eaa18` against `3fbe954` for the gain step, and of
+`3fbe954` against `2054880` for the prediction's edge, all eight sets passing. After the review of
+the branch both were scored again, the gain step with the same two builds and the prediction's edge
+with the final form of its limit (`0d35e3f`), at the sets as amended for coverage with no limit
+changed: all eight pass again, 228 of 228 checks, and each candidate's report holds the same 255
+vector records as on the first scoring. Before the declaration the study's builds outside the
+repository had been measured on those four partitions with the scoreboard's own measures, and the
+limits were set with those figures known ([December 2026: the P25 gain step and the prediction's
+upper edge](#december-2026-the-p25-gain-step-and-the-predictions-upper-edge)).
