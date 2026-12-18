@@ -68,8 +68,15 @@ encode_hamming(const char* data, const int generator[4], char* row) {
     return MBE_STATUS_INVALID_ARGUMENT;
 }
 
+/* Rate 33's frame: C0 and C1 as extended and plain Golay words, C1 scrambled,
+ * parameter bit 24 in fr[2][10]. D-STAR's frame is its encoder's, whose
+ * fr[2][10] carries C1's scrambled even parity in place of bit 24, as on air
+ * (the soft decoder reads C1 with that parity cell). */
 static int
 pack_ambe(const char* data, char frame[4][24], int is2400) {
+    if (is2400) {
+        return mbe_encodeAmbe3600x2400Frame(data, frame);
+    }
     put_code(frame[0] + 1, encode_golay(read_bits(data, 12)), 23);
     /* C0 is extended Golay: column zero makes all 24 bits even parity. */
     for (int i = 1; i < 24; ++i) {
@@ -82,7 +89,7 @@ pack_ambe(const char* data, char frame[4][24], int is2400) {
     for (int i = 0; i < 14; ++i) {
         frame[3][13 - i] = data[35 + i];
     }
-    return is2400 ? mbe_demodulateAmbe3600x2400Data(frame) : mbe_demodulateAmbe3600x2450Data(frame);
+    return mbe_demodulateAmbe3600x2450Data(frame);
 }
 
 static int

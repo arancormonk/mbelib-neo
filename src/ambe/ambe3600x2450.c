@@ -1154,9 +1154,12 @@ mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[
     }
 
     memcpy(fr, ambe_fr, sizeof(fr));
-    c0_errors = mbe_eccAmbe3600C0SoftCounted_common(fr);
-    mbe_demodulateAmbe3600DataSoft_common(fr);
-    protected_errors = mbe_eccAmbe3600DataSoftCounted_common(fr, ambe_d);
+    /* C0 is an extended Golay (24,12) word; C1 has no parity cell here, as
+     * fr[2][10] is a parameter bit (part of b5). */
+    struct mbe_ambe_soft_words words;
+    mbe_eccAmbe3600SoftFrame_common((const mbe_soft_bit(*)[24])fr, 0, ambe_d, &words);
+    c0_errors = words.errors[0];
+    protected_errors = words.errors[1];
 
     if (result) {
         result->c0_errors = c0_errors;

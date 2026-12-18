@@ -826,9 +826,13 @@ mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[
         }
     }
     const int c0_uncorrectable = mbe_eccAmbe3600C0Counted_common(probe) >= 4;
-    c0_errors = mbe_eccAmbe3600C0SoftCounted_common(fr);
-    mbe_demodulateAmbe3600DataSoft_common(fr);
-    protected_errors = mbe_eccAmbe3600DataSoftCounted_common(fr, ambe_d);
+    /* C0 and C1 are both extended Golay (24,12) words: C1's parity cell is
+     * fr[2][10], scrambled with the sequence's 24th bit (docs/dvsi-parity.md,
+     * "December 2026: damaged frames with soft decisions"). */
+    struct mbe_ambe_soft_words words;
+    mbe_eccAmbe3600SoftFrame_common((const mbe_soft_bit(*)[24])fr, 1, ambe_d, &words);
+    c0_errors = words.errors[0];
+    protected_errors = words.errors[1];
 
     if (result) {
         result->c0_errors = c0_errors;

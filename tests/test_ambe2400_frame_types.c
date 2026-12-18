@@ -2206,7 +2206,8 @@ air_stream(const char voice[NVOICE][49], const char third[4][24], char frames[NV
  * sample as a b0 125 frame there), and the frame after it predicts from the
  * frame's own decode, as on DVSI's AMBE-3000, where the frames after it differ
  * from LOST_FRAME's (#155). The staged decode passes the flag on to the
- * parameter-bit API, and fully reliable soft decisions play as hard ones.
+ * parameter-bit API, and fully reliable soft decisions decode as hard ones,
+ * counting D-STAR's C1 parity cell as well.
  */
 static void
 test_c0_uncorrectable_plays_lost(void) {
@@ -2278,17 +2279,44 @@ test_c0_uncorrectable_plays_lost(void) {
     mbe_parms replay = after, replay_cur = before;
     assert_status(mbe_decodeAmbe2400Parms(d, &replay_cur, &replay), 0);
     assert_same_pcm(&replay_cur.log2Ml[1], &next.log2Ml[1], (size_t)next.L, "the next frame's prediction");
+    /* Fully reliable soft decisions decode the bits the hard decisions do.
+     * Their count adds D-STAR's C1 parity cell, which the hard count leaves
+     * out: for the damaged frame it disagrees with the decoded word, one more
+     * protected error, and the error rate the next frames' smoothing reads
+     * moves with it. With the soft decoder's counts the stream plays as the
+     * hard decode. */
     mbe_soft_bit soft[4][24];
+    mbe_process_result counts[NVOICE];
     mbe_parms c, p, e;
-    float out[NVOICE][160];
+    float out[NVOICE][160], staged[NVOICE][160];
     mbe_setThreadRngSeed(1);
     mbe_initMbeParms(&c, &p, &e);
     for (int f = 0; f < NVOICE; ++f) {
-        soft_frame((const char (*)[24])frames[0][f], soft);
+        const char (*fr)[24] = (const char (*)[24])frames[0][f];
+        char hard_d[49];
+        mbe_process_result hard;
+        soft_frame(fr, soft);
+        assert_status_ok(mbe_decodeAmbe3600x2400SoftFrame((const mbe_soft_bit(*)[24])soft, d, &counts[f]));
+        assert_status_ok(mbe_decodeAmbe3600x2400Frame(fr, hard_d, &hard));
+        assert(memcmp(d, hard_d, sizeof(d)) == 0);
+        assert(counts[f].c0_errors == hard.c0_errors);
+        assert(counts[f].protected_errors == hard.protected_errors + (f == 3 ? 1 : 0));
+        assert(counts[f].flags == (hard.flags | MBE_PROCESS_FLAG_SOFT_INPUT));
         assert_status_ok(
             mbe_processAmbe3600x2400SoftFramef(out[f], &r, (const mbe_soft_bit(*)[24])soft, d, &c, &p, &e));
     }
-    assert_same_pcm(out[0], pcm[0][0], (size_t)160 * NVOICE, "soft vs hard frames");
+    assert_same_pcm(out[0], pcm[0][0], (size_t)160 * 4, "soft vs hard frames up to the damaged one");
+    mbe_setThreadRngSeed(1);
+    mbe_initMbeParms(&c, &p, &e);
+    for (int f = 0; f < NVOICE; ++f) {
+        assert_status_ok(mbe_decodeAmbe3600x2400Frame((const char (*)[24])frames[0][f], d, &r));
+        r.c0_errors = counts[f].c0_errors;
+        r.protected_errors = counts[f].protected_errors;
+        r.total_errors = counts[f].total_errors;
+        r.flags = counts[f].flags;
+        assert_status_ok(mbe_processAmbe2400Dataf(staged[f], &r, d, &c, &p, &e));
+    }
+    assert_same_pcm(out[0], staged[0], (size_t)160 * NVOICE, "soft frames vs hard bits with the soft counts");
     puts("uncorrectable C0: plays as a lost frame, the next frame predicts from its decode");
 }
 

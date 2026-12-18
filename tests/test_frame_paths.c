@@ -389,6 +389,62 @@ tagged_data(char* data, size_t count, unsigned tag) {
     }
 }
 
+/* D-STAR's fr[2][10], at index 58 of the 96 cells: the scrambled even
+ * parity of C1 for parameter bits `data`, computed apart from the library.
+ * The (23,12) word of bits 12 to 23 is the data times x^11 plus the
+ * remainder by the generator polynomial 0xC75; the sequence is seeded from
+ * bits 0 to 11 (pr[0] = 16 * data, pr[k] = 173 pr[k - 1] + 13849 mod 65536)
+ * and its 24th step's top bit scrambles the parity. */
+#define DSTAR_PARITY_CELL ((2 * 24) + 10)
+
+static char
+dstar_c1_parity(const char data[49]) {
+    uint32_t c0 = 0, c1 = 0;
+    for (int i = 0; i < 12; ++i) {
+        c0 = (c0 << 1) | (uint32_t)(data[i] & 1);
+        c1 = (c1 << 1) | (uint32_t)(data[12 + i] & 1);
+    }
+    uint32_t rem = c1 << 11;
+    for (int b = 22; b >= 11; --b) {
+        if ((rem >> b) & 1u) {
+            rem ^= 0xC75u << (b - 11);
+        }
+    }
+    const uint32_t word = (c1 << 11) | rem;
+    uint32_t parity = 0;
+    for (int i = 0; i < 23; ++i) {
+        parity ^= (word >> i) & 1u;
+    }
+    uint32_t pr = 16u * c0;
+    for (int k = 1; k <= 24; ++k) {
+        pr = ((173u * pr) + 13849u) & 0xffffu;
+    }
+    return (char)(parity ^ (pr >> 15));
+}
+
+/* The fixture builder's D-STAR frames are the public encoder's, and rate
+ * 33's layout in every cell but fr[2][10], which carries C1's scrambled
+ * parity in place of parameter bit 24. */
+static void
+test_fixture_dstar_frames(void) {
+    for (unsigned tag = 0; tag < 512; ++tag) {
+        char data[49], dstar[96], r33[96], encoded[4][24];
+        tagged_data(data, sizeof(data), 0x2400u + tag);
+        assert_status(mbe_quality_frame_from_data("ambe2400", data, sizeof(data), dstar, sizeof(dstar)), 96);
+        assert_status(mbe_quality_frame_from_data("ambe2450", data, sizeof(data), r33, sizeof(r33)), 96);
+        assert_status(mbe_encodeAmbe3600x2400Frame(data, encoded), 0);
+        for (int c = 0; c < 96; ++c) {
+            assert(dstar[c] == encoded[c / 24][c % 24]);
+            if (c != DSTAR_PARITY_CELL) {
+                assert(dstar[c] == r33[c]);
+            }
+        }
+        assert(r33[DSTAR_PARITY_CELL] == data[24]);
+        assert(encoded[2][10] == dstar_c1_parity(data));
+        assert(dstar[DSTAR_PARITY_CELL] == dstar_c1_parity(data));
+    }
+}
+
 static int
 decode_fixture(enum fixture_mode mode, const char* frame, char* data, mbe_process_result* result, int soft) {
     mbe_soft_bit reliability[184];
@@ -496,6 +552,12 @@ test_fixture_ecc(void) {
             assert(count == (int)fixture_modes[mode].frame_count);
             for (int i = 0; i < count; ++i) {
                 assert(frame[i] == 0 || frame[i] == 1);
+            }
+            if (mode == AMBE2400) {
+                /* D-STAR's fr[2][10] carries C1's scrambled parity, which
+                 * decodes as parameter bit 24 in place of the bit sent. */
+                assert(frame[DSTAR_PARITY_CELL] == dstar_c1_parity(data));
+                data[24] = dstar_c1_parity(data);
             }
             assert_decoded_fixture((enum fixture_mode)mode, frame, data, 0, 0, 0);
             for (int row = 0; row < fixture_modes[mode].ecc_rows; ++row) {
@@ -638,6 +700,11 @@ assert_override_flags(enum fixture_mode mode, int n, const mbe_process_result* r
             assert_status(mbe_quality_frame_from_data(fixture_modes[MODE].name, parameters[n],                         \
                                                       fixture_modes[MODE].data_count, frames[n], sizeof(frames[n])),   \
                           (int)fixture_modes[MODE].frame_count);                                                       \
+            if ((MODE) == AMBE2400) {                                                                                  \
+                /* D-STAR's fr[2][10] carries C1's scrambled parity: bit 24 decodes as that. */                        \
+                assert(frames[n][DSTAR_PARITY_CELL] == dstar_c1_parity(parameters[n]));                                \
+                parameters[n][24] = dstar_c1_parity(parameters[n]);                                                    \
+            }                                                                                                          \
             if (n == 4) {                                                                                              \
                 frames[n][(MODE) == IMBE7100 ? 12 : 11] ^= 1;                                                          \
             } else if (n == 5) {                                                                                       \
@@ -999,6 +1066,9 @@ test_ambe2400_accepted_tones(void) {
             data[low_indices[bit]] = (char)((id >> (4 - bit)) & 1);
         }
         assert_status(mbe_quality_frame_from_data("ambe2400", data, sizeof(data), frame, sizeof(frame)), 96);
+        /* fr[2][10] carries C1's scrambled parity, which decodes as bit 24. */
+        assert(frame[DSTAR_PARITY_CELL] == dstar_c1_parity(data));
+        data[24] = dstar_c1_parity(data);
 
         init_params(&cur, &prev, &enh);
         double tone_energy = 0.0;
@@ -1143,7 +1213,8 @@ ambe_flip(char fr[4][24], const struct ambe_error_case* c) {
  * detected in each Golay codeword, parity bits included; C0's extended parity
  * makes a fourth error detectable. A hard frame repeats only when C0 shows
  * four errors: DVSI's AMBE-3000 does not apply eq 57-58's second condition
- * (eps0 >= 2 and epsT >= 6). D-STAR keeps counting corrected data bits. */
+ * (eps0 >= 2 and epsT >= 6). D-STAR's frame decoder and its public ECC
+ * helpers also count every corrected bit of a word, parity bits included. */
 static void
 test_ambe_error_counts(void) {
     char ambe_d[49], clean[4][24], frame[4][24], data[49];
@@ -1317,8 +1388,14 @@ test_ambe2450_counted_codewords(void) {
         for (int use_soft = 0; use_soft < 2; ++use_soft) {
             mbe_process_result result;
             if (use_soft) {
+                /* D-STAR's C1 parity cell (fr[2][10]) takes part in its soft
+                 * decode; with no confidence there, D-STAR decodes as rate 33
+                 * does (test_ambe_soft_decisions holds the cell's part). */
+                mbe_soft_bit blind[4][24];
+                memcpy(blind, soft, sizeof(blind));
+                blind[2][10].reliability = 0u;
                 assert_status_ok(mbe_decodeAmbe3600x2450SoftFrame((const mbe_soft_bit(*)[24])soft, data, &result));
-                assert_status_ok(mbe_decodeAmbe3600x2400SoftFrame((const mbe_soft_bit(*)[24])soft, dstar, NULL));
+                assert_status_ok(mbe_decodeAmbe3600x2400SoftFrame((const mbe_soft_bit(*)[24])blind, dstar, NULL));
             } else {
                 assert_status_ok(mbe_decodeAmbe3600x2450Frame((const char (*)[24])frame, data, &result));
                 assert_status_ok(mbe_decodeAmbe3600x2400Frame((const char (*)[24])frame, dstar, NULL));
@@ -1555,6 +1632,7 @@ int
 main(void) {
     test_ambe2450_ecc_alias();
     test_ambe2450_counted_codewords();
+    test_fixture_dstar_frames();
     test_ambe_error_counts();
     test_ambe2400_counted_ecc_helpers();
     test_ambe2450_soft_error_counts();
