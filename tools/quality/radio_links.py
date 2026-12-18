@@ -3,13 +3,30 @@
 # Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 """Simulated radio links for AMBE voice frames, at signal level.
 
-Each link sends the 72 channel bits of every frame, in the order it is given
-them (send_order(): D-STAR's air order; for rate 33 the order of the vocoder's
-channel bytes, not any air interface's interleaving), over a modulated carrier at 48 kHz complex baseband, adds
-Gaussian noise and, optionally, Rayleigh fading, and receives it the way a
-limiter-discriminator receiver does, so that bit errors come as a receiver
-sees them (FM clicks, fades). It returns the hard decisions and an 8-bit
-confidence per bit, formed as dsd-neo forms them.
+Each link sends the 72 channel bits of every frame in the order it is given
+them and adds no order of its own; send_order() gives that order. D-STAR's is
+its air order, each DV data byte LSB first. Rate 33's is the order of DVSI's
+rate-33 file bytes, MSB first, which is DMR's order of a voice frame's 72 bits
+(tools/quality/mbe_quality_dvsi.c deinterleaves them with DMR's tables), so
+every rate-33 link sends a frame's bits in DMR's within-frame order, whatever its
+modulation; other air interfaces that carry this codec order the bits their own
+way. Each link adds Gaussian noise and, optionally, Rayleigh fading, so that bit
+errors come as a receiver sees them (clicks, fades), and returns the hard
+decisions and an 8-bit confidence per bit, formed as dsd-neo forms them. The
+links are of two kinds:
+
+- The FM links (D-STAR's GMSK, gmsk(), and the three four-level FSK links,
+  fsk4()) are simulated as an FM carrier at 48 kHz complex baseband, received
+  through a channel filter (a 129-tap FIR low-pass passing the channel
+  bandwidth, half of it each side of the carrier) by a limiter-discriminator
+  receiver. Their signal-to-noise ratio is the carrier's power (with fading,
+  its mean) over the power of the noise within the channel bandwidth: 6.25 kHz
+  for D-STAR and 4FSK 2400, 12.5 kHz for 4FSK 4800 (fm_receive()).
+- The DQPSK link (dqpsk()) is simulated at one complex sample per symbol,
+  6,000 symbols/s, with no channel filter. Its signal-to-noise ratio is the
+  signal's power over the noise power of one symbol-rate sample: complex
+  Gaussian noise of variance 10^(-snr/10) is added to each symbol of unit
+  power, and the receiver takes the phase step from one sample to the next.
 
 Voice frames go on the air in bursts of g frames every g x 20 ms, with GUARD
 random symbols on each side of a burst, so that a fade meets as many frames as
@@ -29,9 +46,9 @@ from scipy.signal import fftconvolve, firwin
 
 def send_order(codec):
     """send_order(codec)[i]: the MSB-first bit of a DVSI 9-byte frame sent i-th. D-STAR sends each byte of its
-    DV data LSB first (mbe_encodeDStarDVData()), and DVSI's D-STAR files hold those bytes. Rate 33 has no air
-    order the library knows (each air interface interleaves the 72 bits its own way): the bits go in the
-    order of the vocoder's channel bytes, MSB first."""
+    DV data LSB first (mbe_encodeDStarDVData()), and DVSI's D-STAR files hold those bytes. DVSI's rate-33
+    file bytes, MSB first, are in DMR's order of a voice frame's 72 bits (the importer deinterleaves them
+    with DMR's tables): rate 33's bits are sent in that order, whatever the link's modulation."""
     if codec == "ambe2400":
         return [(i & ~7) | (7 - (i & 7)) for i in range(72)]
     return list(range(72))
@@ -173,8 +190,11 @@ def fsk4(bits, snr_db, doppler, rng, rate, deviation, bandwidth, shared, group):
 
 
 def dqpsk(bits, snr_db, doppler, rng):
-    """Differential QPSK (pi/4 steps) at 6,000 symbols/s, four frames a burst, a coherent channel with
-    noise; the received symbol is the phase step times 4 / pi."""
+    """Differential QPSK (steps of odd multiples of pi/4) at 6,000 symbols/s, four frames a burst, simulated
+    at one complex sample per symbol with no channel filter. snr_db is the signal's power over the noise
+    power of one symbol-rate sample: complex Gaussian noise of variance 10^(-snr_db/10) is added to each
+    symbol of unit power (after the Rayleigh gain, sampled once a symbol, with fading). The received symbol
+    is the phase step from the previous sample times 4 / pi."""
     group = 4
     bits = bits[:len(bits) // group * group]
     stream, voice, starts, total = bursts(four_levels(bits), 36, group, lambda n: rng.choice(SYMBOLS, n))
@@ -201,7 +221,8 @@ LINKS = {
 
 
 def transmit(link, bits, snr_db, doppler, rng):
-    """Hard bits and 8-bit confidences (frames x 72, file order) of `bits` received over `link`."""
+    """Hard bits and 8-bit confidences (frames x 72, in the order supplied, which is the order sent) of `bits`
+    received over `link`."""
     return LINKS[link][4](bits, snr_db, doppler, rng)
 
 

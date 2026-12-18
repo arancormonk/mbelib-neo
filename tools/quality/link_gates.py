@@ -4,8 +4,9 @@
 """Gate the decoding of damaged D-STAR and rate-33 frames over simulated radio links.
 
 A baseline and a candidate build of the library decode the same received frames:
-DVSI's clean encodings of twelve tv-rc recordings sent through the links of
-radio_links.py (bit errors and 8-bit confidences as a receiver produces them).
+DVSI's clean encodings of tv-rc recordings (twelve in the development material,
+two in the final one) sent through the links of radio_links.py (bit errors and
+8-bit confidences as a receiver produces them).
 Every decode is scored against the baseline's decode of the clean bits at full
 confidence, undithered and paired, and the limits (LIMITS) of the claim made
 with --claim are checked:
@@ -16,13 +17,15 @@ The hard-dstar table, which describes the candidate alone, is checked under ever
 claim. Exit status: 0 every limit passes, 1 a limit fails (or a value it needs is
 missing), 2 a usage or run error (on stderr).
 
-Sets:
+Sets (the recordings counted as the development material holds them; the final
+material scores irstia and mark in both soft sets):
   links       five links, four steady and four fading conditions each, twelve
               recordings, their first 3,000 frames (FRAMES_USED), soft input;
   kinds       the confidences of four links edited to 13 other kinds before
               decoding, four conditions, six recordings, 2,000 frames;
   hard-dstar  hard-decision D-STAR through a bit-level channel, eleven
               conditions, twelve recordings, against a declared table.
+The report derives every count of recordings it prints from the material scored.
 
 Seeds: links default_rng(40000 + 997 k + 31 int(2 snr) + doppler), kinds
 default_rng(80000 + 997 k + 31 int(2 snr) + doppler) (the edit drawing from the
@@ -35,11 +38,15 @@ NumPy's global generator: it is seeded before every call from the stream's
 identity (stream_seed()), the same for the baseline's and the candidate's score
 of a stream. Plain STOI and PESQ draw nothing.
 
-Order on the air: D-STAR's bits are sent LSB first within each DV data byte, as
-D-STAR transmits them; rate 33's in the order of the vocoder's channel bytes,
-not any air interface's interleaving (radio_links.send_order()). The links that
-send three or four frames a burst score each recording's whole bursts only: the
-report gives the frames scored and left out per set and link.
+Order on the air (radio_links.send_order()): D-STAR's bits are sent LSB first
+within each DV data byte, as D-STAR transmits them. Rate 33's are sent in the
+order of DVSI's rate-33 file bytes, MSB first, which is DMR's order of a voice
+frame's 72 bits (the importer deinterleaves them with DMR's tables): every
+rate-33 link sends a frame's bits in DMR's within-frame order, whatever its
+modulation, and adds no order of its own; other air interfaces that carry this
+codec order the bits their own way. The links that send three or four frames a
+burst score each recording's whole bursts only: the report gives the frames
+scored and left out per set and link.
 
 Material: --material development (the default) scores the twelve recordings;
 --material final scores the held-out recordings irstia and mark instead, in the
@@ -79,9 +86,20 @@ KIND_RECORDINGS = (0, 2, 3, 4, 5, 6)
 # Held out of development: read only by --material final, their indexes continuing RECORDINGS'.
 FINAL_RECORDINGS = ((12, "irstia"), (13, "mark"))
 MATERIALS = ("development", "final")
-FINAL_NOTE = ("Material final: the held-out recordings irstia and mark, scored once per change set and never used "
-              "for tuning. The fading-wins limit needs twelve recordings and is not checked; the hard-dstar set "
-              "is not run.")
+NUMBER_WORDS = ("no", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven",
+                "twelve", "thirteen", "fourteen")
+
+
+def counted(count, noun):
+    """`count` `noun`s, the count in words up to fourteen: counted(2, "recording") is "two recordings"."""
+    number = NUMBER_WORDS[count] if 0 <= count < len(NUMBER_WORDS) else str(count)
+    return f"{number} {noun}{'' if count == 1 else 's'}"
+
+
+FINAL_NAMES = " and ".join(name for _, name in FINAL_RECORDINGS)
+FINAL_NOTE = (f"Material final: the held-out recordings {FINAL_NAMES}, scored once per change set and never used "
+              f"for tuning. The fading-wins limit needs the development material's "
+              f"{counted(len(RECORDINGS), 'recording')} and is not checked; the hard-dstar set is not run.")
 # The kinds of confidence of the kinds set (radio_links.edit_confidences()).
 KINDS = ("equal", "nearly equal", "two levels 64/255", "four levels", "quarter scale", "marks 0/255 at 128",
          "marks 0/255 at 180", "marks 0/255 at 200", "parity bits missing", "18 of 72 bits missing",
@@ -104,6 +122,8 @@ FADING_DB = (22, 19, 16, 13)
 KIND_STEADY_DB = {"dstar": (6, 5), "4fsk2400-shared": (6, 5), "4fsk4800-separate": (6, 5), "dqpsk6000": (8, 7)}
 KIND_FADING_DB = (19, 13)
 DOPPLER_HZ = 10
+# radio_links.LINKS' frames a burst, here without importing NumPy (the tools test checks they agree).
+FRAMES_A_BURST = {"dstar": 1, "4fsk2400-shared": 4, "4fsk4800-shared": 4, "4fsk4800-separate": 3, "dqpsk6000": 4}
 DECODER_SEED = 1
 FLAG_REPEAT, FLAG_MUTE, FLAG_C0_UNCORRECTABLE = 0x0040, 0x0080, 0x0400
 # Hard-decision D-STAR: (fading, sigma) -> bit errors %, STOI, loud wrong frames %, speech frames silenced %.
@@ -121,10 +141,11 @@ HARD_COLUMN = {"stoi": 1, "loud": 2, "silenced": 3}
 PAIRED = ("gain", "no-regression")
 
 # The declared limits. Deltas are candidate minus baseline; bounds are in the metric's unit (shares in
-# percentage points). "rounding" widens a table limit by the precision the table is printed to.
+# percentage points). "rounding" widens a table limit by the precision the table is printed to. A
+# "{recordings}" in what a limit protects is the count its set scores of the material (protects()).
 LIMITS = (
     {"id": "links-mean-stoi", "claims": PAIRED, "set": "links", "rule": "mean_drop", "metric": "stoi", "bound": 0.001,
-     "protects": "intelligibility of each condition on average (mean STOI of the twelve recordings)"},
+     "protects": "intelligibility of each condition on average (mean STOI of the {recordings})"},
     {"id": "links-mean-estoi", "claims": PAIRED, "set": "links", "rule": "mean_drop", "metric": "estoi", "bound": 0.001,
      "protects": "intelligibility under fluctuating damage on average (mean extended STOI)"},
     {"id": "links-mean-pesq", "claims": PAIRED, "set": "links", "rule": "mean_drop", "metric": "pesq", "bound": 0.01,
@@ -188,6 +209,14 @@ def recordings(set_, material):
         return FINAL_RECORDINGS
     indexes = KIND_RECORDINGS if set_ == "kinds" else range(len(RECORDINGS))
     return tuple((k, RECORDINGS[k]) for k in indexes)
+
+
+def protects(limit, material):
+    """What `limit` protects, with the count of recordings its set scores of `material`."""
+    text = limit["protects"]
+    if "{recordings}" not in text:
+        return text
+    return text.format(recordings=counted(len(recordings(limit["set"], material)), "recording"))
 
 
 def plan(sets, material="development"):
@@ -518,7 +547,7 @@ def evaluate_limits(results, sets, claim, material="development"):
         def add(scope, value, ok, **extra):
             status = "ERROR" if value is None else ("PASS" if ok else "FAIL")
             rows.append(dict(id=limit["id"], scope=scope, value=value, bound=bound, status=status,
-                             protects=limit["protects"], **extra))
+                             protects=protects(limit, material), **extra))
 
         own = {key: entry for key, entry in scopes.items() if key[0] == limit["set"]}
         if limit["rule"] in ("mean_drop", "each_drop", "mean_rise", "each_rise", "wins", "condition_drop"):
@@ -584,7 +613,19 @@ def _mean(records, role, metric):
 
 
 def _cell(value, digits):
-    return "" if value is None else f"{value:.{digits}f}"
+    """A value as printed; "n/a" for a missing one, so that a cell holding several values keeps their places
+    (hard-decision rows carry no PESQ)."""
+    return "n/a" if value is None else f"{value:.{digits}f}"
+
+
+def kinds_caption(material):
+    """The kinds table's caption: the conditions of each link and the recordings it averages over."""
+    conditions = {}
+    for task in plan(("kinds",), material):
+        conditions.setdefault(task["link"], set()).add(task["condition"])
+    counts = {len(names) for names in conditions.values()}
+    over = counted(counts.pop(), "condition") if len(counts) == 1 else "conditions"
+    return f"Kinds: means over each link's {over} and {counted(len(recordings('kinds', material)), 'recording')}."
 
 
 def markdown(results, rows, sets, meta):
@@ -624,7 +665,7 @@ def markdown(results, rows, sets, meta):
                          f"{info[0]} | {info[1]} |")
         lines.append("")
     if "kinds" in sets:
-        lines += ["Kinds: means over the four conditions and six recordings.", "",
+        lines += [kinds_caption(material), "",
                   "| Kind | Link | Baseline PESQ STOI | Candidate - baseline PESQ STOI |", "|---|---|---|---|"]
         merged = {}
         for (set_, link, kind, condition), records in groups.items():
@@ -649,7 +690,7 @@ def markdown(results, rows, sets, meta):
         value = "missing" if row["value"] is None else f"{row['value']:.4g}"
         lines.append(f"| {row['id']} | {row['scope']} | {value} | {bound} | {row['status']} |")
     lines += ["", "Limits and what each protects:", ""]
-    lines += [f"- {limit['id']}: {limit['protects']}" for limit in LIMITS
+    lines += [f"- {limit['id']}: {protects(limit, material)}" for limit in LIMITS
               if limit["set"] in sets and meta["claim"] in limit["claims"]
               and material in limit.get("materials", MATERIALS)]
     return "\n".join(lines) + "\n"
@@ -657,6 +698,27 @@ def markdown(results, rows, sets, meta):
 
 def file_sha256(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
+
+
+def file_identities(paths):
+    """SHA-256 of each file the run executes or loads, by resolved path."""
+    return {str(Path(path).resolve()): file_sha256(path) for path in paths}
+
+
+def check_unchanged(before):
+    """Raise RuntimeError naming every file of `before` (file_identities()) whose content is no longer what it
+    was: results decoded by two builds of a binary must not be reported under one hash."""
+    changed = []
+    for path, sha256 in before.items():
+        try:
+            now = file_sha256(path)
+        except OSError as error:
+            now = f"unreadable ({error.strerror})"
+        if now != sha256:
+            changed.append(f"{path} (SHA-256 {sha256} before the first decode, {now} after the last)")
+    if changed:
+        raise RuntimeError("changed during the run, so its results may come from different binaries: "
+                           + "; ".join(changed))
 
 
 # --------------------------------------------------------------------------------------------
@@ -675,7 +737,7 @@ def package_versions():
 def frames_scored(sets, material="development"):
     """Per set and link: the frames read from the recordings and the frames scored, whole bursts of the
     link's frames a burst (radio_links.LINKS) of each recording; the rest are left out."""
-    groups = {"dstar": 1, "4fsk2400-shared": 4, "4fsk4800-shared": 4, "4fsk4800-separate": 3, "dqpsk6000": 4}
+    groups = FRAMES_A_BURST
     links = {"links": STEADY_DB, "kinds": KIND_STEADY_DB, "hard-dstar": {"dstar": None}}
     rows = []
     for set_ in sets:
@@ -730,8 +792,8 @@ def parse_arguments(argv):
     parser.add_argument("--sets", help=f"comma list of {', '.join(SETS)} (default all; links,kinds for final)")
     parser.add_argument("--jobs", type=int, default=os.cpu_count() or 1, help="parallel streams")
     parser.add_argument("--material", default="development", choices=MATERIALS,
-                        help="development: the twelve recordings; final: the held-out irstia and mark, scored once "
-                             "per change set (links and kinds only)")
+                        help=f"development: the {counted(len(RECORDINGS), 'recording')}; final: the held-out "
+                             f"{FINAL_NAMES}, scored once per change set (links and kinds only)")
     parser.add_argument("--claim", required=True, choices=CLAIMS,
                         help="what the candidate claims: gain (every limit), no-regression (every limit but the "
                              "fading wins) or identical (every paired decode the same)")
@@ -805,6 +867,9 @@ def run(args):
         libs = {"baseline": args.baseline_lib.resolve(), "candidate": args.tools.resolve()}
         loaded = {role: check_library(evaluator, libdir, role) for role, libdir in libs.items()}
         reframer = (args.tools / "mbe_quality_reframe").resolve()
+        # What the run executes or loads, before the reframer's first call and the first decode; taken again
+        # after the last decode, and the run fails if any differs.
+        identities = file_identities(list(loaded.values()) + [evaluator, reframer])
         context = {"vectors": args.vectors, "evaluator": evaluator, "libs": libs, "work": work,
                    "cells": {codec: sent_cells(reframer, codec, work) for codec in ("ambe2400", "ambe2450")}}
         tasks = plan(args.sets, args.material)
@@ -814,13 +879,15 @@ def run(args):
                 results += records
                 if done % 20 == 0 or done == len(tasks):
                     print(f"{done}/{len(tasks)} tasks, {time.monotonic() - started:.0f} s", file=sys.stderr)
+        check_unchanged(identities)
     finally:
         shutil.rmtree(work, ignore_errors=True)
     meta = {
         "claim": args.claim,
         "material": args.material,
-        "libraries": {role: {"path": path, "sha256": file_sha256(path)} for role, path in loaded.items()},
-        "evaluator_sha256": file_sha256(evaluator),
+        "libraries": {role: {"path": path, "sha256": identities[path]} for role, path in loaded.items()},
+        "evaluator_sha256": identities[str(evaluator)],
+        "reframer_sha256": identities[str(reframer)],
         "packages": package_versions(),
         "frames": frames_scored(args.sets, args.material),
         "reference_data": retain_dataset(args.vectors.parent / "dvsi-manifest.json", args.out),

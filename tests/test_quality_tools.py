@@ -10,6 +10,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import shutil
 import stat
 import struct
 import subprocess
@@ -541,6 +542,8 @@ def fake_results(gates, sets, material="development"):
             base = {"stoi": 0.9, "estoi": 0.85, "pesq": 3.0, "loud": 1.0, "silenced": 0.0}
             cand = dict(base, pesq=3.01)
             if task["set"] == "hard-dstar":
+                # Hard-decision streams are scored without PESQ.
+                base = dict(base, pesq=None)
                 _, stoi, loud, silenced = gates.HARD_TABLE[(task["fading"], task["sigma"])]
                 cand = dict(base, stoi=stoi, loud=loud, silenced=silenced)
             record = {key: task[key] for key in ("set", "link", "condition", "fading", "recording")}
@@ -746,42 +749,44 @@ def verify_link_gates(evaluator, reframer, root):
             sys.modules["pesq"] = saved
     assert "needs NumPy, SciPy, pystoi and pesq" in message and "pesq" in message.split("missing:")[-1], message
     verify_link_gate_runs(gates, tools, vectors.parent, root)
+    verify_identity_check(gates, root)
     if importlib.util.find_spec("numpy") is None or importlib.util.find_spec("scipy") is None:
         print("NumPy or SciPy not available: link simulation checks skipped")
         return
     verify_radio_links(gates, reframer, root)
-    verify_dstar_air_order(gates, evaluator, reframer, root)
+    verify_dstar_air_order(gates, reframer, root)
     verify_kinds_records(gates, evaluator, reframer, root)
     if importlib.util.find_spec("pystoi") is None or importlib.util.find_spec("pesq") is None:
         print("pystoi or pesq not available: extended-STOI seeding checks skipped")
         return
     verify_estoi_seed(gates, root)
+    verify_run_identities(gates, evaluator, vectors.parent, root)
+    print("link simulation, extended-STOI seeding and run identity checks: ran")
 
 
-def verify_dstar_air_order(gates, evaluator, reframer, root):
-    """DVSI's D-STAR file bytes are D-STAR's DV data bytes: each of the 72 single-bit frames lands, through
-    the importer (mbe_quality_reframe --from-dvsi), in the frame cell mbe_decodeDStarDVData() gives the
-    same byte's bit, air bit i being bit i & 7 of byte i >> 3. The tool sends the bits in that air order;
-    rate 33's in the order of its channel bytes."""
-    import ctypes
+def fnv1a(cells):
+    """FNV-1a over cell numbers, as tests/test_quality_dvsi.c's test_bijection() hashes a layout's cells."""
+    value = 2166136261
+    for cell in cells:
+        value = ((value ^ cell) * 16777619) & 0xFFFFFFFF
+    return value
+
+
+def verify_dstar_air_order(gates, reframer, root):
+    """The tool sends D-STAR's bits in air order, bit i & 7 of DV data byte i >> 3: its cells are the ones
+    tests/test_quality_dvsi.c pins for the "ambe2400" layout (hash 0x77B5C5C4), where each air bit's cell is
+    the one mbe_decodeDStarDVData() sets for that bit. DVSI's D-STAR file bytes, read MSB first by the
+    importer (mbe_quality_reframe --from-dvsi), are those bytes. Rate 33's bits go in the order of its file
+    bytes, MSB first."""
     import numpy as np
     import radio_links as rl
 
-    library = sorted(Path(evaluator).resolve().parent.glob("libmbe-neo.so*"))[0]
-    decode_dv = ctypes.CDLL(str(library)).mbe_decodeDStarDVData
-    air = []
-    for i in range(72):
-        data, frame = (ctypes.c_ubyte * 9)(), (ctypes.c_char * 96)()
-        data[i >> 3] = 1 << (i & 7)
-        assert decode_dv(data, frame) == 0
-        air.append([c for c in range(96) if frame.raw[c]])
-    assert all(len(cells) == 1 for cells in air), air
-    air = [cells[0] for cells in air]
     work = root / "air"
     work.mkdir(exist_ok=True)
     imported = gates.file_cells(reframer, "ambe2400", work)
-    assert all(imported[8 * (i >> 3) + 7 - (i & 7)] == air[i] for i in range(72))
-    assert gates.sent_cells(reframer, "ambe2400", work) == air
+    sent = gates.sent_cells(reframer, "ambe2400", work)
+    assert fnv1a(sent) == 0x77B5C5C4, hex(fnv1a(sent))
+    assert all(imported[8 * (i >> 3) + 7 - (i & 7)] == sent[i] for i in range(72))
     assert gates.sent_cells(reframer, "ambe2450", work) == gates.file_cells(reframer, "ambe2450", work)
     # load_bits() hands the links each frame's bits in the order sent.
     vectors = root / "air-vectors"
@@ -872,15 +877,23 @@ def verify_estoi_seed(gates, root):
     assert gates.stream_seed(record) != gates.stream_seed(dict(record, recording="clean"))
 
 
+def report_cells(text, prefix):
+    """The cells of the report's table row that starts with `prefix`."""
+    row = next(line for line in text.splitlines() if line.startswith(prefix))
+    return [cell.strip() for cell in row.strip().strip("|").split("|")]
+
+
 def verify_link_gate_runs(gates, tools, vectors, root):
-    """Exit status 2 for a run error, leaving no work files; 0 and 1 from the limits; the report's record."""
+    """Exit status 2 for a run error, leaving no work files; 0 and 1 from the limits; the report's record, its
+    counts of recordings those of the material scored and a missing value printed in its place."""
     out, empty = root / "gate-run", root / "no-library"
     empty.mkdir(exist_ok=True)
     args = argparse.Namespace(vectors=vectors / "tv-rc", tools=tools, baseline_lib=empty, out=out,
                               sets=("links",), jobs=1, claim="gain", material="development")
     stream = io.StringIO()
     with contextlib.redirect_stderr(stream):
-        assert gates.guarded(lambda: gates.run(args)) == 2
+        status = gates.guarded(lambda: gates.run(args))
+    assert status == 2, status
     assert "RuntimeError" in stream.getvalue() and "baseline" in stream.getvalue(), stream.getvalue()
     assert [path.name for path in out.iterdir()] == [], list(out.iterdir())
     sets = ("links", "kinds", "hard-dstar")
@@ -889,17 +902,112 @@ def verify_link_gate_runs(gates, tools, vectors, root):
             "libraries": {role: {"path": f"/{role}/libmbe-neo.so.2", "sha256": role[0] * 64}
                           for role in ("baseline", "candidate")}}
     with contextlib.redirect_stdout(io.StringIO()):
-        assert gates.finish(out, fake_results(gates, sets), sets, meta) == 0
-        text = (out / "link_gates.md").read_text()
-        assert "Claim: no-regression" in text and "b" * 64 in text and "numpy 9.9" in text and "single bits" in text
-        assert "| links | 4fsk2400-shared | 28767 | 28748 | 19 |" in text and "C0 wrong, played %" in text, text
-        report = json.loads((out / "link_gates.json").read_text())
-        assert report["claim"] == "no-regression" and report["frames"] == gates.frames_scored(sets)
-        private_output(out / "link_gates.md")
-        private_output(out / "link_gates.json")
-        failed = fake_results(gates, sets)
-        failed[0]["candidate"]["stoi"] -= 0.1
-        assert gates.finish(out, failed, sets, meta) == 1
+        status = gates.finish(out, fake_results(gates, sets), sets, meta)
+    assert status == 0, status
+    text = (out / "link_gates.md").read_text()
+    assert "Claim: no-regression" in text and "b" * 64 in text and "numpy 9.9" in text and "single bits" in text
+    assert "| links | 4fsk2400-shared | 28767 | 28748 | 19 |" in text and "C0 wrong, played %" in text, text
+    assert "Kinds: means over each link's four conditions and six recordings." in text, text
+    assert "mean STOI of the twelve recordings" in text, text
+    # Hard-decision rows carry no PESQ: each role's cell keeps its five places, the third n/a.
+    cells = report_cells(text, "| hard-dstar | dstar | steady 0.68 sigma |")
+    assert cells[4].split() == ["0.900", "0.850", "n/a", "1.0", "0.0"], cells
+    assert cells[5].split() == ["0.850", "0.850", "n/a", "0.7", "0.0"], cells
+    report = json.loads((out / "link_gates.json").read_text())
+    assert report["claim"] == "no-regression" and report["frames"] == gates.frames_scored(sets)
+    private_output(out / "link_gates.md")
+    private_output(out / "link_gates.json")
+    failed = fake_results(gates, sets)
+    failed[0]["candidate"]["stoi"] -= 0.1
+    with contextlib.redirect_stdout(io.StringIO()):
+        status = gates.finish(out, failed, sets, meta)
+    assert status == 1, status
+    verify_final_report(gates, root)
+
+
+def verify_final_report(gates, root):
+    """With the final material every count of recordings the report and the limits in its JSON give is the
+    two held-out recordings', in both sets."""
+    out = root / "gate-run-final"
+    out.mkdir(exist_ok=True)
+    sets = ("links", "kinds")
+    meta = {"claim": "gain", "material": "final", "wall_seconds": 1.0, "packages": {"numpy": "9.9"},
+            "frames": gates.frames_scored(sets, "final"),
+            "libraries": {role: {"path": f"/{role}/libmbe-neo.so.2", "sha256": role[0] * 64}
+                          for role in ("baseline", "candidate")}}
+    with contextlib.redirect_stdout(io.StringIO()):
+        status = gates.finish(out, fake_results(gates, sets, "final"), sets, meta)
+    assert status == 0, status
+    text = (out / "link_gates.md").read_text()
+    assert "Kinds: means over each link's four conditions and two recordings." in text, text
+    assert "mean STOI of the two recordings" in text, text
+    # "twelve" only where the final note names what the fading-wins limit needs; "six" nowhere.
+    assert text.count("twelve") == 1 and "development material's twelve recordings" in text, text
+    assert " six " not in text, text
+    assert "| links | 4fsk2400-shared | 3922 | 3920 | 2 |" in text, text
+    report = json.loads((out / "link_gates.json").read_text())
+    stoi = [row for row in report["limits"] if row["id"] == "links-mean-stoi"]
+    assert stoi and all(row["protects"].endswith("(mean STOI of the two recordings)") for row in stoi), stoi
+    assert not any("twelve" in row["protects"] or "six" in row["protects"] for row in report["limits"])
+    assert report["material_note"] == gates.FINAL_NOTE and "irstia and mark" in gates.FINAL_NOTE
+
+
+def verify_identity_check(gates, root):
+    """check_unchanged() passes when no file changed since file_identities() and fails, naming the file, when
+    one changed or is gone."""
+    files = root / "identities"
+    files.mkdir(exist_ok=True)
+    first, second = files / "first", files / "second"
+    first.write_bytes(b"one")
+    second.write_bytes(b"two")
+    before = gates.file_identities([first, second])
+    gates.check_unchanged(before)
+    for change in (lambda: second.write_bytes(b"three"), second.unlink):
+        change()
+        try:
+            gates.check_unchanged(before)
+        except RuntimeError as error:
+            message = str(error)
+        else:
+            raise AssertionError("a changed file passed the identity check")
+        assert str(second.resolve()) in message and str(first.resolve()) not in message, message
+
+
+def verify_run_identities(gates, evaluator, vectors, root):
+    """A run whose reframer changes between the first and the last decode stops with status 2, naming the file,
+    and writes no report; unchanged, the same run reports. Copies of the tools and the library stand for a
+    build, the plan is stubbed to no streams."""
+    tools = Path(evaluator).resolve().parent
+    copied = root / "copied-tools"
+    copied.mkdir(exist_ok=True)
+    for path in [tools / "mbe_quality_eval", tools / "mbe_quality_reframe"] + sorted(tools.glob("libmbe-neo.so*")):
+        shutil.copy(path, copied / path.name)
+    reframer = copied / "mbe_quality_reframe"
+    saved = gates.plan
+
+    def rebuilt(sets, material="development"):
+        with open(reframer, "ab") as stream:
+            stream.write(b"\0")
+        return []
+
+    def unchanged(sets, material="development"):
+        return []
+
+    for stub, expected in ((rebuilt, 2), (unchanged, 0)):
+        out = root / f"identity-run-{expected}"
+        args = argparse.Namespace(vectors=vectors / "tv-rc", tools=copied, baseline_lib=copied, out=out,
+                                  sets=("links",), jobs=1, claim="gain", material="development")
+        stream = io.StringIO()
+        gates.plan = stub
+        try:
+            with contextlib.redirect_stderr(stream), contextlib.redirect_stdout(io.StringIO()):
+                status = gates.guarded(lambda: gates.run(args))
+        finally:
+            gates.plan = saved
+        assert status == expected, (status, stream.getvalue())
+        assert (out / "link_gates.md").is_file() == (expected == 0), list(out.iterdir())
+        named = "changed during the run" in stream.getvalue() and str(reframer.resolve()) in stream.getvalue()
+        assert named == (expected == 2), stream.getvalue()
 
 
 def verify_radio_links(gates, reframer, root):
@@ -911,6 +1019,8 @@ def verify_radio_links(gates, reframer, root):
     # separate 7.9%, DQPSK 7.4%), and on DVSI's recordings 5.9, 7.1, 8.2, 8.1 and 7.2%.
     lowest = {"dstar": (5, 0.045, 0.075), "4fsk2400-shared": (4, 0.055, 0.095), "4fsk4800-shared": (4, 0.06, 0.10),
               "4fsk4800-separate": (4, 0.065, 0.10), "dqpsk6000": (6, 0.055, 0.09)}
+    # The report's frames a burst are the links' own.
+    assert gates.FRAMES_A_BURST == {link: entry[3] for link, entry in rl.LINKS.items()}, gates.FRAMES_A_BURST
     for link, (snr, low, high) in lowest.items():
         hard, confidence = rl.transmit(link, bits[:48], 40, 0, np.random.default_rng(1))
         assert np.array_equal(hard, bits[:48]), link

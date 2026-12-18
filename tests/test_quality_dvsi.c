@@ -91,6 +91,37 @@ test_bijection(const struct layout* l) {
     assert(hash == l->mapping_fnv1a);
 }
 
+/* DVSI's D-STAR file bytes are the 9 data bytes of a D-STAR DV frame: input
+ * bit i (bit i & 7 of byte i >> 3, D-STAR's air order) lands in the one cell
+ * mbe_decodeDStarDVData() sets for the same bytes. The link gates
+ * (tools/quality/link_gates.py) send D-STAR's bits in this order, and
+ * tests/test_quality_tools.py pins their cells with this layout's hash. */
+static void
+test_dstar_dv_data(const struct layout* l) {
+    int cell_of[144];
+    assert(l->bytes == 9 && l->lsb_first);
+    one_hot_map(l, cell_of);
+    for (int bit = 0; bit < 72; ++bit) {
+        unsigned char bytes[9] = {0};
+        char fr[4][24];
+        memset(fr, 2, sizeof(fr));
+        set_input_bit(l, bytes, bit);
+        const int status = mbe_decodeDStarDVData(bytes, fr);
+        assert(status == 0);
+        int found = -1;
+        for (int row = 0; row < 4; ++row) {
+            for (int col = 0; col < 24; ++col) {
+                assert(fr[row][col] == 0 || fr[row][col] == 1);
+                if (fr[row][col]) {
+                    assert(found < 0);
+                    found = (row * 24) + col;
+                }
+            }
+        }
+        assert(found == cell_of[bit]);
+    }
+}
+
 /* TIA-102.BABA 7.5: bits of one code vector are at least 3 dibits apart. */
 static void
 test_p25_symbol_separation(void) {
@@ -248,6 +279,7 @@ main(void) {
         test_round_trip(&layouts[i]);
         test_soft_import(&layouts[i]);
     }
+    test_dstar_dv_data(&layouts[2]);
     test_soft_arguments();
     test_p25_symbol_separation();
     test_arguments();
