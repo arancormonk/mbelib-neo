@@ -4669,10 +4669,11 @@ alike_but_error_fields(const mbe_parms* a, const mbe_parms* b) {
 }
 
 /*
- * Rate 33's adaptive smoothing voices no band (docs/dvsi-parity.md, "Rate 33:
- * adaptive smoothing voices no band"; a measured departure from TIA-102.BABA
- * eqs 111-113). Each case enters a frame with a loud prediction history and
- * the smoothing's energy low, at an error rate of 0.08: on the frame's decoded,
+ * Rate 33's adaptive smoothing voices no band (docs/dvsi-parity.md, "Rate 33
+ * and D-STAR: adaptive smoothing voices no band"; a measured departure from
+ * TIA-102.BABA eqs 111-113). Each case enters a frame with a loud prediction
+ * history and the smoothing's energy low, at an error rate of 0.08: on the
+ * frame's decoded,
  * enhanced model the smoothing as TIA-102.BABA specifies it
  * (mbe_applyAdaptiveSmoothingWithRm0Limit(), the error rate the path computes)
  * voices bands the decode left unvoiced, and the case says so first. The
