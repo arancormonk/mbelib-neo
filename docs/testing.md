@@ -2913,7 +2913,8 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   section's notes ([DVSI parity](dvsi-parity.md#november-2026-the-pulsed-state)).
   The gate sets of the damaged-frame change (`ambe-damaged-frames-development`, `-validation`,
   `-tones`, `-channel` and `-final`) hold every speech decode, tone decode and encoder row of the
-  three modes to the baseline's. The channel set names the D-STAR and rate-33 channel vectors
+  three modes to the baseline's, and the tones set also each encoder tone figure (tone encodings
+  record no row hash). The channel set names the D-STAR and rate-33 channel vectors
   whose decode and mute decisions change, bounds the library's distance from its own clean decode
   (`channel.<sd|hd>.own_clean_lsd_db`: no rise on any soft vector of D-STAR or rate 33 or any hard
   vector of D-STAR, and on `dam_e10_sd` at most 5.1 dB for D-STAR and 4.8 dB for rate 33 by
