@@ -2050,7 +2050,9 @@ test_lost_frame_contexts(void) {
                     memcpy(first, pcm, sizeof(first));
                     memcpy(first_state, s, sizeof(s));
                 } else if (variant < 9) {
-                    assert(same_floats(first[0], pcm[0], 4 * 160));
+                    for (int f = 0; f < 4; ++f) {
+                        assert(same_floats(first[f], pcm[f], 160));
+                    }
                     for (int i = 0; i < 3; ++i) {
                         assert(same_state(&first_state[i], &s[i]));
                     }
@@ -2332,37 +2334,271 @@ test_verdict_weaker_cell_breaks_tie(void) {
     }
 }
 
+/* The data values of the weight-8 code words with the parity cell (253), and
+ * C1's scrambling sequence of every C0 data value as a mask over C1's 24
+ * cells (bit c = cell c: cell c of 1 to 23 under pr[24 - c], cell 0 under
+ * pr[24]), from the test's own code and recurrence. */
+static uint32_t octad_data[253];
+static uint32_t sequence_masks[WORDS];
+
+static void
+init_neighbour_tables(void) {
+    int n = 0;
+    for (uint32_t d = 1; d < WORDS; ++d) {
+        if (ones(ref_words[d]) == 8u && (ref_words[d] & 1u) != 0u) {
+            assert(n < 253);
+            octad_data[n++] = d;
+        }
+    }
+    assert(n == 253);
+    for (uint32_t d = 0; d < WORDS; ++d) {
+        uint8_t pr[25];
+        ref_sequence(d, pr);
+        uint32_t m = (uint32_t)pr[24];
+        for (int c = 1; c < CELLS; ++c) {
+            m |= (uint32_t)pr[24 - c] << c;
+        }
+        sequence_masks[d] = m;
+    }
+}
+
+/* Whether `x` (24 cells) is a word of C1's code: the extended code for
+ * D-STAR, the (23,12) code on cells 1 to 23 for rate 33. */
+static int
+is_c1_word(enum codec codec, uint32_t x) {
+    const uint32_t x23 = (x >> 1) & 0x7fffffu;
+    if (syndrome23(x23) != 0u) {
+        return 0;
+    }
+    return codec == RATE33 || ref_words[(x23 >> 11) & 0xfffu] == x;
+}
+
+/* The C0 data differences x through which four flipped C0 cells leave C1
+ * clean for C0 data d0: x is the data of a weight-8 word with the parity cell
+ * (four of its seven other cells flipped make d0 ^ x the hard decision), and
+ * the sequence of d0 ^ x differs from d0's by a word of C1's code, so C1 reads
+ * as that word's data XOR the data sent. Returns how many (the first 4 kept in
+ * `x`). */
+static int
+clean_neighbours(enum codec codec, uint32_t d0, uint32_t x[4]) {
+    int n = 0;
+    for (int i = 0; i < 253; ++i) {
+        if (is_c1_word(codec, sequence_masks[d0] ^ sequence_masks[d0 ^ octad_data[i]])) {
+            if (n < 4) {
+                x[n] = octad_data[i];
+            }
+            ++n;
+        }
+    }
+    return n;
+}
+
+/* C1's data as decoded when C0 data d0 ^ x is taken for the d0 sent and C1
+ * carries data d1: d1 XOR the data of the sequence difference's code word. */
+static uint32_t
+neighbour_c1_data(uint32_t d0, uint32_t x, uint32_t d1) {
+    return d1 ^ (((sequence_masks[d0] ^ sequence_masks[d0 ^ x]) >> 12) & 0xfffu);
+}
+
+static double
+peak_of(const float* pcm, int from, int to) {
+    double peak = 0.0;
+    for (int n = from; n < to; ++n) {
+        const double a = pcm[n] < 0.0f ? -(double)pcm[n] : (double)pcm[n];
+        peak = a > peak ? a : peak;
+    }
+    return peak;
+}
+
+/* The largest difference between two frames' samples over [from, to). */
+static double
+max_difference(const float* a, const float* b, int from, int to) {
+    double most = 0.0;
+    for (int n = from; n < to; ++n) {
+        const double d = (double)a[n] - (double)b[n];
+        const double m = d < 0.0 ? -d : d;
+        most = m > most ? m : most;
+    }
+    return most;
+}
+
+/* The largest log2 amplitude difference between two models of one harmonic count. */
+static double
+max_log2_difference(const mbe_parms* a, const mbe_parms* b) {
+    double most = 0.0;
+    for (int l = 1; l <= a->L; ++l) {
+        const double d = (double)a->log2Ml[l] - (double)b->log2Ml[l];
+        const double m = d < 0.0 ? -d : d;
+        most = m > most ? m : most;
+    }
+    return most;
+}
+
+#define FALSE_TONE_FRAMES 10
+
+/*
+ * Part of the known limit below (test_verdict_complement_limit()): the wrong
+ * C0 word trusted is not always a wrong pitch and voicing word. D-STAR
+ * parameter bits with C0 data 0x7c0 and C1 data 0, the rest 0 (b0 62, a quiet
+ * voice frame), encoded with mbe_encodeAmbe3600x2400Frame(), C0 cells 2, 4, 5
+ * and 6 flipped (four of the seven cells, outside the parity cell, of the
+ * weight-8 word through the top data bit), every cell at 255. The soft decoder
+ * takes C0 data 0xfc0 (the top data bit flipped) with C1's data inverted
+ * (0xfff), four changed C0 cells and C1 clean, and does not flag it; b0's six
+ * top bits are set and the frame plays as a tone at the output's full scale,
+ * where the clean frame peaks at 30. The received cells are as consistent with
+ * a tone frame (C0 data 0xfc0, C1 data 0xfff) damaged in the word's four other
+ * cells (0, 10, 11 and 23), so no exact rule can keep both readings. With hard
+ * decisions the frame plays as lost (C0's four errors are detected), as it did
+ * with soft decisions before the verdict of #253.
+ *
+ * In the stream around it, compared with the same stream with the clean frame
+ * in its place (figures from the Debug build): the next voice frame carries the tone's fading tail over its
+ * first 80 samples (4,505 away from the clean stream's frame, which peaks at
+ * 79), and differs by at most 139 over its last 80. The streams do not meet
+ * again: the tone commits no voice model, so the next frames predict their
+ * amplitudes from the last voice frame before it where the clean stream
+ * predicts from the clean frame. The log2 amplitude difference of the history
+ * (3.80 at the next frame) shrinks by a fifth a frame (0.99 six frames on),
+ * the pitch and harmonic counts stay the same, and the samples keep differing
+ * by tens to under two hundred, at the clean stream's levels. A build without
+ * tones (NOTONES) flags the frame as a tone and plays no tone: the frame peaks
+ * at 30, as the clean one, and the next frame carries no tail.
+ */
+static void
+test_verdict_false_tone(void) {
+    char sent[49], voice[FALSE_TONE_FRAMES][49];
+    memset(sent, 0, sizeof(sent));
+    for (int i = 0; i < 12; ++i) {
+        sent[i] = (char)((0x7c0u >> (11 - i)) & 1u);
+    }
+    for (int f = 0; f < FALSE_TONE_FRAMES; ++f) {
+        kind_bits(DSTAR, K_VOICE, (uint32_t)f, voice[f]);
+    }
+    const uint32_t flipped = (1u << 2) | (1u << 4) | (1u << 5) | (1u << 6);
+    assert((ref_words[0x800u] & flipped) == flipped && (ref_words[0x800u] & ~flipped) == 0x800c01u);
+
+    /* The damaged frame alone: the soft decoder trusts the neighbour, the hard
+     * decoder finds C0 uncorrectable. */
+    char fr[4][24], d[49];
+    const int encoded = mbe_encodeAmbe3600x2400Frame(sent, fr);
+    assert(encoded == 0);
+    (void)encoded;
+    for (int c = 0; c < CELLS; ++c) {
+        fr[0][c] = (char)(fr[0][c] ^ (char)((flipped >> c) & 1u));
+    }
+    mbe_soft_bit soft[4][24];
+    set_frame(soft, (const char (*)[24])fr, 255u);
+    mbe_process_result r;
+    decode_soft(DSTAR, soft, d, &r);
+    assert(r.flags == (MBE_PROCESS_FLAG_SOFT_INPUT | MBE_PROCESS_FLAG_C0_VALID));
+    assert(bits_value(d, 12) == 0xfc0u && bits_value(d + 12, 12) == 0xfffu && r.c0_errors == 4
+           && r.protected_errors == 0);
+    assert(bits_value(d, 6) == 0x3fu && d[48] == 0); /* b0 126 */
+    {
+        mbe_parms c, p, e;
+        float pcm[160];
+        mbe_initMbeParms(&c, &p, &e);
+        const int ret = mbe_processAmbe3600x2400Framef(pcm, &r, (const char (*)[24])fr, d, &c, &p, &e);
+        assert(ret == 4);
+        (void)ret;
+        assert((r.flags & (MBE_PROCESS_FLAG_C0_UNCORRECTABLE | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT))
+               == (MBE_PROCESS_FLAG_C0_UNCORRECTABLE | MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT));
+    }
+
+    /* The stream V0 V1 X V2 ... with X damaged or clean, all through the soft
+     * one-call path at 255. */
+    static float pcm[2][FALSE_TONE_FRAMES][160];
+    static mbe_parms states[2][FALSE_TONE_FRAMES][3];
+    unsigned flags[2][FALSE_TONE_FRAMES];
+    for (int damaged = 0; damaged < 2; ++damaged) {
+        mbe_parms s[3];
+        mbe_setThreadRngSeed(1u);
+        mbe_initMbeParms(&s[0], &s[1], &s[2]);
+        for (int f = 0; f < FALSE_TONE_FRAMES; ++f) {
+            const int ret = mbe_encodeAmbe3600x2400Frame(f == 2 ? sent : voice[f], fr);
+            assert(ret == 0);
+            (void)ret;
+            for (int c = 0; c < CELLS && f == 2 && damaged; ++c) {
+                fr[0][c] = (char)(fr[0][c] ^ (char)((flipped >> c) & 1u));
+            }
+            set_frame(soft, (const char (*)[24])fr, 255u);
+            mbe_initProcessResult(&r);
+            const int got = mbe_processAmbe3600x2400SoftFramef(pcm[damaged][f], &r, (const mbe_soft_bit(*)[24])soft, d,
+                                                               &s[0], &s[1], &s[2]);
+            assert(got >= 0);
+            (void)got;
+            flags[damaged][f] = r.flags;
+            memcpy(states[damaged][f], s, sizeof(s));
+        }
+    }
+    const unsigned voiced = MBE_PROCESS_FLAG_SOFT_INPUT | MBE_PROCESS_FLAG_C0_VALID;
+    for (int f = 0; f < FALSE_TONE_FRAMES; ++f) {
+        assert(flags[0][f] == voiced);
+        assert(flags[1][f] == (f == 2 ? (voiced | MBE_PROCESS_FLAG_TONE) : voiced));
+        assert(f > 1 || (same_floats(pcm[0][f], pcm[1][f], 160) && same_state(&states[0][f][1], &states[1][f][1])));
+    }
+    const double clean_peak = peak_of(pcm[0][2], 0, 160), tone_peak = peak_of(pcm[1][2], 0, 160);
+    const double tail = max_difference(pcm[1][3], pcm[0][3], 0, 80),
+                 rest = max_difference(pcm[1][3], pcm[0][3], 80, 160);
+    printf("false tone: the clean frame peaks at %.2f, the tone at %.2f; the next frame differs by %.2f over its "
+           "first 80 samples, %.2f over its last 80\n",
+           clean_peak, tone_peak, tail, rest);
+    /* Bounds with room for the optimized builds' arithmetic, which moves the
+     * quiet frames' samples by some tens. */
+    assert(clean_peak < 100.0 && peak_of(pcm[0][3], 0, 160) < 200.0);
+    if (tones_played()) {
+        assert(tone_peak > 4600.0 && tail > 4000.0 && rest < 300.0);
+    } else {
+        assert(tone_peak < 100.0 && tail < 300.0 && rest < 300.0);
+    }
+    /* After it the two streams keep differing: the same pitch and harmonic
+     * count, a history predicted from another frame, its difference shrinking. */
+    double last = 1e9;
+    for (int f = 3; f < FALSE_TONE_FRAMES; ++f) {
+        const double gap = max_log2_difference(&states[0][f][1], &states[1][f][1]);
+        assert(states[0][f][1].L == states[1][f][1].L && same_floats(&states[0][f][1].w0, &states[1][f][1].w0, 1));
+        assert(gap > 0.5 && gap < last && gap < 4.0);
+        assert(!same_floats(pcm[0][f], pcm[1][f], 160) && (f == 3 || peak_of(pcm[1][f], 0, 160) < 400.0));
+        last = gap;
+    }
+}
+
 /*
  * A known limit of the verdict (docs/dvsi-parity.md, "December 2026: damaged
- * frames with soft decisions"). Two C0 data values that differ in the top data
- * bit (0x800) seed C1's scrambling sequence with values 0x8000 apart, and each
- * step of the recurrence keeps them 0x8000 apart (173 is odd), so the two
- * sequences are each other's complement in every bit; and the complement of a
- * Golay code word is a code word (the all-ones word is in the code, over 23
- * cells and over 24). A C0 word miscorrected to its neighbour through the top
- * data bit therefore leaves C1 reading as a clean code word, its twelve data
- * bits inverted, and C1 cannot veto the wrong C0 word: with four changed C0
- * cells (2 * 4 + 0, not above 8) the frame plays, with a wrong pitch and
- * voicing word. With one reliability in every cell this happens for the
- * four-error patterns of C0 that lie within the cells of the weight-8 code
- * word through the top data bit outside its parity cell: 35 of the 10,626
- * patterns of four cells. Other pairs of C0 words leave C1 clean for some
- * data values too, each through one more weight-8 word c with the parity cell
- * whose sequence difference is a code word: for C0 data 0x015 one such c over
- * 24 cells and over 23 (35 more patterns in both codecs); none for 0x000 and
- * 0x123. A caller sees a frame played with a
- * wrong pitch and voicing word for at most a few of every ten thousand
- * four-error C0 patterns.
+ * frames with soft decisions"). Four changed C0 cells (2 * 4 + 0, not above 8)
+ * are trusted when C1 reads as a clean code word, and C1 can read clean under
+ * a wrong C0 word. Two C0 data values that differ in the top data bit (0x800)
+ * seed C1's scrambling sequence with values 0x8000 apart, and each step of the
+ * recurrence keeps them 0x8000 apart (173 is odd), so the two sequences are
+ * each other's complement in every bit; and the complement of a Golay code
+ * word is a code word (the all-ones word is in the code, over 23 cells and
+ * over 24). A C0 word miscorrected to its neighbour through the top data bit
+ * therefore leaves C1 clean, its twelve data bits inverted, and C1 cannot veto
+ * it. Other neighbours do the same where their sequence differs from the sent
+ * word's by a code word of C1's code. Each such neighbour is the hard decision
+ * for 35 patterns of four flipped C0 cells (four of the seven cells of a
+ * weight-8 word with the parity cell, outside it).
  *
- * Every pattern of four flipped C0 cells, C1 and the rest intact, one
- * reliability everywhere (255, 128): the decoders' bits and flag against the
- * reference. The frame is not flagged exactly when C1's decode changed no
- * cell. Of those, 1,771 (cell 0 and three of cells 1 to 23: the hard decision
- * is the word sent) decode the bits sent, 35 decode C0 data sent ^ 0x800 with
- * C1's data inverted, and `other` (0 or 35 by data value, above)
- * decode another C0 word whose sequence leaves C1 a code word. Rate 33 at 255 repeats every one through its own C0 count
- * of 4; at 128 that count is 2 and the flag splits them as D-STAR's does, on
- * its 23-cell C1.
+ * Over every C0 data value (clean_neighbours(), the test's own code and
+ * recurrence): D-STAR trusts a wrong C0 word for 35 of the 10,626 four-cell
+ * patterns at 3,868 data values, 70 at 220 and 105 at 8 (0x175 among them);
+ * rate 33's flag (its 23-cell C1 has no parity cell to veto with) for 35 at
+ * 3,614 values, 70 at 448 and 105 at 34 (0x04e among them), though at full
+ * reliability its own C0 count of 4 repeats every one. A caller sees such a
+ * frame played with a wrong C0 word, at most about one in a hundred of the
+ * four-cell patterns of C0 (105 of 10,626 at the worst data values); the
+ * wrong word is usually a wrong pitch and voicing word, and for some D-STAR
+ * data values a tone or lost-frame class (test_verdict_false_tone()).
+ *
+ * The pinned data values, the worst of each codec among them: every pattern
+ * of four flipped C0 cells, C1 and the rest intact, one reliability everywhere
+ * (255, 128), the decoders' bits and flag against the reference. The frame is
+ * not flagged exactly when C1's decode changed no cell. Of those, 1,771 (cell
+ * 0 and three of cells 1 to 23: the hard decision is the word sent) decode the
+ * bits sent, and the rest decode one of the clean neighbours, 35 patterns
+ * each, C1's data as the neighbour's sequence makes it. Rate 33 at 255 repeats
+ * every one through its own C0 count of 4.
  */
 /* The next choice of four of the 24 cells, in increasing order; 0 after the last. */
 static int
@@ -2383,13 +2619,16 @@ next_combination4(int idx[4]) {
 
 struct complement_counts {
     uint32_t data;
-    int other[2]; /* rate 33, D-STAR */
+    int wrong[2]; /* unflagged patterns decoded to a wrong C0 word: rate 33, D-STAR */
 };
 
 static void
-check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int other) {
+check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int wrong_want) {
     const uint32_t d1 = 0x2c6u;
-    int idx[4] = {0, 1, 2, 3}, right = 0, complement = 0, rare = 0, lost = 0, patterns = 0;
+    uint32_t x[4];
+    const int n = clean_neighbours(codec, d0, x);
+    assert(n >= 1 && n <= 4);
+    int idx[4] = {0, 1, 2, 3}, per[4] = {0, 0, 0, 0}, right = 0, wrong = 0, lost = 0, patterns = 0;
     mbe_parms cur, prev, enh;
     do {
         mbe_soft_bit fr[4][24];
@@ -2408,7 +2647,8 @@ check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int other)
         char bits[49];
         mbe_process_result result;
         decode_soft(codec, fr, bits, &result);
-        assert(bits_value(bits, 12) == data_of(r.word[0]) && bits_value(bits + 12, 12) == data_of(r.word[1]));
+        const uint32_t c0 = bits_value(bits, 12), c1 = bits_value(bits + 12, 12);
+        assert(c0 == data_of(r.word[0]) && c1 == data_of(r.word[1]));
         const int flagged = (result.flags & MBE_PROCESS_FLAG_SOFT_REJECTED) != 0u;
         assert(flagged == v.lost && v.k[0] == 4 && flagged == (v.k[1] > 0));
         if (codec == RATE33 && rel == 255u) {
@@ -2419,24 +2659,131 @@ check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int other)
             assert((result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
         }
         lost += flagged;
-        if (!flagged) {
-            if (bits_value(bits, 12) == d0) {
-                assert(bits_value(bits + 12, 12) == d1 && (idx[0] == 0));
-                ++right;
-            } else if (bits_value(bits, 12) == (d0 ^ 0x800u)) {
-                assert(bits_value(bits + 12, 12) == (d1 ^ 0xfffu));
-                ++complement;
-            } else {
-                ++rare;
+        if (!flagged && c0 == d0) {
+            assert(c1 == d1 && idx[0] == 0);
+            ++right;
+        } else if (!flagged) {
+            int k = 0;
+            while (k < n && c0 != (d0 ^ x[k])) {
+                ++k;
             }
+            assert(k < n && c1 == neighbour_c1_data(d0, x[k], d1));
+            ++per[k];
+            ++wrong;
         }
         ++patterns;
     } while (next_combination4(idx));
-    printf("codec %d, C0 data %03x, reliability %u: %d lost, %d right, %d through 0x800, %d other\n", (int)codec,
-           (unsigned)d0, (unsigned)rel, lost, right, complement, rare);
-    assert(patterns == 10626 && right == 1771 && complement == 35 && rare == other);
-    assert(lost == patterns - right - complement - rare);
+    printf("codec %d, C0 data %03x, reliability %u: %d lost, %d right, %d to a wrong C0 word (%d neighbours)\n",
+           (int)codec, (unsigned)d0, (unsigned)rel, lost, right, wrong, n);
+    assert(patterns == 10626 && right == 1771 && wrong == wrong_want && wrong == 35 * n);
+    for (int k = 0; k < n; ++k) {
+        assert(per[k] == 35);
+    }
+    assert(lost == patterns - right - wrong);
 }
+
+/* How many clean neighbours each C0 data value has, per codec, over all 4,096:
+ * the distribution stated above. Also D-STAR's clean neighbours whose b0 has
+ * its six top bits set (a tone or lost-frame class): 72, at 70 data values (64
+ * of them through the top data bit). */
+static void
+check_neighbour_distribution(void) {
+    int histogram[2][5] = {{0, 0, 0, 0, 0}, {0, 0, 0, 0, 0}}, tone_values = 0, tone_pairs = 0, tone_top = 0;
+    for (int codec = 0; codec < 2; ++codec) {
+        for (uint32_t d0 = 0; d0 < WORDS; ++d0) {
+            uint32_t x[4];
+            const int n = clean_neighbours((enum codec)codec, d0, x);
+            assert(n >= 1 && n <= 4);
+            int top = 0, tone = 0;
+            for (int k = 0; k < n; ++k) {
+                top |= x[k] == 0x800u;
+                tone += ((d0 ^ x[k]) >> 6) == 0x3fu;
+                tone_top += codec == DSTAR && x[k] == 0x800u && ((d0 ^ x[k]) >> 6) == 0x3fu;
+            }
+            assert(top);
+            ++histogram[codec][n];
+            tone_values += codec == DSTAR && tone > 0;
+            tone_pairs += codec == DSTAR ? tone : 0;
+        }
+    }
+    printf("clean C0 neighbours per data value: rate 33 %d / %d / %d, D-STAR %d / %d / %d (one, two, three); "
+           "D-STAR: %d tone-class neighbours at %d data values\n",
+           histogram[RATE33][1], histogram[RATE33][2], histogram[RATE33][3], histogram[DSTAR][1], histogram[DSTAR][2],
+           histogram[DSTAR][3], tone_pairs, tone_values);
+    assert(histogram[DSTAR][1] == 3868 && histogram[DSTAR][2] == 220 && histogram[DSTAR][3] == 8);
+    assert(histogram[RATE33][1] == 3614 && histogram[RATE33][2] == 448 && histogram[RATE33][3] == 34);
+    assert(histogram[DSTAR][4] == 0 && histogram[RATE33][4] == 0);
+    assert(tone_pairs == 72 && tone_values == 70 && tone_top == 64);
+}
+
+/* The worst value of each codec: three clean neighbours, the one through the
+ * top data bit and two more, each a weight-8 word with the parity cell whose
+ * sequence differs from the sent word's by a code word of C1's code. */
+static void
+check_worst_neighbours(enum codec codec, uint32_t d0) {
+    uint32_t x[4];
+    const int n = clean_neighbours(codec, d0, x);
+    assert(n == 3);
+    int top = 0;
+    for (int k = 0; k < n; ++k) {
+        const uint32_t diff = sequence_masks[d0] ^ sequence_masks[d0 ^ x[k]];
+        assert(ones(ref_words[x[k]]) == 8u && (ref_words[x[k]] & 1u) != 0u);
+        assert(is_c1_word(codec, diff));
+        assert(codec == RATE33 || ref_words[(diff >> 12) & 0xfffu] == diff);
+        assert(codec == DSTAR || (golay23_word((diff >> 12) & 0xfffu) << 1) == (diff & ~1u));
+        top += x[k] == 0x800u;
+        printf("codec %d, C0 data %03x: clean neighbour %03x (C1 data XOR %03x)\n", (int)codec, (unsigned)d0,
+               (unsigned)(d0 ^ x[k]), (diff >> 12) & 0xfffu);
+    }
+    assert(top == 1);
+}
+
+#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+#define DECODER_SCAN 1
+#endif
+
+#ifdef DECODER_SCAN
+/* The library's decoders over every C0 data value, one pattern per weight-8
+ * word with the parity cell (its first four cells in 1 to 23; the other 34
+ * patterns of each word decode alike, as the pinned values show), at full
+ * reliability: the C0 words they trust wrongly are the clean neighbours.
+ * 2 x 4,096 x 253 decodes: optimized builds without sanitizers only. */
+static void
+check_decoders_over_every_value(void) {
+    for (int codec = 0; codec < 2; ++codec) {
+        for (uint32_t d0 = 0; d0 < WORDS; ++d0) {
+            uint32_t x[4];
+            const int n = clean_neighbours((enum codec)codec, d0, x);
+            int wrong = 0;
+            for (int i = 0; i < 253; ++i) {
+                uint32_t flip = 0u;
+                for (int c = 1, taken = 0; c < CELLS && taken < 4; ++c) {
+                    if ((ref_words[octad_data[i]] >> c) & 1u) {
+                        flip |= 1u << c;
+                        ++taken;
+                    }
+                }
+                mbe_soft_bit fr[4][24];
+                flipped_c0_frame((enum codec)codec, d0, 0x2c6u, flip, 255u, fr);
+                char bits[49];
+                mbe_process_result result;
+                decode_soft((enum codec)codec, fr, bits, &result);
+                assert(bits_value(bits, 12) == (d0 ^ octad_data[i]));
+                if ((result.flags & MBE_PROCESS_FLAG_SOFT_REJECTED) == 0u) {
+                    int k = 0;
+                    while (k < n && x[k] != octad_data[i]) {
+                        ++k;
+                    }
+                    assert(k < n && bits_value(bits + 12, 12) == neighbour_c1_data(d0, octad_data[i], 0x2c6u));
+                    ++wrong;
+                }
+            }
+            assert(wrong == n);
+        }
+    }
+    puts("the decoders' flag over every C0 data value: as the clean neighbours say");
+}
+#endif
 
 static void
 test_verdict_complement_limit(void) {
@@ -2452,15 +2799,20 @@ test_verdict_complement_limit(void) {
     assert(ones(ref_words[0x800u]) == 8u && (ref_words[0x800u] & 1u) == 1u
            && (ref_words[0x800u] & DATA_MASK) == 0x800000u);
     init_coset_leaders();
+    init_neighbour_tables();
+    check_neighbour_distribution();
+    check_worst_neighbours(DSTAR, 0x175u);
+    check_worst_neighbours(RATE33, 0x04eu);
+#ifdef DECODER_SCAN
+    check_decoders_over_every_value();
+#endif
     static const struct complement_counts k_counts[] = {
-        {0x000u, {0, 0}},
-        {0x123u, {0, 0}},
-        {0x015u, {35, 35}},
+        {0x000u, {35, 35}}, {0x123u, {35, 35}}, {0x015u, {70, 70}}, {0x175u, {105, 105}}, {0x04eu, {105, 70}},
     };
     for (size_t d = 0; d < sizeof(k_counts) / sizeof(k_counts[0]); ++d) {
         for (int codec = 0; codec < 2; ++codec) {
-            check_complement_patterns((enum codec)codec, k_counts[d].data, 255u, k_counts[d].other[codec]);
-            check_complement_patterns((enum codec)codec, k_counts[d].data, 128u, k_counts[d].other[codec]);
+            check_complement_patterns((enum codec)codec, k_counts[d].data, 255u, k_counts[d].wrong[codec]);
+            check_complement_patterns((enum codec)codec, k_counts[d].data, 128u, k_counts[d].wrong[codec]);
         }
     }
 }
@@ -2939,6 +3291,7 @@ main(void) {
     test_dstar_corrections_never_mute();
     test_verdict_weaker_cell_breaks_tie();
     test_verdict_complement_limit();
+    test_verdict_false_tone();
     test_book_distances();
     test_hamming_hard_decisions_are_code_words();
     test_seed_early_return();

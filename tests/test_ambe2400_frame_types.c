@@ -153,6 +153,15 @@ assert_same_pcm(const float* a, const float* b, size_t n, const char* what) {
     }
 }
 
+/* The first `frames` frames of two runs, frame by frame: each row of 160
+ * samples is compared on its own (a row pointer does not reach the next row). */
+static void
+assert_same_frames(const float (*a)[160], const float (*b)[160], int frames, const char* what) {
+    for (int f = 0; f < frames; ++f) {
+        assert_same_pcm(a[f], b[f], 160, what);
+    }
+}
+
 static void assert_same_state(const mbe_parms* a, const mbe_parms* b, const char* what);
 
 /* Two computed samples, equal up to rounding (optimized builds may fuse the
@@ -2439,8 +2448,10 @@ test_c0_uncorrectable_plays_lost(void) {
             }
         }
     }
-    assert_same_pcm(pcm[0][0], pcm[2][0], (size_t)160 * NVOICE, "staged decode vs frame API");
-    assert_same_pcm(pcm[0][0], pcm[1][0], (size_t)160 * NVOICE, "uncorrectable C0 vs lost frame");
+    assert_same_frames((const float (*)[160])pcm[0], (const float (*)[160])pcm[2], NVOICE,
+                       "staged decode vs frame API");
+    assert_same_frames((const float (*)[160])pcm[0], (const float (*)[160])pcm[1], NVOICE,
+                       "uncorrectable C0 vs lost frame");
     for (int i = 0; i < 3; ++i) {
         assert_same_state(&state[0][i], &state[1][i], "the states after an uncorrectable C0 frame's stream");
     }
@@ -2480,7 +2491,8 @@ test_c0_uncorrectable_plays_lost(void) {
         assert_status_ok(
             mbe_processAmbe3600x2400SoftFramef(out[f], &r, (const mbe_soft_bit(*)[24])soft, d, &c, &p, &e));
     }
-    assert_same_pcm(out[0], pcm[0][0], (size_t)160 * 4, "soft vs hard frames up to the damaged one");
+    assert_same_frames((const float (*)[160])out, (const float (*)[160])pcm[0], 4,
+                       "soft vs hard frames up to the damaged one");
     mbe_setThreadRngSeed(1);
     mbe_initMbeParms(&c, &p, &e);
     for (int f = 0; f < NVOICE; ++f) {
@@ -2491,7 +2503,8 @@ test_c0_uncorrectable_plays_lost(void) {
         r.flags = counts[f].flags;
         assert_status_ok(mbe_processAmbe2400Dataf(staged[f], &r, d, &c, &p, &e));
     }
-    assert_same_pcm(out[0], staged[0], (size_t)160 * NVOICE, "soft frames vs hard bits with the soft counts");
+    assert_same_frames((const float (*)[160])out, (const float (*)[160])staged, NVOICE,
+                       "soft frames vs hard bits with the soft counts");
     puts("uncorrectable C0: plays as a lost frame, the next frame predicts from the last good one");
 }
 
