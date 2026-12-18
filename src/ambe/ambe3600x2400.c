@@ -1148,9 +1148,11 @@ ambe2400_hold_tone(mbe_parms* mp, int index, int volume, int muted, int history)
  * (MBE_AMBE2400_FRAME_LOST, a b0 125 frame's class) and its parameters are not
  * decoded: it commits nothing of its own, and the frames after it predict
  * from the last good frame, as rate 33 does after an invalid frame. DVSI's
- * AMBE-3000 plays such a frame as lost too, but predicts the frames after it
- * from the damaged frame's decode (docs/dvsi-parity.md, "D-STAR channel
- * errors"): amplitudes that are, by the verdict, most likely wrong.
+ * AMBE-3000 plays a frame whose C0 word is uncorrectable by hard decisions as
+ * lost too, but predicts the frames after it from the damaged frame's decode
+ * (docs/dvsi-parity.md, "D-STAR channel errors"): amplitudes that are most
+ * likely wrong. The soft verdict is this library's own: DVSI's decoder is not
+ * known to test a soft frame's words.
  */
 static int
 ambe2400_frame_untrusted(const mbe_process_result* result) {

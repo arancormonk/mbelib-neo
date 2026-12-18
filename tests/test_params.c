@@ -1772,10 +1772,12 @@ test_ambe2400_error_rate_mute(void) {
     assert(muted == MUTED_FRAMES); /* frames 188-299, and the clean ones until 310 while the level decays */
 }
 
-/* Constant corrected-bit counts from the first frame: 5 bits a frame never
- * mute in 1,000 frames, 6 mute on the 189th frame, 7 on the 130th and 8 on
- * the 101st, the frames on which the float recurrence first passes 510 (each
- * case's margin over the limit is at least 0.1). Each product and each sum
+/* Constant corrected-bit counts from the first frame, handed to the
+ * parameter-bit function: 5 bits a frame never mute in 1,000 frames, 6 mute on
+ * the 189th frame, 7 on the 130th and 8 on the 101st, the frames on which the
+ * float recurrence first passes 510 (each case's margin over the limit is at
+ * least 0.1). A hard frame decode reports at most 3 + 3 corrected bits for a
+ * frame it plays, so 7 and 8 reach the decoder only as counts a caller passes. Each product and each sum
  * of the recurrence is rounded by itself, so every build stores the same
  * level, the reference's (error_state_reference.h). The DVstick 30 of #155
  * mutes 4, 5 and 6 bits a frame at frames 201, 122 and 91 of streams with

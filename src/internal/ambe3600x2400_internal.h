@@ -61,10 +61,14 @@
 /*
  * D-STAR mutes a hard-decision stream while its error level is above
  * MBE_AMBE2400_MUTE_LEVEL: level = MBE_AMBE2400_MUTE_DECAY * level + the
- * frame's corrected bit errors, parity bits of C0 and C1 included. A constant
- * count takes the level to 100 times that count, so 5 corrected bits a frame
- * never mute and 6, 7 and 8 mute from the 189th, 130th and 101st frame, the
- * first on which the float recurrence passes 510 (by at least 0.1). The decay
+ * frame's corrected bit errors, parity bits of C0 and of C1's (23,12) word
+ * included. A constant count takes the level to 100 times that count: for a
+ * constant count handed to the parameter-bit functions, 5 never takes it over
+ * 510, and 6, 7 and 8 take it over on the 189th, 130th and 101st frame, the
+ * first on which the float recurrence passes 510 (by at least 0.1). A hard
+ * frame decode reports at most 3 + 3 corrected bits for a frame it plays, so 6
+ * is the most a played hard stream reaches; a C0 word with four errors plays
+ * as lost, and a run of them mutes at the repeat limit, on the 4th. The decay
  * and the sum are each rounded to float by themselves (mbe_separate_product(),
  * mbe_round_to_float()), so every build stores the same level and takes the
  * same decision on it, at the limit too. No standard asks for a D-STAR mute.
