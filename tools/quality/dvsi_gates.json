@@ -15782,5 +15782,442 @@
         "value": 0
       }
     ]
+  },
+  "ambe-damaged-frames-development": {
+    "description": "Damaged D-STAR and rate-33 frames (issue #253; docs/dvsi-parity.md, \"December 2026: damaged frames with soft decisions\"). The soft frame decoders of D-STAR and rate 33 choose C0's word with its overall parity cell, by an exact soft search over the extended Golay (24,12) code, and D-STAR's C1 with its parity cell (fr[2][10] under the sequence's 24th bit); a soft frame whose decoded words contradict too much of what was received (2 A0 + A1 > 33 R^2 over the cells judged, or 2 k0 + k1 > 8 when fewer than 12 cells of a word carry a confidence) plays as a lost frame (MBE_PROCESS_FLAG_SOFT_REJECTED: D-STAR's repeat, rate 33's repeat and its mute on the 4th); D-STAR predicts the frames after a lost frame (C0 uncorrectable with hard decisions, rejected with soft ones) from the last good frame (docs/dvsi-parity.md, \"D-STAR channel errors\"); and D-STAR's hard-decision mute level rises from 342 to 510, about 12% bit errors (docs/dvsi-parity.md, \"D-STAR muting under channel errors\"). Also in the change set and expected to move no scored decode: mbe_golay2312() counts its corrections when in and out are one buffer, D-STAR's public C0 and data ECC helpers count parity errors, and mbe_encodeDStarDVData() refuses frame cells that are not 0 or 1. A clean frame decodes exactly as before, so no speech, tone or encoder output of the three modes changes, and no P25 decode changes at all. On damaged frames several of these rules depart from DVSI's decoder on purpose: it mutes hard-decision D-STAR input from about 7% bit errors, repeats no D-STAR frame on soft input and predicts the frame after a lost one from the lost frame's decode. So on the channel partition the measures of agreement with DVSI's decode move away where these rules act, and the measure the change is for is the library's distance from its own decode of the clean bits (channel.<hd|sd>.own_clean_lsd_db, beside DVSI's distance from its own, dvsi_clean_lsd_db). The listening-quality limits of the change, on simulated radio links, are checked by tools/quality/link_gates.py, not by these sets. The changed channel vectors were predicted, and the bounds on the 10.6% soft vectors set, from a scratch build of the same rules (an environment switch, outside the repository), which stood 4.96 dB (D-STAR) and 4.66 dB (rate 33) from the library's own clean decode there. The other figures in these descriptions were measured before these sets were declared, on the scoreboard's runs of the finished library and the baseline aligning freely; the channel vectors are aligned by the comparison of the clean bits, which the change leaves as it was, so their joint lags are the free runs' own. The baseline is origin/main (2c67e24). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), Debug builds of the baseline's tools and the candidate's, the candidate's decoder decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges. Development: no speech decode and no encoder row of the three modes changes, and every speech vector's encoding is hashed in both runs (the counters over the run).",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "ambe-damaged-frames-validation": {
+    "description": "Damaged D-STAR and rate-33 frames (issue #253; docs/dvsi-parity.md, \"December 2026: damaged frames with soft decisions\"). The soft frame decoders of D-STAR and rate 33 choose C0's word with its overall parity cell, by an exact soft search over the extended Golay (24,12) code, and D-STAR's C1 with its parity cell (fr[2][10] under the sequence's 24th bit); a soft frame whose decoded words contradict too much of what was received (2 A0 + A1 > 33 R^2 over the cells judged, or 2 k0 + k1 > 8 when fewer than 12 cells of a word carry a confidence) plays as a lost frame (MBE_PROCESS_FLAG_SOFT_REJECTED: D-STAR's repeat, rate 33's repeat and its mute on the 4th); D-STAR predicts the frames after a lost frame (C0 uncorrectable with hard decisions, rejected with soft ones) from the last good frame (docs/dvsi-parity.md, \"D-STAR channel errors\"); and D-STAR's hard-decision mute level rises from 342 to 510, about 12% bit errors (docs/dvsi-parity.md, \"D-STAR muting under channel errors\"). Also in the change set and expected to move no scored decode: mbe_golay2312() counts its corrections when in and out are one buffer, D-STAR's public C0 and data ECC helpers count parity errors, and mbe_encodeDStarDVData() refuses frame cells that are not 0 or 1. A clean frame decodes exactly as before, so no speech, tone or encoder output of the three modes changes, and no P25 decode changes at all. On damaged frames several of these rules depart from DVSI's decoder on purpose: it mutes hard-decision D-STAR input from about 7% bit errors, repeats no D-STAR frame on soft input and predicts the frame after a lost one from the lost frame's decode. So on the channel partition the measures of agreement with DVSI's decode move away where these rules act, and the measure the change is for is the library's distance from its own decode of the clean bits (channel.<hd|sd>.own_clean_lsd_db, beside DVSI's distance from its own, dvsi_clean_lsd_db). The listening-quality limits of the change, on simulated radio links, are checked by tools/quality/link_gates.py, not by these sets. The changed channel vectors were predicted, and the bounds on the 10.6% soft vectors set, from a scratch build of the same rules (an environment switch, outside the repository), which stood 4.96 dB (D-STAR) and 4.66 dB (rate 33) from the library's own clean decode there. The other figures in these descriptions were measured before these sets were declared, on the scoreboard's runs of the finished library and the baseline aligning freely; the channel vectors are aligned by the comparison of the clean bits, which the change leaves as it was, so their joint lags are the free runs' own. The baseline is origin/main (2c67e24). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), Debug builds of the baseline's tools and the candidate's, the candidate's decoder decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges. Validation: no speech decode and no encoder row of the three modes changes, and every speech vector's encoding is hashed in both runs.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "ambe-damaged-frames-tones": {
+    "description": "Damaged D-STAR and rate-33 frames (issue #253; docs/dvsi-parity.md, \"December 2026: damaged frames with soft decisions\"). The soft frame decoders of D-STAR and rate 33 choose C0's word with its overall parity cell, by an exact soft search over the extended Golay (24,12) code, and D-STAR's C1 with its parity cell (fr[2][10] under the sequence's 24th bit); a soft frame whose decoded words contradict too much of what was received (2 A0 + A1 > 33 R^2 over the cells judged, or 2 k0 + k1 > 8 when fewer than 12 cells of a word carry a confidence) plays as a lost frame (MBE_PROCESS_FLAG_SOFT_REJECTED: D-STAR's repeat, rate 33's repeat and its mute on the 4th); D-STAR predicts the frames after a lost frame (C0 uncorrectable with hard decisions, rejected with soft ones) from the last good frame (docs/dvsi-parity.md, \"D-STAR channel errors\"); and D-STAR's hard-decision mute level rises from 342 to 510, about 12% bit errors (docs/dvsi-parity.md, \"D-STAR muting under channel errors\"). Also in the change set and expected to move no scored decode: mbe_golay2312() counts its corrections when in and out are one buffer, D-STAR's public C0 and data ECC helpers count parity errors, and mbe_encodeDStarDVData() refuses frame cells that are not 0 or 1. A clean frame decodes exactly as before, so no speech, tone or encoder output of the three modes changes, and no P25 decode changes at all. On damaged frames several of these rules depart from DVSI's decoder on purpose: it mutes hard-decision D-STAR input from about 7% bit errors, repeats no D-STAR frame on soft input and predicts the frame after a lost one from the lost frame's decode. So on the channel partition the measures of agreement with DVSI's decode move away where these rules act, and the measure the change is for is the library's distance from its own decode of the clean bits (channel.<hd|sd>.own_clean_lsd_db, beside DVSI's distance from its own, dvsi_clean_lsd_db). The listening-quality limits of the change, on simulated radio links, are checked by tools/quality/link_gates.py, not by these sets. The changed channel vectors were predicted, and the bounds on the 10.6% soft vectors set, from a scratch build of the same rules (an environment switch, outside the repository), which stood 4.96 dB (D-STAR) and 4.66 dB (rate 33) from the library's own clean decode there. The other figures in these descriptions were measured before these sets were declared, on the scoreboard's runs of the finished library and the baseline aligning freely; the channel vectors are aligned by the comparison of the clean bits, which the change leaves as it was, so their joint lags are the free runs' own. The baseline is origin/main (2c67e24). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), Debug builds of the baseline's tools and the candidate's, the candidate's decoder decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges. Tones: no tone decode of the three modes changes, every one hashed in both runs (changed_names, which fails on a missing hash); a decode that keeps its samples keeps every tone measure, so none is gated apart (the speech counters do not count the tone vectors).",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      }
+    ]
+  },
+  "ambe-damaged-frames-channel": {
+    "description": "Damaged D-STAR and rate-33 frames (issue #253; docs/dvsi-parity.md, \"December 2026: damaged frames with soft decisions\"). The soft frame decoders of D-STAR and rate 33 choose C0's word with its overall parity cell, by an exact soft search over the extended Golay (24,12) code, and D-STAR's C1 with its parity cell (fr[2][10] under the sequence's 24th bit); a soft frame whose decoded words contradict too much of what was received (2 A0 + A1 > 33 R^2 over the cells judged, or 2 k0 + k1 > 8 when fewer than 12 cells of a word carry a confidence) plays as a lost frame (MBE_PROCESS_FLAG_SOFT_REJECTED: D-STAR's repeat, rate 33's repeat and its mute on the 4th); D-STAR predicts the frames after a lost frame (C0 uncorrectable with hard decisions, rejected with soft ones) from the last good frame (docs/dvsi-parity.md, \"D-STAR channel errors\"); and D-STAR's hard-decision mute level rises from 342 to 510, about 12% bit errors (docs/dvsi-parity.md, \"D-STAR muting under channel errors\"). Also in the change set and expected to move no scored decode: mbe_golay2312() counts its corrections when in and out are one buffer, D-STAR's public C0 and data ECC helpers count parity errors, and mbe_encodeDStarDVData() refuses frame cells that are not 0 or 1. A clean frame decodes exactly as before, so no speech, tone or encoder output of the three modes changes, and no P25 decode changes at all. On damaged frames several of these rules depart from DVSI's decoder on purpose: it mutes hard-decision D-STAR input from about 7% bit errors, repeats no D-STAR frame on soft input and predicts the frame after a lost one from the lost frame's decode. So on the channel partition the measures of agreement with DVSI's decode move away where these rules act, and the measure the change is for is the library's distance from its own decode of the clean bits (channel.<hd|sd>.own_clean_lsd_db, beside DVSI's distance from its own, dvsi_clean_lsd_db). The listening-quality limits of the change, on simulated radio links, are checked by tools/quality/link_gates.py, not by these sets. The changed channel vectors were predicted, and the bounds on the 10.6% soft vectors set, from a scratch build of the same rules (an environment switch, outside the repository), which stood 4.96 dB (D-STAR) and 4.66 dB (rate 33) from the library's own clean decode there. The other figures in these descriptions were measured before these sets were declared, on the scoreboard's runs of the finished library and the baseline aligning freely; the channel vectors are aligned by the comparison of the clean bits, which the change leaves as it was, so their joint lags are the free runs' own. The baseline is origin/main (2c67e24). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), Debug builds of the baseline's tools and the candidate's, the candidate's decoder decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges. Channel errors (dam at about 1.1, 2.2, 4.9 and 10.6% bit errors, hard decisions and 4-bit soft ones). Decodes: D-STAR's change on exactly dam_e2_hd, dam_e5_hd, dam_e10_hd, dam_e2_sd, dam_e5_sd and dam_e10_sd, rate 33's on exactly dam_e5_sd and dam_e10_sd, P25's on none, every vector hashed in both runs. Mute decisions change on D-STAR's dam_e10_hd and dam_e10_sd alone. dam_e10_hd by the new level: the baseline mutes 1,139 of its 1,275 frames, from frame 136 (0-based) to the end; the candidate two, frames 335 and 336, by the repeat limit after five C0 words in a row that hard decisions cannot correct (332 to 336). dam_e10_sd because the baseline's soft decoder probed C0's hard decisions and took frames 332 to 336 as uncorrectable, the 4th and 5th muted by the repeat limit, where the candidate decodes 332, 335 and 336 with C0's parity cell and plays 333 and 334 as lost, a run of two that mutes nothing. Rate 33's and P25's mute decisions are the baseline's. The library against its own clean decode, the measure the change is for: channel.sd.own_clean_lsd_db rises on no soft vector of D-STAR or rate 33, nor channel.hd.own_clean_lsd_db on any hard vector of D-STAR (D-STAR dam_e5_sd 2.715 to 2.513 dB, dam_e10_sd 5.994 to 4.958, dam_e5_hd 3.057 to 3.035, dam_e10_hd 15.334 to 7.395; rate 33 dam_e5_sd 2.431 to 2.430, dam_e10_sd 5.399 to 4.657; the 1.1% and 2.2% vectors as before), each set measured on all four vectors in both runs and in full (clean_lsd_coverage 1); and on dam_e10_sd it stays under 5.1 dB for D-STAR and 4.8 dB for rate 33 (vector_max, the candidate's own value), where DVSI's decoder stands 11.43 and 5.50 dB from its own clean decode. Rate 33's hard-decision vectors are untouched: each channel.hd measure checked here keeps its value on all four. The departures, bounded as measured. D-STAR's hard-decision mute agreement with DVSI's falls on dam_e10_hd from 1 to 0.1227 (DVSI mutes 88.1% of the loud frames there, the candidate 0.3%), the other three vectors staying at 1: no vector falls by more than 0.88 and the mean of the four (0.7807) stays at least 0.78. D-STAR's soft-decision mute agreement falls on dam_e10_sd from 0.4776 to 0.4743, by the two frames the baseline muted where DVSI mutes too: no vector falls by more than 0.004. D-STAR's hard-decision distance from DVSI's decode on the loud frames both runs measure (channel.hd.lsd_common_db) rises, since DVSI predicts the frame after one with an uncorrectable C0 word from that frame's decode and the library from the last good frame: dam_e5_hd 0.955 to 1.236 dB, dam_e10_hd 2.703 to 3.731 dB (there on the frames before the baseline's mute onset, the only loud frames both runs play), dam_e1_hd and dam_e2_hd as before; no vector rises by more than 1.05 dB and the mean (+0.327 dB) by no more than 0.34 dB. With soft decisions the same distance falls (D-STAR dam_e5_sd 1.065 to 0.705 dB, dam_e10_sd 4.348 to 3.361; rate 33 dam_e5_sd 0.600 to 0.591, dam_e10_sd 3.028 to 2.394) and may rise on no vector, and rate 33's soft mute agreement keeps its value. Each paired check names the four vectors of its kind (require_vectors), and the distance checks need common frames on at least a tenth of the loud frames DVSI plays (min_coverage). Earlier sets' expectations this change departs from, by design: D-STAR's mute agreement with DVSI's no lower on any vector, hard or soft (dvsi-parity-channel, dstar-c0-uncorrectable-channel, dstar-error-level-mute-channel and the later sets that hold it), and dstar-error-level-mute-channel's mean of at least 0.9975 over the hard-decision vectors; every channel decode and mute decision of D-STAR and rate 33 the baseline's, or another list of changed vectors (the latest families' channel sets, dstar-tone-exit-channel among them); and D-STAR's channel.hd.lsd_common_db no higher (dvsi-parity-channel, dstar-c0-uncorrectable-channel, dstar-error-level-mute-channel and later sets). Those sets judge the changes they were declared for, not this one.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": "dstar",
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": [
+          "dam_e10_hd",
+          "dam_e10_sd",
+          "dam_e2_hd",
+          "dam_e2_sd",
+          "dam_e5_hd",
+          "dam_e5_sd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": [
+          "dam_e10_sd",
+          "dam_e5_sd"
+        ]
+      },
+      {
+        "mode": "p25",
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.mute_changed_vectors",
+        "rule": "changed_names",
+        "value": [
+          "dam_e10_hd",
+          "dam_e10_sd"
+        ]
+      },
+      {
+        "mode": [
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.mute_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.sd.own_clean_lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "require_vectors": [
+          "dam_e10_sd",
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd"
+        ]
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.hd.own_clean_lsd_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.sd.clean_lsd_coverage",
+        "rule": "min",
+        "value": 1.0
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.hd.clean_lsd_coverage",
+        "rule": "min",
+        "value": 1.0
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.sd.own_clean_lsd_db",
+        "rule": "vector_max",
+        "vector": "dam_e10_sd",
+        "value": 5.1
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.sd.own_clean_lsd_db",
+        "rule": "vector_max",
+        "vector": "dam_e10_sd",
+        "value": 4.8
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.false_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.missed_mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.repeat_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.own_clean_lsd_db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.own_over_3db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.hd.own_over_6db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.hd.mute_agreement",
+        "rule": "all_no_decrease",
+        "value": 0.88,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.hd.mute_agreement",
+        "rule": "min",
+        "value": 0.78
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.sd.mute_agreement",
+        "rule": "all_no_decrease",
+        "value": 0.004,
+        "require_vectors": [
+          "dam_e10_sd",
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd"
+        ]
+      },
+      {
+        "mode": "r33",
+        "metric": "channel.sd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_sd",
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd"
+        ]
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "all_no_increase",
+        "value": 1.05,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": "dstar",
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "no_increase",
+        "value": 0.34,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "r33"
+        ],
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "all_no_increase",
+        "value": 0.0,
+        "min_coverage": 0.1,
+        "require_vectors": [
+          "dam_e10_sd",
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd"
+        ]
+      }
+    ]
+  },
+  "ambe-damaged-frames-final": {
+    "description": "Damaged D-STAR and rate-33 frames (issue #253; docs/dvsi-parity.md, \"December 2026: damaged frames with soft decisions\"). The soft frame decoders of D-STAR and rate 33 choose C0's word with its overall parity cell, by an exact soft search over the extended Golay (24,12) code, and D-STAR's C1 with its parity cell (fr[2][10] under the sequence's 24th bit); a soft frame whose decoded words contradict too much of what was received (2 A0 + A1 > 33 R^2 over the cells judged, or 2 k0 + k1 > 8 when fewer than 12 cells of a word carry a confidence) plays as a lost frame (MBE_PROCESS_FLAG_SOFT_REJECTED: D-STAR's repeat, rate 33's repeat and its mute on the 4th); D-STAR predicts the frames after a lost frame (C0 uncorrectable with hard decisions, rejected with soft ones) from the last good frame (docs/dvsi-parity.md, \"D-STAR channel errors\"); and D-STAR's hard-decision mute level rises from 342 to 510, about 12% bit errors (docs/dvsi-parity.md, \"D-STAR muting under channel errors\"). Also in the change set and expected to move no scored decode: mbe_golay2312() counts its corrections when in and out are one buffer, D-STAR's public C0 and data ECC helpers count parity errors, and mbe_encodeDStarDVData() refuses frame cells that are not 0 or 1. A clean frame decodes exactly as before, so no speech, tone or encoder output of the three modes changes, and no P25 decode changes at all. On damaged frames several of these rules depart from DVSI's decoder on purpose: it mutes hard-decision D-STAR input from about 7% bit errors, repeats no D-STAR frame on soft input and predicts the frame after a lost one from the lost frame's decode. So on the channel partition the measures of agreement with DVSI's decode move away where these rules act, and the measure the change is for is the library's distance from its own decode of the clean bits (channel.<hd|sd>.own_clean_lsd_db, beside DVSI's distance from its own, dvsi_clean_lsd_db). The listening-quality limits of the change, on simulated radio links, are checked by tools/quality/link_gates.py, not by these sets. The changed channel vectors were predicted, and the bounds on the 10.6% soft vectors set, from a scratch build of the same rules (an environment switch, outside the repository), which stood 4.96 dB (D-STAR) and 4.66 dB (rate 33) from the library's own clean decode there. The other figures in these descriptions were measured before these sets were declared, on the scoreboard's runs of the finished library and the baseline aligning freely; the channel vectors are aligned by the comparison of the clean bits, which the change leaves as it was, so their joint lags are the free runs' own. The baseline is origin/main (2c67e24). How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), Debug builds of the baseline's tools and the candidate's, the candidate's decoder decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges. Final (irstia and mark), declared with the others and scored once, on a run of its own, after the change has been reviewed: every decode and every encoder row of the three modes the baseline's, every encoding hashed.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
   }
 }

@@ -1448,6 +1448,12 @@ def check_gates(gates, candidate_summary, comparison):
                 unhashed = entry.get("unhashed", {}).get(metric)
                 ok = changed is not None and unhashed == [] and sorted(changed) == sorted(check["value"])
                 detail = f"changed={changed} unhashed={unhashed} declared={sorted(check['value'])}"
+            elif check["rule"] == "vector_max":
+                # One named vector's value in this run, from the group's per-vector rows (channel groups keep
+                # them), where a group's mean would let the other vectors carry it: no value is no pass.
+                value = candidate_summary.get(group, {}).get("rows", {}).get(check["vector"], {}).get(metric)
+                ok = value is not None and value <= check["value"]
+                detail = f"{check['vector']}={value} bound={check['value']}"
             else:
                 ok, detail = evaluate_check(check, metric, candidate_summary.get(group, {}).get("mean", {}),
                                             comparison.get(group, {}))

@@ -2787,8 +2787,11 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   rows holds this count to 0 too (tone encodings record no row hash).
   `all_no_increase` and `all_no_decrease` hold every vector to the limit, not
   just the mean, and a check's `min_coverage` fails it when its common frames
-  are too few. A metric that neither run reports for a vector (as
-  `waveform_corr_unshifted` at a lag past 32 samples) leaves that vector out
+  are too few. `vector_max` bounds one named vector's value in the candidate run
+  (`"vector": "dam_e10_sd"`, from the channel group's per-vector rows, the only
+  groups that keep them), where a group's `max` would let the other vectors carry
+  it; a vector without a value fails it. A metric that neither run reports for a
+  vector (as `waveform_corr_unshifted` at a lag past 32 samples) leaves that vector out
   of a check; `every_vector` fails the check instead.
   A paired check needs its metric from both runs on every vector it covers,
   so check the baseline's coverage of a metric before declaring a gate on it:
@@ -2855,6 +2858,19 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   decodes change, the alternatives they attribute to scratch library builds, what the channel and
   tone selections exclude, and that they predate P25's validity counter) is in the results
   section's notes ([DVSI parity](dvsi-parity.md#november-2026-the-pulsed-state)).
+  The gate sets of the damaged-frame change (`ambe-damaged-frames-development`, `-validation`,
+  `-tones`, `-channel` and `-final`) hold every speech decode, tone decode and encoder row of the
+  three modes to the baseline's. The channel set names the D-STAR and rate-33 channel vectors
+  whose decode and mute decisions change, bounds the library's distance from its own clean decode
+  (`channel.<sd|hd>.own_clean_lsd_db`: no rise on any soft vector of D-STAR or rate 33 or any hard
+  vector of D-STAR, and on `dam_e10_sd` at most 5.1 dB for D-STAR and 4.8 dB for rate 33 by
+  `vector_max`), holds rate 33's hard-decision measures to the baseline's, and declares with
+  measured bounds the measures of agreement with DVSI's decode that the change moves away on
+  purpose (D-STAR's mute agreement and its hard-decision `channel.hd.lsd_common_db`), listing the
+  earlier sets' expectations it departs from. `-final` is declared and not yet scored: it is scored
+  once, on a run of its own, after the change has been reviewed. The listening-quality limits of
+  the change are checked by `tools/quality/link_gates.py` (below)
+  ([DVSI parity](dvsi-parity.md#december-2026-damaged-frames-with-soft-decisions)).
 
 `mbe_quality_eval --params frames.jsonl` writes one JSON record per frame:
 `bits` (the frame's parameter bits after FEC), `decoded` (the frame's own

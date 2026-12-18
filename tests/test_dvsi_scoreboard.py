@@ -209,7 +209,7 @@ def check_configuration(board):
         seen |= set(names)
     gates = json.loads((Path(board.__file__).with_name("dvsi_gates.json")).read_text())
     rules = {"max", "min", "decrease", "increase", "no_increase", "no_decrease", "abs_delta_max",
-             "all_no_increase", "all_no_decrease", "changed_names"}
+             "all_no_increase", "all_no_decrease", "changed_names", "vector_max"}
     prefixes = ("ours.", "dvsi.", "vs_dvsi.", "pitch.", "encoder.", "tone.", "speech.", "channel.")
     for name, gate_set in gates.items():
         assert gate_set["partition"] in board.PARTITIONS, name
@@ -217,7 +217,13 @@ def check_configuration(board):
             assert check["rule"] in rules, (name, check)
             if "require_vectors" in check:
                 assert isinstance(check["require_vectors"], list) and check["require_vectors"], (name, check)
-                assert check["rule"] not in ("max", "min", "changed_names"), (name, check)
+                assert check["rule"] not in ("max", "min", "changed_names", "vector_max"), (name, check)
+            if check["rule"] == "vector_max":
+                # Only the channel groups keep per-vector rows; the vector is one of the set's partition.
+                assert check["metric"].startswith("channel."), (name, check)
+                assert check["vector"] in board.PARTITIONS[gate_set["partition"]], (name, check)
+            else:
+                assert "vector" not in check, (name, check)
             if check["rule"] == "changed_names":
                 # Only the tone and channel change counters keep the changed vectors' names.
                 assert check["metric"] in ("tone.pcm_changed_vectors", "channel.pcm_changed_vectors",
@@ -1294,6 +1300,27 @@ def check_clean_distance(board):
     assert not passes(plain, gap, new) and not passes(plain, new, gap)  # unpaired
     assert not passes(guarded, gap, new) and not passes(guarded, new, gap)
     assert passes(level, gap, new) and not passes(covered, gap, new)  # a group mean hides the candidate's gap
+
+    # vector_max bounds one named vector's value in the candidate run, which a group's mean cannot: the four
+    # vectors' mean stays under the bound while the named one rises over it. A vector without a value (unmeasured,
+    # or not scored) fails the rule.
+    bound = {"partition": "channel", "checks": [{"mode": "p25", "metric": "channel.hd.own_clean_lsd_db",
+                                                 "rule": "vector_max", "vector": names[3], "value": 2.0}]}
+    low = dict(one, own_clean_lsd_db=1.5)
+    high = dict(one, own_clean_lsd_db=2.5)
+    under = [result(name, low) for name in names]
+    over = [result(name, dict(low, own_clean_lsd_db=0.5)) for name in names[:3]] + [result(names[3], high)]
+    assert board.check_gates(bound, board.aggregate(under), {})[0]
+    assert board.aggregate(over)["p25/channel"]["mean"]["channel.hd.own_clean_lsd_db"] < 2.0
+    passed, lines = board.check_gates(bound, board.aggregate(over), {})
+    assert not passed and lines[-1].startswith("FAIL p25/channel channel.hd.own_clean_lsd_db vector_max"), lines
+    assert f"{names[3]}=2.5 bound=2.0" in lines[-1], lines
+    at = [result(name, low) for name in names[:3]] + [result(names[3], dict(low, own_clean_lsd_db=2.0))]
+    assert board.check_gates(bound, board.aggregate(at), {})[0]
+    passed, lines = board.check_gates(bound, board.aggregate(gap), {})
+    assert not passed and f"{names[3]}=None" in lines[-1], lines
+    assert not board.check_gates(bound, board.aggregate(under[:3]), {})[0]
+    assert not board.check_gates(bound, {}, {})[0]
 
 
 def check_unscored_vectors(board):
