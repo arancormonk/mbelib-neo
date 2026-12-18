@@ -9292,6 +9292,286 @@ isolate the encoders' change: -0.0029 dB (D-STAR) and +0.0146 dB (rate 33), the 
 rows hold the encodings fixed and show the decoder's part. D-STAR's median sat above 0 at the branch
 point under either decoder; that is not this change's to correct.
 
+### P25: the gain step at 23 harmonics
+
+TIA-102.BABA codes the level and the slope of a frame's spectral envelope in a transformed gain
+vector of six elements (6.3.1 and 6.4.1). The first, G1, takes the six-bit quantizer of Annex E
+(b2). The other five, G2 to G6, take uniform quantizers (b3 to b7; eq 62 in the encoder, eq 68 in
+the decoder) whose bit counts and step sizes depend on the frame's harmonic count L and are printed
+in Annex F, "Bit Allocation and Step Size for Transformed Gain Vector", for L = 9 to 56. The library
+holds the annex as `ba[]` in `src/internal/imbe7200x4400_const.h`, one table for the parameter
+decoder that P25 and ProVoice share (`imbe_decode_gains()`) and for the IMBE encoder
+(`imbe_enc_uniform()`).
+
+At L = 23 the annex prints `G5 b6 4 0.058000`: four bits and a step of 0.058. **The table held 0.068
+there** until this change (issue #259), so the decoder reconstructed G5 at 23 harmonics 17% too
+large and the encoder quantized it on a grid 17% too coarse. The 0.068 came with the 2010 mbelib
+sources and stood from this repository's first commit; no document of this project gives a reason
+for it. It is not one of DVSI's departures from the text either: on DVSI's vectors its P25 decoder
+follows 0.058, and its P25 encoder's bits fit the 0.058 grid (both below). The entry is the annex's
+now, for the decoder and the encoder together. Nothing else changes: no public signature, structure
+or flag, and no cost at run time.
+
+**Which frames.** 23 harmonics are the pitch codes b0 60 to 63 (eqs 46 and 47), fundamentals of
+156.1 to 160.8 Hz. On DVSI's P25 bits of the 25 development and validation speech vectors they are
+777 of the 55,296 frames (1.41%), in 402 runs (mean length 1.9, the longest 16), in 23 of the 25
+vectors: `t03` and `t04` hold none. A frame of another count is reached through the prediction of
+the log2 amplitudes, which carries a part of each frame into the next.
+
+**The annex.** As printed, every step of Annex F is a factor that goes with the element (3.1, 2.01,
+1.68, 1.45 and 1.32 for G2 to G6) times a unit step that goes with the bit count (0.085, 0.065,
+0.040, 0.028, 0.015, 0.008, 0.004, 0.002 and 0.001 for 2 to 10 bits): 39 pairs of element and bit
+count occur, each with one step, and G5 at four bits is 1.45 x 0.040 = 0.058 at every count that
+gives it four bits, 19 to 25. 0.068 is the product of no factor and unit step of the annex. That
+regularity is an observation on the printed table, not its source; `test_imbe_gain_steps` checks it
+in whole millionths beside its own copy of the 240 entries. For this change the header was also
+compared entry for entry with the text of the standard: Annex E's 64 levels, Annex F's 240 entries
+(bits and step), Annex G's 1,272 bit counts, Annex J's 48 rows and the ten step sizes and nine
+standard deviations of Tables 3 and 4. One entry differed, this one. The bit order table (`bo[]`)
+carries every bit of every field once at each of the 48 counts, and rate 33's compiled tables equal
+TIA-102.BABA-1 Annex B, D, E, F and G, and Annex C but for row 20 ([AMBE block lengths at 20
+harmonics](#ambe-block-lengths-at-20-harmonics)). The tables of three other implementations were
+looked at for this one number, as a check on the reading of the annex: JMBE and both of OP25's IMBE
+decoders carry 0.058, the trees that descend from mbelib 0.068. Nothing was taken from them.
+
+**DVSI's decoder follows 0.058.** DVSI's P25 bits of the 25 development and validation speech
+vectors (55,296 frames, every one a voice frame; `final` was not read) were decoded by the library
+before the change (main, `98eaa18`), by the library with the entry corrected (`3fbe954`), and by
+four builds outside the repository that differ from main in this one value (0.048, 0.053, 0.063 and
+0.073; the same switch at 0.068 and 0.058 gives the two library builds' samples and frame records on
+every vector, byte for byte). Each decode is compared with DVSI's decode of the same bits at lag 0,
+the lag of best correlation for every vector and step, over the 4,866 frames of 160 samples in which
+the 0.058 and the 0.068 decode differ in any 16-bit sample:
+
+- With x58 and x68 the two decodes and y DVSI's, `alpha = <y - x58, x68 - x58> / |x68 - x58|^2` is 0
+  where DVSI's decode follows 0.058 and 1 where it follows 0.068. Pooled it is **-0.061 +- 0.030**
+  (jackknife over the 10 recordings that hold such frames, the vectors of one recording grouped as
+  the scoreboard groups them; three recordings, `t01`'s, `fambm22a`'s and `dam`'s, hold 75% of the
+  difference energy), and -0.029 +- 0.039 with a gain fitted to x58 (0.9966). Alpha also carries
+  whatever else separates the two decoders, projected on the step's waveform: it reads "0.058, not
+  0.068" and no third digit.
+- The residual energy against DVSI's decode, as a share of DVSI's energy on those frames, at the six
+  steps 0.048 to 0.073: 0.003302, 0.003059, **0.002992**, 0.003104, 0.003396 and 0.003873. It is
+  lowest at 0.058 and 13.5% higher at 0.068. (A parabola through the six has its minimum at 0.0573;
+  the curve is only roughly a parabola, so that too reads "0.058, not 0.068".)
+- Frame by frame, selected by the size of the two decodes' difference alone (the sum of the squared
+  sample differences over the frame; no reference enters the selection): of the 2,519 frames that
+  differ by 160 or more, 1,789 are nearer DVSI's decode at 0.058 and 730 at 0.068; of the 631 that
+  differ by 160,000 or more, 572 and 59; of the 203 by 1,600,000 or more, 199 and 4.
+- One vector goes the other way: `t02`, which holds a single frame of 23 harmonics, has a residual
+  of 0.00176 at 0.058 against 0.00165 at 0.068 over its 9 differing frames.
+- DVSI's 2016 vector set ([December 2026: DVSI's 2016 P25 vector
+  sets](#december-2026-dvsis-2016-p25-vector-sets)) holds other encodings and decodes of the same
+  recordings: a second set of DVSI's bits (37,326 of its 55,296 frames differ from the 2022 set's;
+  of its 772 frames of 23 harmonics 759 sit where the 2022 set has one, 298 of them with the same
+  bits), not new speech. There alpha is -0.060 +- 0.030 (-0.030 +- 0.037 with a gain) and the
+  residual 0.002092 at 0.058 against 0.002479 at 0.068, over 4,912 frames.
+
+The shape error of the strong harmonics against DVSI's decode, split by harmonic count (the measure
+and the frame selection of [AMBE block lengths at 20 harmonics](#ambe-block-lengths-at-20-harmonics),
+"The measure", on P25: standard deviation in dB, the strong harmonics measured, on the 22 vectors of
+300 rms or more), shows the entry as that measure showed the block lengths, as a peak at one count
+with its neighbours raised by the prediction's memory:
+
+| L | Before (`98eaa18`) | Entry corrected (`3fbe954`) |
+|---|---|---|
+| 20 | 0.218 (4,329) | 0.216 (4,329) |
+| 21 | 0.240 (3,948) | 0.237 (3,950) |
+| 22 | 0.292 (3,472) | 0.282 (3,474) |
+| **23** | **0.392** (4,218) | **0.294** (4,243) |
+| 24 | 0.281 (5,890) | 0.265 (5,892) |
+| 25 | 0.242 (3,915) | 0.240 (3,917) |
+| 26 | 0.229 (3,220) | 0.227 (3,220) |
+
+At the other counts from 15 to 30 the figure moves by 0.001 or less (0.188 to 0.289 dB before and
+after).
+
+**DVSI's encoder fits the 0.058 grid.** A decoder has to use the step its encoder used, whatever a
+document prints, so the encoder was measured apart, against the input speech. For each voice frame
+of an encoding whose previous frame is a voice frame too and whose 221-sample analysis window lies
+inside the input: the input's spectral amplitudes by eqs 43 and 44 at the frame's own pitch code and
+voicing bits, the prediction residual against the library's decoded history of the frame before (eqs
+52 to 54 with the library's edge values), the gain vector by the block means of Annex J and eq 61,
+and for each of G2 to G6 the least-squares slope of that estimate on the quantizer value's distance
+from the centre of its range. An encoder's step shows as the slope: G5's slope at L = 23 over its
+mean slope at L = 22 and 24, where the annex gives G5 the same four bits and 0.058, should be 1 for
+an encoder at 0.058 and 1.172 for one at 0.068. The window's place is chosen on the frames of L 19 to
+27 without 23, as the offset that explains most of the estimates' variance: 116 samples before
+sample 160 n of frame n for DVSI's encodings, 0 for this library's.
+
+| Encoder (the 25 inputs; +- by jackknife over the 10 recordings that hold frames of L 22 to 24) | G5's slope at L = 23 over L = 22 and 24 |
+|---|---|
+| this library's with the entry at 0.058 (`3fbe954`), a control | 0.9924 +- 0.0075 |
+| this library's with the entry at 0.068 (`98eaa18`), a control | 1.1429 +- 0.0092 |
+| **DVSI's, the 2022 set** | **0.9431 +- 0.0331** |
+| **DVSI's, the 2016 set** | **0.9496 +- 0.0299** |
+
+DVSI's encoder reads 1.5 standard errors under the 0.058 control and six under the 0.068 one. The
+same ratio for G4 and G6, which have one step each at L 22 to 24, is 0.9827 +- 0.0348 and 1.0095 +-
+0.0260 (2022 set) and 0.9912 +- 0.0285 and 1.0202 +- 0.0254 (2016 set). The estimate has limits: it
+uses the pitch of the frame's code where an encoder estimates amplitudes at its refined pitch, the
+quantizer value is a clamped, discrete stand-in for the gain, and DVSI's analysis is not the
+standard's; the 0.068 control reads 1.143 and not 1.172, so the estimate compresses a little, and
+DVSI's reading lies below 1 by more than the 0.058 control's. With the history taken from the 0.068
+decode it is 0.928 +- 0.037, and with the residual formed with eq 56's M_0(-1) = 1 in place of the
+library's edge value 0.937 +- 0.037: all on the 0.058 side. It shows which grid DVSI's bits fit, not DVSI's arithmetic. The transform and the
+field reading are checked on the library itself: fed a decode's own amplitudes they return the
+table's step times the quantizer value's distance on 275,578 values within 6.9e-7, and on the 777 G5
+values of L = 23 within 3.8e-7 (0.058 from the corrected decode, 0.068 from main's). The bits alone
+do not decide it: the spread of b6 about its centre at L = 23 is 0.952 +- 0.070 of its spread at
+L = 22 and 24, where an encoder at 0.068 would give 0.853 and one at 0.058 1.
+
+**The method finds a departure where there is one.** The decoder comparison above, run between the
+library and a build that predicts with eq 78's M_0(-1) = 1 as printed, over the 43,517 frames in
+which those two decodes differ: alpha 0.028 +- 0.003 (0: DVSI's decode follows the library;
+jackknife over the 12 recordings), and a residual of 0.0039 of DVSI's energy for the library against
+0.0261 for the printed text. There
+DVSI's decoder departs from the text and the library follows DVSI ([Departures from the
+specification](#departures-from-the-specification)); at the Annex F entry DVSI follows the text and
+the library did not.
+
+**Size.** Decoding DVSI's bits, on the 777 frames of 23 harmonics the decoded log2 amplitudes move
+by a median 0.163 dB per harmonic (17,871 values; 90th percentile 0.42, at most 1.73 dB), and the
+harmonic that moves most in a frame by a median 0.29 dB. Of the frames of another count, 7,578 differ
+at all, 596 by more than 0.1 dB in some harmonic and 19 by more than 0.5 dB (at most 1.05 dB). A
+decode differs from the first frame of 23 harmonics on and nowhere before it: in each of the 23
+speech vectors, the two tone vectors and the eight channel-error vectors that change, the first frame
+whose float samples differ is the file's first frame of 23 harmonics, and no file that holds such a
+frame is unchanged. This library's encoder sends 610 of its 55,321 rows for the 25 inputs at L = 23;
+the bits of 227 of them change, and of 2,462 rows at another count, because the encoder predicts
+from its own decoded history: no row before an encoding's first row of 23 harmonics, the last one 98
+frames after such a row. 23 of the 25 encodings change, all but `t03`'s and `t04`'s.
+
+**What it costs.** None of it argues for 0.068.
+
+- It is not a gain on every vector. `t02` moves the other way by a hair (above; its correlation
+  with DVSI's decode falls by 5.9e-9), and `dam80`'s distance from DVSI's decode rises by 0.0007 dB
+  where the development mean falls by 0.0014 ([December 2026: the P25 gain step and the prediction's
+  upper edge](#december-2026-the-p25-gain-step-and-the-predictions-upper-edge)).
+- This library's own encoder is neither better nor worse for it. Against the input its distance
+  rises by 0.0001 dB (development; on 16 of the 20 inputs, by 0.0023 dB at the most) and 0.0003 dB
+  (validation) on means of 5.38 and 4.53 dB; against DVSI's encoding of the same input it falls by
+  0.0006 dB and rises by 0.0001.
+- Bits this library's IMBE encoder wrote up to 2.6.15 are on the 0.068 grid at L = 23. A decoder
+  that follows the annex already reconstructed their G5 14.7% short, and from this change this
+  library does too; new encodings played by an older copy of this library, or by another tree with
+  the 0.068, come out 17.2% long in that coefficient. Nothing in a frame says which grid it was
+  written on. Over whole files it is not heard as a different file: old bits through the new
+  decoder, new bits through the old decoder and new through new each lie within 0.0003 dB of old
+  through old on the mean distance from the input over the 25 inputs, and within 0.0033 dB on any
+  one input (the dated entry has the table).
+- The four-bit grid now reaches +-0.435 where the old one reached +-0.510: a larger G5 clamps
+  earlier, as it does in every encoder that follows the annex.
+- ProVoice shares the entry. There is no ProVoice reference to measure against, and nothing known
+  says its encoders differ from Annex F there.
+- A P25 frame on the limit of the tone test can change sides (next paragraph).
+
+**Tones.** P25's tone test reads the decoded amplitudes ([The P25 tone test on the stored
+magnitudes](#the-p25-tone-test-on-the-stored-magnitudes)), so it was checked apart, frame by frame,
+on the tone word the decoder leaves in the decoded model, the synthesized model's mark word, the
+status and the result flags, between main, the corrected entry and the head of this change. DVSI's
+bits of its 52 tone vectors (26,200 frames, 15,881 taken as tones), of the 25 speech vectors (55,296
+frames, 12 taken as tones) and of the 8 channel-error vectors (10,200 frames, the four soft-decision
+files through the soft entry point), and this library's encodings of the 52 tone inputs (26,252
+frames, 15,137 taken as tones) and of the 25 speech inputs (55,321 frames, 10): in no frame does any
+of them differ. The tone table has one row at b0 60 to 63, the single tone 5 (156.25 Hz, b0 63,
+voicing word 0x080). Two tone vectors decode to different 16-bit samples, `alltone` (in 23 frames;
+six of its seven frames of 23 harmonics are that tone) and `cpvbad` (in 138), by at most 27.8 dB
+under the frame's energy. `cpvbad` moves toward DVSI's decode (a residual of 0.00065 against 0.00083 of DVSI's
+energy on those frames); `alltone`'s tones are not in phase with DVSI's at lag 0, so its waveform
+residual says nothing (0.892 either way), and its level does: the five steady frames of tone 5 play
+within 0.10 dB of DVSI's level with the corrected entry (-0.04, -0.05, -0.09, +0.07 and -0.01 dB)
+and 0.19 to 0.40 dB over it with 0.068. The test itself can turn on the limit: in a constructed case
+of three frames at b0 63 whose other harmonics stand at 0.02349 and 0.02408 of the tone's, either
+side of the test's 0.0235, the frame is taken as a tone with 0.068 and as voice with 0.058. No frame
+of DVSI's vectors or of this library's encodings of them is such a case.
+
+**Tests.** `test_imbe_gain_steps` (three parts that fail apart): the table against its own copy of
+Annex F, 240 entries by bit pattern, and the annex's regularity in whole millionths; the decoder
+alone, every value of each of b3 to b7 at all twelve pitch codes of 22, 23 and 24 harmonics, after
+the initial model and after a level model of the frame's own count, the gain vector read back from
+the decoded amplitudes in double, and once through the ProVoice data path (the largest difference
+1.96e-7 against a tolerance of 2e-5; the 0.068 was 0.010 a quantizer step); the encoder's own
+quantization at each cell's centre and 0.4 of a step either side, and beyond the range. The frames
+are packed by the test's own scan of clause 7.1 from its copies of Annex F and of Annex G's and
+Annex J's rows of the three counts, which a fourth part compares with the library's tables. Before
+the change it fails with the entry named (2 of 240 table checks, 864 of 2,736 decoder checks, 276 of
+942 encoder checks). Eight mutations each fail the parts they should and no other: the 0.068 back
+(all three), a 0.068 read by the decoder alone or by the encoder alone (that part alone), 0.058
+written over another element's step at L = 22 or 24 (all three), a bit count changed with its step
+left (all three), two of the decoder's bit positions swapped (the decoder alone), a step one
+millionth off (the table alone). `test_golden_pcm`: the two sequences that hold frames of 23
+harmonics, `imbe-loud` (three) and `imbe-tone` (two), take new hashes; every other sequence keeps
+its own. No test pinned the entry before: decoder and encoder tests passed with either value,
+because both sides read one table.
+
+Scored in [December 2026: the P25 gain step and the prediction's upper
+edge](#december-2026-the-p25-gain-step-and-the-predictions-upper-edge).
+
+### The prediction's upper edge
+
+The decoders predict a frame's log2 amplitudes from the previous frame's: harmonic l of L reads the
+previous amplitudes at the position (L(-1) / L) l, between two of them, its two neighbours weighted
+by the position's fraction (TIA-102.BABA eqs 75 to 77, and eqs 52 to 54 in the encoder;
+TIA-102.BABA-1 eqs 40 to 43 and 11 to 13). A position can fall outside the previous frame's
+harmonics, and the texts say what stands there: below the first harmonic an amplitude of its own
+(the lower edge, [Departures from the specification](#departures-from-the-specification)), and above
+the previous count the previous top amplitude, `M_l(-1) = M_L(-1)(-1) for l > L(-1)` (TIA-102.BABA
+eqs 57 and 79; TIA-102.BABA-1 eqs 15 and 45).
+
+**What the code did.** The three parameter decoders (P25 and ProVoice, D-STAR, rate 33) wrote that
+upper extension into the previous model only where the count rises, in the slots from the previous
+count to the frame's. The encoders extended a copy the same way (the IMBE encoder and the two AMBE
+encoders, which share one prediction; D-STAR's encoder also runs D-STAR's decoder on a copy). Where
+the count does not rise, the top harmonic's position is the previous count itself, or rounds one
+place past it in float, and its upper tap is the slot above the previous count, which nothing had
+written for this frame: it held an older frame's amplitude, or the initial value. Of the 1,176 pairs
+of a previous and a frame's count (9 to 56 each) in which the count does not rise, with the
+library's own position function: 1,059 read that slot with a weight of exactly 0, 44 with a positive
+weight (2^-18, 3.8e-6, at the most), 46, at a previous count of 56, were held by the array's bound
+on the top slot itself, and in 27 the position rounds below the previous count and both taps lie
+inside the model. The 1,128 pairs in which the count rises read
+nothing above the frame's count. The index never left the array.
+
+So a decode depended on a frame older than the previous one: by a rounding-sized amount in the 44
+pairs, and, in those and the 1,059, wholly where the stale slot held a value that is not finite (a
+weight of 0 times a NaN is a NaN, and the frame's mean term spreads it over every harmonic). A
+caller's state can hold such a value there.
+
+**What it does now.** The upper tap is the next slot only where that slot lies inside the slots that
+hold the previous top amplitude, `mbe_prediction_top()`: the frame's count where the count rises
+(the decoder has just written the extension), the previous count otherwise; else the upper tap is
+the lower tap itself, which is the previous top amplitude there. Both passes of each decoder read it
+so (the mean of eq 77's sum, and the amplitudes). The encoders' copies of the previous amplitudes are
+extended in every slot above the previous count, which comes to the same values. The lower edge is
+untouched.
+
+**Size.** Small, and no bound is claimed beyond what was measured. With states the library itself
+produces, on DVSI's vectors (development, validation, tones and channel errors; the head against
+the commit before it): the decoded log2 amplitudes move by at most 3.0e-5 (D-STAR's development
+vectors; 2.4e-5 in P25, 2.1e-5 in rate 33), about 0.00018 dB, in 15,170 of D-STAR's 55,296 speech
+frames, 5,719 of P25's and 7,469 of rate 33's, counting every frame whose record differs through
+the prediction's memory too. That reaches the 16-bit output: the samples of 23 of the 25 D-STAR
+speech vectors change, and of 21 in P25 and in rate 33 ([December 2026: the P25 gain step and the
+prediction's upper edge](#december-2026-the-p25-gain-step-and-the-predictions-upper-edge)). No
+encoder row changes: the three encoders' bits for all 77 inputs (25 speech, 52 tones) are the same
+before and after. An encoder's bit could change in principle, where a difference in the last place
+crosses a quantizer's boundary.
+
+**Tests.** `test_prediction_edge`: for every pair of a previous and a frame's count from 9 to 56,
+each decoder's frame (P25, D-STAR and rate 33, through the public parameter decoders, at a pitch
+code of each count), the IMBE encoder's bits and the AMBE encoders' prediction with both tables are
+the same, by bit pattern, whether the previous model holds its top amplitude above its count, large
+values of either sign, or (for the decoders and the AMBE prediction) a NaN. Before the change 1,103
+of the 2,304 pairs differ in each decoder and in each AMBE prediction, the 1,059 and the 44, and 44
+in the IMBE encoder, which is given finite values only. Taking the limit out of either pass of one
+decoder, or the extension out of one encoder, fails that part alone (eight mutations).
+`test_golden_pcm`: the P25 quiet sequence and its ProVoice twin hold one such pair (13 harmonics
+after 14, a weight of 9.5e-7) and take new float hashes; their 16-bit hashes and every other
+sequence stay. `test_ambe_block_lengths`, whose exact replica of the AMBE decoders compares by bit
+pattern, extends its copy of the history in every slot, as the decoders now read it, with unchanged
+results.
+
 ## Departures from the specification
 
 | Item | Specification text | DVSI's AMBE-3000 | This library |
@@ -16739,6 +17019,107 @@ for this change is a fail of those seven rows.
 - P25 full rate on a chip: no unit that has reported to this project has it ([Method](#method),
   "Hardware").
 
+### December 2026: the P25 gain step and the prediction's upper edge
+
+Two changes, scored apart: [P25: the gain step at 23 harmonics](#p25-the-gain-step-at-23-harmonics),
+main (`98eaa18`) against the library with only the entry of Annex F corrected (`3fbe954`), and [The
+prediction's upper edge](#the-predictions-upper-edge), that commit against the branch's library head
+(`2054880`). Between the two lies one more commit, `0841347`, which reads the two IMBE tables by
+index where the decoder stepped a pointer across their rows; it changes no output (a differential
+program outside the repository, calls of the public and private entry points of every codec over
+forged and coded streams with each call's samples and states hashed, prints the same 470,279 lines
+for `3fbe954` and `0841347` in ten configurations: the four presets, SIMD and x86-64-v3 Debug, Clang
+release with fast-math and LTO in both variants, and 32-bit Release and Debug). Each comparison is of two
+builds of `git archive` exports (Debug, the tools on), both aligning freely first and then scored at
+their joint lags, both runs' encodings decoded by the candidate's decoder.
+
+The gate sets (`imbe-gain-step-*` and `prediction-edge-*`, five partitions each) were declared in
+the branch's first commit, `951e78e`, before the entry was changed on the branch. They are not blind
+on four of the five partitions: builds outside the repository that differ from main in the one
+value, and in the limit, had been measured on the development, validation, tone and channel vectors
+before the declaration, with the scoreboard's own measures too, and the limits were set with those
+figures known (the encoder's tolerances among them: 0.001 dB on a mean and 0.005 dB on a vector for
+its two spectral distances, 0.01 dB on a vector for its level gap). On those partitions the gates
+say that the committed code does what the study measured and that nothing else moved. The study
+never read `irstia` or `mark`.
+
+**The gain step: decoding DVSI's bits (P25).** Partition means, the mean paired change and its
+extremes. D-STAR and rate 33 read other tables: every one of their measurements, decode hashes and
+encoder rows is unchanged.
+
+| Partition | Waveform corr. vs DVSI | LSD vs DVSI (dB) | Envelope corr. | Level vs DVSI (dB) | LSD vs input (dB) |
+|---|---|---|---|---|---|
+| Development (20) | 0.9968313 → 0.9968518 (+0.0000205; 19 up, the most `t01` +0.0000772; `t02` -5.9e-9) | 0.82116 → 0.81972 (-0.00145; 18 fall, the most `t01` -0.00668; 2 rise, `dam80` +0.00067 the most) | 0.9983107 → 0.9983124 (+0.0000017; 16 up, 4 down, `dam40` -0.0000035 the most) | +0.02139 → +0.01787 (-0.00352; `t01` -0.02279) | 6.27530 → 6.27443 (-0.00087; 14 fall, the most `t01` -0.00440; 6 rise, `dam` +0.00037 the most) |
+| Validation (5) | 0.9982793 → 0.9982815 (+0.0000022; 3 up, the most `tambf32b` +0.0000061; `t03` and `t04` unchanged) | 0.70441 → 0.70406 (-0.00035; 3 fall, the most `tambf32e` -0.00078; 2 unchanged) | 0.9941106 → 0.9941104 (-0.0000002; 1 up, 2 down, 2 unchanged) | +0.03841 → +0.03834 (-0.00007) | 4.77341 → 4.77332 (-0.00009; 2 fall, `tambf22b` rises by 0.00006, 2 unchanged) |
+
+The samples at the 16-bit rail fall by 0.1 a vector on the development mean (78.05 → 77.95: `lvl` 3
+fewer, `dam_10ov` 1 more) and are unchanged on validation. The decodes of 23 of the 25 vectors
+change, all but `t03` and `t04`, which hold no frame of 23 harmonics.
+
+**The gain step: this library's encoder (P25).** Its encoding of each input, decoded by the
+candidate's decoder, against the input and against DVSI's encoding of the same input through the
+same decoder:
+
+| Partition | LSD vs input (dB) | LSD vs DVSI's encoding (dB) | Level gap to DVSI's encoding (dB) |
+|---|---|---|---|
+| Development (20) | 5.38021 → 5.38033 (+0.00012; 16 rise, the most `t01` +0.00233; 4 fall, the most `dam40` -0.00277) | 5.33056 → 5.32996 (-0.00060; 15 fall, the most `t01` -0.00187; 5 rise, the most `ucarm15a` +0.00069) | 0.20091 → 0.19940 (-0.00151; from `t01` -0.01934 to `dam40` +0.00533) |
+| Validation (5) | 4.52911 → 4.52937 (+0.00025; 3 rise, the most `tambf22b` +0.00091; 2 unchanged) | 4.12672 → 4.12684 (+0.00012; from `tambf32b` -0.00027 to `tambf22b` +0.00103) | 0.14972 → 0.14962 (-0.00010) |
+
+The encoder neither gains nor loses by these measures, and every movement is under its tolerance:
++0.00025 dB at the most on a mean against 0.001, +0.00233 dB on a vector against 0.005, and for the
+level gap +0.00533 dB on a vector against 0.01. Its rows change for 23 of the 25 inputs (all but
+`t03` and `t04`); the rail counts of its decoded encodings are unchanged on every input.
+
+Old and new encoder through old and new decoder against the input, the 25 inputs together, each
+input's four decodes scored by the evaluator at one lag (that of the best-aligned of the four: they
+agree on 24 inputs, and `ucarf15a`'s align at 160 or 168 samples):
+
+| Encoder | Decoder | LSD vs input (dB) | Against 0.068 through 0.068 |
+|---|---|---|---|
+| 0.068 (`98eaa18`) | 0.068 | 5.21018 | |
+| 0.068 | 0.058 (`3fbe954`) | 5.20999 | -0.00020; per input from `t01` -0.00163 to `dam` +0.00026 |
+| 0.058 | 0.068 | 5.21047 | +0.00029; from `dam40` -0.00320 to `t01` +0.00324 |
+| 0.058 | 0.058 | 5.21013 | -0.00005; from `dam40` -0.00266 to `tambf22b` +0.00086 |
+
+This is a measure over whole files, in which the rows of 23 harmonics are 1.1% (610 of 55,321): it
+says that bits written on one grid and read on the other are not heard as a different file, not that
+the mismatch is nothing on its frames, where G5 comes out 14.7% short or 17.2% long.
+
+**The gain step: tones and channel errors.** Of the 156 tone decodes (52 vectors, three modes) two
+change, P25's `alltone` and `cpvbad`, the two declared; every tone measure of the P25 tone vectors
+(the detector's agreement, the level, frequency and balance errors and the wrong-tone share, each on
+the vectors that have it) is the same to the last digit. All eight P25 channel-error decodes change (they are `dam`'s bits, whose first frame of 23
+harmonics is frame 233), and none of D-STAR's or rate 33's. No vector's mutes change, in any mode;
+P25's mute and repeat rates and the shares of loud frames more than 3 and 6 dB from its own clean
+decode are unchanged; its mean distance from its own clean decode falls by 0.00036 dB with hard
+decisions (the largest rise +0.000015) and 0.00030 dB with soft ones (+0.0000098), and its distance
+from DVSI's decode on the frames both play by 0.00054 and 0.00044 dB.
+
+**The prediction's upper edge.** All three modes. No partition mean of the five speech measures
+moves by more than 4e-7 dB or 6e-10 of correlation, and no vector by more than 2.9e-6 dB in a
+distance (D-STAR's `tambf32e` against DVSI's decode), 5.1e-7 dB in level or 3.2e-9 in a correlation;
+rail counts are unchanged. The 16-bit samples change in 23 of the 25 D-STAR speech vectors and in 21
+of P25's and of rate 33's, as declared. Tone decodes that change: D-STAR's `alltone`, `dtmf`,
+`dtmf180` and `dtmf60`, P25's `alltone`, `dtmf` and `dtmf8r`, rate 33's `alltone`, `cpvbad` and
+`dtmfvbad`, with every tone measure unchanged. Channel-error decodes: all eight of D-STAR's and of
+P25's and six of rate 33's (not `dam_e2_hd` and `dam_e2_sd`); no mute changes, and the distances from
+each decoder's own clean decode and from DVSI's move by 3.2e-6 dB at the most. No encoder row
+changes in any mode (75 encodings in the speech partitions; beside the scoreboard, the three
+encoders' rows for the 52 tone inputs were compared too and are the same).
+
+**Gates.** All eight sets of the four partitions pass: `imbe-gain-step-development`, `-validation`,
+`-tones` and `-channel`, and `prediction-edge-development`, `-validation`, `-tones` and `-channel`.
+
+**Tone words.** Beside the scoreboard, a harness on the public frame entry points compared, frame by
+frame, the status, the result flags, the tone word of the decoded model, that of the synthesized
+model and both mark words between main, `3fbe954` and `2054880`, on DVSI's P25 bits of the 52 tone
+vectors, the 25 speech vectors and the 8 channel-error vectors (the soft-decision files through the
+soft entry point) and on this library's encodings of the 52 tone inputs and the 25 speech inputs, by
+main's encoder and by the head's: 254,842 frames in all, none differing in any of the five between
+any two of the three builds. The
+same run places each change: between main and `3fbe954` every file that changes does so first at its
+first frame of 23 harmonics, and no file with such a frame is unchanged.
+
 ### Untrusted magnitudes
 
 Not a parity change: a hardening of a caller's state. What it claims, and nothing wider:
@@ -17168,3 +17549,12 @@ against the build of `a2b99c0`: `p25-quiet-frames-final` passed, 10 of 10 checks
 dB, D-STAR's and rate 33's measurements and every encoder row unchanged, all six entries carrying both
 hashes: the conversion's, showing no harm and unable to show the gain ([November 2026: P25's quiet
 frames](#november-2026-p25s-quiet-frames)).
+
+The P25 gain step at 23 harmonics and the prediction's upper edge (December 2026) were each scored
+once on the development, validation, tone and channel partitions, at gate sets declared in the
+branch's first commit, `951e78e`: builds of `git archive 98eaa18` against `3fbe954` for the gain
+step, and of `3fbe954` against `2054880` for the prediction's edge, all eight sets passing. Before
+the declaration the study's builds outside the repository had been measured on those four partitions
+with the scoreboard's own measures, and the limits were set with those figures known ([December
+2026: the P25 gain step and the prediction's upper
+edge](#december-2026-the-p25-gain-step-and-the-predictions-upper-edge)).
