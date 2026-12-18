@@ -281,17 +281,17 @@ imbe_decode_fundamental(const char* imbe_d, enum imbe_pitch pitch, mbe_parms* cu
     return 0;
 }
 
+/* Parameter bits 6..84 go to the quantizer value and bit the bit order table
+ * names for each: row i - 6 of bo[L9], a (value, bit) pair. */
 static void
 imbe_read_bit_layout(const char* imbe_d, int L9, char bb[58][12]) {
-    const int* bo1 = bo[L9][0];
-    const int* bo2 = bo1 + 1;
     for (int i = 6; i < 85; i++) {
-        bb[*bo1][*bo2] = imbe_d[i];
+        const int value = bo[L9][i - 6][0];
+        const int bit = bo[L9][i - 6][1];
+        bb[value][bit] = imbe_d[i];
 #ifdef IMBE_DEBUG
-        fprintf(stderr, "bo1: %i,bo2: %i, ", *bo1, *bo2);
+        fprintf(stderr, "bo1: %i,bo2: %i, ", value, bit);
 #endif
-        bo1 += 2;
-        bo2 += 2;
     }
 }
 
@@ -358,16 +358,16 @@ imbe_decode_gains(char bb[58][12], int L9, float Gm[7]) {
     fprintf(stderr, "b2: %i g1: %e\n", b2, Gm[1]);
 #endif
 
-    const float* ba1 = ba[L9][0];
-    const float* ba2 = ba1 + 1;
+    /* G2..G6 from b3..b7: row i - 2 of ba[L9] holds the field's bits and
+     * step (Annex F), as the encoder reads them. */
     for (int i = 2; i < 7; i++) {
-        int bm = mbe_bits_descending_to_int(bb[i + 1], (int)*ba1 - 1, 0);
-        Gm[i] = (*ba2 * ((float)bm - exp2f((*ba1) - 1.0f) + 0.5f));
+        const float bits = ba[L9][i - 2][0];
+        const float step = ba[L9][i - 2][1];
+        int bm = mbe_bits_descending_to_int(bb[i + 1], (int)bits - 1, 0);
+        Gm[i] = (step * ((float)bm - exp2f(bits - 1.0f) + 0.5f));
 #ifdef IMBE_DEBUG
-        fprintf(stderr, "G%i: %e, %i, ba1: %e, ba2: %e\n", i, Gm[i], bm, *ba1, *ba2);
+        fprintf(stderr, "G%i: %e, %i, ba1: %e, ba2: %e\n", i, Gm[i], bm, bits, step);
 #endif
-        ba1 += 2;
-        ba2 += 2;
     }
 }
 
