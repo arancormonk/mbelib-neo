@@ -20,6 +20,7 @@
 
 #include "mbe_compiler.h"
 #include "mbe_cpu.h"
+#include "mbe_ecc.h"
 #include "mbe_tone_fit.h"
 #include "mbe_voiced.h" // IWYU pragma: keep (MBE_VOICED_KERNELS selects the voiced checks)
 #include "mbelib-neo/mbelib.h"
@@ -193,12 +194,34 @@ test_soft_ecc_across_isas(void) {
                 in[i].reliability = (uint8_t)((trial & 1) ? (r >> 8) & 0xffu : ((r >> 8) & 3u) * 64u);
             }
             char out_sse2[23] = {0}, out_avx2[23] = {0};
-            assert(mbe_cpu_select_isa(MBE_CPU_ISA_SSE2) == 0);
+            const int sel_sse2 = mbe_cpu_select_isa(MBE_CPU_ISA_SSE2);
+            assert(sel_sse2 == 0);
+            (void)sel_sse2;
             const int r_sse2 = decoders[d](in, out_sse2);
-            assert(mbe_cpu_select_isa(MBE_CPU_ISA_AVX2) == 0);
+            const int sel_avx2 = mbe_cpu_select_isa(MBE_CPU_ISA_AVX2);
+            assert(sel_avx2 == 0);
+            (void)sel_avx2;
             const int r_avx2 = decoders[d](in, out_avx2);
             assert(r_sse2 == r_avx2 && memcmp(out_sse2, out_avx2, (size_t)widths[d]) == 0);
         }
+    }
+    /* The extended Golay (24,12) search, whose parity table is the largest. */
+    for (int trial = 0; trial < 4000; ++trial) {
+        mbe_soft_bit cells[24];
+        for (int i = 0; i < 24; ++i) {
+            const uint32_t r = next_random();
+            cells[i].bit = (uint8_t)(r & 1u);
+            cells[i].reliability = (uint8_t)((trial & 1) ? (r >> 8) & 0xffu : ((r >> 8) & 3u) * 64u);
+        }
+        const int sel_sse2 = mbe_cpu_select_isa(MBE_CPU_ISA_SSE2);
+        assert(sel_sse2 == 0);
+        (void)sel_sse2;
+        const uint32_t w_sse2 = mbe_golay2412_soft(cells);
+        const int sel_avx2 = mbe_cpu_select_isa(MBE_CPU_ISA_AVX2);
+        assert(sel_avx2 == 0);
+        (void)sel_avx2;
+        const uint32_t w_avx2 = mbe_golay2412_soft(cells);
+        assert(w_sse2 == w_avx2);
     }
 }
 

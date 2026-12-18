@@ -28,9 +28,11 @@
  *   cost = high[index >> GROUP_BITS] + low[index % GROUP_SIZE] + parity[word & parity_mask]
  * low and high cover the data bits through the enumeration index; parity
  * covers codeword bits below the highest parity bit, with data bits weighted
- * zero. At most 23 * 255 = 5865, so 16-bit entries hold every sum. */
+ * zero. At most 24 * 255 = 6120, so 16-bit entries hold every sum. The
+ * extended Golay (24,12) code has twelve parity bits, 0 to 11, and so the
+ * largest parity table; the other codes fill only the entries they use. */
 struct soft_tables {
-    uint16_t low[GROUP_SIZE], high[GROUP_SIZE], parity[2048];
+    uint16_t low[GROUP_SIZE], high[GROUP_SIZE], parity[4096];
     uint32_t parity_mask;
 };
 
@@ -38,8 +40,8 @@ struct soft_tables {
  * bit b of received, for every v below 2^bits. Doubling the table per bit adds
  * that bit's weight, or takes it away when the received bit is set (the
  * arithmetic wraps modulo 2^16, but every true sum fits). */
-/* The longest code, Golay (23,12), has 23 bit positions. */
-#define SOFT_MAX_BITS 23u
+/* The longest code, extended Golay (24,12), has 24 bit positions. */
+#define SOFT_MAX_BITS 24u
 
 static void
 subset_costs(uint16_t* t, unsigned bits, const uint8_t* weight, uint32_t received) {
@@ -112,7 +114,8 @@ soft_consider(const struct mbe_soft_input* s, const struct mbe_soft_code* code, 
 #if defined(SOFT_SCORE_LANES)
 #if defined(__AVX2__)
 /* Gather pairs of 16-bit parity costs, then select the wanted half. This
- * reads only complete pairs within parity[2048], including its last entry. */
+ * reads only complete pairs within parity[4096]: the last pair, entries 4094
+ * and 4095, is its bytes 8,188 to 8,191. */
 static unsigned
 soft_scores(const struct soft_tables* t, const uint32_t* words, unsigned k, unsigned limit,
             uint32_t scores[SOFT_SCORE_LANES]) {
@@ -170,6 +173,98 @@ soft_search_group(const struct mbe_soft_input* s, const struct mbe_soft_code* co
 #endif
 }
 
+/* The index of the lowest set bit of a nonzero x (a de Bruijn sequence). */
+static unsigned
+soft_lowest_bit(uint32_t x) {
+    static const uint8_t index[32] = {0,  1,  28, 2,  29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4,  8,
+                                      31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6,  11, 5,  10, 9};
+    return index[((x & (0u - x)) * 0x077cb531u) >> 27];
+}
+
+/* The weights the selection reads: 32 bytes, the cells past 24 at 255. */
+#define SOFT_LEAST_SLOTS 32u
+
+/* The number of entries of w below t. */
+static unsigned
+soft_count_below(const uint8_t w[SOFT_LEAST_SLOTS], uint8_t t) {
+    /* A byte count (at most 32) lets compilers sum the lanes cheaply. */
+    uint8_t n = 0;
+    for (unsigned i = 0; i < SOFT_LEAST_SLOTS; ++i) {
+        n = (uint8_t)(n + (w[i] < t));
+    }
+    return n;
+}
+
+/* The sum of the `keep` least of the weights in w (1 <= keep <= 24): the
+ * keep-th least value v is the largest t with fewer than keep entries below
+ * it, found bit by bit from the top, and the sum is the entries below v plus
+ * v for each of the rest. The same work for any weights. */
+static unsigned
+soft_least_sum(const uint8_t w[SOFT_LEAST_SLOTS], unsigned keep) {
+    unsigned v = 0;
+    for (unsigned b = 8; b-- > 0;) {
+        const unsigned t = v | (1u << b);
+        if (soft_count_below(w, (uint8_t)t) < keep) {
+            v = t;
+        }
+    }
+    unsigned below = 0, sum = 0;
+    for (unsigned i = 0; i < SOFT_LEAST_SLOTS; ++i) {
+        const unsigned under = w[i] < v;
+        below += under;
+        sum += under * w[i];
+    }
+    return sum + ((keep - below) * v);
+}
+
+/* Whether the seed, the codeword with the hard decision's data bits, is the
+ * search's answer, decided without the tables. Let S be the cells where the
+ * seed differs from the received word and d the code's minimum distance. Any
+ * other codeword differs from the seed in at least d cells, at most |S| of
+ * them in S, so it differs from the received word in at least d - |S| of the
+ * cells the seed keeps and costs at least the sum of the d - |S| least
+ * weights among those cells. A seed costing no more than that sum costs
+ * least, and wins every tie: it agrees with the hard decision in data_mask
+ * (checked here; the callers' hard decisions are codewords, so it always
+ * does) and every other codeword has other data bits, which data_mask
+ * covers, so it ranks before all of them. Integers only. */
+static int
+soft_seed_wins(const struct mbe_soft_input* s, const struct mbe_soft_code* code, uint32_t seed_word) {
+    const uint32_t moved = seed_word ^ s->received;
+    const unsigned distance = code->min_distance;
+    const unsigned changed = mbe_soft_bit_count(moved);
+    if (changed >= distance || distance > MBE_SOFT_MAX_DISTANCE || ((seed_word ^ s->hard) & code->data_mask) != 0u
+        || code->width < (int)distance || code->width > (int)SOFT_MAX_BITS) {
+        return 0;
+    }
+    unsigned cost = 0;
+    for (uint32_t m = moved; m != 0u; m &= m - 1u) {
+        cost += s->weights[soft_lowest_bit(m)];
+    }
+    const uint32_t kept = ~moved & (0xffffffu >> (SOFT_MAX_BITS - (unsigned)code->width));
+    const unsigned keep = distance - changed;
+    /* keep times the least kept weight is at most the sum of the keep least:
+     * a seed costing no more than that wins without the selection. */
+    unsigned least = 255u;
+    for (unsigned bit = 0; bit < (unsigned)code->width; ++bit) {
+        const unsigned weight = ((kept >> bit) & 1u) ? s->weights[bit] : 255u;
+        least = weight < least ? weight : least;
+    }
+    if (cost <= keep * least) {
+        return 1;
+    }
+    /* The kept cells' weights, 255 elsewhere: no less than any weight, so
+     * the least ones stay as they are. */
+    uint8_t w[SOFT_LEAST_SLOTS];
+    for (unsigned bit = 0; bit < SOFT_MAX_BITS; ++bit) {
+        w[bit] = (uint8_t)(s->weights[bit] | (((kept >> bit) & 1u) - 1u));
+    }
+    for (unsigned bit = SOFT_MAX_BITS; bit < SOFT_LEAST_SLOTS; ++bit) {
+        w[bit] = 255u;
+    }
+    return cost <= soft_least_sum(w, keep);
+}
+
 /* Equal cost prefers the hard decision, then fewer protected-bit changes,
  * then the first enumerated candidate. Do not reorder the codebooks. */
 uint32_t
@@ -190,11 +285,16 @@ MBE_KFN(mbe_ecc_soft_search)(const struct mbe_soft_input* s, const struct mbe_so
     if (code->words[seed] == s->received) {
         return s->received;
     }
+    /* A damaged word whose seed no other codeword can undercut needs no
+     * search either (soft_seed_wins() gives the bound and the tie order). */
+    if (soft_seed_wins(s, code, code->words[seed])) {
+        return code->words[seed];
+    }
     struct soft_tables t;
     soft_tables_init(&t, s, code);
     unsigned bound =
         t.high[seed >> GROUP_BITS] + t.low[seed % GROUP_SIZE] + t.parity[code->words[seed] & t.parity_mask];
-    struct soft_match best = {bound, 5866u, 64u, 0};
+    struct soft_match best = {bound, 6121u, 64u, 0};
     for (unsigned first = 0; first < code->count; first += GROUP_SIZE) {
         soft_search_group(s, code, &t, first, &best);
     }

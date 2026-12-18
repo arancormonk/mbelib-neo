@@ -22,19 +22,6 @@
 #include "mbelib-neo/mbelib.h"
 
 /**
- * @brief Correct C0 for AMBE 3600x{2400,2450} with Golay24 parity behavior.
- *
- * Applies Golay(23,12) decoding to `fr[0][1..23]` and then applies
- * Golay24 parity-bit correction on `fr[0][0]` when the protected
- * 23-bit codeword has zero syndrome.
- *
- * @param fr AMBE frame as 4x24 bitplanes (modified).
- * @return Number of corrected bit errors in C0.
- */
-int mbe_eccAmbe3600C0_common(char fr[4][24]);
-int mbe_eccAmbe3600C0Soft_common(mbe_soft_bit fr[4][24]);
-
-/**
  * @brief Correct C0 and count its errors as TIA-102.BABA-1 5.5 does.
  *
  * Corrects the Golay(23,12) codeword in `fr[0][1..23]`, parity bits
@@ -49,20 +36,6 @@ int mbe_eccAmbe3600C0Soft_common(mbe_soft_bit fr[4][24]);
 int mbe_eccAmbe3600C0Counted_common(char fr[4][24]);
 
 /**
- * @brief Soft-decision twin of mbe_eccAmbe3600C0Counted_common().
- *
- * The count is the soft decoder's own cost: the summed reliability, in units
- * of a fully reliable bit (255) and rounded, of the received bits that
- * disagree with the chosen codeword and of a disagreeing extended parity bit.
- * Fully reliable input counts as hard input does; a flip the channel already
- * marked unreliable counts little, as in DVSI's soft-decision decoding.
- *
- * @param fr AMBE frame as 4x24 soft bitplanes (bits modified).
- * @return Weighted bit errors corrected or detected in C0.
- */
-int mbe_eccAmbe3600C0SoftCounted_common(mbe_soft_bit fr[4][24]);
-
-/**
  * @brief Demodulate AMBE 3600x{2400,2450} C1 in-place.
  *
  * Uses a pseudo-random sequence derived from the C0 payload to remove
@@ -71,7 +44,6 @@ int mbe_eccAmbe3600C0SoftCounted_common(mbe_soft_bit fr[4][24]);
  * @param fr AMBE frame as 4x24 bitplanes (modified).
  */
 void mbe_demodulateAmbe3600Data_common(char fr[4][24]);
-void mbe_demodulateAmbe3600DataSoft_common(mbe_soft_bit fr[4][24]);
 
 /**
  * @brief Extract 49 parameter bits from C0..C3 with ECC.
@@ -84,7 +56,6 @@ void mbe_demodulateAmbe3600DataSoft_common(mbe_soft_bit fr[4][24]);
  * @return Number of corrected bit errors in protected fields.
  */
 int mbe_eccAmbe3600Data_common(char fr[4][24], char* out49);
-int mbe_eccAmbe3600DataSoft_common(mbe_soft_bit fr[4][24], char* out49);
 
 /**
  * @brief As mbe_eccAmbe3600Data_common(), counting C1's errors as
@@ -93,9 +64,64 @@ int mbe_eccAmbe3600DataSoft_common(mbe_soft_bit fr[4][24], char* out49);
  * @return Bit errors corrected in C1 (0..3).
  */
 int mbe_eccAmbe3600DataCounted_common(char fr[4][24], char* out49);
-/** @brief Soft-decision twin of mbe_eccAmbe3600DataCounted_common(), counting as
- *         mbe_eccAmbe3600C0SoftCounted_common() does. */
-int mbe_eccAmbe3600DataSoftCounted_common(mbe_soft_bit fr[4][24], char* out49);
+
+/**
+ * @brief The two protected words of a soft AMBE frame as its decode saw them.
+ *
+ * Index 0 is C0, index 1 is C1. Each word is held as 24 cells, bit i = cell i:
+ * cell 0 the overall parity cell, cells 1 to 23 the (23,12) code word (data in
+ * 12 to 23, MSB at 23). C1's cells are descrambled with the sequence of C0's
+ * decoded data; its cell 0 is D-STAR's parity cell (fr[2][10]) and no part of
+ * a rate-33 word. `received ^ decoded` within `cells` are the cells the decode
+ * changed.
+ */
+struct mbe_ambe_soft_words {
+    uint32_t cells[2];          /**< The cells that belong to each word. */
+    uint32_t received[2];       /**< The received bits (0 outside `cells`). */
+    uint32_t decoded[2];        /**< The decoded code words (0 outside `cells`). */
+    uint8_t reliability[2][24]; /**< Each cell's reliability (0 outside `cells`). */
+    int errors[2];              /**< Each word's count (mbe_eccAmbe3600SoftFrame_common()). */
+    int lost;                   /**< Nonzero when the frame is not trusted and plays as a lost frame. */
+};
+
+/**
+ * @brief Decode a soft AMBE 3600x{2400,2450} frame's 49 parameter bits.
+ *
+ * C0's 24 cells go through mbe_golay2412_soft(), its parity cell taking part.
+ * C1 is descrambled with the sequence of C0's decoded data; with
+ * `c1_parity` (D-STAR) its 24 cells, fr[2][10] under the sequence's 24th bit
+ * as cell 0, go through mbe_golay2412_soft(), otherwise (rate 33) cells 1 to
+ * 23 through the 23-cell search of mbe_golay2312Soft(). C2 and C3 are copied
+ * as received; out49[24] is the received fr[2][10] in both codecs.
+ *
+ * Each word's count is the summed reliability of its received cells that
+ * differ from the decoded word, in units of a fully reliable cell (255),
+ * rounded: (sum + 127) / 255. Fully reliable input counts as hard input does,
+ * but for D-STAR's C1 parity cell, which the hard count leaves out: there the
+ * soft C1 count is the hard one plus one where that cell disagrees with the
+ * decoded word (rate 33's counts equal the hard ones). A flip the channel
+ * marked unreliable counts little.
+ *
+ * The verdict: a frame whose decoded words contradict too much of what was
+ * received is not trusted (`words->lost`; the soft frame decoders flag it
+ * MBE_PROCESS_FLAG_SOFT_REJECTED). Judged are the cells of both words that
+ * carry a confidence; where C0 or C1 has fewer than 12 such cells, every cell
+ * of both words is judged alike and the frame is lost when 2 k0 + k1 > 8 (k
+ * the changed cells). Otherwise, with R the 12th largest reliability of the
+ * two words' cells and r = min(c, R) for a judged cell of reliability c, A0
+ * and A1 sum (R - r)^2 over a word's judged cells the decode kept and
+ * (R + r)^2 over those it changed, and the frame is lost when a judged cell
+ * changed and 2 A0 + A1 > 33 R^2. A frame with no changed cell is never lost
+ * and is not judged.
+ *
+ * @param fr        AMBE frame as 4x24 soft bitplanes; bits validated (0 or 1).
+ *                  Must not overlap `out49`.
+ * @param c1_parity Nonzero where C1 carries its parity cell in fr[2][10].
+ * @param out49     Output parameter bits (49 entries).
+ * @param words     Output: the received and decoded words, reliabilities, counts and verdict.
+ */
+void mbe_eccAmbe3600SoftFrame_common(const mbe_soft_bit fr[4][24], int c1_parity, char out49[49],
+                                     struct mbe_ambe_soft_words* words);
 
 /** AMBE+2 silence-frame fundamental 2*pi/32, TIA-102.BABA-1 4.1 eq 1 (radians/sample), by its binary32 bits: 2 pi / 32
  *  rounded to nearest. Every writer stores these bits and every reader compares them, so no rounding mode can move

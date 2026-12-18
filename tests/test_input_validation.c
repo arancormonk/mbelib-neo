@@ -304,6 +304,63 @@ test_invalid_result_context_rejected(void) {
     expect_valid_result_context(result);
 }
 
+/* One data function given `flags` with zero counts: its status. The
+ * functions: 0..1 AMBE 2400 float and short, 2..3 AMBE 2450, 4..5 IMBE 4400,
+ * 6..7 IMBE 4400 as ProVoice. A refused call leaves the output untouched. */
+static int
+process_data_with_flags(int function, unsigned flags) {
+    char params[88] = {0};
+    float out[160];
+    short out_s[160];
+    mbe_process_result result;
+    mbe_parms cur = {0}, prev = {0}, enh = {0};
+
+    init_params(&cur, &prev, &enh);
+    fill_float_buffer(out, 123.0f);
+    for (int i = 0; i < 160; ++i) {
+        out_s[i] = 123;
+    }
+    mbe_initProcessResult(&result);
+    result.flags = flags | (function >= 6 ? MBE_PROCESS_FLAG_PROVOICE : 0u);
+    int ret;
+    switch (function) {
+        case 0: ret = mbe_processAmbe2400Dataf(out, &result, params, &cur, &prev, &enh); break;
+        case 1: ret = mbe_processAmbe2400Data(out_s, &result, params, &cur, &prev, &enh); break;
+        case 2: ret = mbe_processAmbe2450Dataf(out, &result, params, &cur, &prev, &enh); break;
+        case 3: ret = mbe_processAmbe2450Data(out_s, &result, params, &cur, &prev, &enh); break;
+        case 4:
+        case 6: ret = mbe_processImbe4400Dataf(out, &result, params, &cur, &prev, &enh); break;
+        default: ret = mbe_processImbe4400Data(out_s, &result, params, &cur, &prev, &enh); break;
+    }
+    if (ret < 0) {
+        assert_float_buffer_unchanged(out, 123.0f);
+        assert_short_buffer_unchanged(out_s, 123);
+    }
+    return ret;
+}
+
+/* Every data function accepts MBE_PROCESS_FLAG_SOFT_REJECTED, alone and with
+ * every other context flag, and still refuses the unknown bit above it. */
+static void
+test_soft_rejected_flag_accepted(void) {
+    static const unsigned context = MBE_PROCESS_FLAG_SOFT_INPUT | MBE_PROCESS_FLAG_C0_VALID | MBE_PROCESS_FLAG_C4_VALID
+                                    | MBE_PROCESS_FLAG_C0_UNCORRECTABLE;
+    assert(MBE_PROCESS_FLAG_SOFT_REJECTED == 0x0800u);
+    for (int function = 0; function < 8; ++function) {
+        const int alone = process_data_with_flags(function, MBE_PROCESS_FLAG_SOFT_REJECTED);
+        const int with_context = process_data_with_flags(function, MBE_PROCESS_FLAG_SOFT_REJECTED | context);
+        const int unknown = process_data_with_flags(function, MBE_PROCESS_FLAG_SOFT_REJECTED << 1);
+        const int both =
+            process_data_with_flags(function, MBE_PROCESS_FLAG_SOFT_REJECTED | (MBE_PROCESS_FLAG_SOFT_REJECTED << 1));
+        assert(alone >= 0 && with_context >= 0);
+        assert(unknown == MBE_STATUS_INVALID_ARGUMENT && both == MBE_STATUS_INVALID_ARGUMENT);
+        (void)alone;
+        (void)with_context;
+        (void)unknown;
+        (void)both;
+    }
+}
+
 static void
 test_invalid_harmonic_counts_rejected_by_raw_helpers(void) {
     static const int invalid_l_values[] = {-1, 0, 57, 1000};
@@ -604,6 +661,7 @@ main(void) {
     test_invalid_soft_frame_rejected_before_decode();
     test_invalid_parameter_bits_rejected_before_synthesis();
     test_invalid_result_context_rejected();
+    test_soft_rejected_flag_accepted();
     test_invalid_harmonic_counts_rejected_by_raw_helpers();
     test_imbe_previous_harmonic_count_is_clamped_for_processing();
     test_imbe_previous_harmonic_count_upper_endpoint_is_safe();

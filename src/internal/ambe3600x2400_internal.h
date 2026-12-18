@@ -61,21 +61,31 @@
 /*
  * D-STAR mutes a hard-decision stream while its error level is above
  * MBE_AMBE2400_MUTE_LEVEL: level = MBE_AMBE2400_MUTE_DECAY * level + the
- * frame's corrected bit errors, parity bits of C0 and C1 included. A constant
- * count takes the level to 100 times that count, so 3 corrected bits a frame
- * never mute and 4, 5 and 6 mute after 193, 115 and 84 frames. On a DVMEGA
- * DVstick 30 (AMBE-3000) the output drops at frames 201, 122 and 91 of streams
- * whose errors start at frame 8 (here 200, 122, 91), for data and parity bits
- * alike (#155), and on DVSI's dam_e10_hd vector this mutes the same loud
- * frames as DVSI's decode (docs/dvsi-parity.md). Soft decisions do not mute
- * on it. The level lives in element 0 of PSIl, which is indexed from 1, and
- * carries across repeats with the rest of the error state (mbe_repeat.h). A
- * muted frame is synthesized as usual (model, phase, overlap and noise state
- * all advance) and played as mute noise at DVSI's level
- * (MBE_AMBE_MUTE_NOISE_AMPLITUDE, ambe_common.h).
+ * frame's corrected bit errors, parity bits of C0 and of C1's (23,12) word
+ * included. A constant count takes the level to 100 times that count: for a
+ * constant count handed to the parameter-bit functions, 5 never takes it over
+ * 510, and 6, 7 and 8 take it over on the 189th, 130th and 101st frame, the
+ * first on which the float recurrence passes 510 (by at least 0.1). A hard
+ * frame decode reports at most 3 + 3 corrected bits for a frame it plays, so 6
+ * is the most a played hard stream reaches; a C0 word with four errors plays
+ * as lost, and a run of them mutes at the repeat limit, on the 4th. The decay
+ * and the sum are each rounded to float by themselves (mbe_separate_product(),
+ * mbe_round_to_float()), so every build stores the same level and takes the
+ * same decision on it, at the limit too. No standard asks for a D-STAR mute.
+ * DVSI's AMBE-3000 mutes at about 342: on a DVMEGA DVstick 30 the output
+ * drops at frames 201, 122 and 91 of streams with 4, 5 and 6 corrected bits a
+ * frame from frame 8, never with 3, for data and parity bits alike (#155).
+ * The library's limit is higher on purpose (#253): the chip's limit silences
+ * speech that the decoder still renders intelligibly (docs/dvsi-parity.md,
+ * "D-STAR muting under channel errors").
+ * Soft decisions do not mute on it. The level lives in element 0 of PSIl,
+ * which is indexed from 1, and carries across repeats with the rest of the
+ * error state (mbe_repeat.h). A muted frame is synthesized as usual (model,
+ * phase, overlap and noise state all advance) and played as mute noise at
+ * DVSI's level (MBE_AMBE_MUTE_NOISE_AMPLITUDE, ambe_common.h).
  */
 #define MBE_AMBE2400_MUTE_DECAY     0.99f
-#define MBE_AMBE2400_MUTE_LEVEL     342.0f
+#define MBE_AMBE2400_MUTE_LEVEL     510.0f
 
 /*
  * D-STAR pitch law: f0 = 2^(OFFSET - SLOPE * (b0 + 0.5)) cycles per sample.
@@ -245,9 +255,10 @@ void mbe_ambe2400_mark_unvoiced_pitch(mbe_parms* cur_mp, int b0);
  *    `frame_class` 0 (voice) and, in cur_mp as the decode has just left it,
  *    the silence pitch by its bit pattern with its 14 harmonics, which no
  *    other pitch code decodes to. A lost frame has the class
- *    MBE_AMBE2400_FRAME_LOST by the time the path asks, one with an
- *    uncorrectable C0 word included, by hard or soft decisions
- *    (ambe2400_take_lost_frame()). The frame's bits are not read here: the
+ *    MBE_AMBE2400_FRAME_LOST by the time the path asks, one the decoders did
+ *    not trust included (an uncorrectable C0 word, the soft decoder's
+ *    rejection: ambe2400_frame_untrusted(), which is never decoded). The
+ *    frame's bits are not read here: the
  *    decode has written the state since they were validated, and a caller's
  *    bit buffer that overlaps that state no longer holds them;
  *  - the frame before left no tone: `leaving_tone` is the caller's reading of
@@ -345,10 +356,14 @@ ambe2400_reconstruct_log2Ml(float Tl, float c1, float c2, float Sum43, float Big
 /*
  * The D-STAR prediction history is log2Ml of the state committed to prev_mp,
  * at prev_mp's harmonic count, or at the count these bits of Vl[0] (Vl is
- * indexed from 1) hold after a frame with an uncorrectable C0 word, which
- * plays as a lost frame (a repeat of prev_mp's model) but leaves its own
- * decoded amplitudes to predict the next frame from. The decoder and the
- * encoder predict from it alike.
+ * indexed from 1) hold. Releases 2.6.3 to 2.6.15 set them after a frame with
+ * an uncorrectable C0 word, which played as a lost frame (a repeat of
+ * prev_mp's model) but left its own decoded amplitudes to predict the next
+ * frame from. The library no longer writes them (such a frame commits
+ * nothing, and the next frame predicts from the last good one: #253,
+ * docs/dvsi-parity.md, "D-STAR channel errors"); they are read only, for a
+ * state such a release saved. The decoder and the encoder predict from a held
+ * history alike, and a repeat carries the bits its model has.
  */
 #define MBE_AMBE2400_HISTORY_HELD    (1 << 18)
 #define MBE_AMBE2400_HISTORY_L_SHIFT 19

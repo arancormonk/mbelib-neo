@@ -71,6 +71,26 @@ mbe_round_to_float(float x) {
 }
 
 /**
+ * @brief a * b rounded to float by itself, in every build.
+ *
+ * For the decoders' error state (the error rate, D-STAR's error level, IMBE's
+ * repeat threshold), on which they decide to mute or repeat: every build must
+ * store the same value. Written as `a * b + c`, the product may be contracted
+ * into a fused multiply-add where the target has one (the release-like builds
+ * tuned for an FMA host, AArch64), which rounds once where the others round
+ * twice, and x87 keeps the product wider than float; the stored value then
+ * differs in its last place and a frame at a limit is muted in one build and
+ * played in another. A value read back from a volatile float cannot be fused
+ * into the sum that follows it, and x87 rounds it on the store. The sum goes
+ * through mbe_round_to_float(): the sum of two floats leaves nothing to fuse.
+ */
+static inline float
+mbe_separate_product(float a, float b) {
+    volatile float product = a * b;
+    return product;
+}
+
+/**
  * @brief x rounded to double.
  *
  * As mbe_round_to_float() for a double: under x87 excess precision a double

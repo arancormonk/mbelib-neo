@@ -161,6 +161,9 @@ mbe_golay2312(const char* in, char* out) {
         block |= (uint32_t)(in[i] & 1);
     }
 
+    /* Count from the received data bits, taken before anything is written:
+     * `out` may be `in` itself. */
+    const uint32_t received = (block >> 11) & 0xFFFu;
     long tmp = (long)block;
     ret = mbe_checkGolayBlock(&tmp);
     if (ret < 0) {
@@ -168,19 +171,19 @@ mbe_golay2312(const char* in, char* out) {
     }
     block = (uint32_t)tmp;
 
+    uint32_t changed = (received ^ block) & 0xFFFu;
+    errs = 0;
+    while (changed != 0u) {
+        errs += (int)(changed & 1u);
+        changed >>= 1;
+    }
+
     for (i = 22; i >= 11; i--) {
         out[i] = (char)((block & 2048u) >> 11);
         block <<= 1;
     }
     for (i = 10; i >= 0; i--) {
         out[i] = in[i];
-    }
-
-    errs = 0;
-    for (i = 22; i >= 11; i--) {
-        if (out[i] != in[i]) {
-            errs++;
-        }
     }
     return errs;
 }

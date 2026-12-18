@@ -30,6 +30,45 @@ INPUT_APIS = {
     "ambe2400": "mbe_processAmbe3600x2400Framef",
 }
 BAND_METRICS = tuple(f"band_delta_db_{band}" for band in ("0_500", "500_1000", "1000_2000", "2000_3000", "3000_4000"))
+# The one tolerance with which a computed value meets a declared bound: link_gates.py's limits, and the
+# scoreboard's rules max, min, min_coverage, all_no_increase, all_no_decrease, decrease, increase, no_increase,
+# no_decrease, abs_delta_max and vector_max. 1e-9 in the metric's unit. It is there so that a value equal to its
+# bound does not fail by the rounding of shares formed from counts and of means (some 1e-13 in these units). It is
+# an allowance: any excess under 1e-9 passes, rounding or not (a mean rise of 0.20000000057 points over twelve
+# recordings of different lengths passes a 0.2 bound; a delta of 7.5e-10 passes a bound of 0). That is accepted
+# because no declared bound judges differences that small: the smallest bounds other than 0 (the link gates' 0.001
+# STOI, the scoreboard's 2e-5) are a million and 20,000 times the tolerance, and whether a decode changed at all is
+# decided by hashes (changed_names), not by a bound of 0.
+BOUND_TOLERANCE = 1e-9
+
+
+def within_bound(value, bound):
+    """Whether a computed `value` is at most a declared `bound`, within BOUND_TOLERANCE. Every comparison of a
+    computed float with a declared bound goes through here: a lower bound as within_bound(-value, -bound), a
+    strict excess as not within_bound(value, bound)."""
+    return value <= bound + BOUND_TOLERANCE
+
+
+LOADER_ROW = re.compile(r"^\s*(?:(\S+)\s+=>\s+)?(.+?)\s+\(0x[0-9a-fA-F]+\)\s*$")
+
+
+def trace_libraries(executable, libdir):
+    """The dynamic loader's choice for `executable` run with LD_LIBRARY_PATH=libdir (glibc's
+    LD_TRACE_LOADED_OBJECTS): the completed trace and its (name, path) rows."""
+    environment = dict(os.environ, LD_LIBRARY_PATH=str(libdir), LD_TRACE_LOADED_OBJECTS="1")
+    result = subprocess.run([str(executable)], env=environment, capture_output=True, text=True, check=False)
+    matches = (LOADER_ROW.fullmatch(line) for line in result.stdout.splitlines())
+    loaded = [match.groups() for match in matches if match]
+    return result, loaded
+
+
+def path_inside(path, root):
+    """Whether `path` lies in `root` (Path.is_relative_to() before Python 3.9)."""
+    try:
+        Path(path).relative_to(root)
+    except ValueError:
+        return False
+    return True
 
 
 def digest(path):
@@ -77,7 +116,7 @@ def artifact_path(run_dir, relative):
         raise ValueError(f"artifact path traversal: {relative!r}")
     root = Path(run_dir).resolve()
     path = (root / relative).resolve()
-    if not path.is_relative_to(root) or not path.is_file():
+    if not path_inside(path, root) or not path.is_file():
         raise ValueError(f"missing or outside-run artifact: {relative!r}")
     return path
 

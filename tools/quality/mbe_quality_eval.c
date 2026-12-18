@@ -381,35 +381,72 @@ put_params(FILE* f, size_t frame, int imbe, int ambe2450, const char* data, cons
     fputs("}\n", f);
 }
 
-/* One row of DVSI soft values (hex digit 0..15 per frame cell, 8..15 decide 1)
- * through a public soft Frame API: its float variant into audio, or with pcm
- * given, its int16 variant into pcm. Reliability is the distance from the
- * decision threshold 7.5, scaled to 16..240. *api names the float variant.
- * Returns the API's status. */
+/* Soft row formats: --soft, one hex digit per frame cell (DVSI's 4-bit
+ * values); --soft8, three per cell (the hard decision 0 or 1, then the
+ * reliability 00..ff). */
+enum { SOFT_NONE = 0, SOFT_4BIT = 1, SOFT_8BIT = 2 };
+
+/* Longest frame row read, with room for its line ending: three digits per
+ * cell of the widest frame (184 cells, --soft8). */
+enum { ROW_CAPACITY = (3 * 184) + 3 };
+
+/* The value 0..15 of a lowercase hex digit, or -1. */
 static int
-process_soft_row(const char* codec, const char* line, size_t n, size_t frame, float* audio, short* pcm,
+hex_value(char c) {
+    static const char hex_digits[] = "0123456789abcdef";
+    const char* digit = c ? strchr(hex_digits, c) : NULL;
+    return digit ? (int)(digit - hex_digits) : -1;
+}
+
+/* Parse one soft row of `cells` frame cells into soft[]. A 4-bit value's
+ * reliability is its distance from the decision threshold 7.5, scaled to
+ * 16..240; an 8-bit one is passed on unchanged. */
+static void
+parse_soft_cells(const char* line, size_t n, size_t frame, int format, size_t cells, mbe_soft_bit* soft) {
+    const size_t digits = format == SOFT_8BIT ? 3 : 1;
+    if (n != cells * digits) {
+        fprintf(stderr, "frame %zu: length/codec mismatch\n", frame);
+        exit(2);
+    }
+    for (size_t i = 0; i < cells; ++i) {
+        const char* cell = line + (i * digits);
+        if (format == SOFT_8BIT) {
+            const int high = hex_value(cell[1]), low = hex_value(cell[2]);
+            if (cell[0] != '0' && cell[0] != '1') {
+                fprintf(stderr, "frame %zu: expected a hard decision 0 or 1 before each reliability\n", frame);
+                exit(2);
+            }
+            if (high < 0 || low < 0) {
+                fprintf(stderr, "frame %zu: expected lowercase hex digits\n", frame);
+                exit(2);
+            }
+            soft[i].bit = (uint8_t)(cell[0] - '0');
+            soft[i].reliability = (uint8_t)((high << 4) | low);
+            continue;
+        }
+        const int v = hex_value(cell[0]);
+        if (v < 0) {
+            fprintf(stderr, "frame %zu: expected lowercase hex digits\n", frame);
+            exit(2);
+        }
+        const int r = v >= 8 ? v - 8 : 7 - v;
+        soft[i].bit = (uint8_t)(v >= 8);
+        soft[i].reliability = (uint8_t)((2 * r + 1) * 16);
+    }
+}
+
+/* One soft row (format SOFT_4BIT or SOFT_8BIT) through a public soft Frame
+ * API: its float variant into audio, or with pcm given, its int16 variant
+ * into pcm. *api names the float variant. Returns the API's status. */
+static int
+process_soft_row(const char* codec, const char* line, size_t n, size_t frame, int format, float* audio, short* pcm,
                  mbe_process_result* result, char* data, mbe_parms* cur, mbe_parms* prev, mbe_parms* enhanced,
                  const char** api) {
     const int imbe7200 = !strcmp(codec, "imbe7200"), imbe7100 = !strcmp(codec, "imbe7100");
     const size_t width = imbe7200 ? 184 : (imbe7100 ? 168 : 96);
-    if (n != width) {
-        fprintf(stderr, "frame %zu: length/codec mismatch\n", frame);
-        exit(2);
-    }
-    static const char hex_digits[] = "0123456789abcdef";
     mbe_soft_bit soft[184];
     memset(soft, 0, sizeof(soft));
-    for (size_t i = 0; i < n; ++i) {
-        const char* digit = strchr(hex_digits, line[i]);
-        if (line[i] == '\0' || !digit) {
-            fprintf(stderr, "frame %zu: expected lowercase hex digits\n", frame);
-            exit(2);
-        }
-        int v = (int)(digit - hex_digits);
-        int r = v >= 8 ? v - 8 : 7 - v;
-        soft[i].bit = (uint8_t)(v >= 8);
-        soft[i].reliability = (uint8_t)((2 * r + 1) * 16);
-    }
+    parse_soft_cells(line, n, frame, format, width, soft);
     const mbe_soft_bit(*rows24)[24] = (const mbe_soft_bit(*)[24])soft;
     if (imbe7200) {
         const mbe_soft_bit(*rows23)[23] = (const mbe_soft_bit(*)[23])soft;
@@ -548,7 +585,7 @@ process_row(const char* codec, const char* line, size_t n, size_t frame, int sof
     memset(&record, 0, sizeof(record));
     mbe_initProcessResult(result);
     /* Parameter bits of this frame: the row itself, or what the Frame API extracts. */
-    record.status = soft ? process_soft_row(codec, line, n, frame, audio, pcm, result, record.data, &stream->cur,
+    record.status = soft ? process_soft_row(codec, line, n, frame, soft, audio, pcm, result, record.data, &stream->cur,
                                             &stream->prev, &stream->enhanced, api)
                          : process_hard_row(codec, line, n, frame, audio, pcm, result, record.data, &stream->cur,
                                             &stream->prev, &stream->enhanced, api);
@@ -615,7 +652,7 @@ decode_float(FILE* f, const char* codec, uint32_t seed, DecodeStats* stats, FILE
     const int ambe2450 = !strcmp(codec, "ambe2450");
     FrameRecord* records = NULL;
     size_t capacity = 0;
-    char line[187];
+    char line[ROW_CAPACITY];
     size_t n;
     size_t frame = 0;
     while (read_row(f, line, sizeof(line), &n)) {
@@ -669,7 +706,7 @@ decode_pcm(FILE* f, const char* codec, uint32_t seed, int soft, const FrameRecor
     Stream stream;
     stream_init(&stream, seed);
     Signal s = {0};
-    char line[187];
+    char line[ROW_CAPACITY];
     size_t n;
     size_t frame = 0;
     while (read_row(f, line, sizeof(line), &n)) {
@@ -1159,14 +1196,20 @@ main(int argc, char** argv) {
     const char *codec = NULL, *frames = NULL, *out = NULL, *ref = NULL, *json = NULL, *pcm = NULL, *params = NULL;
     uint32_t seed = 0x12345678u;
     int have_seed = 0, have_lag = 0, lag = 0, soft = 0;
-    /* --soft takes no value: drop it before pairing the --key value options. */
+    /* --soft and --soft8 take no value: drop them before pairing the --key
+     * value options. */
     int kept = 1;
     for (int i = 1; i < argc; ++i) {
-        if (!strcmp(argv[i], "--soft")) {
-            if (soft) {
+        const int format =
+            !strcmp(argv[i], "--soft") ? SOFT_4BIT : (!strcmp(argv[i], "--soft8") ? SOFT_8BIT : SOFT_NONE);
+        if (format != SOFT_NONE) {
+            if (soft == format) {
                 fail("duplicate option");
             }
-            soft = 1;
+            if (soft) {
+                fail("--soft and --soft8 exclude each other");
+            }
+            soft = format;
         } else {
             argv[kept++] = argv[i];
         }
@@ -1220,14 +1263,14 @@ main(int argc, char** argv) {
     }
     if (pcm) {
         if (codec || frames || out || have_seed || params || soft) {
-            fail("--decoded rejects --codec, --frames, --out, --seed, --params, and --soft");
+            fail("--decoded rejects --codec, --frames, --out, --seed, --params, --soft and --soft8");
         }
     } else if (!codec || !frames || !out
                || (strcmp(codec, "imbe7200") != 0 && strcmp(codec, "imbe7100") != 0 && strcmp(codec, "ambe2400") != 0
                    && strcmp(codec, "ambe2450") != 0)) {
         fail("usage: mbe_quality_eval --codec imbe7200|imbe7100|ambe2400|ambe2450 --frames file --out decoded.wav "
              "[--ref speech.raw|speech.wav] [--seed uint32] [--lag-samples -160..800] [--json metrics.json] "
-             "[--params frames.jsonl] [--soft]\n"
+             "[--params frames.jsonl] [--soft|--soft8]\n"
              "   or: mbe_quality_eval --decoded input.raw|input.wav [--ref speech.raw|speech.wav] "
              "[--lag-samples -160..800] [--json metrics.json]");
     }

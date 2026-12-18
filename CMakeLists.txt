@@ -1658,6 +1658,39 @@ if(MBELIB_BUILD_TESTS)
     endif()
     add_test(NAME test_params COMMAND test_params)
 
+    add_executable(test_ambe_soft_decisions tests/test_ambe_soft_decisions.c)
+    # The extended Golay search is private; link the static library for it.
+    target_link_libraries(test_ambe_soft_decisions PRIVATE mbe-static)
+    if(NOTONES)
+        target_compile_definitions(
+            test_ambe_soft_decisions
+            PRIVATE MBELIB_TEST_NOTONES=1
+        )
+    endif()
+    # The exhaustive decoder scan runs in optimized builds; MSVC defines no
+    # __OPTIMIZE__, so the release-like configurations say it here.
+    target_compile_definitions(
+        test_ambe_soft_decisions
+        PRIVATE "$<${_mbelib_release_like_config}:MBE_TEST_OPTIMIZED_BUILD=1>"
+    )
+    target_include_directories(
+        test_ambe_soft_decisions
+        PRIVATE
+            "${PROJECT_SOURCE_DIR}/include"
+            "${PROJECT_SOURCE_DIR}/src/internal"
+    )
+    if(_SAN_CFLAGS)
+        target_compile_options(test_ambe_soft_decisions PRIVATE ${_SAN_CFLAGS})
+    endif()
+    if(_SAN_LDFLAGS)
+        target_link_options(
+            test_ambe_soft_decisions
+            BEFORE
+            PRIVATE ${_SAN_LDFLAGS}
+        )
+    endif()
+    add_test(NAME test_ambe_soft_decisions COMMAND test_ambe_soft_decisions)
+
     # Private-stage tests include direct equation oracles and fixed-point operators.
     foreach(
         _mbelib_private_test
@@ -2406,6 +2439,7 @@ if(MBELIB_BUILD_TESTS)
         test_noise_determinism
         test_bit_buffer_overlap
         test_params
+        test_ambe_soft_decisions
         test_fixed_point
         test_tetra_decoder
         test_tetra_simd

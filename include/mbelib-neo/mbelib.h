@@ -232,14 +232,38 @@ typedef struct mbe_soft_bit {
  */
 #define MBE_PROCESS_FLAG_PROVOICE         0x0200u
 /**
- * Processing/result flag (context): the D-STAR (AMBE 3600x2400) frame decoders
- * found an uncorrectable C0 word, four bit errors (in the hard decisions) that
- * the extended Golay (24,12) code detects but cannot correct. Pass that result on
- * to the AMBE 2400 data API, as for the C0 context: it plays the frame as a
- * lost frame and still predicts the next frame from its decoded amplitudes, as
- * DVSI's AMBE-3000 does.
+ * Processing/result flag (context): the D-STAR (AMBE 3600x2400) hard-decision
+ * frame decoder found an uncorrectable C0 word, four bit errors that the
+ * extended Golay (24,12) code detects but cannot correct. The soft-decision
+ * decoder does not set it (it sets MBE_PROCESS_FLAG_SOFT_REJECTED on its own
+ * verdict). Pass that result on to the AMBE 2400 data API, as for the C0
+ * context: it plays the frame as a lost frame without decoding its
+ * parameters, and the frame commits nothing, so the next frame predicts from
+ * the last good one. DVSI's AMBE-3000 plays such a frame as lost too, but
+ * predicts the next frame from the damaged frame's decode
+ * (docs/dvsi-parity.md, "D-STAR channel errors"); releases 2.6.3 to 2.6.15
+ * did so as well. The AMBE 2450, IMBE and ProVoice data APIs accept it and
+ * ignore it.
  */
 #define MBE_PROCESS_FLAG_C0_UNCORRECTABLE 0x0400u
+/**
+ * Processing/result flag (context): a soft-decision frame decoder of an AMBE
+ * codec (mbe_decodeAmbe3600x2400SoftFrame(), mbe_decodeAmbe3600x2450SoftFrame()
+ * and the soft one-call paths) did not trust the frame's code words: they
+ * contradict too much of what was received. Pass that result on to the codec's
+ * data API (mbe_processAmbe2400Dataf(), mbe_processAmbe2450Dataf() and their
+ * `short` twins), which plays the frame as a lost frame, with or without
+ * MBE_PROCESS_FLAG_SOFT_INPUT and MBE_PROCESS_FLAG_C0_VALID. The IMBE and
+ * ProVoice data APIs accept it and ignore it. Not rendered by
+ * mbe_formatProcessResult().
+ *
+ * A caller who passes the whole result on needs nothing more. One who rebuilds
+ * a result, masks its flags or stores frames to play later has to carry this
+ * flag with the parameter bits, or the frame plays as the words decoded. A
+ * library older than the one that defines this flag refuses a result carrying
+ * it (MBE_STATUS_INVALID_ARGUMENT), as it refuses any flag it does not know.
+ */
+#define MBE_PROCESS_FLAG_SOFT_REJECTED    0x0800u
 
 /** Status code: invalid pointer, invalid status counters, or otherwise unusable arguments. */
 #define MBE_STATUS_INVALID_ARGUMENT       (-1)
@@ -357,14 +381,24 @@ MBE_API void mbe_dumpAmbe3600x2400Frame(const char ambe_fr[4][24]);
 /**
  * @brief Apply ECC to AMBE 3600x2400 C0 and update in-place.
  * @param ambe_fr AMBE frame as 4x24 bitplanes.
- * @return Number of corrected errors in C0.
+ * @return Bit errors in C0 as mbe_decodeAmbe3600x2400Frame() counts them
+ *         (received bits, parity included, that differ from the corrected
+ *         codeword, plus the extended parity bit when it disagrees; 4 is
+ *         detected but uncorrectable), or a negative `MBE_STATUS_*` code.
  */
 MBE_API int mbe_eccAmbe3600x2400C0(char ambe_fr[4][24]);
 /**
  * @brief Apply ECC to AMBE 3600x2400 data and pack parameters.
  * @param ambe_fr AMBE frame as 4x24 bitplanes.
  * @param ambe_d  Output parameter bits (49).
- * @return Number of corrected errors in protected fields.
+ * @return Bit errors in C1's (23,12) Golay word, its 11 parity bits
+ *         included, as mbe_decodeAmbe3600x2400Frame() counts them, or a
+ *         negative `MBE_STATUS_*` code. C1's parity cell `ambe_fr[2][10]` is
+ *         not counted: with that cell alone wrong this returns 0, where
+ *         mbe_decodeAmbe3600x2400SoftFrame(), whose counts are weighted by
+ *         reliability in units of a fully reliable bit and rounded, counts
+ *         one C1 error at full reliability (0 at a reliability of 127 or
+ *         less, 1 from 128).
  */
 MBE_API int mbe_eccAmbe3600x2400Data(char ambe_fr[4][24], char* ambe_d);
 /**
@@ -373,8 +407,12 @@ MBE_API int mbe_eccAmbe3600x2400Data(char ambe_fr[4][24], char* ambe_d);
  * @param cur_mp  Output: current frame parameters.
  * @param prev_mp Input: previous frame parameters (for prediction), as the
  *                AMBE 2400 process functions commit them: after a frame with
- *                `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` they hold that frame's
- *                decode as the prediction history.
+ *                `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` or
+ *                `MBE_PROCESS_FLAG_SOFT_REJECTED` they hold the last good
+ *                frame's model, which such a frame repeats (it commits
+ *                nothing of its own). A state saved by releases 2.6.3 to
+ *                2.6.15 after such a frame may hold that frame's decode as the
+ *                prediction history instead; it is predicted from as before.
  * @return 0 for voice, a tone index (5..122, 128..147) for a tone frame, 2 for
  *         a frame that plays as a lost frame (b0 125..127: repeat the previous
  *         frame); only voice decodes cur_mp.
@@ -401,11 +439,22 @@ MBE_API int mbe_decodeAmbe3600x2400Frame(const char ambe_fr[4][24], char ambe_d[
  * @param ambe_fr Input soft frame as 4x24 bitplanes; not modified.
  * @param ambe_d  Output hard parameter bits (49).
  * @param result  Optional output status; also sets `MBE_PROCESS_FLAG_SOFT_INPUT`, and
- *                `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` when C0's hard decisions hold four errors. Its counts
+ *                `MBE_PROCESS_FLAG_SOFT_REJECTED` when the decoded code words contradict too much of
+ *                what was received (the frame then plays as a lost frame); never
+ *                `MBE_PROCESS_FLAG_C0_UNCORRECTABLE`, which only the hard decoder sets. Its counts
  *                are reliability-weighted: each codeword's soft bits that disagree with the decoded
  *                codeword, parity bits included, weighted by reliability in units of a fully reliable
- *                bit and rounded.
+ *                bit and rounded. Called with a null `result`, the decoder cannot report its verdict:
+ *                the parameter bits alone play as the words decoded.
  * @return Corrected error total (`c0_errors + protected_errors`).
+ *
+ * The verdict: the cells of C0 (24) and of C1 (24, its parity cell in `ambe_fr[2][10]`) that carry
+ * a reliability above 0 are judged; where either word has fewer than 12 such cells, every cell of
+ * both is judged alike, as hard decisions, and the frame is lost when twice C0's changed cells plus
+ * C1's exceed 8. Otherwise, with R the 12th largest reliability of the two words' cells and r a
+ * judged cell's reliability capped at R, A0 and A1 sum (R - r)^2 over a word's judged cells the decode
+ * kept and (R + r)^2 over those it changed, and the frame is lost when a judged cell changed and
+ * 2 A0 + A1 > 33 R^2. A frame the decode did not change is never lost. Integer arithmetic only.
  */
 MBE_API int mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[49],
                                              mbe_process_result* result);
@@ -413,7 +462,15 @@ MBE_API int mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], 
  * @brief Process AMBE 2400 parameters into 8 kHz float PCM.
  * @param aout_buf Output buffer of 160 float samples.
  * @param result   Optional in/out status context. C0 context is used when `MBE_PROCESS_FLAG_C0_VALID` is set;
- *                 a frame with `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` plays as a lost frame.
+ *                 a frame with `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` (the hard decoder's) or
+ *                 `MBE_PROCESS_FLAG_SOFT_REJECTED` (the soft decoder's), with or without the other
+ *                 context, plays as a lost frame: `MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT`,
+ *                 plus `MBE_PROCESS_FLAG_TONE` when its b0 is 126 or more. Its parameters are not decoded
+ *                 and it commits nothing of its own: the frames after it predict from the last good frame,
+ *                 as after a b0 125 frame. Its counts enter the error level as any frame's do. It mutes
+ *                 (`MBE_PROCESS_FLAG_MUTE`) on either of two triggers: the repeat limit (the 4th repeat
+ *                 in a row), or, without `MBE_PROCESS_FLAG_SOFT_INPUT` only, the error level above 510,
+ *                 which can mute the first of a run too.
  * @param ambe_d   Demodulated parameter bits (49).
  * @param cur_mp   In/out: current frame parameters (may be enhanced).
  * @param prev_mp  In/out: previous frame parameters.
@@ -772,8 +829,15 @@ MBE_API int mbe_decodeAmbe3600x2450Frame(const char ambe_fr[4][24], char ambe_d[
  * @brief Decode a soft AMBE 3600x2450 frame to parameter bits without synthesis.
  * @param ambe_fr Input soft frame as 4x24 bitplanes; not modified.
  * @param ambe_d  Output hard parameter bits (49).
- * @param result  Optional output status; also sets `MBE_PROCESS_FLAG_SOFT_INPUT`.
+ * @param result  Optional output status; also sets `MBE_PROCESS_FLAG_SOFT_INPUT`, and
+ *                `MBE_PROCESS_FLAG_SOFT_REJECTED` when the decoded code words contradict too much of
+ *                what was received (the frame then plays as a lost frame). Called with a null
+ *                `result`, the decoder cannot report its verdict: the parameter bits alone play as
+ *                the words decoded.
  * @return Corrected error total (`c0_errors + protected_errors`).
+ *
+ * The verdict is mbe_decodeAmbe3600x2400SoftFrame()'s, on C0's 24 cells and C1's 23 (`ambe_fr[2][10]`
+ * is a parameter bit here, no part of C1).
  */
 MBE_API int mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[49],
                                              mbe_process_result* result);
@@ -781,6 +845,14 @@ MBE_API int mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], 
  * @brief Process AMBE 2450 parameters into float PCM.
  * @param aout_buf Output buffer of 160 float samples.
  * @param result   Optional in/out status context. C0 context is used when `MBE_PROCESS_FLAG_C0_VALID` is set.
+ *                 A frame with `MBE_PROCESS_FLAG_SOFT_REJECTED` (the soft decoder's verdict), with or
+ *                 without the other context, plays as a lost frame before it is classified or its
+ *                 counts are tested for a repeat: `MBE_PROCESS_FLAG_REPEAT` and no frame-type flag,
+ *                 whatever its bits read as (a tone, a silence frame or an erasure included). Its counts
+ *                 enter the error rate as any frame's do, and it mutes (`MBE_PROCESS_FLAG_MUTE`) on either
+ *                 of two triggers: the 4th repeat in a row, or the error rate above 0.096, which can
+ *                 mute the first of a run too, with soft or hard decisions alike.
+ *                 `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` is accepted and ignored.
  * @param ambe_d   Demodulated parameter bits (49).
  * @param cur_mp   In/out: current frame parameters (may be enhanced).
  * @param prev_mp  In/out: last valid voice frame (prediction history) plus per-frame error/repeat state.

@@ -8025,26 +8025,70 @@ same_stream_state(const mbe_parms* a, const mbe_parms* b) {
     return same;
 }
 
-/* A Golay (23,12) word whose data bits 11..22 are set in `word`: the parity
- * bits 0..10 for which the decoder corrects nothing and gives the data back. */
+/* A Golay (23,12) word whose data bits 11..22 are set in `word`: its parity
+ * bits 0..10, the remainder of the data times x^11 divided by the code's
+ * generator polynomial x^11 + x^10 + x^6 + x^5 + x^4 + x^2 + 1 (0xC75). */
 static void
 golay_parity(char word[23]) {
-    for (int parity = 0; parity < 2048; ++parity) {
-        char out[23];
-        for (int j = 0; j < 11; ++j) {
-            word[j] = (char)((parity >> j) & 1);
-        }
-        if (mbe_golay2312(word, out) == 0) {
-            int same = 1;
-            for (int j = 11; j < 23; ++j) {
-                same &= out[j] == word[j];
-            }
-            if (same) {
-                return;
-            }
+    uint32_t v = 0u;
+    for (int j = 22; j >= 11; --j) {
+        v = (v << 1) | (uint32_t)(word[j] & 1);
+    }
+    v <<= 11;
+    for (int bit = 22; bit >= 11; --bit) {
+        if (((v >> bit) & 1u) != 0u) {
+            v ^= 0xC75u << (bit - 11);
         }
     }
-    assert(0);
+    for (int j = 0; j < 11; ++j) {
+        word[j] = (char)((v >> j) & 1u);
+    }
+}
+
+/* `received` decodes back to the data of code word `word`, each of its
+ * flipped data bits counted as corrected. */
+static void
+check_golay_decodes_to(const char word[23], const char received[23]) {
+    char out[23];
+    int data_flips = 0;
+    for (int j = 11; j < 23; ++j) {
+        data_flips += received[j] != word[j];
+    }
+    const int corrected = mbe_golay2312(received, out);
+    assert(corrected == data_flips);
+    assert(memcmp(out + 11, word + 11, 12) == 0);
+    (void)corrected;
+    (void)data_flips;
+}
+
+/* golay_parity() builds code words: every pattern of up to three flipped bits
+ * of a built word decodes back to its data. */
+static void
+test_golay_parity_code_words(void) {
+    for (unsigned data = 0u; data < 4096u; data += 37u) {
+        char word[23], received[23];
+        for (int j = 0; j < 12; ++j) {
+            word[11 + j] = (char)((data >> j) & 1u);
+        }
+        golay_parity(word);
+        memcpy(received, word, sizeof(received));
+        check_golay_decodes_to(word, received);
+        for (int a = 0; a < 23; ++a) {
+            received[a] ^= 1;
+            check_golay_decodes_to(word, received);
+            for (int b = a + 1; b < 23; ++b) {
+                received[b] ^= 1;
+                check_golay_decodes_to(word, received);
+                for (int c = b + 1; c < 23; ++c) {
+                    received[c] ^= 1;
+                    check_golay_decodes_to(word, received);
+                    received[c] ^= 1;
+                }
+                received[b] ^= 1;
+            }
+            received[a] ^= 1;
+        }
+    }
 }
 
 /* A ProVoice (15,11) Hamming word with data bits 4..14 set: its parity bits. */
@@ -11364,8 +11408,8 @@ dstar_frame_step(const char fr[4][24], mbe_parms s[3], struct path_step* step, m
 
 /* Parameter bits as received with three corrected errors in C0 and three in
  * C1 (`f` places them): six corrections a frame, which the hard decoder
- * reports, and enough to raise the error level to the mute within 100
- * frames. */
+ * reports, and enough to raise the error level to the mute from the 189th
+ * frame on. */
 static void
 dstar_noisy_frame(const char bits[49], int f, char fr[4][24]) {
     const int encoded = mbe_encodeAmbe3600x2400Frame(bits, fr);
@@ -11412,11 +11456,15 @@ test_late_pulse_lost_frames(void) {
         double want[160];
         path_stream(PATH_DSTAR, &rng, s);
         if (muted) {
+            /* Six corrections a frame mute from the 189th frame on: the 117
+             * frame comes after 200 of them. */
+            enum { LEAD = 200 };
+
             char fr[4][24], d[49];
-            for (int f = 0; f < 106; ++f) {
-                if (f < 100) {
+            for (int f = 0; f < LEAD + 6; ++f) {
+                if (f < LEAD) {
                     dstar_unvoiced_bits(bits, 34, &rng);
-                } else if (f == 100) {
+                } else if (f == LEAD) {
                     /* At gain index 0, so that the error level's adaptive
                      * smoothing leaves the model with no voiced band: the
                      * repeats are of a pulsed model. */
@@ -11432,8 +11480,8 @@ test_late_pulse_lost_frames(void) {
                 mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
                 dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
                 assert(result.c0_errors == 3 && result.protected_errors == 3);
-                assert(f < 100 || (result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
-                if (f >= 100 && f <= 103) {
+                assert(f < LEAD || (result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+                if (f >= LEAD && f <= LEAD + 3) {
                     /* The 117 frame and its three repeats: no voiced band as
                      * synthesized, and the 3rd repeat's mid-frame model emitted
                      * (its slot exactly 1.0f). */
@@ -11441,9 +11489,9 @@ test_late_pulse_lost_frames(void) {
                     uint32_t slot;
                     memcpy(&slot, &s[2].noiseOverlap[TEST_EMITTED_SLOT], sizeof(slot));
                     assert(!reference_voiced(&s[2]) && reference_code(&s[2], MBE_VOICED_SYNTHESIS_DVSI) == 53);
-                    assert(f != 103 || slot == one);
+                    assert(f != LEAD + 3 || slot == one);
                 }
-                if (f == 104) {
+                if (f == LEAD + 4) {
                     /* The 4th lost frame: the repeat limit's fade, silent, the
                      * state advanced as the 3rd repeat's state advanced
                      * independently to its silent copy. */
@@ -11454,7 +11502,7 @@ test_late_pulse_lost_frames(void) {
                     assert(same_bits(&s[2].noiseSeed, &advanced.noiseSeed, 1));
                     assert(same_bits(s[2].noiseOverlap, advanced.noiseOverlap, MBE_PULSED_COUNT_SLOT + 1));
                 }
-                if (f >= 100) {
+                if (f >= LEAD) {
                     /* Muted: the noise the reseeded generator gives, alone. */
                     mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
                     mbe_synthesizeUniformNoisef(control, mute);
@@ -11511,10 +11559,11 @@ test_late_pulse_lost_frames(void) {
  * voice frame, its b0 the frame's own), through the hard-decision frame entry
  * point. It plays as a lost
  * frame, the repeat of the 117 frame's model (clause 11, against the rule),
- * and commits its own decoded history (held: the log2 amplitudes and harmonic
- * count of the recovered frame decoded against the history before it, the
- * repeat's pitch); the b0 34 voice frame after it plays against the rule from
- * that repeat.
+ * and commits nothing of its own (#253): its samples and the three states it
+ * leaves are those of a b0 125 lost frame with the same counts from the same
+ * states, with no history held (the releases from 2.6.3 to 2.6.15 held the
+ * recovered frame's decode); the b0 34 voice frame after it plays against the
+ * rule from that repeat.
  */
 static void
 test_late_pulse_uncorrectable_c0(void) {
@@ -11538,6 +11587,8 @@ test_late_pulse_uncorrectable_c0(void) {
     for (int i = 0; i < 4; ++i) {
         fr[0][i] ^= 1;
     }
+    mbe_parms lost[3];
+    memcpy(lost, s, sizeof(lost));
     dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
     assert((result.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u && (result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
     /* The recovered payload is a voice frame at b0 34 (its b0 bits are the frame's own). */
@@ -11548,20 +11599,28 @@ test_late_pulse_uncorrectable_c0(void) {
     assert(result.c0_errors == 4 && recovered_b0 == 34u);
     assert(step.after.repeatCount == 1);
     const float pitch117 = decoded_pitch(1, 117);
-    assert(mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
+    assert(!mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
     assert(same_bits(&step.after.w0, &pitch117, 1));
     (void)pitch117;
-    /* The history committed is the recovered frame's own decode against the
-     * history before it: its log2 amplitudes by bits and its harmonic count
-     * as the held history encodes it. */
+    /* What it leaves is a b0 125 lost frame's, with the same counts, from the
+     * same states: nothing of the recovered frame's decode. */
     {
-        mbe_parms recovered = step.history, before = step.history;
-        const int decoded = mbe_decodeAmbe2400Parms(d, &recovered, &before);
-        assert(decoded == 0);
-        (void)decoded;
-        assert(same_bits(s[1].log2Ml, recovered.log2Ml, 57));
-        assert(((s[1].Vl[0] >> MBE_AMBE2400_HISTORY_L_SHIFT) & 0x3F) == recovered.L);
-        assert(!same_bits(recovered.log2Ml, step.history.log2Ml, 57));
+        mbe_process_result lost_result;
+        float lost_out[160];
+        char b125[49];
+        dstar_special_bits(b125, 125, 0);
+        mbe_initProcessResult(&lost_result);
+        lost_result.flags = MBE_PROCESS_FLAG_C0_VALID;
+        lost_result.c0_errors = result.c0_errors;
+        lost_result.protected_errors = result.protected_errors;
+        lost_result.total_errors = result.total_errors;
+        const int status = mbe_processAmbe2400Dataf(lost_out, &lost_result, b125, &lost[0], &lost[1], &lost[2]);
+        assert(status >= 0);
+        (void)status;
+        assert(same_bits(lost_out, step.out, 160));
+        for (int i = 0; i < 3; ++i) {
+            assert(same_stream_state(&lost[i], &s[i]));
+        }
     }
     {
         const double pulses_energy = check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);
@@ -11583,7 +11642,9 @@ test_late_pulse_uncorrectable_c0(void) {
  * uncorrectable before the handoff), 34, 117, two lost frames (b0 125) and 34,
  * its frames built as received (mbe_encodeAmbe3600x2400Frame()), decoded by
  * mbe_decodeAmbe3600x2400Frame() and by mbe_decodeAmbe3600x2400SoftFrame()
- * (every bit at full reliability), the bits and the populated result handed
+ * (every bit at full reliability; the soft decoder trusts the damaged frame,
+ * four changed cells of C0 alone, 2 * 4 + 0 not above 8, and it plays as the
+ * voice frame recovered), the bits and the populated result handed
  * to mbe_processAmbe2400Dataf() and to mbe_processAmbe2400Data(): each staged
  * float frame equals the one-call path's (mbe_processAmbe3600x2400Framef(),
  * ...SoftFramef()) bit for bit, with the same returned flags and the same
@@ -11645,9 +11706,15 @@ test_late_pulse_staged_decode(void) {
             assert(status_one >= 0 && status_decode >= 0);
             (void)status_one;
             (void)status_decode;
-            /* The staged result carries what the decoder found: the C0 loss
-             * that makes the frame a repeat, which the bits alone do not say. */
-            assert(((r_staged.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u) == (b0s[f] < 0));
+            /* The staged result carries what the decoder found: the hard
+             * decoder's C0 loss that makes the frame a repeat, which the bits
+             * alone do not say. The soft decoder sets neither that flag nor
+             * its own verdict's: the frame's four full-confidence changes in
+             * C0 are trusted. */
+            const int lost = b0s[f] < 0 && !soft;
+            assert(((r_staged.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u) == lost);
+            assert((r_staged.flags & MBE_PROCESS_FLAG_SOFT_REJECTED) == 0u);
+            assert(b0s[f] >= 0 || r_staged.c0_errors == 4);
             r_short = r_staged;
             const int status_f =
                 mbe_processAmbe2400Dataf(out_staged, &r_staged, d_staged, &staged[0], &staged[1], &staged[2]);
@@ -11657,7 +11724,7 @@ test_late_pulse_staged_decode(void) {
             (void)status_s;
             assert(same_bits(out_one, out_staged, 160));
             assert(r_staged.flags == r_one.flags && r_short.flags == r_one.flags);
-            assert(((r_one.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == (b0s[f] < 0 || b0s[f] == 125));
+            assert(((r_one.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == (lost || b0s[f] == 125));
             for (int i = 0; i < 3; ++i) {
                 assert(same_stream_state(&one[i], &staged[i]) && same_stream_state(&staged[i], &shorts[i]));
             }
@@ -14456,6 +14523,7 @@ test_low_cut_caller_pitches(void) {
 
 int
 main(void) {
+    test_golay_parity_code_words();
     test_p25_train_by_steps();
     test_p25_train_ownership();
     test_frame_marks();
