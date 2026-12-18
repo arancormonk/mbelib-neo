@@ -258,9 +258,11 @@ test_table(void) {
 struct layout {
     int L;
     int K;
-    int bits[58];  /* the number of bits of b0..b(L+1) */
-    int field[88]; /* the quantizer value a parameter bit belongs to, FIELD_SYNC for the last */
-    int bit[88];   /* and which of its bits, 0 the least significant */
+    int bits[58];   /* the number of bits of b0..b(L+1) */
+    float step[5];  /* Annex F's steps of b3..b7 at this count */
+    int lengths[6]; /* Annex J's block lengths at this count */
+    int field[88];  /* the quantizer value a parameter bit belongs to, FIELD_SYNC for the last */
+    int bit[88];    /* and which of its bits, 0 the least significant */
 };
 
 static void
@@ -297,6 +299,9 @@ build_layout(int L, struct layout* lay) {
     int scan_field[80] = {0};
     int scan_bit[80] = {0};
     memset(lay, 0, sizeof(*lay));
+    if (L < FIRST_COUNT || L > LAST_COUNT) {
+        return 0;
+    }
     lay->L = L;
     lay->K = (L + 2) / 3; /* eq 48, L under 37 */
     lay->bits[0] = 8;
@@ -304,6 +309,10 @@ build_layout(int L, struct layout* lay) {
     lay->bits[2] = 6;
     for (int m = 3; m <= 7; m++) {
         lay->bits[m] = annex_f_bits[L - 9][m - 3];
+        lay->step[m - 3] = annex_f_step[L - 9][m - 3];
+    }
+    for (int i = 0; i < 6; i++) {
+        lay->lengths[i] = annex_j_lengths[L - FIRST_COUNT][i];
     }
     for (int m = 8; m <= L + 1; m++) {
         lay->bits[m] = annex_g_bits[L - FIRST_COUNT][m - 8];
@@ -400,13 +409,13 @@ test_layout(void) {
 /* ---- the gain vector of a set of log2 amplitudes, and back ---- */
 
 /* The block means R_1..R_6 (the first DCT coefficient of each block, eq 60)
- * and their 6-point DCT (eq 61). */
+ * and their 6-point DCT (eq 61), by the block lengths the layout holds. */
 static void
-gain_vector(const float log2Ml[57], int L, double G[7]) {
+gain_vector(const float log2Ml[57], const struct layout* lay, double G[7]) {
     double R[7] = {0.0};
     int l = 1;
     for (int i = 1; i <= 6; i++) {
-        const int J = annex_j_lengths[L - FIRST_COUNT][i - 1];
+        const int J = lay->lengths[i - 1];
         double sum = 0.0;
         for (int j = 0; j < J; j++) {
             sum += (double)log2Ml[l];
@@ -426,7 +435,7 @@ gain_vector(const float log2Ml[57], int L, double G[7]) {
 /* Log2 amplitudes level within each block, whose gain vector is G: the
  * inverse of eq 61 (the decoder's eq 69). */
 static void
-amplitudes_of(const double G[7], int L, float logm[57]) {
+amplitudes_of(const double G[7], const struct layout* lay, float logm[57]) {
     int l = 1;
     memset(logm, 0, 57 * sizeof(logm[0]));
     for (int i = 1; i <= 6; i++) {
@@ -434,7 +443,7 @@ amplitudes_of(const double G[7], int L, float logm[57]) {
         for (int m = 2; m <= 6; m++) {
             r += 2.0 * G[m] * cos((M_PI * (double)(m - 1) * ((double)i - 0.5)) / 6.0);
         }
-        for (int j = 0; j < annex_j_lengths[L - FIRST_COUNT][i - 1]; j++) {
+        for (int j = 0; j < lay->lengths[i - 1]; j++) {
             logm[l] = (float)r;
             l++;
         }
@@ -498,9 +507,9 @@ check_decoded(const mbe_parms* mp, const struct layout* lay, const int gains[5],
         fail(&part_decoder, "harmonic count", lay->L, field, value, mp->L, lay->L);
         return;
     }
-    gain_vector(mp->log2Ml, lay->L, G);
+    gain_vector(mp->log2Ml, lay, G);
     for (int m = 3; m <= 7; m++) {
-        const double want = reconstruction(gains[m - 3], lay->bits[m], annex_f_step[lay->L - 9][m - 3]);
+        const double want = reconstruction(gains[m - 3], lay->bits[m], lay->step[m - 3]);
         const double error = fabs(G[m - 1] - want);
         if (error > part_decoder.worst) {
             part_decoder.worst = error;
@@ -599,7 +608,7 @@ encode_and_check(const struct layout* lay, int b0, const double G[7], const int 
     for (int k = 0; k < lay->K; k++) {
         bands[k] = 1;
     }
-    amplitudes_of(G, lay->L, logm);
+    amplitudes_of(G, lay, logm);
     memset(imbe_d, 0, sizeof(imbe_d));
     mbe_imbe4400_quantize_amplitudes(b0, bands, logm, &prev, 0, imbe_d);
     unpack(lay, imbe_d, b);
@@ -637,13 +646,13 @@ test_encoder(void) {
         }
         for (int field = 3; field <= 7; field++) {
             const int cells = 1 << lay.bits[field];
-            const float step = annex_f_step[L - 9][field - 3];
+            const float step = lay.step[field - 3];
             double G[7] = {0.0};
             int expected[5];
             G[1] = 3.0;
             for (int m = 3; m <= 7; m++) {
                 expected[m - 3] = fixed_value(m, lay.bits[m]);
-                G[m - 1] = reconstruction(expected[m - 3], lay.bits[m], annex_f_step[L - 9][m - 3]);
+                G[m - 1] = reconstruction(expected[m - 3], lay.bits[m], lay.step[m - 3]);
             }
             for (int value = 0; value < cells; value++) {
                 expected[field - 3] = value;
