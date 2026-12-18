@@ -2037,20 +2037,38 @@ struct error_state_case {
 
 /* Frames at the limits, where a build that fused the product into the sum, or
  * kept x87's wider product, stored another float and took the other decision.
- * The seeds were found by a search over the float bit patterns around the
- * prior state that takes each value to its limit ((limit - w n) / 0.95 for
- * the rates, ((n - 10) / 40 - 0.000365 n) / 0.95 for IMBE's repeat threshold
- * at n errors; 4,096 floats each way, every count 0 to 184), comparing the
- * separately rounded value with fmaf() of either product into the sum, and
- * with the sum of exact products rounded once:
- *  - D-STAR's level: no single frame from any seed in [256, 1024) at any
- *    count falls on the two sides of 510 (the product and the sum share a
- *    binade below 512, where adding a whole count is exact), but two frames
- *    do: from 0x4400918a, 4 errors store 0x44004868 (fused 0x44004867) and 2
- *    more 0x43FF0001, muted (fused 0x43FEFFFF, played); from 0x4400d189, 2
- *    errors and then 3 store 510.0f itself, played (fused 0x43FF0002, muted).
- *    The single frame from 0x44004868 with 2 errors is the last frame of the
- *    review's reproduction, stored alike in every build.
+ * The seeds were found by searches over float bit patterns that compare, per
+ * decision, the separately rounded value (each product and sum stored through
+ * a volatile float) with the fused one, built with -ffp-contract=off:
+ *  - The rates: for each count n from 0 up, the 4,096 floats each way of the
+ *    prior rate (limit - w n) / 0.95, stopping at the first n where that is
+ *    negative (rate 33: n 0 to 90; IMBE: every n 0 to 184); the decision
+ *    rate > limit, against fmaf() of either product into the sum (0.95 r
+ *    fused, w n rounded, and the other way round). The sum of the exact
+ *    products rounded once (x87-like) was printed beside, not counted. Rate
+ *    33: 141 seeds where a fusion decides otherwise, 15 where both do; IMBE:
+ *    102 and 28.
+ *  - IMBE's repeat threshold: for each n from 11 to 184, the 4,096 floats each
+ *    way of ((n - 10) / 40 - 0.000365 n) / 0.95; the decision n >= 10 + 40 r,
+ *    the rate and then the threshold each formed separately, against the rate
+ *    by either fmaf() and the threshold by fmaf(40, r, 10). 52 seeds, 12
+ *    where both fusions decide otherwise.
+ *  - D-STAR's level, one frame: for each n from 0 to 184 the 4,096 floats
+ *    each way of (510 - n) / 0.99, and then every float in [256, 1024) at
+ *    every n from 0 to 184, the decision level > 510 against
+ *    fmaf(0.99, level, n): none (the product and the sum share a binade below
+ *    512, where adding a whole count is exact).
+ *  - D-STAR's level, two frames: every float in [256, 1024) as the seed,
+ *    counts n1 and n2 from 0 to 30, the second frame's decision with both
+ *    frames separate against both fused: 58 seeds; the two used here decide
+ *    otherwise against the exact products rounded once as well.
+ * The cases:
+ *  - D-STAR's level: from 0x4400918a, 4 errors store 0x44004868 (fused
+ *    0x44004867) and 2 more 0x43FF0001, muted (fused 0x43FEFFFF, played); from
+ *    0x4400d189, 2 errors and then 3 store 510.0f itself, played (fused
+ *    0x43FF0002, muted). The single frame from 0x44004868 with 2 errors is
+ *    the last frame of the review's reproduction, stored alike in every
+ *    build.
  *  - Rate 33: from 0x3db804a9 with 10 errors the rate is 0.096f itself, not
  *    over MBE_MUTING_THRESHOLD_AMBE (fused, either way, the float above).
  *  - IMBE: from 0x3d909137 with 56 errors the rate is the float above

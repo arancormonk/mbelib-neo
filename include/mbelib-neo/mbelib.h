@@ -395,7 +395,10 @@ MBE_API int mbe_eccAmbe3600x2400C0(char ambe_fr[4][24]);
  *         included, as mbe_decodeAmbe3600x2400Frame() counts them, or a
  *         negative `MBE_STATUS_*` code. C1's parity cell `ambe_fr[2][10]` is
  *         not counted: with that cell alone wrong this returns 0, where
- *         mbe_decodeAmbe3600x2400SoftFrame() counts one C1 error.
+ *         mbe_decodeAmbe3600x2400SoftFrame(), whose counts are weighted by
+ *         reliability in units of a fully reliable bit and rounded, counts
+ *         one C1 error at full reliability (0 at a reliability of 127 or
+ *         less, 1 from 128).
  */
 MBE_API int mbe_eccAmbe3600x2400Data(char ambe_fr[4][24], char* ambe_d);
 /**
@@ -462,10 +465,12 @@ MBE_API int mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], 
  *                 a frame with `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` (the hard decoder's) or
  *                 `MBE_PROCESS_FLAG_SOFT_REJECTED` (the soft decoder's), with or without the other
  *                 context, plays as a lost frame: `MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT`,
- *                 plus `MBE_PROCESS_FLAG_TONE` when its b0 is 126 or more, `MBE_PROCESS_FLAG_MUTE` at the
- *                 repeat limit. Its parameters are not decoded and it commits nothing of its own: the
- *                 frames after it predict from the last good frame, as after a b0 125 frame. Its counts
- *                 enter the error level as any frame's do.
+ *                 plus `MBE_PROCESS_FLAG_TONE` when its b0 is 126 or more. Its parameters are not decoded
+ *                 and it commits nothing of its own: the frames after it predict from the last good frame,
+ *                 as after a b0 125 frame. Its counts enter the error level as any frame's do. It mutes
+ *                 (`MBE_PROCESS_FLAG_MUTE`) on either of two triggers: the repeat limit (the 4th repeat
+ *                 in a row), or, without `MBE_PROCESS_FLAG_SOFT_INPUT` only, the error level above 510,
+ *                 which can mute the first of a run too.
  * @param ambe_d   Demodulated parameter bits (49).
  * @param cur_mp   In/out: current frame parameters (may be enhanced).
  * @param prev_mp  In/out: previous frame parameters.
@@ -842,9 +847,11 @@ MBE_API int mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], 
  * @param result   Optional in/out status context. C0 context is used when `MBE_PROCESS_FLAG_C0_VALID` is set.
  *                 A frame with `MBE_PROCESS_FLAG_SOFT_REJECTED` (the soft decoder's verdict), with or
  *                 without the other context, plays as a lost frame before it is classified or its
- *                 counts are looked at: `MBE_PROCESS_FLAG_REPEAT` alone, whatever its bits read as (a
- *                 tone, a silence frame or an erasure included), `MBE_PROCESS_FLAG_MUTE` on the 4th
- *                 in a row; its counts enter the error rate as any frame's do.
+ *                 counts are tested for a repeat: `MBE_PROCESS_FLAG_REPEAT` and no frame-type flag,
+ *                 whatever its bits read as (a tone, a silence frame or an erasure included). Its counts
+ *                 enter the error rate as any frame's do, and it mutes (`MBE_PROCESS_FLAG_MUTE`) on either
+ *                 of two triggers: the 4th repeat in a row, or the error rate above 0.096, which can
+ *                 mute the first of a run too, with soft or hard decisions alike.
  *                 `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` is accepted and ignored.
  * @param ambe_d   Demodulated parameter bits (49).
  * @param cur_mp   In/out: current frame parameters (may be enhanced).
