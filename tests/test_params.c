@@ -24,6 +24,7 @@
 #include "ambe3600x2450_const.h"
 #include "ambe3600x2450_internal.h"
 #include "ambe_common.h"
+#include "error_state_reference.h"
 #include "mbe_adaptive.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
@@ -1738,7 +1739,7 @@ test_ambe2400_error_rate_mute(void) {
         float level = 0.0f;
         for (int f = 0; f < FRAMES; ++f) {
             const int errors = (f < ERRORED) ? 6 : 0;
-            level = (0.99f * level) + (float)errors;
+            level = reference_error_level(level, errors);
             unsigned flags = dstar_frame_with_errors(ambe_d, errors, soft, &state[0], &state[1], &state[2], out);
             assert((flags & MBE_PROCESS_FLAG_REPEAT) == 0u);
             assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (!soft && level > 510.0f));
@@ -1774,9 +1775,11 @@ test_ambe2400_error_rate_mute(void) {
 /* Constant corrected-bit counts from the first frame: 5 bits a frame never
  * mute in 1,000 frames, 6 mute on the 189th frame, 7 on the 130th and 8 on
  * the 101st, the frames on which the float recurrence first passes 510 (each
- * case's margin over the limit is at least 0.1, far beyond the rounding of
- * any build). The DVstick 30 of #155 mutes 4, 5 and 6 bits a frame at frames
- * 201, 122 and 91 of streams with errors from frame 8: a limit of about 342. */
+ * case's margin over the limit is at least 0.1). Each product and each sum
+ * of the recurrence is rounded by itself, so every build stores the same
+ * level, the reference's (error_state_reference.h). The DVstick 30 of #155
+ * mutes 4, 5 and 6 bits a frame at frames 201, 122 and 91 of streams with
+ * errors from frame 8: a limit of about 342. */
 static void
 test_ambe2400_error_rate_onsets(void) {
     static const int errors[4] = {5, 6, 7, 8};
@@ -1794,7 +1797,7 @@ test_ambe2400_error_rate_onsets(void) {
         int first = 0;
         float level = 0.0f;
         for (int f = 1; f <= 1000; ++f) {
-            level = (0.99f * level) + (float)errors[i];
+            level = reference_error_level(level, errors[i]);
             unsigned flags = dstar_frame_with_errors(ambe_d, errors[i], 0, &cur, &prev, &enh, out);
             assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (level > 510.0f));
             if ((flags & MBE_PROCESS_FLAG_MUTE) != 0u && first == 0) {
@@ -1842,9 +1845,10 @@ test_ambe2400_error_level_from_bad_state(void) {
  * 510.0f or the float just under it. The seeds walk the floats around the
  * level that decays to 510 with the frame's count; they lie under 512, as 510
  * does, so one step of the seed moves the level by one float at most, and the
- * stored levels cover the float under 510, 510 itself and the float over it in
- * every build (whatever its rounding of the decay and the sum). Soft decisions
- * with the same seeds and counts never mute. */
+ * stored levels cover the float under 510, 510 itself and the float over it.
+ * The decay and the sum are each rounded by themselves, so every build stores
+ * the same level from a seed (test_error_state_at_the_limits()). Soft
+ * decisions with the same seeds and counts never mute. */
 static void
 test_ambe2400_error_level_at_the_limit(void) {
     static const uint32_t limit = 0x43FF0000u; /* 510.0f */
@@ -1911,6 +1915,198 @@ test_ambe2400_repeat_limit_keeps_error_rate(void) {
         assert(fabs((double)prev.errorRate - rate) < 1e-6);
         assert(fabs((double)prev.PSIl[0] - level) < 1e-3);
     }
+}
+
+/* The three parameter-bit paths, as the error-state tests drive them. */
+enum error_state_codec { ERROR_STATE_DSTAR, ERROR_STATE_R33, ERROR_STATE_IMBE };
+
+/* One frame with `errors` errors through a codec's parameter-bit path: D-STAR a
+ * voice frame (b0 30, a nonzero gain) as hard decisions; rate 33 and IMBE the
+ * all-zero frame with C0's count, `c0_errors`, marked valid (rate 33 then
+ * repeats only on 4 errors in C0, IMBE on 2 or more at its repeat threshold).
+ * Returns the result flags. */
+static unsigned
+error_state_frame(enum error_state_codec codec, int errors, int c0_errors, mbe_parms s[3]) {
+    char ambe_d[49] = {0};
+    char imbe_d[88] = {0};
+    float out[160];
+    mbe_process_result result;
+    init_result_total(&result, errors);
+    if (codec == ERROR_STATE_DSTAR) {
+        static const int b0_bits[7] = {0, 1, 2, 3, 4, 5, 48};
+        for (int k = 0; k < 7; ++k) {
+            ambe_d[b0_bits[k]] = (char)((30 >> (6 - k)) & 1);
+        }
+        ambe_d[6] = 1;
+        expect_ok(mbe_processAmbe2400Dataf(out, &result, ambe_d, &s[0], &s[1], &s[2]));
+        return result.flags;
+    }
+    result.flags |= MBE_PROCESS_FLAG_C0_VALID;
+    result.c0_errors = c0_errors;
+    result.protected_errors = errors - c0_errors;
+    if (codec == ERROR_STATE_R33) {
+        expect_ok(mbe_processAmbe2450Dataf(out, &result, ambe_d, &s[0], &s[1], &s[2]));
+    } else {
+        expect_ok(mbe_processImbe4400Dataf(out, &result, imbe_d, &s[0], &s[1], &s[2]));
+    }
+    return result.flags;
+}
+
+/* Whether the frame's stored error rate (and D-STAR's error level) is the
+ * reference's, by bits, in the frame and in the history. */
+static int
+error_state_stored(const mbe_parms s[3], float rate, float level, int dstar) {
+    return float_bits_equal(s[0].errorRate, rate) && float_bits_equal(s[1].errorRate, rate)
+           && (!dstar || (float_bits_equal(s[0].PSIl[0], level) && float_bits_equal(s[1].PSIl[0], level)));
+}
+
+/* The error state every decoder stores, and the decisions it takes on it, are
+ * the same in every build: each product and each sum of the error rate, of
+ * D-STAR's error level and of IMBE's repeat threshold is rounded to float by
+ * itself (mbe_separate_product(), mbe_round_to_float()), so a build that
+ * contracts a multiply-add (the release-like builds tuned for an FMA host,
+ * AArch64) or keeps x87's wider product stores what the others do. A stream of
+ * pseudo-random error counts, in blocks of 500 frames that alternate between
+ * counts under and over each codec's mute limit, crosses the limit both ways;
+ * after every frame the stored state equals, by bits, the reference recurrence
+ * (error_state_reference.h), and the mutes (and IMBE's repeats) are the ones
+ * the reference decides. */
+static void
+test_error_state_in_every_build(void) {
+    enum { FRAMES = 12000, BLOCK = 500 };
+
+    static const float weights[3] = {0.001064f, 0.001064f, 0.000365f};
+    /* Error counts 0 .. span - 1, in the blocks under and over the limit. */
+    static const unsigned spans[3][2] = {{8u, 14u}, {6u, 13u}, {19u, 31u}};
+    for (int codec = 0; codec < 3; ++codec) {
+        mbe_parms s[3];
+        mbe_initMbeParms(&s[0], &s[1], &s[2]);
+        uint32_t lcg = 0x2530u + (uint32_t)codec;
+        float rate = 0.0f;
+        float level = 0.0f;
+        int repeats = 0;
+        int muted = 0;
+        int repeated = 0;
+        for (int f = 0; f < FRAMES; ++f) {
+            lcg = (lcg * 1664525u) + 1013904223u;
+            const int errors = (int)((lcg >> 8) % spans[codec][(f / BLOCK) % 2]);
+            const int c0_errors = (codec == ERROR_STATE_IMBE && errors >= 2 && ((lcg >> 4) & 1u) != 0u) ? 2 : 0;
+            rate = reference_error_rate(rate, weights[codec], errors);
+            level = reference_error_level(level, errors);
+            const unsigned flags = error_state_frame((enum error_state_codec)codec, errors, c0_errors, s);
+            assert(error_state_stored(s, rate, level, codec == ERROR_STATE_DSTAR));
+            int repeat = 0;
+            int mute = 0;
+            if (codec == ERROR_STATE_DSTAR) {
+                mute = level > MBE_AMBE2400_MUTE_LEVEL;
+            } else if (codec == ERROR_STATE_R33) {
+                mute = rate > MBE_MUTING_THRESHOLD_AMBE;
+            } else {
+                repeat = c0_errors >= 2 && (float)errors >= reference_repeat_threshold(rate);
+                /* A 5th repeat in a row resets the model, and its count. */
+                if (repeat && repeats < MBE_MAX_FRAME_REPEATS) {
+                    repeats++;
+                } else {
+                    repeats = 0;
+                }
+                mute = rate > MBE_MUTING_THRESHOLD_IMBE || repeats >= MBE_MAX_FRAME_REPEATS;
+            }
+            assert(((flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == (repeat != 0));
+            assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (mute != 0));
+            muted += mute;
+            repeated += repeat;
+        }
+        assert(muted > FRAMES / 10 && muted < FRAMES - (FRAMES / 10));
+        assert(codec != ERROR_STATE_IMBE || repeated > 0);
+        printf("error state, codec %d: %d frames, %d muted, %d repeated, by the reference in this build\n", codec,
+               FRAMES, muted, repeated);
+    }
+}
+
+/* One seeded frame: the stored error rate (or D-STAR's level) by its bits, and
+ * whether the frame muted or repeated. */
+struct error_state_case {
+    enum error_state_codec codec;
+    uint32_t prior;  /* prev.errorRate, or D-STAR's prev.PSIl[0] */
+    int errors[2];   /* one frame, or two (the second -1 for one) */
+    int c0_errors;   /* rate 33 and IMBE */
+    uint32_t stored; /* after the last frame */
+    unsigned flag;   /* MBE_PROCESS_FLAG_MUTE or _REPEAT, set or not as `set` says */
+    int set;
+};
+
+/* Frames at the limits, where a build that fused the product into the sum, or
+ * kept x87's wider product, stored another float and took the other decision.
+ * The seeds were found by a search over the float bit patterns around the
+ * prior state that takes each value to its limit ((limit - w n) / 0.95 for
+ * the rates, ((n - 10) / 40 - 0.000365 n) / 0.95 for IMBE's repeat threshold
+ * at n errors; 4,096 floats each way, every count 0 to 184), comparing the
+ * separately rounded value with fmaf() of either product into the sum, and
+ * with the sum of exact products rounded once:
+ *  - D-STAR's level: no single frame from any seed in [256, 1024) at any
+ *    count falls on the two sides of 510 (the product and the sum share a
+ *    binade below 512, where adding a whole count is exact), but two frames
+ *    do: from 0x4400918a, 4 errors store 0x44004868 (fused 0x44004867) and 2
+ *    more 0x43FF0001, muted (fused 0x43FEFFFF, played); from 0x4400d189, 2
+ *    errors and then 3 store 510.0f itself, played (fused 0x43FF0002, muted).
+ *    The single frame from 0x44004868 with 2 errors is the last frame of the
+ *    review's reproduction, stored alike in every build.
+ *  - Rate 33: from 0x3db804a9 with 10 errors the rate is 0.096f itself, not
+ *    over MBE_MUTING_THRESHOLD_AMBE (fused, either way, the float above).
+ *  - IMBE: from 0x3d909137 with 56 errors the rate is the float above
+ *    MBE_MUTING_THRESHOLD_IMBE, muted (fused, either way, 0.0875f itself).
+ *  - IMBE's repeat threshold: from 0x3dcc901a with 14 errors (2 in C0) the
+ *    rate is 0x3dcccccf and the threshold 14.0f, so the frame repeats (fused,
+ *    either way, the threshold is the float above 14 and the frame plays; it
+ *    mutes on the rate in every build). */
+static void
+test_error_state_at_the_limits(void) {
+    static const struct error_state_case cases[] = {
+        {ERROR_STATE_DSTAR, 0x44004868u, {2, -1}, 0, 0x43FF0001u, MBE_PROCESS_FLAG_MUTE, 1},
+        {ERROR_STATE_DSTAR, 0x4400918au, {4, 2}, 0, 0x43FF0001u, MBE_PROCESS_FLAG_MUTE, 1},
+        {ERROR_STATE_DSTAR, 0x4400d189u, {2, 3}, 0, 0x43FF0000u, MBE_PROCESS_FLAG_MUTE, 0},
+        {ERROR_STATE_R33, 0x3db804a9u, {10, -1}, 0, 0x3dc49ba6u, MBE_PROCESS_FLAG_MUTE, 0},
+        {ERROR_STATE_IMBE, 0x3d909137u, {56, -1}, 0, 0x3db33334u, MBE_PROCESS_FLAG_MUTE, 1},
+        {ERROR_STATE_IMBE, 0x3dcc901au, {14, -1}, 2, 0x3dcccccfu, MBE_PROCESS_FLAG_REPEAT, 1},
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        const struct error_state_case* c = &cases[i];
+        const int dstar = c->codec == ERROR_STATE_DSTAR;
+        mbe_parms s[3];
+        mbe_initMbeParms(&s[0], &s[1], &s[2]);
+        (void)error_state_frame(c->codec, 0, 0, s);
+        memcpy(dstar ? &s[1].PSIl[0] : &s[1].errorRate, &c->prior, sizeof(c->prior));
+        unsigned flags = 0u;
+        for (int k = 0; k < 2 && c->errors[k] >= 0; ++k) {
+            flags = error_state_frame(c->codec, c->errors[k], c->c0_errors, s);
+        }
+        uint32_t stored, committed;
+        memcpy(&stored, dstar ? &s[0].PSIl[0] : &s[0].errorRate, sizeof(stored));
+        memcpy(&committed, dstar ? &s[1].PSIl[0] : &s[1].errorRate, sizeof(committed));
+        assert(stored == c->stored && committed == c->stored);
+        assert(((flags & c->flag) != 0u) == (c->set != 0));
+    }
+
+    /* The review's reproduction: from reset, 207 frames with 6 errors and then
+     * 1, 1, 6, 2, 4 and 2. Frame 212 stores 0x44004868 and frame 213
+     * 0x43FF0001, just over 510, and mutes. */
+    static const int tail[6] = {1, 1, 6, 2, 4, 2};
+    mbe_parms s[3];
+    mbe_initMbeParms(&s[0], &s[1], &s[2]);
+    float level = 0.0f;
+    unsigned flags = 0u;
+    for (int f = 1; f <= 213; ++f) {
+        const int errors = (f <= 207) ? 6 : tail[f - 208];
+        level = reference_error_level(level, errors);
+        flags = error_state_frame(ERROR_STATE_DSTAR, errors, 0, s);
+        assert(float_bits_equal(s[0].PSIl[0], level) && float_bits_equal(s[1].PSIl[0], level));
+        uint32_t bits;
+        memcpy(&bits, &s[0].PSIl[0], sizeof(bits));
+        assert(f != 212 || bits == 0x44004868u);
+    }
+    uint32_t bits;
+    memcpy(&bits, &s[0].PSIl[0], sizeof(bits));
+    assert(bits == 0x43FF0001u && (flags & MBE_PROCESS_FLAG_MUTE) != 0u);
 }
 
 /**
@@ -2525,6 +2721,8 @@ main(void) {
     test_ambe2400_error_level_from_bad_state();
     test_ambe2400_error_level_at_the_limit();
     test_ambe2400_repeat_limit_keeps_error_rate();
+    test_error_state_in_every_build();
+    test_error_state_at_the_limits();
     test_low_band_gain();
     test_low_band_phase();
     test_low_band_dvsi();

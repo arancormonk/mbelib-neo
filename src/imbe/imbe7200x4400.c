@@ -1620,7 +1620,10 @@ imbe4400_prepare_process(mbe_process_result* result, const char imbe_d[88], char
 
     cur_mp->mutingThreshold = MBE_MUTING_THRESHOLD_IMBE;
     cur_mp->errorCountTotal = *total_errors;
-    cur_mp->errorRate = (0.95f * prev_mp->errorRate) + (0.000365f * (float)*total_errors);
+    /* Each product and the sum rounded by itself, so every build stores the
+     * same rate and mutes on the same frames (mbe_math.h). */
+    cur_mp->errorRate = mbe_round_to_float(mbe_separate_product(0.95f, prev_mp->errorRate)
+                                           + mbe_separate_product(0.000365f, (float)*total_errors));
     return 0;
 }
 
@@ -2327,7 +2330,8 @@ mbe_processImbe4400Dataf_internal(float* aout_buf, mbe_process_result* result, c
     /* P25 plays DVSI's pitch for b0; ProVoice, with no DVSI reference, the nominal one. */
     bad = imbe4400_decode_parms(bits, imbe4400_is_provoice(result) ? IMBE_PITCH_NOMINAL : IMBE_PITCH_DVSI, cur_mp,
                                 prev_mp);
-    repeat_threshold = 10.0f + (40.0f * cur_mp->errorRate);
+    /* Rounded as the rate is, so every build repeats the same frames. */
+    repeat_threshold = mbe_round_to_float(10.0f + mbe_separate_product(40.0f, cur_mp->errorRate));
     repeat_required = imbe4400_repeat_required(bad, total_errors, c0_errors, c0_errors_valid, repeat_threshold);
 
     imbe4400_apply_repeat_decision(repeat_required, result, cur_mp, prev_mp);

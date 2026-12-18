@@ -32,6 +32,7 @@
 #include "ambe3600x2400_internal.h"
 #include "ambe_common.h"
 #include "dstar_tone_train_oracle.h"
+#include "error_state_reference.h"
 #include "mbe_adaptive.h"
 #include "mbe_pcm_convert.h"
 #include "mbe_subframe.h"
@@ -1828,10 +1829,11 @@ test_repeat_limit_under_error_mute(void) {
  * three corrected bits in C0 and two in C1 never mute in 1,000 frames (the
  * level tends to 500); with three in each they mute from the 189th frame on,
  * the first on which the level (0.99 of the last level plus the frame's
- * corrections), computed here in float as the decoder computes it, is above
- * 510. The same frames as soft decisions, the five or six cells read wrong
- * at reliability 220, which the verdict accepts and counts as that many
- * corrections, never mute on the level.
+ * corrections), computed here as every build stores it (each product and sum
+ * rounded by itself, error_state_reference.h), is above 510. The same frames
+ * as soft decisions, the five or six cells read wrong at reliability 220,
+ * which the verdict accepts and counts as that many corrections, never mute
+ * on the level.
  */
 static void
 test_error_level_mute_on_frames(void) {
@@ -1861,7 +1863,7 @@ test_error_level_mute_on_frames(void) {
             assert_status(mbe_processAmbe3600x2400Framef(out, &r, (const char (*)[24])fr, d, &hc, &hp, &he), 3 + c1);
             assert(r.c0_errors == 3 && r.protected_errors == c1);
             assert((r.flags & (MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_C0_UNCORRECTABLE)) == 0u);
-            level = (0.99f * level) + (float)(3 + c1);
+            level = reference_error_level(level, 3 + c1);
             const int muted = (r.flags & MBE_PROCESS_FLAG_MUTE) != 0u;
             assert(muted == (level > 510.0f));
             if (muted && first < 0) {

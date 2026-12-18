@@ -882,8 +882,13 @@ ambe2400_prepare_process(mbe_process_result* result, const char ambe_d[49], char
 
     cur_mp->errorCountTotal = *total_errors;
     cur_mp->errorCount4 = 0; /* AMBE has no Hamming cosets */
-    cur_mp->errorRate = (0.95f * prev_mp->errorRate) + (0.001064f * (float)cur_mp->errorCountTotal);
-    cur_mp->PSIl[0] = (MBE_AMBE2400_MUTE_DECAY * ambe2400_prior_error_level(prev_mp)) + (float)cur_mp->errorCountTotal;
+    /* Each product and each sum rounded by itself, so every build stores the
+     * same error state and takes the same decisions on it (mbe_math.h). */
+    cur_mp->errorRate = mbe_round_to_float(mbe_separate_product(0.95f, prev_mp->errorRate)
+                                           + mbe_separate_product(0.001064f, (float)cur_mp->errorCountTotal));
+    cur_mp->PSIl[0] =
+        mbe_round_to_float(mbe_separate_product(MBE_AMBE2400_MUTE_DECAY, ambe2400_prior_error_level(prev_mp))
+                           + (float)cur_mp->errorCountTotal);
     return 0;
 }
 

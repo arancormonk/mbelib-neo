@@ -64,13 +64,16 @@
  * frame's corrected bit errors, parity bits of C0 and C1 included. A constant
  * count takes the level to 100 times that count, so 5 corrected bits a frame
  * never mute and 6, 7 and 8 mute from the 189th, 130th and 101st frame, the
- * first on which the float recurrence passes 510 (by at least 0.1). No
- * standard asks for a D-STAR mute. DVSI's AMBE-3000 mutes at about 342: on a
- * DVMEGA DVstick 30 the output drops at frames 201, 122 and 91 of streams
- * with 4, 5 and 6 corrected bits a frame from frame 8, never with 3, for data
- * and parity bits alike (#155). The library's limit is higher on purpose
- * (#253): the chip's limit silences speech that the decoder still renders
- * intelligibly (docs/dvsi-parity.md, "D-STAR muting under channel errors").
+ * first on which the float recurrence passes 510 (by at least 0.1). The decay
+ * and the sum are each rounded to float by themselves (mbe_separate_product(),
+ * mbe_round_to_float()), so every build stores the same level and takes the
+ * same decision on it, at the limit too. No standard asks for a D-STAR mute.
+ * DVSI's AMBE-3000 mutes at about 342: on a DVMEGA DVstick 30 the output
+ * drops at frames 201, 122 and 91 of streams with 4, 5 and 6 corrected bits a
+ * frame from frame 8, never with 3, for data and parity bits alike (#155).
+ * The library's limit is higher on purpose (#253): the chip's limit silences
+ * speech that the decoder still renders intelligibly (docs/dvsi-parity.md,
+ * "D-STAR muting under channel errors").
  * Soft decisions do not mute on it. The level lives in element 0 of PSIl,
  * which is indexed from 1, and carries across repeats with the rest of the
  * error state (mbe_repeat.h). A muted frame is synthesized as usual (model,

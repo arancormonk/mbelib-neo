@@ -1205,7 +1205,10 @@ ambe2450_prepare_process(mbe_process_result* result, const char ambe_d[49], char
 
     cur_mp->errorCountTotal = *total_errors;
     cur_mp->errorCount4 = 0; /* AMBE has no Hamming cosets */
-    cur_mp->errorRate = (0.95f * prev_mp->errorRate) + (0.001064f * (float)cur_mp->errorCountTotal);
+    /* Each product and the sum rounded by itself, so every build stores the
+     * same rate and mutes on the same frames (mbe_math.h). */
+    cur_mp->errorRate = mbe_round_to_float(mbe_separate_product(0.95f, prev_mp->errorRate)
+                                           + mbe_separate_product(0.001064f, (float)cur_mp->errorCountTotal));
     return 0;
 }
 
