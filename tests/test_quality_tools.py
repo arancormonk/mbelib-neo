@@ -445,6 +445,71 @@ def verify_soft8(evaluator, reframer, root):
     assert b"duplicate option" in result.stderr
     result = run(evaluator, "--decoded", hard_wav, "--soft8", success=False)
     assert b"--soft8" in result.stderr
+    # The reliability is read, in its digits' order: one C0 cell (row cell 5) of frame 2 flipped. Below 0x80
+    # the soft decoders do not count it as an error, at 0x80 and over they correct it; the decoded bits are
+    # the same either way. 1f and f1 differ only in the order of their digits.
+    params = root / "soft8.jsonl"
+    for codec in ("ambe2400", "ambe2450"):
+        clean, _ = encoded_soft_rows(reframer, codec, root, 4)
+        seen = {}
+        for reliability in ("7f", "80", "1f", "f1"):
+            rows = [[c + "ff" for c in row] for row in clean]
+            rows[2][5] = ("0" if clean[2][5] == "1" else "1") + reliability
+            soft_rows.write_text("".join("".join(row) + "\n" for row in rows))
+            run(evaluator, "--codec", codec, "--frames", soft_rows, "--out", soft_wav, "--params", params, "--soft8")
+            records = [json.loads(line) for line in params.read_text().splitlines()]
+            seen[reliability] = (records[2]["errors"], records[2]["bits"])
+            assert [r["errors"] for r in records[:2] + records[3:]] == [0, 0, 0], (codec, records)
+        assert [seen[r][0] for r in ("7f", "80", "1f", "f1")] == [0, 1, 0, 1], (codec, seen)
+        assert len({bits for _, bits in seen.values()}) == 1, (codec, seen)
+
+
+def verify_python37():
+    """The test registers for Python 3.7: what it imports parses as 3.7 and calls nothing newer. ast checks
+    the grammar (assignment expressions, positional-only parameters); the walk finds library calls of 3.8
+    and later, and importlib.metadata (3.8) outside a fallback for ImportError."""
+    if sys.version_info < (3, 8):
+        return  # this interpreter is the proof; ast.parse() has no feature_version before 3.8
+    import ast
+    import re
+
+    root = Path(__file__).resolve().parents[1]
+    files = [Path(__file__).resolve()] + [root / "tools" / "quality" / f"{name}.py" for name in (
+        "fetch_dvsi_vectors", "link_gates", "radio_links", "quality_support", "reference_provenance",
+        "quality_audio")]
+    methods = {"is_relative_to", "removeprefix", "removesuffix", "with_stem"}
+    qualified = {("math", "prod"), ("math", "isqrt"), ("math", "dist"), ("math", "comb"), ("math", "perm"),
+                 ("statistics", "fmean"), ("statistics", "geometric_mean"), ("functools", "cached_property"),
+                 ("functools", "cache"), ("shlex", "join"), ("ast", "unparse"), ("random", "randbytes")}
+    keywords = {"missing_ok", "dirs_exist_ok"}
+    newer_modules = {"importlib.metadata", "zoneinfo", "graphlib"}
+    problems = []
+    for path in files:
+        source = path.read_text(encoding="utf-8")
+        tree = ast.parse(source, filename=str(path), feature_version=(3, 7))
+        guarded = set()
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Try) and any(
+                    isinstance(h.type, ast.Name) and h.type.id == "ImportError" for h in node.handlers):
+                guarded |= {id(child) for statement in node.body for child in ast.walk(statement)}
+        for node in ast.walk(tree):
+            line = getattr(node, "lineno", 0)
+            if isinstance(node, ast.Attribute):
+                if node.attr in methods or (isinstance(node.value, ast.Name)
+                                            and (node.value.id, node.attr) in qualified):
+                    problems.append(f"{path.name}:{line}: {node.attr}")
+                if isinstance(node.value, ast.Name) and node.value.id == "importlib" and node.attr == "metadata":
+                    problems.append(f"{path.name}:{line}: importlib.metadata")
+            elif isinstance(node, ast.keyword) and node.arg in keywords:
+                problems.append(f"{path.name}:{line}: {node.arg}=")
+            elif isinstance(node, (ast.Import, ast.ImportFrom)) and id(node) not in guarded:
+                names = [alias.name for alias in node.names] if isinstance(node, ast.Import) else [
+                    node.module or ""] + [f"{node.module}.{alias.name}" for alias in node.names]
+                problems += [f"{path.name}:{line}: import {name}" for name in names if name in newer_modules]
+        # A self-documenting f-string field (3.8: a name followed by "=" before the closing brace) is not a
+        # grammar error to ast.parse() with feature_version.
+        problems += [f"{path.name}: self-documenting f-string" for _ in re.finditer(r"\{[A-Za-z_][\w.]*=\}", source)]
+    assert problems == [], problems
 
 
 def load_link_gates():
@@ -488,6 +553,32 @@ def fake_results(gates, sets, material="development"):
 def failing(gates, results, sets=("links", "kinds", "hard-dstar"), claim="gain", material="development"):
     rows = gates.evaluate_limits(results, sets, claim, material)
     return {(row["id"], row["status"]) for row in rows if row["status"] != "PASS"}
+
+
+def verify_link_gate_figures(gates):
+    """What the report's figures count, on made-up records: C0 words played wrong (repeats, frames reported
+    C0-uncorrectable and muted frames are not played), right words lost, frames scored per link, and the
+    vector files a choice of sets reads."""
+    zero = "0" * 49
+    wrong = "1" + "0" * 48
+    reference = {"bits": [zero] * 6, "flags": [0, 0, 0, 0, 0x40, 0]}
+    decoded = {"bits": [wrong, wrong, wrong, zero, zero, zero], "flags": [0, 0x80, 0x40, 0x40, 0x400, 0]}
+    counts = gates.frame_counts(reference, decoded)
+    assert counts == {"wrong_c0": 100 / 6, "right_repeated": 100 / 6}, counts
+    frames = {(row["set"], row["link"]): row for row in gates.frames_scored(gates.SETS)}
+    assert frames[("links", "dstar")]["frames_left_out"] == 0
+    assert (frames[("links", "4fsk2400-shared")]["frames_read"], frames[("links", "4fsk2400-shared")]["frames_scored"]) \
+        == (28767, 28748)
+    assert frames[("links", "4fsk4800-separate")]["frames_scored"] == 28761
+    assert frames[("kinds", "4fsk4800-separate")]["frames_read"] == 11275
+    # Requirements per directory and recording: the hard set reads D-STAR's files only.
+    needed = {(path.parent.name, path.stem): count
+              for path, count in gates.vector_files(Path("v"), ("kinds", "hard-dstar"))}
+    kind_names = {gates.RECORDINGS[k] for k in gates.KIND_RECORDINGS}
+    assert {name for directory, name in needed if directory == "r33"} == kind_names
+    assert {name for directory, name in needed if directory == "dstar"} == set(gates.RECORDINGS)
+    assert needed[("r33", "tia11")] == 2000 and needed[("dstar", "tia11")] == 3000 and needed[("r33", "dam")] == 1275
+    assert not any("ms" in kind.split() for kind in gates.KINDS), gates.KINDS
 
 
 def verify_link_gate_limits(gates):
@@ -603,6 +694,7 @@ def verify_link_gates(evaluator, reframer, root):
     """The gate tool's command line, its limits, and its links where NumPy and SciPy are present."""
     gates = load_link_gates()
     verify_link_gate_limits(gates)
+    verify_link_gate_figures(gates)
     tools = Path(evaluator).resolve().parent
     out = root / "gates"
     common = ["--tools", tools, "--baseline-lib", tools, "--out", out, "--claim", "gain"]
@@ -658,6 +750,126 @@ def verify_link_gates(evaluator, reframer, root):
         print("NumPy or SciPy not available: link simulation checks skipped")
         return
     verify_radio_links(gates, reframer, root)
+    verify_dstar_air_order(gates, evaluator, reframer, root)
+    verify_kinds_records(gates, evaluator, reframer, root)
+    if importlib.util.find_spec("pystoi") is None or importlib.util.find_spec("pesq") is None:
+        print("pystoi or pesq not available: extended-STOI seeding checks skipped")
+        return
+    verify_estoi_seed(gates, root)
+
+
+def verify_dstar_air_order(gates, evaluator, reframer, root):
+    """DVSI's D-STAR file bytes are D-STAR's DV data bytes: each of the 72 single-bit frames lands, through
+    the importer (mbe_quality_reframe --from-dvsi), in the frame cell mbe_decodeDStarDVData() gives the
+    same byte's bit, air bit i being bit i & 7 of byte i >> 3. The tool sends the bits in that air order;
+    rate 33's in the order of its channel bytes."""
+    import ctypes
+    import numpy as np
+    import radio_links as rl
+
+    library = sorted(Path(evaluator).resolve().parent.glob("libmbe-neo.so*"))[0]
+    decode_dv = ctypes.CDLL(str(library)).mbe_decodeDStarDVData
+    air = []
+    for i in range(72):
+        data, frame = (ctypes.c_ubyte * 9)(), (ctypes.c_char * 96)()
+        data[i >> 3] = 1 << (i & 7)
+        assert decode_dv(data, frame) == 0
+        air.append([c for c in range(96) if frame.raw[c]])
+    assert all(len(cells) == 1 for cells in air), air
+    air = [cells[0] for cells in air]
+    work = root / "air"
+    work.mkdir(exist_ok=True)
+    imported = gates.file_cells(reframer, "ambe2400", work)
+    assert all(imported[8 * (i >> 3) + 7 - (i & 7)] == air[i] for i in range(72))
+    assert gates.sent_cells(reframer, "ambe2400", work) == air
+    assert gates.sent_cells(reframer, "ambe2450", work) == gates.file_cells(reframer, "ambe2450", work)
+    # load_bits() hands the links each frame's bits in the order sent.
+    vectors = root / "air-vectors"
+    for directory in ("dstar", "r33"):
+        (vectors / directory).mkdir(parents=True, exist_ok=True)
+    raw = np.random.default_rng(31).integers(0, 256, 9 * 3, dtype=np.uint8)
+    for directory in ("dstar", "r33"):
+        (vectors / directory / "dam.bit").write_bytes(raw.tobytes())
+    context = {"vectors": vectors}
+    dstar = gates.load_bits(context, "dstar", "ambe2400", "dam", 3)
+    r33 = gates.load_bits(context, "r33", "ambe2450", "dam", 3)
+    for f in range(3):
+        frame = raw[9 * f:9 * f + 9]
+        assert dstar[f].tolist() == [(int(frame[i >> 3]) >> (i & 7)) & 1 for i in range(72)]
+        assert r33[f].tolist() == [(int(frame[i >> 3]) >> (7 - (i & 7))) & 1 for i in range(72)]
+    assert rl.send_order("ambe2400")[:9] == [7, 6, 5, 4, 3, 2, 1, 0, 15]
+
+
+def verify_kinds_records(gates, evaluator, reframer, root):
+    """One kinds task on made-up frames, decoding and scoring stubbed: thirteen records, each kind's
+    bit_errors those of the bits the decoder was given after the edit and link_bit_errors the link's own,
+    and every stream its own extended-STOI seed."""
+    import numpy as np
+
+    tools = Path(evaluator).resolve().parent
+    vectors, work = root / "kinds-vectors", root / "kinds-work"
+    (vectors / "dstar").mkdir(parents=True, exist_ok=True)
+    (work / "references").mkdir(parents=True, exist_ok=True)
+    frames = gates.frames_used("kinds", "dam")
+    (vectors / "dstar" / "dam.bit").write_bytes(
+        np.random.default_rng(5).integers(0, 256, 9 * frames, dtype=np.uint8).tobytes())
+    context = {"vectors": vectors, "evaluator": Path(evaluator).resolve(), "work": work,
+               "libs": {"baseline": tools, "candidate": tools},
+               "cells": {codec: gates.sent_cells(reframer, codec, work) for codec in ("ambe2400", "ambe2450")}}
+    seeds = []
+
+    def stub(context, codec, reference, cell_bits, cell_rel, hard, work, tag, estoi_seed):
+        seeds.append(estoi_seed)
+        return {"baseline": {}, "candidate": {}, "identical": True}
+
+    task = next(t for t in gates.plan(("kinds",)) if t["link"] == "dstar" and t["recording"] == "dam")
+    saved = gates.score_received
+    gates.score_received = stub
+    try:
+        records = gates.run_task(context, task)
+    finally:
+        gates.score_received = saved
+    assert [r["kind"] for r in records] == list(gates.KINDS)
+    by_kind = {r["kind"]: r for r in records}
+    link = by_kind["equal"]["link_bit_errors"]
+    assert 0 < link < 20 and all(r["link_bit_errors"] == link for r in records)
+    for kind in ("equal", "four levels", "marks 0/255 at 128"):
+        assert by_kind[kind]["bit_errors"] == link, kind  # these edit confidences only
+    for kind in ("parity bits missing", "43 of 72 bits missing", "43 of 72 bits faded, 1 to 5"):
+        assert by_kind[kind]["bit_errors"] != link, kind  # these replace bits with random ones
+    assert seeds == [gates.stream_seed(r) for r in records] and len(set(seeds)) == len(seeds)
+
+
+def verify_estoi_seed(gates, root):
+    """Extended STOI draws from NumPy's global generator; score() seeds it, so the same inputs score the
+    same twice and in another process, and the seed matters where a stretch is muted."""
+    import numpy as np
+
+    rng = np.random.default_rng(11)
+    envelope = np.repeat(rng.uniform(200, 3000, 25), 1280)
+    speech = (rng.normal(size=envelope.size) * envelope).astype(np.int16).astype(float)
+    muted = speech.copy()
+    muted[8000:16000] = 0
+    reference = {"pcm": speech.reshape(-1, 160), "flags": [0] * 200, "bits": ["0" * 49] * 200}
+    decoded = {"pcm": muted.reshape(-1, 160), "flags": [0] * 200, "bits": ["0" * 49] * 200}
+    first = gates.score(reference, decoded, False, 1234)["estoi"]
+    assert gates.score(reference, decoded, False, 1234)["estoi"] == first
+    assert gates.score(reference, decoded, False, 1235)["estoi"] != first
+    np.save(root / "speech.npy", speech)
+    np.save(root / "muted.npy", muted)
+    program = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import numpy as np; import link_gates as g; "
+        "s, m = np.load(sys.argv[2]), np.load(sys.argv[3]); "
+        "r = {'pcm': s.reshape(-1, 160), 'flags': [0] * 200, 'bits': ['0' * 49] * 200}; "
+        "d = {'pcm': m.reshape(-1, 160), 'flags': [0] * 200, 'bits': ['0' * 49] * 200}; "
+        "print(repr(g.score(r, d, False, 1234)['estoi']))")
+    result = subprocess.run([sys.executable, "-c", program, str(Path(gates.__file__).parent),
+                             str(root / "speech.npy"), str(root / "muted.npy")],
+                            capture_output=True, text=True, timeout=120, check=True)
+    assert result.stdout.strip() == repr(first), (result.stdout, first)
+    record = {"set": "links", "link": "dstar", "condition": "steady 6 dB", "recording": "dam"}
+    assert gates.stream_seed(record) == gates.stream_seed(dict(record))
+    assert gates.stream_seed(record) != gates.stream_seed(dict(record, recording="clean"))
 
 
 def verify_link_gate_runs(gates, tools, vectors, root):
@@ -665,7 +877,7 @@ def verify_link_gate_runs(gates, tools, vectors, root):
     out, empty = root / "gate-run", root / "no-library"
     empty.mkdir(exist_ok=True)
     args = argparse.Namespace(vectors=vectors / "tv-rc", tools=tools, baseline_lib=empty, out=out,
-                              sets=("links",), jobs=1, claim="gain")
+                              sets=("links",), jobs=1, claim="gain", material="development")
     stream = io.StringIO()
     with contextlib.redirect_stderr(stream):
         assert gates.guarded(lambda: gates.run(args)) == 2
@@ -673,13 +885,16 @@ def verify_link_gate_runs(gates, tools, vectors, root):
     assert [path.name for path in out.iterdir()] == [], list(out.iterdir())
     sets = ("links", "kinds", "hard-dstar")
     meta = {"claim": "no-regression", "wall_seconds": 1.0, "packages": {"numpy": "9.9"},
+            "frames": gates.frames_scored(sets),
             "libraries": {role: {"path": f"/{role}/libmbe-neo.so.2", "sha256": role[0] * 64}
                           for role in ("baseline", "candidate")}}
     with contextlib.redirect_stdout(io.StringIO()):
         assert gates.finish(out, fake_results(gates, sets), sets, meta) == 0
         text = (out / "link_gates.md").read_text()
         assert "Claim: no-regression" in text and "b" * 64 in text and "numpy 9.9" in text and "single bits" in text
-        assert json.loads((out / "link_gates.json").read_text())["claim"] == "no-regression"
+        assert "| links | 4fsk2400-shared | 28767 | 28748 | 19 |" in text and "C0 wrong, played %" in text, text
+        report = json.loads((out / "link_gates.json").read_text())
+        assert report["claim"] == "no-regression" and report["frames"] == gates.frames_scored(sets)
         private_output(out / "link_gates.md")
         private_output(out / "link_gates.json")
         failed = fake_results(gates, sets)
@@ -740,6 +955,7 @@ def verify_radio_links(gates, reframer, root):
 
 if __name__ == "__main__":
     verify_dvsi_selection()
+    verify_python37()
     with tempfile.TemporaryDirectory(prefix="mbe-quality-tools-") as directory:
         # Children inherit this permissive mask; outputs must still be private.
         old_mask = os.umask(0)

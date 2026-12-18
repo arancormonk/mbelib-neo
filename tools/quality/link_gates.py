@@ -30,7 +30,16 @@ same generator after the link), hard-dstar default_rng(70000 + 131 k +
 int(100 sigma) + 17 fading), with k the recording's index in RECORDINGS (the
 held-out ones continuing it: irstia 12, mark 13), snr
 in dB, doppler 0 or 10 (Hz), fading 0 or 1. Every decode seeds the library's
-noise generator with 1.
+noise generator with 1. Extended STOI (pystoi) perturbs its normalisation with
+NumPy's global generator: it is seeded before every call from the stream's
+identity (stream_seed()), the same for the baseline's and the candidate's score
+of a stream. Plain STOI and PESQ draw nothing.
+
+Order on the air: D-STAR's bits are sent LSB first within each DV data byte, as
+D-STAR transmits them; rate 33's in the order of the vocoder's channel bytes,
+not any air interface's interleaving (radio_links.send_order()). The links that
+send three or four frames a burst score each recording's whole bursts only: the
+report gives the frames scored and left out per set and link.
 
 Material: --material development (the default) scores the twelve recordings;
 --material final scores the held-out recordings irstia and mark instead, in the
@@ -45,7 +54,6 @@ SciPy, pystoi and pesq.
 
 import argparse
 import hashlib
-import importlib.metadata
 import importlib.util
 import json
 import math
@@ -76,8 +84,8 @@ FINAL_NOTE = ("Material final: the held-out recordings irstia and mark, scored o
               "is not run.")
 # The kinds of confidence of the kinds set (radio_links.edit_confidences()).
 KINDS = ("equal", "nearly equal", "two levels 64/255", "four levels", "quarter scale", "marks 0/255 at 128",
-         "marks 0/255 at 180", "marks 0/255 at 200", "parity bits missing", "5 ms missing", "8 ms missing",
-         "12 ms missing", "12 ms faded, 1 to 5")
+         "marks 0/255 at 180", "marks 0/255 at 200", "parity bits missing", "18 of 72 bits missing",
+         "29 of 72 bits missing", "43 of 72 bits missing", "43 of 72 bits faded, 1 to 5")
 # The frames each recording contributes, as DVSI's tv-rc files hold them (the same count in dstar/ and
 # r33/): (links and hard-dstar: the first 3,000 or the whole file; kinds: the first 2,000, or None where
 # the set does not read the recording). A shorter file is a truncated download and stops the run.
@@ -97,7 +105,7 @@ KIND_STEADY_DB = {"dstar": (6, 5), "4fsk2400-shared": (6, 5), "4fsk4800-separate
 KIND_FADING_DB = (19, 13)
 DOPPLER_HZ = 10
 DECODER_SEED = 1
-FLAG_REPEAT, FLAG_C0_UNCORRECTABLE = 0x0040, 0x0400
+FLAG_REPEAT, FLAG_MUTE, FLAG_C0_UNCORRECTABLE = 0x0040, 0x0080, 0x0400
 # Hard-decision D-STAR: (fading, sigma) -> bit errors %, STOI, loud wrong frames %, speech frames silenced %.
 HARD_TABLE = {
     (0, 0.68): (7.1, 0.85, 0.7, 0), (0, 0.74): (8.8, 0.78, 1.9, 0), (0, 0.80): (10.6, 0.69, 3.1, 0),
@@ -126,7 +134,8 @@ LIMITS = (
     {"id": "links-fading-wins", "claims": ("gain",), "materials": ("development",), "set": "links", "rule": "wins", "metric": "pesq", "bound": 10, "margin": 0.002,
      "protects": "in fades, where damaged frames come most often, a gain for nearly every recording, not a few"},
     {"id": "links-mean-loud", "claims": PAIRED, "set": "links", "rule": "mean_rise", "metric": "loud", "bound": 0.2,
-     "protects": "no more loud wrong frames played (frames 10 dB over the reference near speech level) on average"},
+     "protects": "no more loud wrong frames played (10 dB or more over the reference's frame, and no more than "
+                 "10 dB under its speech level) on average"},
     {"id": "links-each-loud", "claims": PAIRED, "set": "links", "rule": "each_rise", "metric": "loud", "bound": 0.8,
      "protects": "no recording with many more loud wrong frames"},
     {"id": "kinds-mean-pesq", "claims": PAIRED, "set": "kinds", "rule": "kind_mean_drop", "metric": "pesq", "bound": 0.03,
@@ -283,11 +292,28 @@ def frames_used(set_, recording):
     return FRAMES_USED[recording][1 if set_ == "kinds" else 0]
 
 
-def load_bits(context, directory, recording, frames):
+def load_bits(context, directory, codec, recording, frames):
+    """The first `frames` frames of a vector, each frame's 72 bits in the order the link sends them."""
     import numpy as np
+    import radio_links as rl
 
     raw = np.fromfile(context["vectors"] / directory / f"{recording}.bit", dtype=np.uint8)
-    return np.unpackbits(raw[:len(raw) // 9 * 9]).reshape(-1, 72)[:frames]
+    return np.unpackbits(raw[:len(raw) // 9 * 9]).reshape(-1, 72)[:frames][:, rl.send_order(codec)]
+
+
+def sent_cells(reframer, codec, work):
+    """The frame cell of each bit in the order the link sends them (file_cells() in send_order())."""
+    import radio_links as rl
+
+    cells = file_cells(reframer, codec, work)
+    return [cells[n] for n in rl.send_order(codec)]
+
+
+def stream_seed(record):
+    """The seed of a stream's extended-STOI scores, from its identity (set, link, kind, condition,
+    recording): the same for both libraries' scores, another for every other stream."""
+    identity = "/".join(str(record.get(key)) for key in ("set", "link", "kind", "condition", "recording"))
+    return int.from_bytes(hashlib.sha256(identity.encode()).digest()[:4], "little")
 
 
 # --------------------------------------------------------------------------------------------
@@ -308,8 +334,22 @@ def longest_run(flags):
     return best
 
 
-def score(reference, decoded, with_pesq):
-    """Scores of `decoded` against `reference` (int16 samples, frames x 160) and their frame decisions."""
+def frame_counts(reference, decoded):
+    """Shares (%) of the frames: played (neither repeated, reported C0-uncorrectable nor muted) with a C0
+    word other than the reference's; and with both words the reference's but repeated or reported
+    C0-uncorrectable where the reference's frame was not."""
+    lost = FLAG_REPEAT | FLAG_C0_UNCORRECTABLE
+    count = len(decoded["flags"])
+    wrong_played = sum(a[:12] != b[:12] and not f & (lost | FLAG_MUTE)
+                       for a, b, f in zip(decoded["bits"], reference["bits"], decoded["flags"]))
+    right_lost = sum(a[:24] == b[:24] and bool(f & lost) and not g & lost
+                     for a, b, f, g in zip(decoded["bits"], reference["bits"], decoded["flags"], reference["flags"]))
+    return {"wrong_c0": 100 * wrong_played / count, "right_repeated": 100 * right_lost / count}
+
+
+def score(reference, decoded, with_pesq, estoi_seed):
+    """Scores of `decoded` against `reference` (int16 samples, frames x 160) and their frame decisions.
+    NumPy's global generator is seeded with estoi_seed just before extended STOI, which draws from it."""
     import numpy as np
     from pesq import pesq
     from pystoi import stoi
@@ -321,7 +361,9 @@ def score(reference, decoded, with_pesq):
     speech = 10 * np.log10((10 ** (ref_levels[ref_levels > ref_levels.max() - 30] / 10)).mean())
     loud = (dec_levels >= ref_levels + 10) & (dec_levels >= speech - 10)
     talking = ref_levels > speech - 20
-    out = {"stoi": float(stoi(x, z, 8000, extended=False)), "estoi": float(stoi(x, z, 8000, extended=True)),
+    plain = float(stoi(x, z, 8000, extended=False))
+    np.random.seed(estoi_seed)
+    out = {"stoi": plain, "estoi": float(stoi(x, z, 8000, extended=True)),
            "pesq": None, "loud": 100 * float(loud.mean()), "loud_run": longest_run(loud),
            "silenced": 100 * float((np.abs(pcm).max(1) <= 2)[talking].mean())}
     if with_pesq:
@@ -331,13 +373,7 @@ def score(reference, decoded, with_pesq):
         out["pesq"] = float(np.mean([
             pesq(8000, np.rint(x[s:s + 64000]).astype(np.int16),
                  np.clip(np.rint(z[s:s + 64000]), -32768, 32767).astype(np.int16), "nb") for s in windows]))
-    repeated = [bool(f & (FLAG_REPEAT | FLAG_C0_UNCORRECTABLE)) for f in decoded["flags"]]
-    ref_repeated = [bool(f & (FLAG_REPEAT | FLAG_C0_UNCORRECTABLE)) for f in reference["flags"]]
-    wrong_c0 = [a[:12] != b[:12] for a, b in zip(decoded["bits"], reference["bits"])]
-    right = [a[:24] == b[:24] for a, b in zip(decoded["bits"], reference["bits"])]
-    count = len(repeated)
-    out["wrong_c0"] = 100 * sum(w and not r for w, r in zip(wrong_c0, repeated)) / count
-    out["right_repeated"] = 100 * sum(g and r and not q for g, r, q in zip(right, repeated, ref_repeated)) / count
+    out.update(frame_counts(reference, decoded))
     return out
 
 
@@ -366,7 +402,7 @@ def reference_decode(context, codec, recording, bits, hard, work):
     return result
 
 
-def score_received(context, codec, reference, cell_bits, cell_rel, hard, work, tag):
+def score_received(context, codec, reference, cell_bits, cell_rel, hard, work, tag, estoi_seed):
     import radio_links as rl
 
     import numpy as np
@@ -376,13 +412,12 @@ def score_received(context, codec, reference, cell_bits, cell_rel, hard, work, t
     decoded = {role: decode(context, role, codec, rows, work / f"{tag}-{role}", not hard)
                for role in ("baseline", "candidate")}
     rows.unlink()
-    out = {"baseline": score(reference, decoded["baseline"], not hard)}
+    out = {"baseline": score(reference, decoded["baseline"], not hard, estoi_seed)}
     same = (np.array_equal(decoded["baseline"]["pcm"], decoded["candidate"]["pcm"])
             and decoded["baseline"]["flags"] == decoded["candidate"]["flags"]
             and decoded["baseline"]["bits"] == decoded["candidate"]["bits"])
-    # Identical decodes share one score: extended STOI's sums can differ in their last bits between two
-    # computations on equal signals, and a tie must stay a tie.
-    out["candidate"] = dict(out["baseline"]) if same else score(reference, decoded["candidate"], not hard)
+    # Identical decodes share one score (the same seed would give the same; this saves the time).
+    out["candidate"] = dict(out["baseline"]) if same else score(reference, decoded["candidate"], not hard, estoi_seed)
     out["identical"] = same
     return out
 
@@ -393,7 +428,7 @@ def run_task(context, task):
     import radio_links as rl
 
     _, directory, codec, group, _ = rl.LINKS[task["link"]]
-    bits = load_bits(context, directory, task["recording"], frames_used(task["set"], task["recording"]))
+    bits = load_bits(context, directory, codec, task["recording"], frames_used(task["set"], task["recording"]))
     bits = bits[:len(bits) // group * group]
     work = context["work"] / f"{os.getpid()}"
     work.mkdir(exist_ok=True)
@@ -404,14 +439,15 @@ def run_task(context, task):
     if hard:
         received = rl.hard_channel(bits, task["sigma"], task["fading"], rng)
         cell_bits, _ = rl.frame_cells(received, np.zeros(bits.shape, np.uint8), context["cells"][codec])
-        scores = score_received(context, codec, reference, cell_bits, None, True, work, "hard")
+        scores = score_received(context, codec, reference, cell_bits, None, True, work, "hard", stream_seed(base))
         return [dict(base, bit_errors=100 * float((received != bits).mean()), **scores)]
     received, confidence = rl.transmit(task["link"], bits, task["snr"], DOPPLER_HZ * task["fading"], rng)
-    bit_errors = 100 * float((received != bits).mean())
+    link_errors = 100 * float((received != bits).mean())
     if task["set"] == "links":
         cell_bits, cell_rel = rl.frame_cells(received, confidence, context["cells"][codec])
-        scores = score_received(context, codec, reference, cell_bits, cell_rel, False, work, "links")
-        return [dict(base, bit_errors=bit_errors, **scores)]
+        scores = score_received(context, codec, reference, cell_bits, cell_rel, False, work, "links",
+                                stream_seed(base))
+        return [dict(base, bit_errors=link_errors, **scores)]
     records, state = [], rng.bit_generator.state
     cell_map = np.full(96, -1)
     cell_map[context["cells"][codec]] = np.arange(72)
@@ -419,8 +455,12 @@ def run_task(context, task):
         rng.bit_generator.state = state  # every kind edits the same reception with the same draws
         edited, edited_q = rl.edit_confidences(received, confidence, kind, codec, cell_map.reshape(4, 24), rng)
         cell_bits, cell_rel = rl.frame_cells(edited, edited_q, context["cells"][codec])
-        scores = score_received(context, codec, reference, cell_bits, cell_rel, False, work, "kinds")
-        records.append(dict(base, kind=kind, bit_errors=bit_errors, **scores))
+        record = dict(base, kind=kind)
+        scores = score_received(context, codec, reference, cell_bits, cell_rel, False, work, "kinds",
+                                stream_seed(record))
+        # bit_errors: what the decoder was given, after the edit; link_bit_errors: the link's own.
+        records.append(dict(record, bit_errors=100 * float((edited != bits).mean()), link_bit_errors=link_errors,
+                            **scores))
     return records
 
 
@@ -557,8 +597,14 @@ def markdown(results, rows, sets, meta):
     for record in results:
         groups.setdefault((record["set"], record["link"], record.get("kind"), record["condition"]), []).append(record)
     if "links" in sets or "hard-dstar" in sets:
-        lines += ["| Set | Link | Condition | Bit errors % | Baseline STOI ESTOI PESQ loud % silenced % | "
-                  "Candidate STOI ESTOI PESQ loud % silenced % | Wrong C0 played % | Right repeated % |",
+        lines += ["Per condition, means over the recordings. Bit errors: of the bits the decoders were given. "
+                  "Loud: frames 10 dB or more over the reference's and no more than 10 dB under its speech level. "
+                  "Silenced: speech frames (within 20 dB of the speech level) decoded with a peak of 2 or less. "
+                  "C0 wrong, played: frames neither repeated, reported C0-uncorrectable nor muted whose C0 word is "
+                  "not the reference's. Right, lost: frames whose two words are the reference's but repeated or "
+                  "reported C0-uncorrectable where the reference's are not. Each as baseline / candidate.", "",
+                  "| Set | Link | Condition | Bit errors % | Baseline STOI ESTOI PESQ loud % silenced % | "
+                  "Candidate STOI ESTOI PESQ loud % silenced % | C0 wrong, played % | Right, lost % |",
                   "|---|---|---|---|---|---|---|---|"]
         for (set_, link, kind, condition), records in groups.items():
             if kind is not None:
@@ -574,7 +620,8 @@ def markdown(results, rows, sets, meta):
                          f"{info[0]} | {info[1]} |")
         lines.append("")
     if "kinds" in sets:
-        lines += ["| Kind | Link | Baseline PESQ STOI | Candidate - baseline PESQ STOI |", "|---|---|---|---|"]
+        lines += ["Kinds: means over the four conditions and six recordings.", "",
+                  "| Kind | Link | Baseline PESQ STOI | Candidate - baseline PESQ STOI |", "|---|---|---|---|"]
         merged = {}
         for (set_, link, kind, condition), records in groups.items():
             if kind is not None:
@@ -585,6 +632,12 @@ def markdown(results, rows, sets, meta):
             delta = [None if a is None or b is None else a - b for a, b in zip(cand, base)]
             lines.append(f"| {kind} | {link} | {_cell(base[0], 2)} {_cell(base[1], 3)} | "
                          f"{_cell(delta[0], 3)} {_cell(delta[1], 4)} |")
+        lines.append("")
+    if meta.get("frames"):
+        lines += ["Frames per set and link: the links that send several frames a burst score whole bursts of "
+                  "each recording.", "", "| Set | Link | Read | Scored | Left out |", "|---|---|---|---|---|"]
+        lines += [f"| {r['set']} | {r['link']} | {r['frames_read']} | {r['frames_scored']} | {r['frames_left_out']} |"
+                  for r in meta["frames"]]
         lines.append("")
     lines += ["| Limit | Scope | Value | Bound | Status |", "|---|---|---|---|---|"]
     for row in rows:
@@ -606,6 +659,30 @@ def file_sha256(path):
 # Command line
 
 
+def package_versions():
+    """Installed versions of PACKAGES (importlib.metadata, Python 3.8 on; "unknown" before)."""
+    try:
+        from importlib import metadata
+    except ImportError:
+        return {module: "unknown" for module, _ in PACKAGES}
+    return {module: metadata.version(module) for module, _ in PACKAGES}
+
+
+def frames_scored(sets, material="development"):
+    """Per set and link: the frames read from the recordings and the frames scored, whole bursts of the
+    link's frames a burst (radio_links.LINKS) of each recording; the rest are left out."""
+    groups = {"dstar": 1, "4fsk2400-shared": 4, "4fsk4800-shared": 4, "4fsk4800-separate": 3, "dqpsk6000": 4}
+    links = {"links": STEADY_DB, "kinds": KIND_STEADY_DB, "hard-dstar": {"dstar": None}}
+    rows = []
+    for set_ in sets:
+        counts = [frames_used(set_, name) for _, name in recordings(set_, material)]
+        for link in links[set_]:
+            scored = sum(n // groups[link] * groups[link] for n in counts)
+            rows.append({"set": set_, "link": link, "frames_read": sum(counts), "frames_scored": scored,
+                         "frames_left_out": sum(counts) - scored})
+    return rows
+
+
 def missing_packages():
     return [name for module, name in PACKAGES if importlib.util.find_spec(module) is None]
 
@@ -613,13 +690,13 @@ def missing_packages():
 def vector_files(vectors, sets, material="development"):
     """The .bit files `sets` read from `material`, each with the frames the run takes from it; the held-out
     recordings are among them only for the final material."""
-    directories = {"dstar", "r33"} if {"links", "kinds"} & set(sets) else {"dstar"}
     needed = {}
     for set_ in sets:
-        for _, name in recordings(set_, material):
-            needed[name] = max(needed.get(name, 0), frames_used(set_, name))
-    return [(vectors / directory / f"{name}.bit", count) for directory in sorted(directories)
-            for name, count in needed.items()]
+        directories = ("dstar",) if set_ == "hard-dstar" else ("dstar", "r33")
+        for directory in directories:
+            for _, name in recordings(set_, material):
+                needed[(directory, name)] = max(needed.get((directory, name), 0), frames_used(set_, name))
+    return [(vectors / directory / f"{name}.bit", count) for (directory, name), count in sorted(needed.items())]
 
 
 def vector_problems(vectors, sets, material="development"):
@@ -725,7 +802,7 @@ def run(args):
         loaded = {role: check_library(evaluator, libdir, role) for role, libdir in libs.items()}
         reframer = (args.tools / "mbe_quality_reframe").resolve()
         context = {"vectors": args.vectors, "evaluator": evaluator, "libs": libs, "work": work,
-                   "cells": {codec: file_cells(reframer, codec, work) for codec in ("ambe2400", "ambe2450")}}
+                   "cells": {codec: sent_cells(reframer, codec, work) for codec in ("ambe2400", "ambe2450")}}
         tasks = plan(args.sets, args.material)
         results = []
         with ProcessPoolExecutor(args.jobs) as pool:
@@ -740,7 +817,8 @@ def run(args):
         "material": args.material,
         "libraries": {role: {"path": path, "sha256": file_sha256(path)} for role, path in loaded.items()},
         "evaluator_sha256": file_sha256(evaluator),
-        "packages": {module: importlib.metadata.version(module) for module, _ in PACKAGES},
+        "packages": package_versions(),
+        "frames": frames_scored(args.sets, args.material),
         "reference_data": retain_dataset(args.vectors.parent / "dvsi-manifest.json", args.out),
         "wall_seconds": round(time.monotonic() - started, 1),
     }

@@ -3,8 +3,9 @@
 # Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 """Simulated radio links for AMBE voice frames, at signal level.
 
-Each link sends the 72 channel bits of every frame (in the MSB-first order of a
-DVSI .bit file) over a modulated carrier at 48 kHz complex baseband, adds
+Each link sends the 72 channel bits of every frame, in the order it is given
+them (send_order(): D-STAR's air order; for rate 33 the order of the vocoder's
+channel bytes, not any air interface's interleaving), over a modulated carrier at 48 kHz complex baseband, adds
 Gaussian noise and, optionally, Rayleigh fading, and receives it the way a
 limiter-discriminator receiver does, so that bit errors come as a receiver
 sees them (FM clicks, fades). It returns the hard decisions and an 8-bit
@@ -24,6 +25,16 @@ Needs NumPy and SciPy.
 
 import numpy as np
 from scipy.signal import fftconvolve, firwin
+
+
+def send_order(codec):
+    """send_order(codec)[i]: the MSB-first bit of a DVSI 9-byte frame sent i-th. D-STAR sends each byte of its
+    DV data LSB first (mbe_encodeDStarDVData()), and DVSI's D-STAR files hold those bytes. Rate 33 has no air
+    order the library knows (each air interface interleaves the 72 bits its own way): the bits go in the
+    order of the vocoder's channel bytes, MSB first."""
+    if codec == "ambe2400":
+        return [(i & ~7) | (7 - (i & 7)) for i in range(72)]
+    return list(range(72))
 
 FS = 48000
 GUARD = 4
@@ -196,7 +207,8 @@ def transmit(link, bits, snr_db, doppler, rng):
 
 def hard_channel(bits, sigma, fading, rng):
     """The simple bit-level channel: antipodal symbols in Gaussian noise of standard deviation sigma, with
-    fading the noise divided by a 10 Hz Rayleigh envelope at 3,600 bit/s, floored at 0.05. Hard bits."""
+    fading the noise divided by a 10 Hz Rayleigh envelope running along the bits in the order given (3,600
+    bit/s, no gaps between frames), floored at 0.05. Hard bits."""
     if fading:
         t = np.arange(bits.size) / 3600
         gain = np.zeros(bits.size, complex)
@@ -209,13 +221,14 @@ def hard_channel(bits, sigma, fading, rng):
 
 
 def edit_confidences(hard, confidence, kind, codec, cell_bits, rng):
-    """`hard` and `confidence` edited to `kind`, a kind of confidence a caller may hand the decoder: "equal"
-    (all 255), "nearly equal" (one cell 254), "two levels 64/255", "four levels" (multiples of 85), "quarter
-    scale", "marks 0/255 at T" (erasure marks split at T), "parity bits missing", "N ms missing" (N of 5, 8,
-    12) or "12 ms faded, 1 to 5". cell_bits (4 x 24) holds the file bit of each frame cell,
-    -1 where none. A third of the frames, drawn first whatever the kind, take the damage of the last
-    five kinds: random bits without confidence on the parity cells of C0 and C1, or a stretch of 5, 8 or
-    12 ms of the frame's bits on the air, random with confidence 0 or 1 to 5."""
+    """`hard` and `confidence` (frames x 72, in the order the link sends them) edited to `kind`, a kind of
+    confidence a caller may hand the decoder: "equal" (all 255), "nearly equal" (one cell 254), "two levels
+    64/255", "four levels" (multiples of 85), "quarter scale", "marks 0/255 at T" (erasure marks split at
+    T), "parity bits missing", "N of 72 bits missing" (N of 18, 29, 43) or "43 of 72 bits faded, 1 to 5".
+    cell_bits (4 x 24) holds the bit index of each frame cell, -1 where none. A third of the frames, drawn
+    first whatever the kind, take the damage of the last five kinds: random bits without confidence on the
+    parity cells of C0 and C1, or N of the frame's 72 bits, consecutive in the order sent, random with
+    confidence 0 or 1 to 5."""
     hard, q = hard.copy(), confidence.astype(int)
     third = np.where(rng.random(len(q)) < 0.33)[0]
     if kind in ("equal", "nearly equal"):
@@ -235,8 +248,9 @@ def edit_confidences(hard, confidence, kind, codec, cell_bits, rng):
         parity = np.r_[cell_bits[0, 0:12], cell_bits[1, 0:11], extra].astype(int)
         q[np.ix_(third, parity)] = 0
         hard[np.ix_(third, parity)] = rng.integers(0, 2, (len(third), len(parity)))
-    elif kind in ("5 ms missing", "8 ms missing", "12 ms missing", "12 ms faded, 1 to 5"):
-        length = int(round(72 * float(kind.split()[0]) / 20))
+    elif kind in ("18 of 72 bits missing", "29 of 72 bits missing", "43 of 72 bits missing",
+                  "43 of 72 bits faded, 1 to 5"):
+        length = int(kind.split()[0])
         for k in third:
             start = rng.integers(0, 73 - length)
             hard[k, start:start + length] = rng.integers(0, 2, length)
@@ -247,8 +261,8 @@ def edit_confidences(hard, confidence, kind, codec, cell_bits, rng):
 
 
 def frame_cells(hard, confidence, cells):
-    """File-order bits and confidences (frames x 72) as frame cells (frames x 96): cells[n] is the cell of
-    file bit n; cells that hold no channel bit get bit 0, confidence 0."""
+    """Bits and confidences (frames x 72) as frame cells (frames x 96): cells[n] is the cell of bit n;
+    cells that hold no channel bit get bit 0, confidence 0."""
     bits, reliability = np.zeros((len(hard), 96), np.uint8), np.zeros((len(hard), 96), np.uint8)
     bits[:, cells] = hard
     reliability[:, cells] = confidence

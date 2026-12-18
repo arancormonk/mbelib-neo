@@ -44,9 +44,18 @@ def distribution(manifest):
 def safe_path(root, relative):
     path = PurePosixPath(relative)
     target = root / relative
-    if path.is_absolute() or ".." in path.parts or not target.resolve().is_relative_to(root.resolve()):
+    if path.is_absolute() or ".." in path.parts or not _inside(target.resolve(), root.resolve()):
         raise ValueError("Unsafe reference notice path")
     return target
+
+
+def _inside(path, root):
+    """Whether `path` lies in `root` (Path.is_relative_to() before Python 3.9)."""
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return True
 
 
 def carry_notices(root, manifest, presentation):

@@ -38,8 +38,18 @@ def trace_libraries(executable, libdir):
     LD_TRACE_LOADED_OBJECTS): the completed trace and its (name, path) rows."""
     environment = dict(os.environ, LD_LIBRARY_PATH=str(libdir), LD_TRACE_LOADED_OBJECTS="1")
     result = subprocess.run([str(executable)], env=environment, capture_output=True, text=True, check=False)
-    loaded = [match.groups() for line in result.stdout.splitlines() if (match := LOADER_ROW.fullmatch(line))]
+    matches = (LOADER_ROW.fullmatch(line) for line in result.stdout.splitlines())
+    loaded = [match.groups() for match in matches if match]
     return result, loaded
+
+
+def path_inside(path, root):
+    """Whether `path` lies in `root` (Path.is_relative_to() before Python 3.9)."""
+    try:
+        Path(path).relative_to(root)
+    except ValueError:
+        return False
+    return True
 
 
 def digest(path):
@@ -87,7 +97,7 @@ def artifact_path(run_dir, relative):
         raise ValueError(f"artifact path traversal: {relative!r}")
     root = Path(run_dir).resolve()
     path = (root / relative).resolve()
-    if not path.is_relative_to(root) or not path.is_file():
+    if not path_inside(path, root) or not path.is_file():
         raise ValueError(f"missing or outside-run artifact: {relative!r}")
     return path
 

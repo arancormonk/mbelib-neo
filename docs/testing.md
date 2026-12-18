@@ -2968,7 +2968,18 @@ every run, failed or not.
   pinned in the tool (`FRAMES_USED`), and a file with fewer frames than the run
   reads from it, in `dstar/` or `r33/`, stops the run as a truncated download.
   File bits reach frame cells by the importer's own mapping
-  (`mbe_quality_reframe --from-dvsi`, one bit at a time).
+  (`mbe_quality_reframe --from-dvsi`, one bit at a time). The links that send
+  three or four frames a burst score whole bursts of each recording and leave
+  the rest out: the four-frame links score 28,748 of the 28,767 frames, the
+  three-frame link 28,761; the report gives the frames read, scored and left out
+  per set and link.
+- Order on the air: D-STAR's bits are sent as D-STAR sends its DV data, each of
+  the nine bytes LSB first (`mbe_encodeDStarDVData()`; DVSI's D-STAR files hold
+  those bytes, which the importer reads through `mbe_decodeDStarDVData()`), in
+  the GMSK link, the hard-decision channel and the kinds that damage
+  consecutive bits. Rate 33 has no air order the library knows, since each air
+  interface interleaves the 72 bits its own way: its bits go in the order of the
+  vocoder's channel bytes, not any air interface's interleaving.
 - Held-out material: as the scoreboard's `final` partition, `irstia` and `mark`
   are scored once per change set (`--material final`; the default,
   `--material development`, never reads them) and never used for tuning. They
@@ -2997,11 +3008,13 @@ every run, failed or not.
   all equal; one cell at 254; two levels 64/255; multiples of 85; a quarter of
   the scale; erasure marks 0/255 split at 128, 180 and 200; the parity cells of
   both Golay words without confidence and with random bits in a third of the
-  frames; 5, 8 and 12 ms of a frame missing (confidence 0, random bits) or 12 ms
-  faded to confidences 1 to 5, in a third of the frames.
+  frames; 18, 29 and 43 of a frame's 72 bits missing (confidence 0, random
+  bits) or 43 faded to confidences 1 to 5, consecutive in the order sent, in a
+  third of the frames. These are counts of bits, not times: 43 bits last 8.96 ms
+  on the D-STAR link and 3.58 ms at 6,000 symbols/s.
 - Hard-decision D-STAR: antipodal bits in Gaussian noise (and noise divided by a
-  10 Hz Rayleigh envelope floored at 0.05), eleven noise levels, decoded from
-  hard rows.
+  10 Hz Rayleigh envelope floored at 0.05, running along the bits in air order
+  at 3,600 bit/s), eleven noise levels, decoded from hard rows.
 - Decoding: `mbe_quality_eval` from `--tools` with `--soft8` (hard rows for
   hard-decision D-STAR), `--params` and `--seed 1`, run once against each
   library through `LD_LIBRARY_PATH`; the loader's choice is traced first and a
@@ -3015,8 +3028,15 @@ every run, failed or not.
   frame and within 10 dB of its speech level or over it (speech level: the mean
   power of the reference frames within 30 dB of its loudest), and their longest
   run; speech frames silenced (within 20 dB of the speech level in the
-  reference, decoded peak at most 2). For information: frames played with a
-  wrong C0 word, and frames with both Golay words right that are repeated.
+  reference, decoded peak at most 2). Extended STOI (pystoi) perturbs its
+  normalisation with NumPy's global generator; the tool seeds it before every
+  call from the stream's identity, the same seed for both libraries' scores of
+  a stream, so a run repeats exactly (plain STOI and PESQ draw nothing). For
+  information: frames played (neither repeated, reported C0-uncorrectable nor
+  muted) with a C0 word other than the reference's; frames whose two Golay words
+  are the reference's but that are repeated or reported C0-uncorrectable where
+  the reference's are not; and the bit error rate of what the decoders were
+  given (for the kinds set after the edit, with the link's own rate beside it).
 
 A run states what the candidate claims, and the claim picks the limits:
 
@@ -3060,7 +3080,8 @@ cmake --build build/link-baseline -j
   --out build/quality/link-gates --claim no-regression --jobs 20
 ```
 
-`--sets links,kinds,hard-dstar` picks sets (all by default). The tool runs on
+`--sets links,kinds,hard-dstar` picks sets (all by default; links and kinds
+for `--material final`). The tool runs on
 Linux only. A whole run (1,860 streams, 3,720 paired decodes) took about five
 and a half minutes with `--jobs 20` on a 16-core desktop with other builds
 running.
