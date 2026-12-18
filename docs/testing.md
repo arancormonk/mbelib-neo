@@ -2198,14 +2198,15 @@ unreachable checks.
 The damaged-frame change ([DVSI
 parity](dvsi-parity.md#december-2026-damaged-frames-with-soft-decisions)) decodes C0, and D-STAR's C1,
 over 24 cells, judges every soft frame its decode changed, and returns the search's seed without
-building the cost tables when no other code word can cost less: any other word differs from the seed
-in at least the book's minimum distance d (7, 3, 3 and 8 for the four books), so when the seed costs
-no more than the d - |S| least weights of the cells it keeps (S the cells where it differs from the
-received word) it is the answer, and it wins every tie. Measured as user-space instructions per frame
-(`perf stat -e instructions:u`, the program's start-up subtracted) of a program outside the repository
-that calls the public API on 1,275 frames with each class's damage added to clean frames, portable
-Release builds (`-DCMAKE_BUILD_TYPE=Release -DMBELIB_ENABLE_NATIVE=OFF`) of the library before the
-change (`2c67e24`) and with it: the channel decode (`mbe_decodeAmbe3600x2400Frame()` and
+building the cost tables when no other code word can cost less (the bound in the soft ECC paragraph
+above: the seed is the answer when it costs no more than the d - s least weights of the cells it
+keeps). That test is decided first by a quick accept (d - s times the least kept weight); failing
+that, the d - s least kept weights are selected by value, bit by bit from the top, the same work for
+any order of the weights. Measured as user-space instructions per frame (`perf stat -e
+instructions:u`, the program's start-up subtracted) of a program outside the repository that calls the
+public API on 1,275 frames with each class's damage added to clean frames, portable Release builds
+(`-DCMAKE_BUILD_TYPE=Release -DMBELIB_ENABLE_NATIVE=OFF`) of the library before the change (`2c67e24`)
+and with it: the channel decode (`mbe_decodeAmbe3600x2400Frame()` and
 `mbe_decodeAmbe3600x2450Frame()` or their soft twins) and the whole frame
 (`mbe_processAmbe3600x2400Framef()` and `mbe_processAmbe3600x2450Framef()` or their soft twins, decode
 and synthesis), before → after, the whole frame's change in brackets. "Weak" cells carry a confidence
@@ -2213,31 +2214,34 @@ under 64, "varied" ones 96 to 255.
 
 | Frames | D-STAR, decode | D-STAR, whole frame | AMBE 3600x2450, decode | AMBE 3600x2450, whole frame |
 |---|---:|---:|---:|---:|
-| intact, full confidence | 4,401 → 3,567 | 131,640 → 130,815 (-0.6%) | 3,663 → 3,979 | 154,432 → 154,739 (+0.2%) |
-| intact, varied confidence | 4,401 → 3,567 | 131,640 → 130,815 (-0.6%) | 3,663 → 3,979 | 154,433 → 154,739 (+0.2%) |
-| C0: one weak data cell flipped | 7,714 → 6,150 | 134,952 → 133,398 (-1.2%) | 6,975 → 6,549 | 157,745 → 157,315 (-0.3%) |
-| C1: one weak cell flipped | 7,662 → 6,133 | 134,900 → 133,381 (-1.1%) | 6,923 → 6,523 | 157,686 → 157,282 (-0.3%) |
-| C0 and C1: one weak cell each | 10,973 → 6,450 | 138,211 → 133,698 (-3.3%) | 10,234 → 6,839 | 161,004 → 157,599 (-2.1%) |
-| C0 parity cell flipped, weak | 4,405 → 6,118 | 131,644 → 133,366 (+1.3%) | 3,665 → 6,517 | 154,434 → 157,276 (+1.8%) |
-| fr[2][10] flipped, weak (D-STAR: C1's parity cell) | 4,401 → 6,118 | 131,640 → 133,366 (+1.3%) | 3,663 → 3,979 | 154,433 → 154,746 (+0.2%) |
-| 3 + 2 cells flipped, varied confidence | 11,660 → 6,446 | 138,919 → 133,716 (-3.7%) | 10,921 → 6,836 | 161,706 → 157,619 (-2.5%) |
-| 5% random errors, channel-like confidences | 9,667 → 6,548 | 143,761 → 140,394 (-2.3%) | 8,951 → 6,964 | 160,428 → 158,402 (-1.3%) |
-| 10% random errors, channel-like confidences | 13,201 → 10,341 | 152,605 → 150,070 (-1.7%) | 12,507 → 10,432 | 164,805 → 162,149 (-1.6%) |
-| hard input, intact | 1,899 → 1,868 | 129,144 → 129,123 (-0.0%) | 1,956 → 1,925 | 152,725 → 152,684 (-0.0%) |
-| hard input, one error in each word | 1,899 → 1,917 | 129,167 → 129,195 (+0.0%) | 1,956 → 1,974 | 152,744 → 152,765 (+0.0%) |
-| hard input, 5% random errors | 1,899 → 1,901 | 135,604 → 135,467 (-0.1%) | 1,956 → 1,959 | 153,295 → 153,301 (+0.0%) |
+| intact, full confidence | 4,401 → 3,561 | 131,640 → 130,809 (-0.6%) | 3,663 → 3,977 | 154,432 → 154,744 (+0.2%) |
+| intact, varied confidence | 4,401 → 3,561 | 131,640 → 130,810 (-0.6%) | 3,663 → 3,977 | 154,433 → 154,744 (+0.2%) |
+| C0: one weak data cell flipped | 7,714 → 6,143 | 134,952 → 133,392 (-1.2%) | 6,975 → 6,546 | 157,745 → 157,306 (-0.3%) |
+| C1: one weak cell flipped | 7,662 → 6,126 | 134,900 → 133,375 (-1.1%) | 6,923 → 6,520 | 157,686 → 157,279 (-0.3%) |
+| C0 and C1: one weak cell each | 10,973 → 6,442 | 138,211 → 133,690 (-3.3%) | 10,234 → 6,835 | 161,004 → 157,602 (-2.1%) |
+| C0 parity cell flipped, weak | 4,405 → 6,111 | 131,644 → 133,360 (+1.3%) | 3,665 → 6,514 | 154,434 → 157,274 (+1.8%) |
+| fr[2][10] flipped, weak (D-STAR: C1's parity cell) | 4,401 → 6,111 | 131,640 → 133,360 (+1.3%) | 3,663 → 3,977 | 154,433 → 154,738 (+0.2%) |
+| C0: four cells flipped, all confidences equal | 26,138 → 6,481 | not compared | 25,436 → 6,874 | not compared |
+| 3 + 2 cells flipped, varied confidence | 11,660 → 6,438 | 138,919 → 133,708 (-3.8%) | 10,921 → 6,832 | 161,706 → 157,622 (-2.5%) |
+| 5% random errors, channel-like confidences | 9,667 → 6,541 | 143,761 → 140,386 (-2.3%) | 8,951 → 6,959 | 160,428 → 158,396 (-1.3%) |
+| 10% random errors, channel-like confidences | 13,201 → 10,321 | 152,605 → 150,051 (-1.7%) | 12,507 → 10,413 | 164,805 → 162,124 (-1.6%) |
+| hard input, intact | 1,899 → 1,868 | 129,144 → 129,124 (0.0%) | 1,956 → 1,925 | 152,725 → 152,685 (0.0%) |
+| hard input, one error in each word | 1,899 → 1,917 | 129,167 → 129,196 (0.0%) | 1,956 → 1,974 | 152,744 → 152,759 (0.0%) |
+| hard input, 5% random errors | 1,899 → 1,901 | 135,604 → 135,468 (-0.1%) | 1,956 → 1,959 | 153,295 → 153,295 (0.0%) |
 
 Hard-decision input stays within a few tens of instructions of about 1,900 in the channel decode. An
 intact D-STAR soft frame costs less than before (the check of C0's hard decisions is gone), an intact
-rate-33 one 316 instructions more. A frame whose only damage is a parity cell costs about 1,700
-(D-STAR) and 2,850 (rate 33) instructions more than before, 1.3% and 1.8% of a whole frame: of a
-damaged frame's cost over an intact one, about 2,300 instructions are the lost-frame verdict and about
-260 the early return; a word that goes on to the full search pays 400 to 500 more for the bound. Every
-other damaged class costs less than before (rate 33's flipped `fr[2][10]` is a parameter bit there,
-outside the code words, and costs as an intact frame). Four C0 cells flipped at equal confidences is
-left out: before the change every such frame was lost and repeated a silent model, and now those whose
-word is right play, so the whole frames are not like for like (D-STAR's decode alone 26,138 → 6,489
-instructions).
+rate-33 one 314 instructions more. A frame whose only damage is a parity cell costs about 1,700
+(D-STAR) and 2,850 (rate 33) instructions more than before, 1.3% and 1.8% of a whole frame: most of it
+is the lost-frame verdict, about 2,300 instructions, and the bound on one word costs about 260 when
+the quick accept decides it and about 480 with the AVX2 kernel or about 800 with SSE2 or in the scalar
+build when the selection is needed, whatever the order of its weights; a word that goes on to the full
+search pays at most that for the bound. Every other damaged class costs less than before (rate 33's
+flipped `fr[2][10]` is a parameter bit there, outside the code words, and costs as an intact frame).
+For four C0 cells flipped at equal confidences only the decodes are compared: the series changed which
+of those frames play (D-STAR now plays those whose word is right, three errors and the parity cell,
+which it used to lose; rate 33 at full confidence still repeats every one on its C0 count), so the
+whole frames are not like for like.
 
 ## TETRA Conformance
 
