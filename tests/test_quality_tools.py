@@ -206,24 +206,82 @@ def verify_waveform(evaluator, root):
     assert metrics["waveform_corr"] is None, metrics
 
 
+def encoded_soft_rows(reframer, codec, root, count):
+    """Rows of `count` clean frames from the reframer's parameter-bit path (voice
+    frames, b0 below 64), as literal binary digits and as fully confident soft
+    values (0 and f, one hex digit per frame cell in the same order)."""
+    parameters, frames = root / f"{codec}_soft_bits.txt", root / f"{codec}_soft_frames.txt"
+    state, rows = 0x5EED2530, []
+    for _ in range(count):
+        bits = []
+        for _ in range(49):
+            state ^= (state << 13) & 0xFFFFFFFF
+            state ^= state >> 17
+            state ^= (state << 5) & 0xFFFFFFFF
+            bits.append(state & 1)
+        bits[0] = 0
+        rows.append("".join(map(str, bits)))
+    parameters.write_text("".join(row + "\n" for row in rows))
+    run(reframer, "--codec", codec, "--in", parameters, "--out", frames)
+    hard = frames.read_text().splitlines()
+    assert len(hard) == count and all(len(row) == 96 for row in hard), codec
+    return hard, [row.replace("1", "f") for row in hard]
+
+
 def verify_soft_decode(evaluator, reframer, root):
-    """Fully confident soft values decode as their hard decisions; --soft is explicit."""
+    """Fully confident soft values decode as their hard decisions where nothing
+    tells the decoders apart: IMBE's arbitrary channel frames, and the AMBE
+    codecs' clean encoded frames. A damaged AMBE frame is the intended
+    difference: three full flips in each of C0 and C1 contradict too much of
+    what was received for the soft decoders, which play it as a lost frame
+    (#253), while the hard decoders correct it and play it. --soft is
+    explicit."""
     hard = root / "dam_e1_hd.bit"
     soft = root / "dam_e1_sd.bit"
     hard_rows, soft_rows = root / "hard.txt", root / "soft.txt"
     hard_wav, soft_wav = root / "hard.wav", root / "soft.wav"
+    hard_params, soft_params = root / "hard.jsonl", root / "soft.jsonl"
     for codec, size in (("imbe7200", 18), ("ambe2450", 9), ("ambe2400", 9)):
-        channel = bytes((37 * i + 11) % 256 for i in range(size * 4))
-        hard.write_bytes(channel)
-        # Each hard bit (MSB first) as the soft value 0 or 15, two per byte.
-        bits = [(byte >> (7 - k)) & 1 for byte in channel for k in range(8)]
-        soft.write_bytes(bytes(((15 * bits[i]) << 4) | (15 * bits[i + 1]) for i in range(0, len(bits), 2)))
-        run(reframer, "--codec", codec, "--from-dvsi", hard, "--out", hard_rows)
-        run(reframer, "--codec", codec, "--from-dvsi", soft, "--out", soft_rows)
+        if codec == "imbe7200":
+            channel = bytes((37 * i + 11) % 256 for i in range(size * 4))
+            hard.write_bytes(channel)
+            # Each hard bit (MSB first) as the soft value 0 or 15, two per byte.
+            bits = [(byte >> (7 - k)) & 1 for byte in channel for k in range(8)]
+            soft.write_bytes(bytes(((15 * bits[i]) << 4) | (15 * bits[i + 1]) for i in range(0, len(bits), 2)))
+            run(reframer, "--codec", codec, "--from-dvsi", hard, "--out", hard_rows)
+            run(reframer, "--codec", codec, "--from-dvsi", soft, "--out", soft_rows)
+        else:
+            clean_hard, clean_soft = encoded_soft_rows(reframer, codec, root, 8)
+            hard_rows.write_text("".join(row + "\n" for row in clean_hard))
+            soft_rows.write_text("".join(row + "\n" for row in clean_soft))
         run(evaluator, "--codec", codec, "--frames", hard_rows, "--out", hard_wav)
         run(evaluator, "--codec", codec, "--frames", soft_rows, "--out", soft_wav, "--soft")
         assert soft_wav.read_bytes() == hard_wav.read_bytes(), codec
         private_output(soft_wav)
+        if codec != "imbe7200":
+            # Frame 3 with C0 cells 13, 17 and 21 and C1 cells 3, 10 and 17
+            # (row cells 26, 33 and 40) flipped: the hard decode corrects six
+            # errors and plays the frame, the soft decode rejects it (0x0800)
+            # and repeats the frame before it (0x0040).
+            damaged_hard, damaged_soft = list(clean_hard), list(clean_soft)
+            for rows, one, zero in ((damaged_hard, "1", "0"), (damaged_soft, "f", "0")):
+                cells = list(rows[3])
+                for k in (13, 17, 21, 26, 33, 40):
+                    cells[k] = zero if cells[k] == one else one
+                rows[3] = "".join(cells)
+            hard_rows.write_text("".join(row + "\n" for row in damaged_hard))
+            soft_rows.write_text("".join(row + "\n" for row in damaged_soft))
+            run(evaluator, "--codec", codec, "--frames", hard_rows, "--out", hard_wav, "--params", hard_params)
+            run(evaluator, "--codec", codec, "--frames", soft_rows, "--out", soft_wav, "--params", soft_params, "--soft")
+            hard_records = [json.loads(line) for line in hard_params.read_text().splitlines()]
+            soft_records = [json.loads(line) for line in soft_params.read_text().splitlines()]
+            assert [r["errors"] for r in hard_records][3] == 6, hard_records[3]
+            assert hard_records[3]["flags"] & 0x0840 == 0, hard_records[3]
+            assert soft_records[3]["flags"] & 0x0840 == 0x0840, soft_records[3]
+            assert all(r["flags"] & 0x0840 == 0 for f, r in enumerate(soft_records) if f != 3), soft_records
+            hard_pcm, soft_pcm = hard_wav.read_bytes()[44:], soft_wav.read_bytes()[44:]
+            assert soft_pcm[: 2 * 160 * 3] == hard_pcm[: 2 * 160 * 3], codec
+            assert soft_pcm[2 * 160 * 3 : 2 * 160 * 4] != hard_pcm[2 * 160 * 3 : 2 * 160 * 4], codec
         # Soft rows need --soft, and --soft needs channel frames of hex digits.
         result = run(evaluator, "--codec", codec, "--frames", soft_rows, "--out", soft_wav, success=False)
         assert b"binary digits" in result.stderr

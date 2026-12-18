@@ -205,6 +205,92 @@ ambe_soft_c1(const mbe_soft_bit fr[4][24], int c1_parity, struct mbe_ambe_soft_w
     w->decoded[1] = c1_parity ? mbe_golay2412_soft(cells) : ambe_golay23_soft_word(cells + 1);
 }
 
+/* The number of set bits of a cell mask. */
+static int
+ambe_soft_cell_count(uint32_t mask) {
+    int n = 0;
+    while (mask != 0u) {
+        mask &= mask - 1u;
+        n++;
+    }
+    return n;
+}
+
+/* The cells of word `k` that carry a confidence (reliability above 0). */
+static uint32_t
+ambe_soft_confident_cells(const struct mbe_ambe_soft_words* w, int k) {
+    uint32_t mask = 0;
+    for (int i = 0; i < 24; i++) {
+        mask |= (uint32_t)(w->reliability[k][i] != 0u) << i;
+    }
+    return mask & w->cells[k];
+}
+
+/* The 12th largest reliability of the two words' cells together: the largest
+ * value t that at least 12 cells reach, found bit by bit from the top. */
+static uint32_t
+ambe_soft_twelfth_reliability(const struct mbe_ambe_soft_words* w) {
+    uint32_t r = 0;
+    for (int b = 7; b >= 0; b--) {
+        const uint32_t t = r | (1u << b);
+        int n = 0;
+        for (int k = 0; k < 2; k++) {
+            for (int i = 0; i < 24; i++) {
+                n += w->reliability[k][i] >= t;
+            }
+        }
+        if (n >= 12) {
+            r = t;
+        }
+    }
+    return r;
+}
+
+/* Word `k`'s distance from what was received, in the scale `rr`: over its
+ * judged cells, (rr - r)^2 where the decode kept the received bit and
+ * (rr + r)^2 where it changed it, r the cell's reliability capped at rr. At
+ * most 24 * 510^2. */
+static uint32_t
+ambe_soft_distance(const struct mbe_ambe_soft_words* w, int k, uint32_t judged, uint32_t changed, uint32_t rr) {
+    uint32_t a = 0;
+    for (int i = 0; i < 24; i++) {
+        if ((judged >> i) & 1u) {
+            const uint32_t c = w->reliability[k][i];
+            const uint32_t r = c < rr ? c : rr;
+            const uint32_t z = ((changed >> i) & 1u) ? rr + r : rr - r;
+            a += z * z;
+        }
+    }
+    return a;
+}
+
+/*
+ * Whether a frame whose decode changed at least one cell contradicts too much
+ * of what was received to be trusted (docs/dvsi-parity.md, "December 2026:
+ * damaged frames with soft decisions"). The cells that carry a confidence are
+ * judged; where C0 or C1 has fewer than 12 of them (a word of 12 data bits
+ * cannot be known from fewer), every cell is, all alike, as hard decisions
+ * are: lost when 2 k0 + k1 > 8, k the changed cells. Otherwise, with R the
+ * 12th largest reliability of the frame, lost when a judged cell changed and
+ * 2 A0 + A1 > 33 R^2 (8.25 full contradictions, C0's counted twice). Integers
+ * only: the sums stay below 2^25.
+ */
+static int
+ambe_soft_frame_lost(const struct mbe_ambe_soft_words* w, uint32_t changed0, uint32_t changed1) {
+    const uint32_t judged0 = ambe_soft_confident_cells(w, 0);
+    const uint32_t judged1 = ambe_soft_confident_cells(w, 1);
+    if (ambe_soft_cell_count(judged0) < 12 || ambe_soft_cell_count(judged1) < 12) {
+        return (2 * ambe_soft_cell_count(changed0)) + ambe_soft_cell_count(changed1) > 8;
+    }
+    if (((changed0 & judged0) | (changed1 & judged1)) == 0u) {
+        return 0;
+    }
+    const uint32_t rr = ambe_soft_twelfth_reliability(w);
+    const uint32_t a0 = ambe_soft_distance(w, 0, judged0, changed0, rr);
+    const uint32_t a1 = ambe_soft_distance(w, 1, judged1, changed1, rr);
+    return (2u * a0) + a1 > 33u * rr * rr;
+}
+
 void
 mbe_eccAmbe3600SoftFrame_common(const mbe_soft_bit fr[4][24], int c1_parity, char out49[49],
                                 struct mbe_ambe_soft_words* words) {
@@ -212,6 +298,10 @@ mbe_eccAmbe3600SoftFrame_common(const mbe_soft_bit fr[4][24], int c1_parity, cha
     ambe_soft_c1(fr, c1_parity, words);
     words->errors[0] = ambe_soft_word_errors(words, 0);
     words->errors[1] = ambe_soft_word_errors(words, 1);
+    /* An intact frame is never lost; only a damaged one is judged. */
+    const uint32_t changed0 = (words->received[0] ^ words->decoded[0]) & words->cells[0];
+    const uint32_t changed1 = (words->received[1] ^ words->decoded[1]) & words->cells[1];
+    words->lost = (changed0 | changed1) != 0u && ambe_soft_frame_lost(words, changed0, changed1);
     /* The two words' data (cells 23 to 12, MSB first), then C2 and C3 as
      * received; out49[24] is fr[2][10] as received in both codecs. */
     for (int i = 0; i < 12; i++) {

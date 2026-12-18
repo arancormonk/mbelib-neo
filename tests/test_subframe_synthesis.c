@@ -11627,7 +11627,9 @@ test_late_pulse_uncorrectable_c0(void) {
  * uncorrectable before the handoff), 34, 117, two lost frames (b0 125) and 34,
  * its frames built as received (mbe_encodeAmbe3600x2400Frame()), decoded by
  * mbe_decodeAmbe3600x2400Frame() and by mbe_decodeAmbe3600x2400SoftFrame()
- * (every bit at full reliability), the bits and the populated result handed
+ * (every bit at full reliability; the soft decoder trusts the damaged frame,
+ * four changed cells of C0 alone, 2 * 4 + 0 not above 8, and it plays as the
+ * voice frame recovered), the bits and the populated result handed
  * to mbe_processAmbe2400Dataf() and to mbe_processAmbe2400Data(): each staged
  * float frame equals the one-call path's (mbe_processAmbe3600x2400Framef(),
  * ...SoftFramef()) bit for bit, with the same returned flags and the same
@@ -11689,9 +11691,15 @@ test_late_pulse_staged_decode(void) {
             assert(status_one >= 0 && status_decode >= 0);
             (void)status_one;
             (void)status_decode;
-            /* The staged result carries what the decoder found: the C0 loss
-             * that makes the frame a repeat, which the bits alone do not say. */
-            assert(((r_staged.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u) == (b0s[f] < 0));
+            /* The staged result carries what the decoder found: the hard
+             * decoder's C0 loss that makes the frame a repeat, which the bits
+             * alone do not say. The soft decoder sets neither that flag nor
+             * its own verdict's: the frame's four full-confidence changes in
+             * C0 are trusted. */
+            const int lost = b0s[f] < 0 && !soft;
+            assert(((r_staged.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u) == lost);
+            assert((r_staged.flags & MBE_PROCESS_FLAG_SOFT_REJECTED) == 0u);
+            assert(b0s[f] >= 0 || r_staged.c0_errors == 4);
             r_short = r_staged;
             const int status_f =
                 mbe_processAmbe2400Dataf(out_staged, &r_staged, d_staged, &staged[0], &staged[1], &staged[2]);
@@ -11701,7 +11709,7 @@ test_late_pulse_staged_decode(void) {
             (void)status_s;
             assert(same_bits(out_one, out_staged, 160));
             assert(r_staged.flags == r_one.flags && r_short.flags == r_one.flags);
-            assert(((r_one.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == (b0s[f] < 0 || b0s[f] == 125));
+            assert(((r_one.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == (lost || b0s[f] == 125));
             for (int i = 0; i < 3; ++i) {
                 assert(same_stream_state(&one[i], &staged[i]) && same_stream_state(&staged[i], &shorts[i]));
             }

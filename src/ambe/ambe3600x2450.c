@@ -1155,7 +1155,10 @@ mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[
 
     memcpy(fr, ambe_fr, sizeof(fr));
     /* C0 is an extended Golay (24,12) word; C1 has no parity cell here, as
-     * fr[2][10] is a parameter bit (part of b5). */
+     * fr[2][10] is a parameter bit (part of b5). A frame whose words
+     * contradict too much of what was received plays as a lost frame
+     * (MBE_PROCESS_FLAG_SOFT_REJECTED; docs/dvsi-parity.md, "December 2026:
+     * damaged frames with soft decisions"). */
     struct mbe_ambe_soft_words words;
     mbe_eccAmbe3600SoftFrame_common((const mbe_soft_bit(*)[24])fr, 0, ambe_d, &words);
     c0_errors = words.errors[0];
@@ -1165,7 +1168,8 @@ mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[
         result->c0_errors = c0_errors;
         result->protected_errors = protected_errors;
         result->total_errors = c0_errors + protected_errors;
-        result->flags = MBE_PROCESS_FLAG_SOFT_INPUT | MBE_PROCESS_FLAG_C0_VALID;
+        result->flags = MBE_PROCESS_FLAG_SOFT_INPUT | MBE_PROCESS_FLAG_C0_VALID
+                        | (words.lost ? MBE_PROCESS_FLAG_SOFT_REJECTED : 0u);
     }
     return c0_errors + protected_errors;
 }
@@ -1948,8 +1952,12 @@ mbe_processAmbe2450Dataf_internal(float* aout_buf, mbe_process_result* result, c
     struct mbe_ambe2450_highpass highpass;
     mbe_ambe2450_highpass_read(prev_mp_enhanced, &highpass);
 
-    /* 5.6: the repeat criteria apply to every frame type, before classification. */
-    if (ambe2450_repeat_required(bits, total_errors, c0_errors, c0_errors_valid)) {
+    /* A frame the soft decoder did not trust plays as a lost frame, whatever
+     * its bits read as and whatever its counts (docs/dvsi-parity.md, "December
+     * 2026: damaged frames with soft decisions"). 5.6: the repeat criteria
+     * apply to every frame type, before classification. */
+    const int soft_rejected = result && (result->flags & MBE_PROCESS_FLAG_SOFT_REJECTED) != 0u;
+    if (soft_rejected || ambe2450_repeat_required(bits, total_errors, c0_errors, c0_errors_valid)) {
         kind = AMBE2450_FRAME_REJECTED;
     } else {
         kind = mbe_decodeAmbe2450ParmsInternal(bits, cur_mp, prev_mp);

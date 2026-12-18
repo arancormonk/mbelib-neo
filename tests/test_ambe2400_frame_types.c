@@ -2147,11 +2147,15 @@ next_combination(int* idx, int k, int n) {
 }
 
 /*
- * The frame decoders flag every C0 error pattern of weight 4, which the
+ * The hard frame decoder flags every C0 error pattern of weight 4, which the
  * extended Golay (24,12) code detects, as uncorrectable, and none of weight 1
- * to 3, the soft decoder from its hard decisions; the error count is the
- * pattern's weight, parity bits included (DVSI's AMBE-3000 plays exactly the
- * weight-4 frames as lost, #155).
+ * to 3; the error count is the pattern's weight, parity bits included (DVSI's
+ * AMBE-3000 plays exactly the weight-4 frames as lost, #155). The soft decoder
+ * never sets that flag: at full reliability it judges the frame by its changed
+ * cells, lost when 2 k0 + k1 > 8 (#253), so no pattern of weight 1 to 3 is
+ * lost, and one of weight 4 is lost exactly where C1 changes too (which takes
+ * another C0 word than the one sent: C1 then descrambles with another
+ * sequence, which may still leave a code word).
  */
 static void
 test_c0_uncorrectable_detection(void) {
@@ -2160,7 +2164,7 @@ test_c0_uncorrectable_detection(void) {
     air_frame(voice[2], fr);
     mbe_process_result r;
     assert_status(mbe_decodeAmbe3600x2400Frame((const char (*)[24])fr, clean_d, &r), 0);
-    int flagged[5] = {0, 0, 0, 0, 0}, patterns[5] = {0, 0, 0, 0, 0};
+    int flagged[5] = {0, 0, 0, 0, 0}, patterns[5] = {0, 0, 0, 0, 0}, soft_lost[5] = {0, 0, 0, 0, 0};
     for (int w = 1; w <= 4; ++w) {
         int idx[4] = {0, 1, 2, 3};
         do {
@@ -2179,13 +2183,21 @@ test_c0_uncorrectable_detection(void) {
             mbe_soft_bit soft[4][24];
             soft_frame((const char (*)[24])bad, soft);
             assert_status_ok(mbe_decodeAmbe3600x2400SoftFrame((const mbe_soft_bit(*)[24])soft, d, &r));
-            assert(((r.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u) == is_flagged);
+            assert((r.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) == 0u);
+            assert(r.c0_errors == w);
+            const int rejected = (r.flags & MBE_PROCESS_FLAG_SOFT_REJECTED) != 0u;
+            assert(rejected == ((2 * w) + r.protected_errors > 8));
+            /* A C0 word chosen right leaves C1 as sent. */
+            assert(!rejected || memcmp(d, clean_d, 12) != 0);
             flagged[w] += is_flagged;
+            soft_lost[w] += rejected;
             ++patterns[w];
         } while (next_combination(idx, w, 24));
     }
     assert(patterns[1] == 24 && patterns[2] == 276 && patterns[3] == 2024 && patterns[4] == 10626);
     assert(flagged[4] == 10626);
+    assert(soft_lost[1] == 0 && soft_lost[2] == 0 && soft_lost[3] == 0 && soft_lost[4] > 0);
+    printf("C0: %d of 10626 weight-4 patterns lost with soft decisions\n", soft_lost[4]);
     puts("C0: every weight-4 error pattern, and none lighter, is uncorrectable");
 }
 
@@ -2207,7 +2219,8 @@ air_stream(const char voice[NVOICE][49], const char third[4][24], char frames[NV
  * frame's own decode, as on DVSI's AMBE-3000, where the frames after it differ
  * from LOST_FRAME's (#155). The staged decode passes the flag on to the
  * parameter-bit API, and fully reliable soft decisions decode as hard ones,
- * counting D-STAR's C1 parity cell as well.
+ * counting D-STAR's C1 parity cell as well; the soft decoder judges the
+ * damaged frame by its own rule (#253) and plays it as lost by the same path.
  */
 static void
 test_c0_uncorrectable_plays_lost(void) {
@@ -2283,8 +2296,11 @@ test_c0_uncorrectable_plays_lost(void) {
      * Their count adds D-STAR's C1 parity cell, which the hard count leaves
      * out: for the damaged frame it disagrees with the decoded word, one more
      * protected error, and the error rate the next frames' smoothing reads
-     * moves with it. With the soft decoder's counts the stream plays as the
-     * hard decode. */
+     * moves with it. The soft decoder does not flag C0 as uncorrectable; it
+     * judges the frame by its changed cells, four in C0 and at least one in C1
+     * (2 * 4 + 1 > 8), and rejects it, which plays it as lost by the same path.
+     * With the soft decoder's counts and flags the stream plays as the hard
+     * decode. */
     mbe_soft_bit soft[4][24];
     mbe_process_result counts[NVOICE];
     mbe_parms c, p, e;
@@ -2301,7 +2317,10 @@ test_c0_uncorrectable_plays_lost(void) {
         assert(memcmp(d, hard_d, sizeof(d)) == 0);
         assert(counts[f].c0_errors == hard.c0_errors);
         assert(counts[f].protected_errors == hard.protected_errors + (f == 3 ? 1 : 0));
-        assert(counts[f].flags == (hard.flags | MBE_PROCESS_FLAG_SOFT_INPUT));
+        assert(counts[f].flags
+               == ((hard.flags & ~MBE_PROCESS_FLAG_C0_UNCORRECTABLE) | MBE_PROCESS_FLAG_SOFT_INPUT
+                   | (f == 3 ? MBE_PROCESS_FLAG_SOFT_REJECTED : 0u)));
+        assert(((hard.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u) == (f == 3));
         assert_status_ok(
             mbe_processAmbe3600x2400SoftFramef(out[f], &r, (const mbe_soft_bit(*)[24])soft, d, &c, &p, &e));
     }

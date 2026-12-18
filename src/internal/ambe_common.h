@@ -81,6 +81,7 @@ struct mbe_ambe_soft_words {
     uint32_t decoded[2];        /**< The decoded code words (0 outside `cells`). */
     uint8_t reliability[2][24]; /**< Each cell's reliability (0 outside `cells`). */
     int errors[2];              /**< Each word's count (mbe_eccAmbe3600SoftFrame_common()). */
+    int lost;                   /**< Nonzero when the frame is not trusted and plays as a lost frame. */
 };
 
 /**
@@ -95,15 +96,29 @@ struct mbe_ambe_soft_words {
  *
  * Each word's count is the summed reliability of its received cells that
  * differ from the decoded word, in units of a fully reliable cell (255),
- * rounded: (sum + 127) / 255. Fully reliable input counts as hard input does
- * (D-STAR's C1 parity cell included); a flip the channel marked unreliable
- * counts little.
+ * rounded: (sum + 127) / 255. Fully reliable input counts as hard input does,
+ * but for D-STAR's C1 parity cell, which the hard count leaves out: there the
+ * soft C1 count is the hard one plus one where that cell disagrees with the
+ * decoded word (rate 33's counts equal the hard ones). A flip the channel
+ * marked unreliable counts little.
+ *
+ * The verdict: a frame whose decoded words contradict too much of what was
+ * received is not trusted (`words->lost`; the soft frame decoders flag it
+ * MBE_PROCESS_FLAG_SOFT_REJECTED). Judged are the cells of both words that
+ * carry a confidence; where C0 or C1 has fewer than 12 such cells, every cell
+ * of both words is judged alike and the frame is lost when 2 k0 + k1 > 8 (k
+ * the changed cells). Otherwise, with R the 12th largest reliability of the
+ * two words' cells and r = min(c, R) for a judged cell of reliability c, A0
+ * and A1 sum (R - r)^2 over a word's judged cells the decode kept and
+ * (R + r)^2 over those it changed, and the frame is lost when a judged cell
+ * changed and 2 A0 + A1 > 33 R^2. A frame with no changed cell is never lost
+ * and is not judged.
  *
  * @param fr        AMBE frame as 4x24 soft bitplanes; bits validated (0 or 1).
  *                  Must not overlap `out49`.
  * @param c1_parity Nonzero where C1 carries its parity cell in fr[2][10].
  * @param out49     Output parameter bits (49 entries).
- * @param words     Output: the received and decoded words, reliabilities and counts.
+ * @param words     Output: the received and decoded words, reliabilities, counts and verdict.
  */
 void mbe_eccAmbe3600SoftFrame_common(const mbe_soft_bit fr[4][24], int c1_parity, char out49[49],
                                      struct mbe_ambe_soft_words* words);

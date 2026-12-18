@@ -1661,6 +1661,12 @@ if(MBELIB_BUILD_TESTS)
     add_executable(test_ambe_soft_decisions tests/test_ambe_soft_decisions.c)
     # The extended Golay search is private; link the static library for it.
     target_link_libraries(test_ambe_soft_decisions PRIVATE mbe-static)
+    if(NOTONES)
+        target_compile_definitions(
+            test_ambe_soft_decisions
+            PRIVATE MBELIB_TEST_NOTONES=1
+        )
+    endif()
     target_include_directories(
         test_ambe_soft_decisions
         PRIVATE

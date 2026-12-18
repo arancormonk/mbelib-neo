@@ -819,16 +819,12 @@ mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[
     }
 
     memcpy(fr, ambe_fr, sizeof(fr));
-    char probe[4][24];
-    for (int i = 0; i < 4; ++i) {
-        for (int j = 0; j < 24; ++j) {
-            probe[i][j] = (char)(fr[i][j].bit & 1u);
-        }
-    }
-    const int c0_uncorrectable = mbe_eccAmbe3600C0Counted_common(probe) >= 4;
     /* C0 and C1 are both extended Golay (24,12) words: C1's parity cell is
-     * fr[2][10], scrambled with the sequence's 24th bit (docs/dvsi-parity.md,
-     * "December 2026: damaged frames with soft decisions"). */
+     * fr[2][10], scrambled with the sequence's 24th bit. A frame whose words
+     * contradict too much of what was received plays as a lost frame
+     * (MBE_PROCESS_FLAG_SOFT_REJECTED), judged on the soft cells, not on C0's
+     * hard decisions (docs/dvsi-parity.md, "December 2026: damaged frames with
+     * soft decisions"). */
     struct mbe_ambe_soft_words words;
     mbe_eccAmbe3600SoftFrame_common((const mbe_soft_bit(*)[24])fr, 1, ambe_d, &words);
     c0_errors = words.errors[0];
@@ -839,7 +835,7 @@ mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[
         result->protected_errors = protected_errors;
         result->total_errors = c0_errors + protected_errors;
         result->flags = MBE_PROCESS_FLAG_SOFT_INPUT | MBE_PROCESS_FLAG_C0_VALID
-                        | (c0_uncorrectable ? MBE_PROCESS_FLAG_C0_UNCORRECTABLE : 0u);
+                        | (words.lost ? MBE_PROCESS_FLAG_SOFT_REJECTED : 0u);
     }
     return c0_errors + protected_errors;
 }
@@ -1136,13 +1132,16 @@ ambe2400_hold_tone(mbe_parms* mp, int index, int volume, int muted, int history)
  * frame decoded from it still becomes the prediction history: on
  * DVSI's AMBE-3000 such a frame plays exactly as LOST_FRAME does, while the
  * frames after it follow the decoded frame (docs/dvsi-parity.md, "D-STAR
- * channel errors"). Returns the frame class to play.
+ * channel errors"). A frame the soft decoder did not trust
+ * (MBE_PROCESS_FLAG_SOFT_REJECTED) plays the same way, by this path
+ * (docs/dvsi-parity.md, "December 2026: damaged frames with soft decisions").
+ * Returns the frame class to play.
  */
 static int
 ambe2400_take_lost_frame(const mbe_process_result* result, int bad, const mbe_parms* decoded, float history[57],
                          int* history_bits) {
     *history_bits = 0;
-    if ((result->flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) == 0u) {
+    if ((result->flags & (MBE_PROCESS_FLAG_C0_UNCORRECTABLE | MBE_PROCESS_FLAG_SOFT_REJECTED)) == 0u) {
         return bad;
     }
     if (bad == 0) {
