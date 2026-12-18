@@ -27,7 +27,7 @@ struct mbe_soft_code {
 
 struct mbe_soft_input {
     uint32_t received, hard;
-    uint8_t weights[24];
+    uint8_t weights[24]; /* all 24 set; the search reads, then ignores, those past the code's width */
 };
 
 static inline unsigned

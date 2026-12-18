@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /** @file Exact weighted soft ECC over immutable, enumeration-ordered codebooks. */
-#include <stddef.h>
 #include <stdint.h>
+#include <string.h>
 #include "mbe_result.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -36,6 +36,7 @@ static void
 soft_input_init(struct mbe_soft_input* s, const mbe_soft_bit* in, const char* hard, int width) {
     s->received = 0;
     s->hard = 0;
+    memset(s->weights, 0, sizeof(s->weights));
     for (int i = 0; i < width; ++i) {
         s->received |= (uint32_t)in[i].bit << i;
         s->hard |= (uint32_t)hard[i] << i;

@@ -2804,6 +2804,87 @@ check_early_return_taken(void) {
     }
 }
 
+/* The sum of the `keep` least weights of the cells in `kept`, sorted here by insertion. */
+static unsigned
+least_kept_sum(const struct mbe_soft_input* s, uint32_t kept, int width, unsigned keep) {
+    unsigned sorted[24] = {0}, n = 0;
+    for (int bit = 0; bit < width; ++bit) {
+        if ((kept >> bit) & 1u) {
+            unsigned i = n++;
+            while (i > 0u && sorted[i - 1u] > s->weights[bit]) {
+                sorted[i] = sorted[i - 1u];
+                --i;
+            }
+            sorted[i] = s->weights[bit];
+        }
+    }
+    assert(n >= keep);
+    unsigned sum = 0;
+    for (unsigned i = 0; i < keep; ++i) {
+        sum += sorted[i];
+    }
+    return sum;
+}
+
+/* The extended Golay (24,12) book's words with one replaced by a decoy: deliberately not a code. The decoy keeps the
+ * data bits of its index, so the book still maps each index to a word with that index's data, as the search's seed
+ * and tables assume, but its parity cells are the seed's with one changed, two cells from the seed where every real
+ * code word is at least eight. A full scan finds the decoy cheaper than the seed; the early return, trusting the
+ * stated distance, returns the seed. The search returning the seed therefore shows the early return was taken, which
+ * an exact early return cannot show on a real code. */
+static uint32_t decoy_words[WORDS];
+
+static void
+check_early_return_taken_golay24(void) {
+    const struct mbe_soft_code* real = book(MBE_SOFT_BOOK_GOLAY2412);
+    assert(real->count == WORDS && real->width == CELLS);
+    for (int trial = 0; trial < 24; ++trial) {
+        const uint32_t a = next_random() % WORDS;
+        const unsigned j = next_random() % 12u;
+        const uint32_t b = a ^ (1u << j);
+        const unsigned data_cell = real->data[j];
+        const unsigned parity_cell = next_random() % 12u;
+        memcpy(decoy_words, real->words, sizeof(decoy_words));
+        const uint32_t seed = real->words[a];
+        decoy_words[b] = (real->words[b] & DATA_MASK) | ((seed & ~DATA_MASK) ^ (1u << parity_cell));
+        assert(((decoy_words[b] ^ real->words[b]) & DATA_MASK) == 0u);
+        assert(ones(decoy_words[b] ^ seed) == 2u);
+        struct mbe_soft_input s;
+        memset(&s, 0, sizeof(s));
+        s.hard = seed;
+        s.received = seed ^ (1u << data_cell);
+        /* The seed's changed cell costs `cost`; the decoy's other cell is the lightest kept cell, light enough that
+         * the bound needs the selection of the least weights or not. The rest are heavy, in random order or falling
+         * by cell. */
+        const unsigned cost = 60u + (next_random() % 120u);
+        for (int bit = 0; bit < CELLS; ++bit) {
+            s.weights[bit] = (uint8_t)((trial & 1) ? 200u + (next_random() % 56u) : 255u - (unsigned)bit);
+        }
+        s.weights[data_cell] = (uint8_t)cost;
+        s.weights[parity_cell] = (uint8_t)((trial & 2) ? cost / 8u : cost / 2u);
+        const uint32_t kept = ~(1u << data_cell) & 0xffffffu;
+        struct mbe_soft_code decoy = *real;
+        decoy.words = decoy_words;
+        /* Stated distance 8 down to 1: the early return is taken exactly where the bound on the stated distance
+         * holds; elsewhere the full search returns the decoy. */
+        int taken = 0, scanned = 0;
+        for (unsigned d = 8; d >= 1u; --d) {
+            decoy.min_distance = d;
+            const uint32_t expected = book_reference(&s, &decoy);
+            assert(expected == decoy_words[b]);
+            const int holds = d > 1u && cost <= least_kept_sum(&s, kept, CELLS, d - 1u);
+            const uint32_t found = mbe_ecc_soft_search(&s, &decoy);
+            assert(found == (holds ? seed : expected));
+            taken += holds;
+            scanned += !holds;
+        }
+        assert(taken > 0 && scanned > 0);
+        decoy.min_distance = 8u;
+        const uint32_t at_eight = mbe_ecc_soft_search(&s, &decoy);
+        assert(at_eight == seed);
+    }
+}
+
 static void
 test_seed_early_return(void) {
     if (mbe_cpu_dispatch_enabled() && mbe_cpu_has_avx2()) {
@@ -2814,6 +2895,7 @@ test_seed_early_return(void) {
             (void)selected;
             check_edges_all_books();
             check_early_return_taken();
+            check_early_return_taken_golay24();
         }
         const int restored = mbe_cpu_select_isa(MBE_CPU_ISA_AUTO);
         assert(restored == 0);
@@ -2821,6 +2903,7 @@ test_seed_early_return(void) {
     } else {
         check_edges_all_books();
         check_early_return_taken();
+        check_early_return_taken_golay24();
     }
 }
 
