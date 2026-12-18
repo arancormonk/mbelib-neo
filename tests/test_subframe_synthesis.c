@@ -11555,10 +11555,11 @@ test_late_pulse_lost_frames(void) {
  * voice frame, its b0 the frame's own), through the hard-decision frame entry
  * point. It plays as a lost
  * frame, the repeat of the 117 frame's model (clause 11, against the rule),
- * and commits its own decoded history (held: the log2 amplitudes and harmonic
- * count of the recovered frame decoded against the history before it, the
- * repeat's pitch); the b0 34 voice frame after it plays against the rule from
- * that repeat.
+ * and commits nothing of its own (#253): its samples and the three states it
+ * leaves are those of a b0 125 lost frame with the same counts from the same
+ * states, with no history held (the releases from 2.6.3 to 2.6.15 held the
+ * recovered frame's decode); the b0 34 voice frame after it plays against the
+ * rule from that repeat.
  */
 static void
 test_late_pulse_uncorrectable_c0(void) {
@@ -11582,6 +11583,8 @@ test_late_pulse_uncorrectable_c0(void) {
     for (int i = 0; i < 4; ++i) {
         fr[0][i] ^= 1;
     }
+    mbe_parms lost[3];
+    memcpy(lost, s, sizeof(lost));
     dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
     assert((result.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) != 0u && (result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
     /* The recovered payload is a voice frame at b0 34 (its b0 bits are the frame's own). */
@@ -11592,20 +11595,28 @@ test_late_pulse_uncorrectable_c0(void) {
     assert(result.c0_errors == 4 && recovered_b0 == 34u);
     assert(step.after.repeatCount == 1);
     const float pitch117 = decoded_pitch(1, 117);
-    assert(mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
+    assert(!mbe_ambe2400_history_held(&s[1]) && !mbe_ambe2400_history_held(&step.history));
     assert(same_bits(&step.after.w0, &pitch117, 1));
     (void)pitch117;
-    /* The history committed is the recovered frame's own decode against the
-     * history before it: its log2 amplitudes by bits and its harmonic count
-     * as the held history encodes it. */
+    /* What it leaves is a b0 125 lost frame's, with the same counts, from the
+     * same states: nothing of the recovered frame's decode. */
     {
-        mbe_parms recovered = step.history, before = step.history;
-        const int decoded = mbe_decodeAmbe2400Parms(d, &recovered, &before);
-        assert(decoded == 0);
-        (void)decoded;
-        assert(same_bits(s[1].log2Ml, recovered.log2Ml, 57));
-        assert(((s[1].Vl[0] >> MBE_AMBE2400_HISTORY_L_SHIFT) & 0x3F) == recovered.L);
-        assert(!same_bits(recovered.log2Ml, step.history.log2Ml, 57));
+        mbe_process_result lost_result;
+        float lost_out[160];
+        char b125[49];
+        dstar_special_bits(b125, 125, 0);
+        mbe_initProcessResult(&lost_result);
+        lost_result.flags = MBE_PROCESS_FLAG_C0_VALID;
+        lost_result.c0_errors = result.c0_errors;
+        lost_result.protected_errors = result.protected_errors;
+        lost_result.total_errors = result.total_errors;
+        const int status = mbe_processAmbe2400Dataf(lost_out, &lost_result, b125, &lost[0], &lost[1], &lost[2]);
+        assert(status >= 0);
+        (void)status;
+        assert(same_bits(lost_out, step.out, 160));
+        for (int i = 0; i < 3; ++i) {
+            assert(same_stream_state(&lost[i], &s[i]));
+        }
     }
     {
         const double pulses_energy = check_unvoiced_path_frame(&step, MBE_VOICED_SYNTHESIS_DVSI, &stream, plan, 0.0);

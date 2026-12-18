@@ -28,6 +28,7 @@
 #include <stdlib.h>
 #include <string.h>
 
+#include "ambe2400_held_history.h"
 #include "ambe3600x2400_internal.h"
 #include "ambe_common.h"
 #include "dstar_tone_train_oracle.h"
@@ -151,6 +152,8 @@ assert_same_pcm(const float* a, const float* b, size_t n, const char* what) {
         }
     }
 }
+
+static void assert_same_state(const mbe_parms* a, const mbe_parms* b, const char* what);
 
 /* Two computed samples, equal up to rounding (optimized builds may fuse the
  * crossfade's multiply-adds differently in the library and here, or
@@ -624,12 +627,12 @@ phase_gap(const float a[57], const float b[57], int L) {
 }
 
 /*
- * The envelopes a stream holding an uncorrectable frame's history carries
- * apart, and the one it renders: the last synthesized frame (`enh`) holds the
- * repeated model's log2Ml (those `lost_enh`, a stream of lost frames in their
- * place, holds), the prediction history (`prev`) the held one, which differ
- * in shape; and the frame's phases came from the first, not from the held
- * history's nor from the amplitudes it rendered (Ml).
+ * The envelopes a stream holding a held history carries apart, and the one it
+ * renders: the last synthesized frame (`enh`) holds the repeated model's
+ * log2Ml (those `lost_enh`, a stream of lost frames in their place, holds),
+ * the prediction history (`prev`) the held one, which differ in shape; and
+ * the frame's phases came from the first, not from the held history's nor
+ * from the amplitudes it rendered (Ml).
  */
 static void
 assert_renders_the_repeated_envelope(const mbe_parms* enh, const mbe_parms* prev, const mbe_parms* lost_enh) {
@@ -644,19 +647,89 @@ assert_renders_the_repeated_envelope(const mbe_parms* enh, const mbe_parms* prev
     assert(rendered_phase_gap(enh, played) < 1e-3);
 }
 
+/* The patterns of test_untrusted_frames_commit_nothing() and
+ * test_held_history_plays_the_repeated_model(), frames 4 to 6 after four
+ * voice frames: 0 a b0 125 lost frame, 1 a voice frame the decoders did not
+ * trust (voice[4] first, voice[5] after), or a lost frame whose state is then
+ * given the history that frame held (seed_held_history()). */
+static const char k_held_patterns[4][3] = {{0, 0, 0}, {1, 1, 1}, {1, 0, 0}, {0, 1, 0}};
+
+/* Frame f (4..6) of pattern k: 1 where the pattern puts a voice frame. */
+static const char*
+held_pattern_bits(const char voice[NVOICE][49], const char b125[49], int k, int f) {
+    return k_held_patterns[k][f - 4] ? voice[(f == 4) ? 4 : 5] : b125;
+}
+
 /*
- * A frame whose C0 word is uncorrectable plays as a lost frame does, whatever
- * history it holds: a run of three such frames, or of lost frames after one,
- * plays sample for sample as three lost frames (all without corrections, so
- * the adaptive smoothing reads the same counts). Each repeat renders the
- * repeated model with its own log2 amplitudes, which its phases come from,
- * not with the held history's nor from the amplitudes it renders
+ * A voice frame the decoders did not trust (an uncorrectable C0 word from
+ * hard decisions, the soft decoder's verdict) plays as a lost frame and
+ * commits nothing of its own: a run of three such frames, or of lost frames
+ * after one, plays sample for sample as three b0 125 lost frames (all without
+ * corrections, so the adaptive smoothing reads the same counts), and leaves
+ * all three states as those leave them, by every field, with no history bits
+ * in any word (#253). The 2.6 releases from 2.6.3 kept the frame's own decode
+ * as a held history here (test_held_history_plays_the_repeated_model() reads
+ * one).
+ */
+static void
+test_untrusted_frames_commit_nothing(void) {
+    static const unsigned untrusted[2] = {MBE_PROCESS_FLAG_C0_UNCORRECTABLE,
+                                          MBE_PROCESS_FLAG_SOFT_REJECTED | MBE_PROCESS_FLAG_SOFT_INPUT};
+    char voice[NVOICE][49], b125[49];
+    static float pcm[4][160 * 7];
+    static mbe_parms lost_states[7][3];
+    make_voice(voice);
+    memcpy(b125, voice[3], sizeof(b125));
+    put_b0(b125, 125);
+    for (int flag = 0; flag < 2; ++flag) {
+        for (int k = 0; k < 4; ++k) {
+            mbe_parms cur, prev, enh;
+            mbe_process_result r;
+            mbe_setThreadRngSeed(1);
+            mbe_initMbeParms(&cur, &prev, &enh);
+            for (int f = 0; f < 7; ++f) {
+                const int lost = f >= 4;
+                const int flagged = lost && k_held_patterns[k][f - 4];
+                make_result(&r, 0);
+                if (flagged) {
+                    r.flags |= untrusted[flag];
+                }
+                const char* bits = !lost ? voice[f] : held_pattern_bits((const char (*)[49])voice, b125, k, f);
+                const int ret =
+                    mbe_processAmbe2400Dataf(pcm[k] + ((size_t)160 * (size_t)f), &r, bits, &cur, &prev, &enh);
+                assert(ret >= 0);
+                (void)ret;
+                assert(((r.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == lost);
+                assert(((cur.Vl[0] | prev.Vl[0] | enh.Vl[0]) & MBE_AMBE2400_HISTORY_BITS) == 0);
+                if (k == 0) {
+                    lost_states[f][0] = cur;
+                    lost_states[f][1] = prev;
+                    lost_states[f][2] = enh;
+                } else {
+                    assert_same_state(&cur, &lost_states[f][0], "cur_mp after an untrusted frame");
+                    assert_same_state(&prev, &lost_states[f][1], "prev_mp after an untrusted frame");
+                    assert_same_state(&enh, &lost_states[f][2], "prev_mp_enhanced after an untrusted frame");
+                }
+            }
+            assert_same_pcm(pcm[k], pcm[0], (size_t)160 * 7u, "untrusted frames vs lost frames");
+        }
+    }
+    puts("untrusted frames: play and commit as b0 125 lost frames, no history held");
+}
+
+/*
+ * A state holding a prediction history apart from the repeated model, as a
+ * 2.6 release from 2.6.3 left it after a frame with an uncorrectable C0 word
+ * (seed_held_history()), plays as a lost frame does, whatever history it
+ * holds: a run of three lost frames holding such histories, or of lost frames
+ * after one, plays sample for sample as three lost frames. Each repeat
+ * renders the repeated model with its own log2 amplitudes, which its phases
+ * come from, not with the held history's nor from the amplitudes it renders
  * (docs/dvsi-parity.md, "Phase regeneration"): the states carry the two
  * envelopes apart (assert_renders_the_repeated_envelope()).
  */
 static void
 test_held_history_plays_the_repeated_model(void) {
-    static const char patterns[4][3] = {{0, 0, 0}, {1, 1, 1}, {1, 0, 0}, {0, 1, 0}}; /* 1: uncorrectable C0 */
     char voice[NVOICE][49], b125[49];
     static float pcm[4][160 * 7];
     static mbe_parms lost_enh[7];
@@ -671,16 +744,17 @@ test_held_history_plays_the_repeated_model(void) {
         mbe_initMbeParms(&cur, &prev, &enh);
         for (int f = 0; f < 7; ++f) {
             const int lost = f >= 4;
-            const int uncorrectable = lost && patterns[k][f - 4];
-            if (uncorrectable) {
-                make_uncorrectable_result(&r, 0);
-            } else {
-                make_result(&r, 0);
-            }
-            const char* bits = !lost ? voice[f] : (uncorrectable ? voice[(f == 4) ? 4 : 5] : b125);
-            const int ret = mbe_processAmbe2400Dataf(pcm[k] + ((size_t)160 * (size_t)f), &r, bits, &cur, &prev, &enh);
+            const int seeded = lost && k_held_patterns[k][f - 4];
+            const mbe_parms cur_before = cur, prev_before = prev;
+            make_result(&r, 0);
+            const int ret = mbe_processAmbe2400Dataf(pcm[k] + ((size_t)160 * (size_t)f), &r, lost ? b125 : voice[f],
+                                                     &cur, &prev, &enh);
             assert(ret >= 0);
             (void)ret;
+            if (seeded) {
+                (void)seed_held_history(held_pattern_bits((const char (*)[49])voice, b125, k, f), &cur_before,
+                                        &prev_before, &cur, &prev, &enh);
+            }
             assert(((r.flags & MBE_PROCESS_FLAG_REPEAT) != 0u) == lost);
             assert(((prev.Vl[0] & MBE_AMBE2400_HISTORY_HELD) != 0) == (f >= held_from));
             if (k == 0) {
@@ -689,9 +763,9 @@ test_held_history_plays_the_repeated_model(void) {
                 assert_renders_the_repeated_envelope(&enh, &prev, &lost_enh[f]);
             }
         }
-        assert_same_pcm(pcm[k], pcm[0], (size_t)160 * 7u, "uncorrectable C0 frames vs lost frames");
+        assert_same_pcm(pcm[k], pcm[0], (size_t)160 * 7u, "held histories vs lost frames");
     }
-    puts("held history: frames with an uncorrectable C0 word repeat the model with its own amplitudes");
+    puts("held history: lost frames over a held history repeat the model with its own amplitudes");
 }
 
 /* Lost frames and frames repeated for errors share one repeat count. */
@@ -1113,12 +1187,18 @@ test_one_state_as_current_and_last(void) {
 
 /*
  * A frame sequence for test_one_state_held_history(): V a voice frame, U the
- * same voice frame with an uncorrectable C0 word (a held prediction history),
- * L a lost frame (b0 125), S a single tone (index 32), D a dual tone (index
- * 130). Each V, U or L takes the next of the voice frames, so a sequence and
- * its copy with every U played as L carry the same voice frames.
+ * same voice frame with an uncorrectable C0 word, L a lost frame (b0 125), S
+ * a single tone (index 32), D a dual tone (index 130). Each V, U or L takes
+ * the next of the voice frames, so a sequence and its copy with every U
+ * played as L carry the same voice frames. A U plays as `u` says.
  */
 #define HELD_SEQ_MAX 16
+
+enum held_u {
+    U_HOLDS,     /* the frame, then its decode held as the history (seed_held_history()) */
+    U_AS_LOST,   /* a b0 125 lost frame */
+    U_UNTRUSTED, /* the frame, and nothing else: what the library does with it */
+};
 
 struct held_run {
     float pcm[HELD_SEQ_MAX][160];
@@ -1126,7 +1206,7 @@ struct held_run {
 };
 
 static void
-run_held_sequence(const char* seq, int one_state, int held_as_lost, struct held_run* run) {
+run_held_sequence(const char* seq, int one_state, enum held_u u, struct held_run* run) {
     char voice[NVOICE][49], lost[49], single[49], dual[49];
     make_voice(voice);
     memcpy(lost, voice[3], sizeof(lost));
@@ -1140,7 +1220,7 @@ run_held_sequence(const char* seq, int one_state, int held_as_lost, struct held_
     size_t v = 0;
     for (size_t f = 0; seq[f] != '\0'; ++f) {
         assert(f < HELD_SEQ_MAX);
-        const char kind = (held_as_lost && seq[f] == 'U') ? 'L' : seq[f];
+        const char kind = (u == U_AS_LOST && seq[f] == 'U') ? 'L' : seq[f];
         const char* bits = (kind == 'S') ? single : (kind == 'D') ? dual : (kind == 'L') ? lost : voice[v % NVOICE];
         v += (kind == 'V' || kind == 'U' || kind == 'L') ? 1u : 0u;
         mbe_process_result r;
@@ -1149,9 +1229,13 @@ run_held_sequence(const char* seq, int one_state, int held_as_lost, struct held_
         } else {
             make_result(&r, 0);
         }
+        const mbe_parms cur_before = cur, prev_before = prev;
         const int ret = mbe_processAmbe2400Dataf(run->pcm[f], &r, bits, &cur, &prev, last);
         assert(ret >= 0);
         (void)ret;
+        if (kind == 'U' && u == U_HOLDS) {
+            (void)seed_held_history(bits, &cur_before, &prev_before, &cur, &prev, last);
+        }
         run->prev[f] = prev;
     }
 }
@@ -1216,7 +1300,8 @@ assert_same_history(const mbe_parms* a, const mbe_parms* b, const char* seq, siz
 }
 
 /*
- * A held prediction history (a voice frame with an uncorrectable C0 word),
+ * A held prediction history (as the releases from 2.6.3 to 2.6.15 left one
+ * after a voice frame with an uncorrectable C0 word, seed_held_history()),
  * with one state as cur_mp and prev_mp_enhanced as with three. A frame that
  * holds a history plays as a lost frame, and so does every frame after it
  * until the next voice frame, which predicts from it: through repeats, single
@@ -1233,7 +1318,10 @@ assert_same_history(const mbe_parms* a, const mbe_parms* b, const char* seq, siz
  * errors the amplitudes a tone's first frame commits can differ between the
  * arrangements (the smoothing's scaling; D-STAR's smoothing voices no band,
  * so the voicing cannot; the decoder and the D-STAR encoder predict from
- * log2Ml, L and w0).
+ * log2Ml, L and w0). The library itself holds no history (#253): each
+ * sequence with its U frames played as untrusted frames, with nothing seeded,
+ * plays and commits as its copy with lost frames in their place, every frame
+ * through, in both arrangements.
  */
 static void
 test_one_state_held_history(void) {
@@ -1243,7 +1331,7 @@ test_one_state_held_history(void) {
         "VVVVDULLLV",   "VVVVSUL",     "VVVVLLLLV",   "VVVVLLLLVV", "VVVVULLLLVV",  "VVVVDLLLLLVV",
         "VVVVULVLUSLV", "VVVVSLUSDUL", "VVVVLLLLSUL", "VVVVUVV",    "VVVVLLLLULLV",
     };
-    static struct held_run runs[2][2]; /* [one state][held frames played as lost] */
+    static struct held_run runs[2][3]; /* [one state][enum held_u] */
     for (size_t k = 0; k < sizeof(sequences) / sizeof(sequences[0]); ++k) {
         const char* seq = sequences[k];
         const size_t n = strlen(seq);
@@ -1252,8 +1340,15 @@ test_one_state_held_history(void) {
         const char* next_voice = held ? strchr(held, 'V') : NULL;
         const size_t as_lost = next_voice ? (size_t)(next_voice - seq) : n;
         for (int one_state = 0; one_state < 2; ++one_state) {
-            for (int held_as_lost = 0; held_as_lost < 2; ++held_as_lost) {
-                run_held_sequence(seq, one_state, held_as_lost, &runs[one_state][held_as_lost]);
+            for (int u = 0; u < 3; ++u) {
+                run_held_sequence(seq, one_state, (enum held_u)u, &runs[one_state][u]);
+            }
+            for (size_t f = 0; f < n; ++f) {
+                char what[64];
+                snprintf(what, sizeof(what), "%s frame %zu, %s, untrusted", seq, f,
+                         one_state ? "one state" : "three states");
+                assert_same_pcm(runs[one_state][U_UNTRUSTED].pcm[f], runs[one_state][U_AS_LOST].pcm[f], 160, what);
+                assert_same_state(&runs[one_state][U_UNTRUSTED].prev[f], &runs[one_state][U_AS_LOST].prev[f], what);
             }
             for (size_t f = 0; f < as_lost; ++f) {
                 char what[64];
@@ -1354,8 +1449,6 @@ copy_train_words(mbe_parms* to, const mbe_parms* from) {
     memcpy(&to->PSIl[1], &from->PSIl[1], 56 * sizeof(float));
     memcpy(&to->PHIl[1], &from->PHIl[1], 56 * sizeof(float));
 }
-
-static void assert_same_state(const mbe_parms* a, const mbe_parms* b, const char* what);
 
 /* After the first voice frame after a tone: the train phase it stored is the
  * oracle's end phase (oracle_exit_end_phase(), within 1e-6 cycle) where the
@@ -1782,6 +1875,7 @@ enum resume_lead {
     RESUME_AFTER_VOICE,         /* voice, then lost frames */
     RESUME_AFTER_TONE,          /* voice, a single tone, then lost frames */
     RESUME_AFTER_UNCORRECTABLE, /* voice, then frames with an uncorrectable C0 word */
+    RESUME_AFTER_HELD_HISTORY,  /* voice, then lost frames, each holding a history (seed_held_history()) */
     RESUME_FROM_FRESH_START,    /* lost frames from the initial state */
 };
 
@@ -1900,7 +1994,11 @@ resume_run(enum resume_lead lead, int lost, int unvoiced, enum resume_expect exp
     }
     const int uncorrectable = lead == RESUME_AFTER_UNCORRECTABLE;
     for (int i = 0; i < lost; ++i) {
+        const mbe_parms cur_before = cur, prev_before = prev;
         resume_frame(out, uncorrectable ? voice[(i + 1) % NVOICE] : b125, uncorrectable, &cur, &prev, &enh);
+        if (lead == RESUME_AFTER_HELD_HISTORY) {
+            (void)seed_held_history(voice[(i + 1) % NVOICE], &cur_before, &prev_before, &cur, &prev, &enh);
+        }
     }
     if (expect == RESUMES) {
         /* The silent last frame's log2Ml, apart from the history's (they are
@@ -1951,9 +2049,12 @@ resume_run(enum resume_lead lead, int lost, int unvoiced, enum resume_expect exp
  * prediction history at gain 0.3, as on DVSI's AMBE-3000 (#156), rather than
  * fading in from silence, also after a single tone (whose lost frames play
  * silent while the history stays the voice before it), from voiced and from
- * unvoiced history alike. It changes only that frame. A history held from an
- * uncorrectable C0 word and the initial state keep the fade-in from silence,
- * and a run short of the limit is not affected.
+ * unvoiced history alike. It changes only that frame. Frames with an
+ * uncorrectable C0 word are lost frames that commit nothing, so the voice
+ * after them resumes from the last good frame (#253; the releases from 2.6.3
+ * to 2.6.15 held each one's decode, which faded in from silence). A history
+ * held so (a state such a release left) and the initial state keep the
+ * fade-in from silence, and a run short of the limit is not affected.
  */
 static void
 test_resume_after_repeat_limit(void) {
@@ -1961,7 +2062,8 @@ test_resume_after_repeat_limit(void) {
         resume_run(RESUME_AFTER_VOICE, 5, unvoiced, RESUMES);
         resume_run(RESUME_AFTER_VOICE, 20, unvoiced, RESUMES);
         resume_run(RESUME_AFTER_TONE, 5, unvoiced, RESUMES);
-        resume_run(RESUME_AFTER_UNCORRECTABLE, 5, unvoiced, FADES_FROM_SILENCE);
+        resume_run(RESUME_AFTER_UNCORRECTABLE, 5, unvoiced, RESUMES);
+        resume_run(RESUME_AFTER_HELD_HISTORY, 5, unvoiced, FADES_FROM_SILENCE);
         resume_run(RESUME_FROM_FRESH_START, 5, unvoiced, FADES_FROM_SILENCE);
         resume_run(RESUME_AFTER_VOICE, 3, unvoiced, UNAFFECTED);
     }
@@ -2215,11 +2317,14 @@ air_stream(const char voice[NVOICE][49], const char third[4][24], char frames[NV
 
 /*
  * A frame with an uncorrectable C0 word plays as a lost frame (sample for
- * sample as a b0 125 frame there), and the frame after it predicts from the
- * frame's own decode, as on DVSI's AMBE-3000, where the frames after it differ
- * from LOST_FRAME's (#155). The staged decode passes the flag on to the
- * parameter-bit API, and fully reliable soft decisions decode as hard ones,
- * counting D-STAR's C1 parity cell as well; the soft decoder judges the
+ * sample as a b0 125 frame there) and commits nothing of its own: the frames
+ * after it predict from the last good frame, so the whole stream plays and
+ * leaves its states as the stream with a b0 125 frame in its place (#253).
+ * DVSI's AMBE-3000 predicts the frames after it from the damaged frame's
+ * decode instead (#155; docs/dvsi-parity.md, "D-STAR channel errors"), as the
+ * releases from 2.6.3 to 2.6.15 did. The staged decode passes the flag on to
+ * the parameter-bit API, and fully reliable soft decisions decode as hard
+ * ones, counting D-STAR's C1 parity cell as well; the soft decoder judges the
  * damaged frame by its own rule (#253) and plays it as lost by the same path.
  */
 static void
@@ -2238,10 +2343,11 @@ test_c0_uncorrectable_plays_lost(void) {
     air_stream((const char (*)[49])voice, (const char (*)[24])lost, frames[1]);
     float pcm[3][NVOICE][160];
     mbe_parms state[3][3], before, after;
-    mbe_process_result r;
+    mbe_process_result r, damaged;
     char d[49];
     memset(&before, 0, sizeof(before));
     memset(&after, 0, sizeof(after));
+    assert_status_ok(mbe_decodeAmbe3600x2400Frame((const char (*)[24])bad, d, &damaged));
     for (int run = 0; run < 3; ++run) {
         mbe_parms* s3 = state[run];
         mbe_setThreadRngSeed(1);
@@ -2251,7 +2357,18 @@ test_c0_uncorrectable_plays_lost(void) {
             if (run == 0 && f == 3) {
                 before = s3[1];
             }
-            if (run == 2) {
+            if (run == 1) {
+                /* Staged, the lost frame with the damaged frame's counts (the
+                 * error level and the smoothing read them): a frame apart
+                 * only in its bits and its flag. */
+                assert_status_ok(mbe_decodeAmbe3600x2400Frame(fr, d, &r));
+                if (f == 3) {
+                    r.c0_errors = damaged.c0_errors;
+                    r.protected_errors = damaged.protected_errors;
+                    r.total_errors = damaged.total_errors;
+                }
+                assert_status_ok(mbe_processAmbe2400Dataf(pcm[run][f], &r, d, &s3[0], &s3[1], &s3[2]));
+            } else if (run == 2) {
                 /* Staged: decode, then process the bits with the decode's result. */
                 assert_status_ok(mbe_decodeAmbe3600x2400Frame(fr, d, &r));
                 assert_status_ok(mbe_processAmbe2400Dataf(pcm[run][f], &r, d, &s3[0], &s3[1], &s3[2]));
@@ -2269,29 +2386,14 @@ test_c0_uncorrectable_plays_lost(void) {
         }
     }
     assert_same_pcm(pcm[0][0], pcm[2][0], (size_t)160 * NVOICE, "staged decode vs frame API");
-    assert_same_pcm(pcm[0][0], pcm[1][0], (size_t)160 * 4, "uncorrectable C0 vs lost frame");
-    /* The history it commits is its own decode from the history before it. */
-    mbe_parms decoded = before, history = before;
-    assert_status_ok(mbe_decodeAmbe3600x2400Frame((const char (*)[24])bad, d, &r));
-    assert_status(mbe_decodeAmbe2400Parms(d, &decoded, &history), 0);
-    assert_same_pcm(&after.log2Ml[1], &decoded.log2Ml[1], (size_t)decoded.L, "history after the frame");
-    assert(after.L == before.L); /* the repeated model */
-    /* The next frame predicts from it, so it is not the frame after a lost frame. */
-    mbe_parms next = decoded, next_prev = decoded;
-    air_frame(voice[4], bad);
-    assert_status(mbe_decodeAmbe3600x2400Frame((const char (*)[24])bad, d, &r), 0);
-    assert_status(mbe_decodeAmbe2400Parms(d, &next, &next_prev), 0);
-    int differs = 0;
-    for (int n = 0; n < 160; ++n) {
-        uint32_t x, y;
-        memcpy(&x, &pcm[0][4][n], sizeof(x));
-        memcpy(&y, &pcm[1][4][n], sizeof(y));
-        differs |= x != y;
+    assert_same_pcm(pcm[0][0], pcm[1][0], (size_t)160 * NVOICE, "uncorrectable C0 vs lost frame");
+    for (int i = 0; i < 3; ++i) {
+        assert_same_state(&state[0][i], &state[1][i], "the states after an uncorrectable C0 frame's stream");
     }
-    assert(differs);
-    mbe_parms replay = after, replay_cur = before;
-    assert_status(mbe_decodeAmbe2400Parms(d, &replay_cur, &replay), 0);
-    assert_same_pcm(&replay_cur.log2Ml[1], &next.log2Ml[1], (size_t)next.L, "the next frame's prediction");
+    /* What it commits is the repeat of the frame before it: no history of its own. */
+    assert((after.Vl[0] & MBE_AMBE2400_HISTORY_BITS) == 0);
+    assert(after.L == before.L);
+    assert_same_pcm(after.log2Ml, before.log2Ml, 57, "the history after the frame");
     /* Fully reliable soft decisions decode the bits the hard decisions do.
      * Their count adds D-STAR's C1 parity cell, which the hard count leaves
      * out: for the damaged frame it disagrees with the decoded word, one more
@@ -2336,12 +2438,13 @@ test_c0_uncorrectable_plays_lost(void) {
         assert_status_ok(mbe_processAmbe2400Dataf(staged[f], &r, d, &c, &p, &e));
     }
     assert_same_pcm(out[0], staged[0], (size_t)160 * NVOICE, "soft frames vs hard bits with the soft counts");
-    puts("uncorrectable C0: plays as a lost frame, the next frame predicts from its decode");
+    puts("uncorrectable C0: plays as a lost frame, the next frame predicts from the last good one");
 }
 
-/* Voice frames 0..2, voice frame 3 with an uncorrectable C0 word (`held`) or a
- * lost frame in its place, then `between`: its output in `out`, the states
- * after it in cur, prev and enh. */
+/* Voice frames 0..2, voice frame 3 with an uncorrectable C0 word whose decode
+ * the states then hold as the history (`held`, seed_held_history()) or a lost
+ * frame in its place, then `between`: its output in `out`, the states after
+ * it in cur, prev and enh. */
 static void
 run_held_then(const char voice[NVOICE][49], const char between[49], int held, float out[160], mbe_parms* cur,
               mbe_parms* prev, mbe_parms* enh) {
@@ -2361,19 +2464,23 @@ run_held_then(const char voice[NVOICE][49], const char between[49], int held, fl
     } else {
         make_result(&r, 0);
     }
+    const mbe_parms cur_before = *cur, prev_before = *prev;
     int ret = mbe_processAmbe2400Dataf(out, &r, held ? voice[3] : b125, cur, prev, enh);
     assert(ret == 0);
+    if (held) {
+        (void)seed_held_history(voice[3], &cur_before, &prev_before, cur, prev, enh);
+    }
     make_result(&r, 0);
     ret = mbe_processAmbe2400Dataf(out, &r, between, cur, prev, enh);
     assert(ret == 0);
     (void)ret;
 }
 
-/* The history an uncorrectable frame leaves outlasts the frames that do not
- * replace it: a lost frame or a tone between it and the next voice frame.
- * Either plays as after a lost frame in its place: the speech under the
- * tone's first frame repeats the model the lost frame repeated, with that
- * model's own log2Ml. */
+/* A held history (as the releases from 2.6.3 to 2.6.15 left one after an
+ * uncorrectable frame) outlasts the frames that do not replace it: a lost
+ * frame or a tone between it and the next voice frame. Either plays as after
+ * a lost frame in its place: the speech under the tone's first frame repeats
+ * the model the lost frame repeated, with that model's own log2Ml. */
 static void
 test_c0_uncorrectable_history_kept(void) {
     char voice[NVOICE][49], b125[49], tone[49], d[49];
@@ -2415,13 +2522,14 @@ test_c0_uncorrectable_history_kept(void) {
         assert_same_pcm(&prev.log2Ml[1], &want.log2Ml[1], (size_t)want.L, "prediction after the frame between");
         assert((prev.Vl[0] & ~0xFFFF) == 0); /* a decoded voice frame drops the held history */
     }
-    puts("uncorrectable C0: its history outlasts a lost frame or a tone after it");
+    puts("held history: outlasts a lost frame or a tone after it");
 }
 
-/* State that holds an uncorrectable frame's history works with the other
- * entry points: a direct parameter decode predicts from it and leaves its own
- * model as the history, and the encoder predicts from it as the decoder does,
- * so decoding its bits from that state gives the model it reports. */
+/* State that holds a held history (as the releases from 2.6.3 to 2.6.15 left
+ * one after an uncorrectable frame) works with the other entry points: a
+ * direct parameter decode predicts from it and leaves its own model as the
+ * history, and the encoder predicts from it as the decoder does, so decoding
+ * its bits from that state gives the model it reports. */
 static void
 test_c0_uncorrectable_history_entry_points(void) {
     char voice[NVOICE][49];
@@ -2434,8 +2542,10 @@ test_c0_uncorrectable_history_entry_points(void) {
         make_result(&r, 0);
         assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i], &cur, &prev, &enh), 0);
     }
+    const mbe_parms cur_before = cur, prev_before = prev;
     make_uncorrectable_result(&r, 0);
     assert_status(mbe_processAmbe2400Dataf(out, &r, voice[3], &cur, &prev, &enh), 0);
+    (void)seed_held_history(voice[3], &cur_before, &prev_before, &cur, &prev, &enh);
     assert((prev.Vl[0] & ~0x3FFFF) != 0);
     /* Direct decoding, as a caller of the staged API would chain it. */
     mbe_parms dcur = cur, dprev = prev, pcur = cur, pprev = prev, penh = enh;
@@ -2474,7 +2584,7 @@ test_c0_uncorrectable_history_entry_points(void) {
     }
     assert(voiced > 0);
     mbe_ambe2400EncoderFree(enc);
-    puts("uncorrectable C0: direct decoding and the encoder predict from its history");
+    puts("held history: direct decoding and the encoder predict from it");
 }
 
 /*
@@ -4857,6 +4967,293 @@ test_dstar_smoothing_voices_no_band(void) {
     puts("D-STAR's adaptive smoothing voices no band");
 }
 
+/*
+ * The verdicts that make a D-STAR frame lost before its parameters are
+ * decoded (#253): the hard decoder's uncorrectable C0 word, and the soft
+ * decoder's rejection, which comes with MBE_PROCESS_FLAG_SOFT_INPUT. A twin of
+ * such a frame is a b0 125 lost frame with the same counts and the same flags
+ * but the verdict.
+ */
+static const unsigned k_verdicts[2] = {MBE_PROCESS_FLAG_C0_UNCORRECTABLE, MBE_PROCESS_FLAG_SOFT_REJECTED};
+static const unsigned k_verdict_inputs[2] = {0u, MBE_PROCESS_FLAG_SOFT_INPUT};
+
+#define VERDICT_SEQ_MAX 12
+
+/* One stream of test_untrusted_frame_predicts_from_last_good(): its output,
+ * float or int16 (as float), and its flags and states after each frame. */
+struct verdict_run {
+    float pcm[VERDICT_SEQ_MAX][160];
+    unsigned flags[VERDICT_SEQ_MAX];
+    mbe_parms cur[VERDICT_SEQ_MAX], prev[VERDICT_SEQ_MAX], enh[VERDICT_SEQ_MAX];
+};
+
+/*
+ * Runs `n` frames of `bits` from the initial state. A frame with `untrusted[f]`
+ * set carries the verdict k_verdicts[verdict] and 4 + 3 corrections, or, for
+ * the twin (`twin`), is its bits with b0 125 and the same counts, without the
+ * verdict; every other frame is clean (k_verdict_inputs[verdict] on all).
+ * Through the float or the int16 data function, with three states or one
+ * state as cur_mp and prev_mp_enhanced.
+ */
+static void
+run_verdict_stream(const char bits[][49], const char* untrusted, int n, int verdict, int twin, int short_path,
+                   int one_state, struct verdict_run* run) {
+    mbe_parms cur, prev, enh;
+    mbe_parms* last = one_state ? &cur : &enh;
+    assert(n <= VERDICT_SEQ_MAX);
+    mbe_setThreadRngSeed(3);
+    mbe_initMbeParms(&cur, &prev, &enh);
+    for (int f = 0; f < n; ++f) {
+        mbe_process_result r;
+        char d[49];
+        memcpy(d, bits[f], sizeof(d));
+        if (untrusted[f]) {
+            make_result_c0(&r, 4, 3);
+            if (twin) {
+                put_b0(d, 125);
+            } else {
+                r.flags |= k_verdicts[verdict];
+            }
+        } else {
+            make_result(&r, 0);
+        }
+        r.flags |= k_verdict_inputs[verdict];
+        if (short_path) {
+            short pcm[160];
+            assert_status_ok(mbe_processAmbe2400Data(pcm, &r, d, &cur, &prev, last));
+            for (int i = 0; i < 160; ++i) {
+                run->pcm[f][i] = (float)pcm[i];
+            }
+        } else {
+            assert_status_ok(mbe_processAmbe2400Dataf(run->pcm[f], &r, d, &cur, &prev, last));
+        }
+        run->flags[f] = r.flags;
+        run->cur[f] = cur;
+        run->prev[f] = prev;
+        run->enh[f] = *last;
+    }
+}
+
+/* The b0 a frame's parameter bits carry. */
+static int
+bits_b0(const char d[49]) {
+    unsigned b0 = (unsigned char)d[48];
+    for (int i = 0; i < 6; ++i) {
+        b0 |= (unsigned)(unsigned char)d[i] << (6 - i);
+    }
+    return (int)b0;
+}
+
+/*
+ * A stream with frames the decoders did not trust against its twin with b0
+ * 125 lost frames in their place, same counts (run_verdict_stream()): every
+ * sample and every field of the three states after every frame are the
+ * twin's, so the frames after an untrusted frame predict from the last good
+ * frame, and nothing of the untrusted frame reaches a state (a decode of it
+ * would extend prev_mp's amplitudes above its harmonic count, so a frame of
+ * more harmonics than the last good one shows a decode in prev_mp's Ml and
+ * log2Ml at once). The flags are the twin's with the verdict, and TONE where
+ * the untrusted frame's own bits read b0 126 or 127, as before.
+ */
+static void
+check_verdict_stream(const char bits[][49], const char* untrusted, int n, const char* what) {
+    static struct verdict_run got, want;
+    for (int verdict = 0; verdict < 2; ++verdict) {
+        for (int short_path = 0; short_path < 2; ++short_path) {
+            for (int one_state = 0; one_state < 2; ++one_state) {
+                char where[160];
+                run_verdict_stream(bits, untrusted, n, verdict, 0, short_path, one_state, &got);
+                run_verdict_stream(bits, untrusted, n, verdict, 1, short_path, one_state, &want);
+                for (int f = 0; f < n; ++f) {
+                    snprintf(where, sizeof(where), "%s, %s verdict, %s path, %s, frame %d", what,
+                             verdict ? "soft" : "hard", short_path ? "int16" : "float",
+                             one_state ? "one state" : "three states", f);
+                    assert_same_pcm(got.pcm[f], want.pcm[f], 160, where);
+                    assert_same_state(&got.cur[f], &want.cur[f], where);
+                    assert_same_state(&got.prev[f], &want.prev[f], where);
+                    assert_same_state(&got.enh[f], &want.enh[f], where);
+                    assert(((got.cur[f].Vl[0] | got.prev[f].Vl[0] | got.enh[f].Vl[0]) & MBE_AMBE2400_HISTORY_BITS)
+                           == 0);
+                    if (untrusted[f]) {
+                        const unsigned tone = (bits_b0(bits[f]) >= 126) ? MBE_PROCESS_FLAG_TONE : 0u;
+                        assert((want.flags[f] & MBE_PROCESS_FLAG_TONE) == 0u);
+                        assert(got.flags[f] == (want.flags[f] | k_verdicts[verdict] | tone));
+                        assert((got.flags[f] & (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT))
+                               == (MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT));
+                    } else {
+                        assert(got.flags[f] == want.flags[f]);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/* Frame `f` of a verdict stream: `kind` V the next voice frame, X voice bits
+ * of pitch code `b0` (the untrusted frame), T a single tone (index 32), N the
+ * null frame (b0 124). */
+static void
+verdict_bits(char d[49], const char voice[NVOICE][49], char kind, int b0, int* v) {
+    if (kind == 'T') {
+        pack_tone(d, 126, 32, 180);
+    } else if (kind == 'N') {
+        null_bits(d);
+    } else {
+        memcpy(d, voice[*v % NVOICE], 49);
+        *v += 1;
+        if (kind == 'X') {
+            put_b0(d, b0);
+        }
+    }
+}
+
+/*
+ * A frame the decoders did not trust (#253), by hard or soft decisions,
+ * through the float and the int16 data functions, with three states and with
+ * one state as cur_mp and prev_mp_enhanced, plays and commits as a b0 125 lost
+ * frame with the same counts (check_verdict_stream()): the frame after it
+ * predicts from the last good frame, by every field of the model it decodes.
+ * The untrusted frames are voice bits of 9, 21, 40 and 56 harmonics after
+ * voice of 21 to 31 (and of 56 after 9), a tone frame (b0 126, index 32) and a
+ * b0 127 frame (TONE set as for any lost frame that reads so); then a loss, a
+ * tone and voice; four losses (the repeat limit's mute), voice, the null frame
+ * and voice.
+ */
+static void
+test_untrusted_frame_predicts_from_last_good(void) {
+    static const struct {
+        const char* kinds;
+        int b0; /* of each X */
+        int lead_b0;
+    } streams[] = {
+        {"VVVXVV", 0, -1},       {"VVVXVV", 60, -1},     {"VVVXVV", 100, -1},    {"VVVXVV", 123, -1},
+        {"VVVXVV", 123, 0},      {"VVVXVV", 126, -1},    {"VVVXVV", 127, -1},    {"VVVXTVV", 100, -1},
+        {"VVVXXXXVNV", 123, -1}, {"VVVXXXXXNV", 60, -1}, {"VVVXVXVXXV", 100, 0},
+    };
+
+    char voice[NVOICE][49];
+    for (size_t k = 0; k < sizeof(streams) / sizeof(streams[0]); ++k) {
+        char bits[VERDICT_SEQ_MAX][49], untrusted[VERDICT_SEQ_MAX];
+        const int n = (int)strlen(streams[k].kinds);
+        int v = 0;
+        make_voice(voice);
+        for (int f = 0; streams[k].lead_b0 >= 0 && f < NVOICE; ++f) {
+            put_b0(voice[f], streams[k].lead_b0);
+        }
+        for (int f = 0; f < n; ++f) {
+            const char kind = streams[k].kinds[f];
+            verdict_bits(bits[f], (const char (*)[49])voice, kind, streams[k].b0, &v);
+            untrusted[f] = (char)(kind == 'X');
+            if (kind == 'X' && streams[k].b0 == 126) {
+                pack_tone(bits[f], 126, 32, 180);
+            }
+        }
+        char what[64];
+        snprintf(what, sizeof(what), "%s, X at b0 %d", streams[k].kinds, streams[k].b0);
+        check_verdict_stream((const char (*)[49])bits, untrusted, n, what);
+    }
+    /* The case the twin comparison rests on: a frame of 56 harmonics decoded
+     * after a model of 9 writes prev_mp's slots 10 to 56 (and slot 0). */
+    {
+        char lead[49], wide[49];
+        mbe_parms cur, prev, enh;
+        float out[160];
+        make_voice(voice);
+        memcpy(lead, voice[0], sizeof(lead));
+        put_b0(lead, 0);
+        memcpy(wide, voice[1], sizeof(wide));
+        put_b0(wide, 123);
+        mbe_initMbeParms(&cur, &prev, &enh);
+        for (int f = 0; f < 3; ++f) {
+            mbe_process_result r;
+            make_result(&r, 0);
+            assert_status(mbe_processAmbe2400Dataf(out, &r, lead, &cur, &prev, &enh), 0);
+        }
+        assert(prev.L == 9);
+        mbe_parms decoded = cur, written = prev;
+        assert_status(mbe_decodeAmbe2400Parms(wide, &decoded, &written), 0);
+        assert(decoded.L == 56);
+        int moved = 0;
+        for (int l = 10; l <= 56; ++l) {
+            uint32_t a, b;
+            memcpy(&a, &written.log2Ml[l], sizeof(a));
+            memcpy(&b, &prev.log2Ml[l], sizeof(b));
+            moved |= a != b;
+        }
+        assert(moved);
+    }
+    puts("untrusted frames: the frame after one predicts from the last good frame");
+}
+
+/*
+ * A state that holds a history apart from the repeated model, as the
+ * releases from 2.6.3 to 2.6.15 left one after a voice frame with an
+ * uncorrectable C0 word (seed_held_history()), short (code 60: 21 harmonics)
+ * and long (code 100: 40, whose top bit is bit 24 of the word), still
+ * predicts the next good frame from it, with three states and with one: the
+ * model that frame commits is, by its bits, the staged decode against the
+ * history the word names (prev_mp with the held harmonic count and its
+ * log2Ml, no history bits), which differs from the decode against the
+ * repeated model; and the frame drops the history bits.
+ */
+static void
+test_seeded_history_predicts_the_next_frame(void) {
+    char voice[NVOICE][49];
+    make_voice(voice);
+    static const int held_b0[2] = {60, 100};
+    for (int h = 0; h < 2; ++h) {
+        for (int one_state = 0; one_state < 2; ++one_state) {
+            char held[49], b125[49];
+            mbe_parms cur, prev, enh;
+            mbe_parms* last = one_state ? &cur : &enh;
+            mbe_process_result r;
+            float out[160];
+            memcpy(held, voice[4], sizeof(held));
+            put_b0(held, held_b0[h]);
+            memcpy(b125, voice[4], sizeof(b125));
+            put_b0(b125, 125);
+            mbe_initMbeParms(&cur, &prev, &enh);
+            for (int f = 0; f < 3; ++f) {
+                make_result(&r, 0);
+                assert_status(mbe_processAmbe2400Dataf(out, &r, voice[f], &cur, &prev, last), 0);
+            }
+            const mbe_parms cur_before = cur, prev_before = prev;
+            make_result(&r, 0);
+            assert_status(mbe_processAmbe2400Dataf(out, &r, b125, &cur, &prev, last), 0);
+            const mbe_parms unheld_cur = cur, unheld_prev = prev;
+            const int count = seed_held_history(held, &cur_before, &prev_before, &cur, &prev, last);
+            const int word = prev.Vl[0];
+            assert((word & MBE_AMBE2400_HISTORY_HELD) != 0);
+            assert(((word >> MBE_AMBE2400_HISTORY_L_SHIFT) & 0x3F) == count);
+            assert(((word & MBE_AMBE2400_HISTORY_LONG) != 0) == (h == 1));
+            assert(count == (h == 1 ? 40 : 21) && prev.L != count);
+            /* The rule, stated on plain states: predict from the held log2Ml
+             * at the held count. */
+            mbe_parms want = cur, from = prev, plain = unheld_cur, plain_from = unheld_prev;
+            from.L = count;
+            from.Vl[0] = 0;
+            assert_status(mbe_decodeAmbe2400Parms(voice[5], &want, &from), 0);
+            assert_status(mbe_decodeAmbe2400Parms(voice[5], &plain, &plain_from), 0);
+            make_result(&r, 0);
+            assert_status(mbe_processAmbe2400Dataf(out, &r, voice[5], &cur, &prev, last), 0);
+            assert(prev.L == want.L && (prev.Vl[0] & MBE_AMBE2400_HISTORY_BITS) == 0);
+            assert_same_pcm(&prev.w0, &want.w0, 1, "the pitch after a held history");
+            assert(memcmp(&prev.Vl[1], &want.Vl[1], sizeof(int) * (size_t)want.L) == 0);
+            assert_same_pcm(&prev.log2Ml[1], &want.log2Ml[1], (size_t)want.L, "the prediction from a held history");
+            assert_same_pcm(&prev.Ml[1], &want.Ml[1], (size_t)want.L, "the amplitudes from a held history");
+            int differs = 0;
+            for (int l = 1; l <= want.L; ++l) {
+                uint32_t a, b;
+                memcpy(&a, &want.log2Ml[l], sizeof(a));
+                memcpy(&b, &plain.log2Ml[l], sizeof(b));
+                differs |= a != b;
+            }
+            assert(differs);
+        }
+    }
+    puts("held history: a state that holds one, short or long, predicts the next frame from it");
+}
+
 int
 main(void) {
     test_voicing_bands();
@@ -4865,6 +5262,7 @@ main(void) {
     test_b0_124_silence_frame();
     test_lost_plays_as_repeat();
     test_foreign_marks_in_history();
+    test_untrusted_frames_commit_nothing();
     test_held_history_plays_the_repeated_model();
     test_mixed_repeat_count();
     test_frame_apis_agree();
@@ -4892,6 +5290,8 @@ main(void) {
     test_c0_uncorrectable_plays_lost();
     test_c0_uncorrectable_history_kept();
     test_c0_uncorrectable_history_entry_points();
+    test_untrusted_frame_predicts_from_last_good();
+    test_seeded_history_predicts_the_next_frame();
     test_corrected_errors_play();
     test_hard_tone_with_corrections();
     test_lost_after_tone();

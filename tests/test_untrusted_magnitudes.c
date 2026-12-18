@@ -264,7 +264,9 @@ zeroed(const mbe_parms in[3], mbe_parms out[3]) {
  * ProVoice's repeat copies the raw model into prev_mp, D-STAR's keeps prev_mp as its history, rate 33's replays the
  * enhanced history without the enhancement and copies it back), in the decoders' copies of Ml[1] into Ml[0] and of
  * Ml[L] past L, and in slots above a later frame's L, which no decode rewrites in every state; -0 is kept in the
- * enhanced model too. Rate 33's second frame after the forging is a frame of V/UV row 18..31, which decodes on 56
+ * enhanced model too. D-STAR's lost frame here is one the decoders did not trust (an uncorrectable C0 word), which is
+ * not decoded (#253): it leaves the slots a b0 125 lost frame leaves, where 2.6.15 decoded it and left
+ * the forged value in more slots of all three states. Rate 33's second frame after the forging is a frame of V/UV row 18..31, which decodes on 56
  * bands and rewrites every slot (before the 56-band grid it took its code's 16 bands and left the forged slots
  * above 16, 18 or 17 to 19, as they were; the same stream with that frame at row 16 keeps that check,
  * expected_r33_ordinary). */
@@ -272,25 +274,25 @@ static const uint64_t expected_slots[C_COUNT][2][E_COUNT][3][3] = {
     {{{{UINT64_C(0x0), UINT64_C(0x4), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
-      {{UINT64_C(0x1ffe000), UINT64_C(0x1fff248), UINT64_C(0x1ffe000)},
+      {{UINT64_C(0x0), UINT64_C(0x1248), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
-      {{UINT64_C(0x1ffe001), UINT64_C(0x1ffffff), UINT64_C(0x1ffe001)},
-       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)},
-       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)}},
-      {{UINT64_C(0x1ffe000), UINT64_C(0x1fff248), UINT64_C(0x1ffe000)},
+      {{UINT64_C(0x0), UINT64_C(0x1ffe), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x0), UINT64_C(0x1248), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}}},
      {{{UINT64_C(0x4), UINT64_C(0x4), UINT64_C(0x4)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
-      {{UINT64_C(0x1fff248), UINT64_C(0x1fff248), UINT64_C(0x1fff248)},
+      {{UINT64_C(0x1248), UINT64_C(0x1248), UINT64_C(0x1248)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
-      {{UINT64_C(0x1ffffff), UINT64_C(0x1ffffff), UINT64_C(0x1ffffff)},
-       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)},
-       {UINT64_C(0x1), UINT64_C(0x1), UINT64_C(0x1)}},
-      {{UINT64_C(0x1fff248), UINT64_C(0x1fff248), UINT64_C(0x1fff248)},
+      {{UINT64_C(0x1ffe), UINT64_C(0x1ffe), UINT64_C(0x1ffe)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
+       {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}},
+      {{UINT64_C(0x1248), UINT64_C(0x1248), UINT64_C(0x1248)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)},
        {UINT64_C(0x0), UINT64_C(0x0), UINT64_C(0x0)}}}}, /* D-STAR */
     {{{{UINT64_C(0x4), UINT64_C(0x4), UINT64_C(0x4)},

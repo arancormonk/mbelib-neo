@@ -930,9 +930,13 @@ ambe2400_mute_noise(float* aout_buf) {
 /*
  * The log2 amplitudes (log2Ml, [0..56]) a frame works with. The model it
  * plays regenerates its phases from its own (docs/dvsi-parity.md, "Phase
- * regeneration"), which the prediction history need not be: a frame with an
- * uncorrectable C0 word plays the repeated model and commits its own decode
- * (ambe2400_take_lost_frame()).
+ * regeneration"), which the prediction history need not be: a state saved by
+ * releases 2.6.3 to 2.6.15 may hold a history apart from the repeated model
+ * (MBE_AMBE2400_HISTORY_HELD), which they committed for a frame with an
+ * uncorrectable C0 word. The library no longer writes one: a frame with
+ * MBE_PROCESS_FLAG_C0_UNCORRECTABLE or MBE_PROCESS_FLAG_SOFT_REJECTED plays
+ * the repeated model and commits nothing of its own, so the next frame
+ * predicts from the last good one (ambe2400_frame_untrusted()).
  */
 struct ambe2400_amplitudes {
     float repeated[57];  /* the model prev_mp repeats (ambe2400_take_held_amplitudes()) */
@@ -1010,9 +1014,10 @@ ambe2400_mute_repeat_limit(float* aout_buf, const mbe_process_result* result, co
  * 10 dB down (MBE_AMBE2400_RESUME_GAIN, fitted on frame levels; how the chip
  * does it is not known). The silent last frame the mute left becomes that
  * history at that gain, voiced harmonics and unvoiced overlap alike
- * (docs/dvsi-parity.md, "D-STAR lost frames"). A history held from an
- * uncorrectable C0 word, whose pitch and voicing were not kept, and the
- * initial state keep the fade-in from silence, and so does a b0 124 frame,
+ * (docs/dvsi-parity.md, "D-STAR lost frames"). A held history (a state an
+ * earlier release saved, ambe2400_take_held_amplitudes()), whose pitch and
+ * voicing were not kept, and the initial state keep the fade-in from silence,
+ * and so does a b0 124 frame,
  * which an AMBE-3003 plays almost silent there (#218;
  * mbe_ambe2400_null_frame_after_mute()).
  */
@@ -1117,8 +1122,10 @@ ambe2400_resume_after_mute(mbe_parms* prev_mp_enhanced, const mbe_parms* history
  * commits to prev_mp records the tone it leaves sounding, whose phases that
  * state carries, and whether the error level muted the frame: the next frame
  * may be decoded from the other kind of decisions, which mute differently.
- * It also records the harmonic count of a prediction history that differs from
- * the repeated model (MBE_AMBE2400_HISTORY_HELD).
+ * A state saved by releases 2.6.3 to 2.6.15 may also hold there the harmonic
+ * count of a prediction history apart from the repeated model
+ * (MBE_AMBE2400_HISTORY_HELD), which the decoder reads, and a repeat carries,
+ * but no longer writes.
  */
 #define MBE_AMBE2400_TONE_FADE 80
 
@@ -1128,37 +1135,33 @@ ambe2400_hold_tone(mbe_parms* mp, int index, int volume, int muted, int history)
 }
 
 /*
- * A frame whose C0 word is uncorrectable plays as a lost frame, and a voice
- * frame decoded from it still becomes the prediction history: on
- * DVSI's AMBE-3000 such a frame plays exactly as LOST_FRAME does, while the
- * frames after it follow the decoded frame (docs/dvsi-parity.md, "D-STAR
- * channel errors"). A frame the soft decoder did not trust
- * (MBE_PROCESS_FLAG_SOFT_REJECTED) plays the same way, by this path
- * (docs/dvsi-parity.md, "December 2026: damaged frames with soft decisions").
- * Returns the frame class to play.
+ * Whether the frame decoders did not trust the frame: a C0 word with four
+ * errors in the hard decisions (MBE_PROCESS_FLAG_C0_UNCORRECTABLE), or code
+ * words that contradict too much of the soft cells
+ * (MBE_PROCESS_FLAG_SOFT_REJECTED; docs/dvsi-parity.md, "December 2026:
+ * damaged frames with soft decisions"). Such a frame plays as a lost frame
+ * (MBE_AMBE2400_FRAME_LOST, a b0 125 frame's class) and its parameters are not
+ * decoded: it commits nothing of its own, and the frames after it predict
+ * from the last good frame, as rate 33 does after an invalid frame. DVSI's
+ * AMBE-3000 plays such a frame as lost too, but predicts the frames after it
+ * from the damaged frame's decode (docs/dvsi-parity.md, "D-STAR channel
+ * errors"): amplitudes that are, by the verdict, most likely wrong.
  */
 static int
-ambe2400_take_lost_frame(const mbe_process_result* result, int bad, const mbe_parms* decoded, float history[57],
-                         int* history_bits) {
-    *history_bits = 0;
-    if ((result->flags & (MBE_PROCESS_FLAG_C0_UNCORRECTABLE | MBE_PROCESS_FLAG_SOFT_REJECTED)) == 0u) {
-        return bad;
-    }
-    if (bad == 0) {
-        memcpy(history, decoded->log2Ml, sizeof(decoded->log2Ml));
-        *history_bits = MBE_AMBE2400_HISTORY_HELD | (decoded->L << MBE_AMBE2400_HISTORY_L_SHIFT);
-    }
-    return MBE_AMBE2400_FRAME_LOST;
+ambe2400_frame_untrusted(const mbe_process_result* result) {
+    return (result->flags & (MBE_PROCESS_FLAG_C0_UNCORRECTABLE | MBE_PROCESS_FLAG_SOFT_REJECTED)) != 0u;
 }
 
 /*
  * The log2 amplitudes of the model prev_mp repeats, which a frame repeating it
  * regenerates its phases from (docs/dvsi-parity.md, "Phase regeneration"):
- * prev_mp's own, unless its prediction history is held. A held history's
+ * prev_mp's own, unless its prediction history is held: no frame writes one
+ * any more, but a state saved by releases 2.6.3 to 2.6.15 may hold one, which
+ * they committed for a frame with an uncorrectable C0 word. A held history's
  * log2Ml stand in prev_mp in place of those of the model it repeats; those
  * are prev_mp_enhanced's whenever a frame can still play that model. The
- * frame whose uncorrectable C0 word held the history played the model with
- * them and left them there (ambe2400_synthesize_voice()), and so does every
+ * frame that held the history played the model with them and left them there
+ * (as ambe2400_synthesize_voice() leaves a repeat), and so does every
  * repeat after it and the speech under a tone's first frame
  * (ambe2400_speech_under_tone()). Two such frames leave prev_mp_enhanced's as
  * they were: one that continues a held dual tone, which plays nothing of the
@@ -2199,22 +2202,18 @@ mbe_processAmbe2400Dataf(float* aout_buf, mbe_process_result* result, const char
 
     struct ambe2400_amplitudes amp;
     const int held = ambe2400_take_held_amplitudes(cur_mp, prev_mp, prev_mp_enhanced, amp.repeated);
-    bad = ambe2400_decode_parms(bits, cur_mp, prev_mp);
+    /* The verdict comes first: an untrusted frame is not decoded, so nothing
+     * of it reaches the states (a decode writes cur_mp, and prev_mp's
+     * amplitudes above its harmonic count and in slot 0). */
+    bad = ambe2400_frame_untrusted(result) ? MBE_AMBE2400_FRAME_LOST : ambe2400_decode_parms(bits, cur_mp, prev_mp);
     if (!held) {
         memcpy(amp.repeated, prev_mp->log2Ml, sizeof(amp.repeated));
     }
 
-    float history[57];
-    int history_bits;
-    bad = ambe2400_take_lost_frame(result, bad, cur_mp, history, &history_bits);
     ambe2400_update_decode_state(bits, bad, result, cur_mp, prev_mp);
     /* A voice frame decoded plays its own model; any other frame, the repeated
      * one (a tone's first frame, under the tone). */
     memcpy(amp.played, (bad == 0) ? cur_mp->log2Ml : amp.repeated, sizeof(amp.played));
-    if (history_bits != 0) {
-        memcpy(cur_mp->log2Ml, history, sizeof(cur_mp->log2Ml));
-        cur_mp->Vl[0] = history_bits;
-    }
     memcpy(amp.committed, cur_mp->log2Ml, sizeof(amp.committed));
     /* One state as cur_mp and prev_mp_enhanced is the last synthesized frame
      * wherever the frame synthesizes against it (ambe2400_commit()). */

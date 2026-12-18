@@ -245,9 +245,10 @@ void mbe_ambe2400_mark_unvoiced_pitch(mbe_parms* cur_mp, int b0);
  *    `frame_class` 0 (voice) and, in cur_mp as the decode has just left it,
  *    the silence pitch by its bit pattern with its 14 harmonics, which no
  *    other pitch code decodes to. A lost frame has the class
- *    MBE_AMBE2400_FRAME_LOST by the time the path asks, one with an
- *    uncorrectable C0 word included, by hard or soft decisions
- *    (ambe2400_take_lost_frame()). The frame's bits are not read here: the
+ *    MBE_AMBE2400_FRAME_LOST by the time the path asks, one the decoders did
+ *    not trust included (an uncorrectable C0 word, the soft decoder's
+ *    rejection: ambe2400_frame_untrusted(), which is never decoded). The
+ *    frame's bits are not read here: the
  *    decode has written the state since they were validated, and a caller's
  *    bit buffer that overlaps that state no longer holds them;
  *  - the frame before left no tone: `leaving_tone` is the caller's reading of
@@ -345,10 +346,14 @@ ambe2400_reconstruct_log2Ml(float Tl, float c1, float c2, float Sum43, float Big
 /*
  * The D-STAR prediction history is log2Ml of the state committed to prev_mp,
  * at prev_mp's harmonic count, or at the count these bits of Vl[0] (Vl is
- * indexed from 1) hold after a frame with an uncorrectable C0 word, which
- * plays as a lost frame (a repeat of prev_mp's model) but leaves its own
- * decoded amplitudes to predict the next frame from. The decoder and the
- * encoder predict from it alike.
+ * indexed from 1) hold. Releases 2.6.3 to 2.6.15 set them after a frame with
+ * an uncorrectable C0 word, which played as a lost frame (a repeat of
+ * prev_mp's model) but left its own decoded amplitudes to predict the next
+ * frame from. The library no longer writes them (such a frame commits
+ * nothing, and the next frame predicts from the last good one: #253,
+ * docs/dvsi-parity.md, "D-STAR channel errors"); they are read only, for a
+ * state such a release saved. The decoder and the encoder predict from a held
+ * history alike, and a repeat carries the bits its model has.
  */
 #define MBE_AMBE2400_HISTORY_HELD    (1 << 18)
 #define MBE_AMBE2400_HISTORY_L_SHIFT 19

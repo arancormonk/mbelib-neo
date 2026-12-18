@@ -237,9 +237,13 @@ typedef struct mbe_soft_bit {
  * extended Golay (24,12) code detects but cannot correct. The soft-decision
  * decoder does not set it (it sets MBE_PROCESS_FLAG_SOFT_REJECTED on its own
  * verdict). Pass that result on to the AMBE 2400 data API, as for the C0
- * context: it plays the frame as a lost frame and still predicts the next
- * frame from its decoded amplitudes, as DVSI's AMBE-3000 does. The AMBE 2450,
- * IMBE and ProVoice data APIs accept it and ignore it.
+ * context: it plays the frame as a lost frame without decoding its
+ * parameters, and the frame commits nothing, so the next frame predicts from
+ * the last good one. DVSI's AMBE-3000 plays such a frame as lost too, but
+ * predicts the next frame from the damaged frame's decode
+ * (docs/dvsi-parity.md, "D-STAR channel errors"); releases 2.6.3 to 2.6.15
+ * did so as well. The AMBE 2450, IMBE and ProVoice data APIs accept it and
+ * ignore it.
  */
 #define MBE_PROCESS_FLAG_C0_UNCORRECTABLE 0x0400u
 /**
@@ -398,8 +402,12 @@ MBE_API int mbe_eccAmbe3600x2400Data(char ambe_fr[4][24], char* ambe_d);
  * @param cur_mp  Output: current frame parameters.
  * @param prev_mp Input: previous frame parameters (for prediction), as the
  *                AMBE 2400 process functions commit them: after a frame with
- *                `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` they hold that frame's
- *                decode as the prediction history.
+ *                `MBE_PROCESS_FLAG_C0_UNCORRECTABLE` or
+ *                `MBE_PROCESS_FLAG_SOFT_REJECTED` they hold the last good
+ *                frame's model, which such a frame repeats (it commits
+ *                nothing of its own). A state saved by releases 2.6.3 to
+ *                2.6.15 after such a frame may hold that frame's decode as the
+ *                prediction history instead; it is predicted from as before.
  * @return 0 for voice, a tone index (5..122, 128..147) for a tone frame, 2 for
  *         a frame that plays as a lost frame (b0 125..127: repeat the previous
  *         frame); only voice decodes cur_mp.
@@ -453,7 +461,9 @@ MBE_API int mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], 
  *                 `MBE_PROCESS_FLAG_SOFT_REJECTED` (the soft decoder's), with or without the other
  *                 context, plays as a lost frame: `MBE_PROCESS_FLAG_ERASURE | MBE_PROCESS_FLAG_REPEAT`,
  *                 plus `MBE_PROCESS_FLAG_TONE` when its b0 is 126 or more, `MBE_PROCESS_FLAG_MUTE` at the
- *                 repeat limit. Its counts enter the error level as any frame's do.
+ *                 repeat limit. Its parameters are not decoded and it commits nothing of its own: the
+ *                 frames after it predict from the last good frame, as after a b0 125 frame. Its counts
+ *                 enter the error level as any frame's do.
  * @param ambe_d   Demodulated parameter bits (49).
  * @param cur_mp   In/out: current frame parameters (may be enhanced).
  * @param prev_mp  In/out: previous frame parameters.

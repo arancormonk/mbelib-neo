@@ -38,6 +38,7 @@
 #endif
 #endif
 
+#include "ambe2400_held_history.h"
 #include "ambe3600x2400_internal.h"
 #include "dstar_tone_train_oracle.h"
 #include "imbe4400_internal.h"
@@ -348,10 +349,11 @@ staged_model(mbe_parms* out, const char d[49], const struct triple* t) {
  * Every other word a rate-33 frame meets in prev_mp's Vl[0] it leaves as it
  * was, but for a held D-STAR tone's bits, which it clears where D-STAR's own
  * test takes the word for a held tone and bit 24 (the flag of P25's tone
- * words) is clear: D-STAR's prediction history after a frame with an
- * uncorrectable C0 word (its harmonic count, which describes prev_mp's
- * log2Ml: code 40, then code 100 uncorrectable, so prev_mp repeats code 40's
- * model and holds code 100's 40 amplitudes), with a tone held over a history
+ * words) is clear: a held D-STAR prediction history, as the releases from
+ * 2.6.3 to 2.6.15 left one after a frame with an uncorrectable C0 word
+ * (seed_held_history(); its harmonic count, which describes prev_mp's log2Ml:
+ * code 40, then code 100 uncorrectable, so prev_mp repeats code 40's model
+ * and holds code 100's 40 amplitudes), with a tone held over a history
  * of fewer than 32 harmonics (code 60's: the history stays, the tone goes)
  * and over code 100's (the documented limit: its harmonic count's top bit is
  * bit 24, and the word stays), the error level's mute (alone and with a held
@@ -399,8 +401,10 @@ reach_word(struct triple* t, enum held_word w) {
         dstar(out, d, t);
     }
     if (w == WORD_HISTORY || w == WORD_HISTORY_TONE || w == WORD_LONG_HISTORY_TONE) {
+        const mbe_parms cur_before = t->cur, prev_before = t->prev;
         pack_voice(d, (w == WORD_HISTORY_TONE) ? 60 : 100, 15, 4);
         (void)dstar_flagged(out, d, t, MBE_PROCESS_FLAG_C0_UNCORRECTABLE);
+        (void)seed_held_history(d, &cur_before, &prev_before, &t->cur, &t->prev, &t->enh);
     }
     if (w == WORD_MUTED || w == WORD_MUTED_TONE) {
         if (w == WORD_MUTED) {
@@ -1305,7 +1309,8 @@ expect_refused(const struct triple* t, const char d[49]) {
 /*
  * The documented limit, as the library played it before: a held tone over a
  * prediction history of 32 or more harmonics (code 40, then code 100 with an
- * uncorrectable C0 word: 40 harmonics, whose top bit is bit 24 of the word),
+ * uncorrectable C0 word, whose decode the state holds as the releases from
+ * 2.6.3 to 2.6.15 left it: 40 harmonics, whose top bit is bit 24 of the word),
  * then the voice, with a rate-33 tone frame between (which leaves that word)
  * and without one. The exit is refused on bit 24: the voice frame plays as
  * the same state with the refusal made certain, its samples and the train it
