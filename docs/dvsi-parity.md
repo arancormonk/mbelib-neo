@@ -17067,12 +17067,14 @@ Two changes, scored apart: [P25: the gain step at 23 harmonics](#p25-the-gain-st
 main (`98eaa18`) against the library with only the entry of Annex F corrected (`3fbe954`), and [The
 prediction's upper edge](#the-predictions-upper-edge), that commit against the branch's library
 (a build of `0d35e3f`). Between the two lie three library commits. `0841347` reads the two IMBE
-tables by index where the decoder stepped a pointer across their rows; it changes no output (a
-differential program outside the repository, calls of the public and private entry points of every
-codec over forged and coded streams with each call's samples and states hashed, prints the same
-470,279 lines for `3fbe954` and `0841347` in ten configurations: the four presets, SIMD and
-x86-64-v3 Debug, Clang release with fast-math and LTO in both variants, and 32-bit Release and
-Debug). `2054880` is the limit on the upper tap as first committed, with two compares a harmonic,
+tables by index where the decoder stepped a pointer across their rows; it changes none of the
+outputs compared: a differential program outside the repository prints the same 470,279 lines for
+`3fbe954` and `0841347` in ten configurations (the four presets, SIMD and x86-64-v3 Debug, Clang
+release with fast-math and LTO in both variants, and 32-bit Release and Debug). Its lines are hashes
+of what its calls return: for the data and frame paths, the frame decoders, the synthesizers and the
+three encoders of the MBE codecs, the status, the samples, the parameter bits and every byte of the
+three caller states, over forged and coded streams; for TETRA the return codes and the samples. It
+runs one thread, and does not call the dump, ECC and layout functions on their own. `2054880` is the limit on the upper tap as first committed, with two compares a harmonic,
 and `358d1f6` its final form, with one. The prediction's edge was scored on `2054880` first, and
 then, after the review of the branch, on the final form with the gate sets as amended below; both
 comparisons were scored a third time when the sets were amended again. The candidates' reports hold
@@ -17164,11 +17166,12 @@ from DVSI's decode on the frames both play by 0.00054 and 0.00044 dB.
 
 **The prediction's upper edge.** All three modes. No partition mean of the five speech measures
 moves by more than 4e-7 dB or 6e-10 of correlation, and no vector by more than 2.9e-6 dB in a
-distance (D-STAR's `tambf32e` against DVSI's decode), 5.1e-7 dB in level or 3.2e-9 in a correlation;
+distance (D-STAR's `tambf32e` against DVSI's decode), 5.1e-7 dB in level or 3.3e-9 in a correlation;
 rail counts are unchanged. The 16-bit samples change in 23 of the 25 D-STAR speech vectors and in 21
 of P25's and of rate 33's, as declared. Tone decodes that change: D-STAR's `alltone`, `dtmf`,
 `dtmf180` and `dtmf60`, P25's `alltone`, `dtmf` and `dtmf8r`, rate 33's `alltone`, `cpvbad` and
-`dtmfvbad`, with every tone measure unchanged. Channel-error decodes: all eight of D-STAR's and of
+`dtmfvbad`, with every gated tone measure unchanged (the alignment correlation the scoreboard records
+beside them moves in the ninth decimal, by 2.0e-9 at P25's `dtmf8r`). Channel-error decodes: all eight of D-STAR's and of
 P25's and six of rate 33's (not `dam_e2_hd` and `dam_e2_sd`); no mute changes, and the distances from
 each decoder's own clean decode and from DVSI's move by 3.2e-6 dB at the most. No encoder row
 changes in any mode (75 encodings in the speech partitions; beside the scoreboard, the three

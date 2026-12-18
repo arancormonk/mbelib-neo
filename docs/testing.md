@@ -2386,14 +2386,17 @@ One build is left out of the time table, and here is what was seen of it. The fi
 built in another directory. In that build the rate-33 encoder's median over seven invocations was
 1.87% and 1.40% over the commit's before it in the two runs; each process ran either at about 25.0
 us a frame or at 25.3 to 25.7 (11 of the 14 invocations the latter, the slowest of them 2.5% over
-the median of the commit before), with fewer instructions than before. The build timed above is a second build of
-the same tree. Its library is the same code instruction for instruction (compared by disassembly),
-and it does not show the slow processes: with address randomization off and the environment's size
-stepped through 64 values, the first build is slow at 19 and at 27 of them in two passes, and the
+the median of the commit before), with fewer instructions than before. The build timed above is a
+second build of the same tree, and its library is the same code instruction for instruction
+(compared by disassembly). Two passes with address randomization off, the environment's size
+stepped through 64 values and a process called slow over 25.2 us a frame: in the first the first
+build is slow at 27 of the 64, and the commit before and a third build of the same code (made
+before its comments were finished) at none; in the second the first build is slow at 19, and the
 second build and the commit before at none. So the slow processes go with one build of this code
-and not with the other, which rules out the code itself; what in that build's placement makes them
-(its path, its mappings, the pages its files lay on) was not isolated. It is recorded because a
-single build would have shown it as a cost of the change.
+and not with two others. That makes the placement of that build (its path, its mappings, the pages
+its files lay on) the likely cause; it was not isolated, and an interaction of this code with
+placement is not excluded by it. It is recorded because a single build would have shown it as a
+cost of the change.
 
 ## TETRA Conformance
 
@@ -3000,9 +3003,12 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   `speech.pcm_unhashed_vectors` counts, per mode, the speech vectors of either
   run whose decode has no hash on either side (a vector one run did not score,
   or a hash that is not "0x" and eight hexadecimal digits). The change counter
-  takes such a vector for a changed one, which is right for an identity gate and
-  wrong for a gate that declares how many decodes change: that gate holds this
-  count to 0 beside its number.
+  takes a baseline vector whose hash is missing on either side for a changed
+  one, which keeps an identity gate from passing on such a run and lets a gate
+  that declares how many decodes change be met by it; and it does not see a
+  vector that only the candidate scored, or two equal strings that are no
+  hashes. A gate that declares a number of changed decodes holds this count to
+  0 beside it.
   `all_no_increase` and `all_no_decrease` hold every vector to the limit, not
   just the mean, and a check's `min_coverage` fails it when its common frames
   are too few. `vector_max` bounds one named vector's value in the candidate run
