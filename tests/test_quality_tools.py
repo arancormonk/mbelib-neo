@@ -37,6 +37,22 @@ def private_output(path):
         assert stat.S_IMODE(path.stat().st_mode) == 0o600, path
 
 
+def readable_by_others(path, text):
+    """A new file at `path` holding `text`, made under a umask of 0o022 as a default file is, so that its group
+    and others may read it (the test's own umask is 0, restored afterwards); on POSIX the mode is checked, so a
+    later check that the file became private cannot pass vacuously."""
+    if path.exists():
+        path.unlink()
+    old_mask = os.umask(0o022)
+    try:
+        with open(path, "w", encoding="utf-8") as stream:
+            stream.write(text)
+    finally:
+        os.umask(old_mask)
+    if os.name == "posix":
+        assert stat.S_IMODE(path.stat().st_mode) & 0o077, oct(path.stat().st_mode)
+
+
 def write_pcm(path, samples):
     path.write_bytes(struct.pack(f"<{len(samples)}h", *samples))
 
@@ -473,7 +489,6 @@ def verify_python37():
     if sys.version_info < (3, 8):
         return  # this interpreter is the proof; ast.parse() has no feature_version before 3.8
     import ast
-    import re
 
     root = Path(__file__).resolve().parents[1]
     files = [Path(__file__).resolve()] + [root / "tools" / "quality" / f"{name}.py" for name in (
@@ -878,7 +893,7 @@ def verify_bound_tolerance(gates):
 
 
 def verify_report_files(gates, root):
-    """The report is written private and valid: over files of mode 0644 its files are 0600 (where the platform
+    """The report is written private and valid: over files group and others may read its files are 0600 (where the platform
     has such modes), as a retained notice is; a nonfinite score is written as null, the limits that need it fail
     as missing, and quality_support.load_json() reads the report."""
     from quality_support import digest, load_json
@@ -891,8 +906,7 @@ def verify_report_files(gates, root):
             "libraries": {role: {"path": f"/{role}/libmbe-neo.so.2", "sha256": role[0] * 64}
                           for role in ("baseline", "candidate")}}
     for name in ("link_gates.json", "link_gates.md"):
-        (out / name).write_text("old\n")
-        os.chmod(out / name, 0o644)
+        readable_by_others(out / name, "old\n")
     results = fake_results(gates, sets)
     results[0]["candidate"]["stoi"] = float("nan")
     with contextlib.redirect_stdout(io.StringIO()):
@@ -908,7 +922,7 @@ def verify_report_files(gates, root):
     assert statuses["links-mean-stoi"] == "ERROR" and statuses["links-each-stoi"] == "ERROR", statuses
     assert not any(row["status"] == "FAIL" for row in report["limits"]), report["limits"]
     assert "nan" not in (out / "link_gates.md").read_text()
-    # A retained notice of the reference data, written over a file of mode 0644.
+    # A retained notice of the reference data, written over a file group and others may read.
     data = root / "notice-data"
     data.mkdir(exist_ok=True)
     (data / "NOTICE.txt").write_text("notice\n")
@@ -916,8 +930,7 @@ def verify_report_files(gates, root):
     manifest.write_text(json.dumps({"acquisition": {"notices": [{"file": "NOTICE.txt",
                                                                  "sha256": digest(data / "NOTICE.txt")}]}}))
     (out / "notices").mkdir(exist_ok=True)
-    (out / "notices" / "0-NOTICE.txt").write_text("old\n")
-    os.chmod(out / "notices" / "0-NOTICE.txt", 0o644)
+    readable_by_others(out / "notices" / "0-NOTICE.txt", "old\n")
     retained = retain_dataset(manifest, out, gates.write_private)
     assert retained["notices"][0]["file"] == "notices/0-NOTICE.txt", retained
     assert (out / "notices" / "0-NOTICE.txt").read_text() == "notice\n"

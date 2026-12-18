@@ -672,15 +672,15 @@ def markdown(results, rows, sets, meta):
     for record in results:
         groups.setdefault((record["set"], record["link"], record.get("kind"), record["condition"]), []).append(record)
     if "links" in sets or "hard-dstar" in sets:
-        lines += ["Per condition, means over the recordings. Bit errors: of the bits the decoders were given. "
-                  "Loud: frames 10 dB or more over the reference's and no more than 10 dB under its speech level. "
-                  "Silenced: speech frames (within 20 dB of the speech level) decoded with a peak of 2 or less. "
-                  "C0 wrong, played: frames neither repeated, reported C0-uncorrectable nor muted whose C0 word is "
-                  "not the reference's. Right, lost: frames whose two words are the reference's but repeated or "
-                  "reported C0-uncorrectable where the reference's are not. Each as baseline / candidate.", "",
-                  "| Set | Link | Condition | Bit errors % | Baseline STOI ESTOI PESQ loud % silenced % | "
-                  "Candidate STOI ESTOI PESQ loud % silenced % | C0 wrong, played % | Right, lost % |",
-                  "|---|---|---|---|---|---|---|---|"]
+        caption = ("Per condition, means over the recordings. Bit errors: of the bits the decoders were given. "
+                   "Loud: frames 10 dB or more over the reference's and no more than 10 dB under its speech level. "
+                   "Silenced: speech frames (within 20 dB of the speech level) decoded with a peak of 2 or less. "
+                   "C0 wrong, played: frames neither repeated, reported C0-uncorrectable nor muted whose C0 word is "
+                   "not the reference's. Right, lost: frames whose two words are the reference's but repeated or "
+                   "reported C0-uncorrectable where the reference's are not. Each as baseline / candidate.")
+        header = ("| Set | Link | Condition | Bit errors % | Baseline STOI ESTOI PESQ loud % silenced % | "
+                  "Candidate STOI ESTOI PESQ loud % silenced % | C0 wrong, played % | Right, lost % |")
+        lines += [caption, "", header, "|---|---|---|---|---|---|---|---|"]
         for (set_, link, kind, condition), records in groups.items():
             if kind is not None:
                 continue
@@ -709,8 +709,9 @@ def markdown(results, rows, sets, meta):
                          f"{_cell(delta[0], 3)} {_cell(delta[1], 4)} |")
         lines.append("")
     if meta.get("frames"):
-        lines += ["Frames per set and link: the links that send several frames a burst score whole bursts of "
-                  "each recording.", "", "| Set | Link | Read | Scored | Left out |", "|---|---|---|---|---|"]
+        caption = ("Frames per set and link: the links that send several frames a burst score whole bursts of "
+                   "each recording.")
+        lines += [caption, "", "| Set | Link | Read | Scored | Left out |", "|---|---|---|---|---|"]
         lines += [f"| {r['set']} | {r['link']} | {r['frames_read']} | {r['frames_scored']} | {r['frames_left_out']} |"
                   for r in meta["frames"]]
         lines.append("")
