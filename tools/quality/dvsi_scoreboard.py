@@ -1168,6 +1168,31 @@ def pcm_changes(candidate, baseline):
     return counts
 
 
+def valid_pcm_hash(value):
+    """Whether `value` is the evaluator's hash of a decode's 16-bit samples as the scoreboard records one: "0x" and
+    eight hexadecimal digits."""
+    return (isinstance(value, str) and len(value) == 10 and value.startswith("0x")
+            and all(c in "0123456789abcdefABCDEF" for c in value[2:]))
+
+
+def pcm_unhashed(candidate, baseline):
+    """Per mode, the speech vectors of either run whose PCM hash is missing on either side: a vector one run did
+    not decode, or recorded without a hash.
+
+    pcm_changes() counts such a vector as changed, which keeps an identity gate (a count of 0) from passing on
+    an incomplete run. A gate that expects a number of changed decodes would take the missing hash for one of
+    them, so it holds this count to 0 as well.
+    """
+    def hashes(report):
+        return {(r["mode"], r["name"]): r["ours"].get("pcm_fnv1a") for r in report["vectors"] if "ours" in r}
+    before, after = hashes(baseline), hashes(candidate)
+    counts = {}
+    for mode, name in set(before) | set(after):
+        missing = not valid_pcm_hash(before.get((mode, name))) or not valid_pcm_hash(after.get((mode, name)))
+        counts[mode] = counts.get(mode, 0) + missing
+    return counts
+
+
 def encoder_row_changes(candidate, baseline):
     """Per mode, the baseline's encoded vectors whose encoder bits differ in the candidate.
 
@@ -1215,11 +1240,14 @@ def add_encoder_row_changes(summary, candidate, baseline):
 
 
 def add_pcm_changes(summary, candidate, baseline):
-    """Expose pcm_changes() as speech.pcm_changed_vectors in every group of each mode."""
-    for mode, count in pcm_changes(candidate, baseline).items():
-        groups = [key for key in summary if key.startswith(f"{mode}/")] or [f"{mode}/tones"]
-        for group in set(groups) | {f"{mode}/tones"}:
-            summary.setdefault(group, {"vectors": [], "mean": {}})["mean"]["speech.pcm_changed_vectors"] = count
+    """Expose pcm_changes() as speech.pcm_changed_vectors, and pcm_unhashed() as speech.pcm_unhashed_vectors, in
+    every group of each mode."""
+    for metric, counts in (("speech.pcm_changed_vectors", pcm_changes(candidate, baseline)),
+                           ("speech.pcm_unhashed_vectors", pcm_unhashed(candidate, baseline))):
+        for mode, count in counts.items():
+            groups = [key for key in summary if key.startswith(f"{mode}/")] or [f"{mode}/tones"]
+            for group in set(groups) | {f"{mode}/tones"}:
+                summary.setdefault(group, {"vectors": [], "mean": {}})["mean"][metric] = count
 
 
 def decode_hash_comparison(candidate, baseline, partition):

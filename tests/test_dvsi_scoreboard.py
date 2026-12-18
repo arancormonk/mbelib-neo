@@ -562,6 +562,37 @@ def check_review_regressions(board):
     unhashed = json.loads(json.dumps(before))
     unhashed["ours"]["pcm_fnv1a"] = None
     assert board.pcm_changes({"vectors": [unhashed]}, {"vectors": [unhashed]}) == {"dstar": 1}
+    # Hash coverage of the speech decodes: every speech vector of either run hashed on both sides. A gate
+    # that expects a number of changed decodes holds this to 0, since the change counter takes a missing
+    # hash for a change: the review's case, 22 decodes changed and one unchanged vector's hash removed
+    # from the baseline, counts 23 and would pass a declared 23.
+    full = {"vectors": [before, other]}
+    assert board.pcm_unhashed(full, full) == {"dstar": 0}
+    assert board.pcm_unhashed({"vectors": [unhashed, other]}, full) == {"dstar": 1}
+    assert board.pcm_unhashed(full, {"vectors": [unhashed, other]}) == {"dstar": 1}
+    assert board.pcm_unhashed({"vectors": [before]}, full) == {"dstar": 1}
+    assert board.pcm_unhashed(full, {"vectors": [before]}) == {"dstar": 1}
+    for bad in ("", "0x0000001", "0x0000000g", "000000001", 1):
+        blank = json.loads(json.dumps(before))
+        blank["ours"]["pcm_fnv1a"] = bad
+        assert board.pcm_unhashed({"vectors": [blank, other]}, {"vectors": [blank, other]}) == {"dstar": 1}, bad
+    tone_only = {"vectors": [{"mode": "dstar", "name": "dtmf", "partition": "tones", "tone": {}}]}
+    assert board.pcm_unhashed(tone_only, tone_only) == {}
+    coverage = {"partition": "development", "checks": [
+        {"mode": "dstar", "metric": "speech.pcm_changed_vectors", "rule": "min", "value": 1},
+        {"mode": "dstar", "metric": "speech.pcm_changed_vectors", "rule": "max", "value": 1},
+        {"mode": "dstar", "metric": "speech.pcm_unhashed_vectors", "rule": "max", "value": 0}]}
+    summary = {"dstar/development": {"vectors": [], "mean": {}}}
+    board.add_pcm_changes(summary, {"vectors": [unhashed, other]}, full)
+    assert summary["dstar/development"]["mean"]["speech.pcm_changed_vectors"] == 1, summary
+    assert summary["dstar/development"]["mean"]["speech.pcm_unhashed_vectors"] == 1, summary
+    passed, lines = board.check_gates(coverage, summary, {})
+    assert not passed and sum(line.startswith("FAIL") for line in lines) == 1, lines
+    changed_decode = json.loads(json.dumps(before))
+    changed_decode["ours"]["pcm_fnv1a"] = "0x00000003"
+    summary = {"dstar/development": {"vectors": [], "mean": {}}}
+    board.add_pcm_changes(summary, {"vectors": [changed_decode, other]}, full)
+    assert board.check_gates(coverage, summary, {})[0], summary
 
     # The low-band error against DVSI is the size of the 0-250 Hz band difference.
     low = vector("dam", "development", 7.0, 0.88)
