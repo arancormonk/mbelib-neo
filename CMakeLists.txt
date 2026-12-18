@@ -1471,9 +1471,9 @@ if(MBELIB_BUILD_TESTS)
         )
     endif()
     # The AMBE+2 and IMBE encoder tests, the AMBE vector search test, the AMBE
-    # block-length test and the D-STAR gain table test drive private quantizer
-    # steps and tables and the Hamming encoder, which the shared library does
-    # not export.
+    # block-length test, the D-STAR gain table test and the IMBE gain step test
+    # drive private quantizer steps and tables and the Hamming encoder, which
+    # the shared library does not export.
     foreach(
         _enc_test
         test_ambe2450_encoder
@@ -1481,6 +1481,7 @@ if(MBELIB_BUILD_TESTS)
         test_ambe_vector_search
         test_ambe_block_lengths
         test_dstar_gain_table
+        test_imbe_gain_steps
     )
         add_executable(${_enc_test} tests/${_enc_test}.c)
         target_link_libraries(${_enc_test} PRIVATE mbe-static)
@@ -2434,6 +2435,7 @@ if(MBELIB_BUILD_TESTS)
         test_ambe_vector_search
         test_ambe_block_lengths
         test_dstar_gain_table
+        test_imbe_gain_steps
         test_speech_analysis
         test_simd_numerics
         test_noise_determinism
