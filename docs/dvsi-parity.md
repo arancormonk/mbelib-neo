@@ -8510,7 +8510,10 @@ its vectors were made with it. Its effect shows in DVSI's bits decoded by this l
 
 How much of the low-frequency loss comes from suppression and how much from DVSI sending most fully
 unvoiced frames at one pitch (250.3 Hz D-STAR, 248.1 Hz P25, which leaves nothing below 125 Hz)
-cannot be separated from the bits.
+cannot be separated from the bits. On a unit, at rate 33, the switch alone takes three steady
+synthetic noises down by 23.8 to 24.3 dB below 500 Hz and 11.7 to 13.0 dB from 1 to 4 kHz (medians
+per frame over the frames 0 to 3 dB above the noise floor: "A second unit, and recordings with their
+bits", below).
 
 **The switch, measured on a unit.** DVSI's vectors were all made with the suppressor on, so they
 show its effect only together with everything else in which the two encoders differ. Issue
@@ -8561,15 +8564,162 @@ overloaded frames of `r33/lvl.bit`, issue
 DVSI's encodings did not come from this unit's encoder at either of the two settings. Which encoder
 or settings made them is not known.
 
-Not provided, and still asked for on the issue: per-frame figures for the noisy recordings (the
-frame index, the input frame's level, the floor estimate, both decodes' levels, the number of frames
-behind each median and how input and output were aligned); P25's near-silent recordings (`dam40`,
-`dam80`) encoded with the suppressor off and decoded, reported as the decoded quiet frames' levels
-against the input, which would show whether DVSI's P25 encoder raises quiet frames without it
-([Known differences](#known-differences), "The encoders' noise suppression and quiet levels"; the reporting unit takes P25's rate words but does not produce
-IMBE frames with them, so it cannot run this); and the same two encodings, suppressor on and off,
-bits included, of a recording of the contributor's own with steady background noise and pauses of a
-second or more.
+**A second unit, and recordings with their bits.** The same reporter answered two later questions
+on #220 (2026-12-18) from a second unit, an AMBE-3000R (a DV3000, product `AMBE3000R`,
+`V120.E100.XXXX.C106.G514.R009.B0010411.C0020208`, the unit that decodes `dstar/clean.bit` to
+`dstar/clean.pcm` sample for sample: [D-STAR and P25: the pulsed state](#d-star-and-p25-the-pulsed-state),
+clause 9). The first question was whether this unit's encoder reproduces DVSI's `.bit` files. It
+does not. The reply encoded `dam.pcm`, padded with zeros to 1,275 frames (the length of `r33/dam.bit`
+and `dstar/dam.bit`), from a fresh reset with `CMODE` in every speech packet, and counted against
+DVSI's files:
+
+| Mode | `CMODE` | Frames equal to DVSI's `.bit` (of 1,275) | Mean bits differing per frame (of 72) |
+|---|---|---|---|
+| Rate 33 | 0x1040 (suppressor on) | 62 | 16.1 |
+| Rate 33 | 0x1000 (off) | 25 | 20.1 |
+| D-STAR | 0x1040 (on) | 154 | 12.0 |
+| D-STAR | 0x1000 (off) | 83 | 17.3 |
+
+With the frames shifted by one or two either way none match and about 30 bits a frame differ, and a
+second run gave the same bits. These are the reply's counts; no bits of `dam` were posted. The unit
+comes closer to DVSI's encodings with the suppressor on than off, but neither of the two units seen
+reproduces them.
+
+The second question was a recording of the reporter's own, encoded with the suppressor off and on,
+bits included. The reply measured the switch on this unit at rate 33 as on the AMBE-3003, and the
+switch behaves as it did there: `PKT_ECMODE` 0x0000, 0x0040 or 0x1040 in the configuration packet
+changes no bit, `CMODE` 0x0040 or 0x1040 in every speech packet changes 298 of the 300 frames of
+`noisy` and 0x1000 alone none, and the suppressor is off after a reset. Each input was encoded from a
+fresh reset with `CMODE` 0x1000 (off) and 0x1040 (on) in every speech packet, and each encoding was
+decoded on the unit from a fresh reset. Per input frame i (160 samples): its rms level, its level
+over the recording's floor (the 10th percentile of the input's frame levels), and both decodes'
+levels over samples 160 i + 360 to 160 i + 520, one fixed delay of 360 samples for every file. The
+reply says the unit's delay is not a constant (the level envelopes of input and suppressor-off decode
+align at 352 to 376 samples over the six files, the release edges of pulse bursts at 318 to 403 by
+where a burst starts in the frame) and that letting a waveform cross-correlation choose each file's
+delay (336 to 459) moves the medians by at most 1 dB. The bands start at the floor, so the 10% of
+frames under it are in none. The attachment adds three recordings of the reporter's own
+(`make_own.py` in it says how they were made): synthetic speech in two voices with pauses (2 s of
+silence first, 1 s between the voices, 2 s last; the speech at -20 dBFS rms over its active samples),
+plus one steady noise each, white at -45 dBFS, pink (1/f) at -40 dBFS, or a low-frequency noise
+(brown noise high-passed near 20 Hz) at -35 dBFS. Level of the suppressor-on decode over the
+suppressor-off decode, the median per band of the input frame's level over the floor, frames in
+brackets, dB:
+
+| Recording | Floor (dBFS) | 0-3 dB | 3-6 | 6-9 | 9-12 | 12-16 | Above 16 dB |
+|---|---|---|---|---|---|---|---|
+| `dam10` (the reply's) | -34.2 | -12.7 (642) | -6.1 (87) | -3.8 (80) | -1.8 (71) | -0.8 (155) | -0.3 (109) |
+| `damcar` (the reply's) | -46.8 | -15.0 (445) | -7.7 (66) | -5.1 (60) | -3.1 (54) | -1.7 (81) | -0.3 (438) |
+| `noisy` (the reply's) | -41.7 | -13.9 (1,795) | -5.5 (226) | -3.7 (204) | -2.2 (192) | -1.3 (289) | -0.6 (519) |
+| Own, white noise at -45 dBFS | -45.4 | -13.1 (1,333) | -6.9 (89) | -4.1 (99) | -2.3 (78) | -1.4 (112) | -0.2 (1,241) |
+| Own, pink noise at -40 dBFS | -43.8 | -15.1 (610) | -14.9 (534) | -14.5 (337) | -4.9 (149) | -1.4 (130) | -0.2 (1,192) |
+| Own, low noise at -35 dBFS | -40.8 | -18.5 (607) | -18.1 (621) | -17.5 (351) | -2.8 (136) | -1.0 (149) | -0.2 (1,088) |
+
+The rows of DVSI's three recordings are the reply's alone: the reporter left their per-frame tables
+out, as derived from DVSI's vectors, so they were not reproduced here. The rows of the reporter's
+own recordings were recomputed here from the attachment's files (the inputs and the unit's two
+decodes, by the rule above: 3,280 frames compared per recording, 328 of them under the floor) and
+give every median and every frame count of the reply; the attachment's per-frame tables agree with
+that recomputation to their rounding (0.005 dB).
+
+What the reporter's recordings add is the colour of the noise. The reply reads two things from the
+table. Frames well above the floor lose less on this unit than on the AMBE-3003 (medians of 0.2 to
+0.6 dB more than 16 dB above the floor, against 0.6 to 1.9 dB in the three recordings with noise),
+which the reporter reads as a difference between the units, not a correction of the earlier figures
+(the AMBE-3003's reply gives no alignment, and this reply puts what the choice of delay does to the
+medians at up to 1 dB, so a difference of method is not excluded either). And steady noise with a
+low-frequency slope (pink, low) is taken down further, 15 to 18 dB, and over a wider span, its
+frames spreading up to 9 dB above the floor. Measured here on the attachment's files: in the first
+two seconds, which hold the noise alone, the input frames reach 11.0 dB (pink) and 8.8 dB (low) over
+the floor, the white noise's 1.5 dB, so in those two the bands up to 9 dB hold mostly noise. Split
+by frequency, the switch takes nearly the same from all three noises. Over the frames 0 to 3 dB
+above the floor (1,333, 610 and 607), the median per frame of the band's power in the suppressor-on
+decode over that in the suppressor-off decode (each frame's 160 samples at the 360-sample delay with
+48 more on each side, under a 256-point Hann window) is -23.8 to -24.3 dB from 0 to 250 Hz and from
+250 to 500 Hz, -18.2 to -19.3 dB from 500 Hz to 1 kHz, and -11.7 to -13.0 dB in each of 1-2, 2-3 and
+3-4 kHz, in every recording (within 1.1 dB of each other per band). What differs is where the
+decoded noise lies: with the suppressor off, 9% (white), 36% (pink) and 69% (low) of those frames'
+power is below 500 Hz. So the pink and low noises lose more in frame level because more of their
+power lies where the cut is deepest, at low frequencies. The reading of DVSI's bits above found the
+same shape with another reference (the known noise of `dam10` and `damcar` 10-12 dB down from 1 kHz,
+23-29 dB down below 500 Hz). The three noises also differ in level, but their floors lie within
+4.6 dB of each other; how the cut depends on the noise's level these three do not show.
+
+**This library's decoder on the unit's bits.** The attachment's bits were read with
+`mbe_quality_reframe --codec ambe2450 --from-dvsi` (the unit sends DVSI's 9-byte rate-33 channel
+frames) and decoded with `mbe_quality_eval --codec ambe2450 --seed 1`, a `dev-release` build of
+`0084445` configured with `-DMBELIB_ENABLE_NATIVE=OFF`. In all six streams (three recordings,
+suppressor off and on, 3,283 frames each) the FEC corrects no bit and no frame is a tone, erasure,
+repeat, mute or silence frame. The two decodes of each stream, 525,280 samples each, correlate at
+0.99962 to 0.99975 at lag 0, the best lag within 40 samples either way (0.912 at most at any other);
+what lies between them is 0.052% to 0.077% of the energy of the unit's decode. Frame levels at the
+360-sample framing above, this library's less the unit's, over the frames whose unit decode lies above
+-60 dBFS (all 3,280 in the suppressor-off streams and in the white noise's suppressor-on one; 1,875
+for pink and 1,741 for low with the suppressor on): median -0.02 to +0.03 dB, 5th percentile -0.38 to
+-1.10 dB, 95th +0.17 to +0.27 dB. The widest spread is the low noise's suppressor-off stream (the
+-1.10 dB), where this library's decode lies a median 0.31 dB under the unit's over the 1,579 frames 0
+to 9 dB above the floor. The table's rows for the reporter's recordings, taken from this library's
+decodes of the same bits (same frames, same bands): white -13.0, -7.0, -4.0, -2.2, -1.4, -0.2 dB; pink
+-14.9, -14.8, -14.4, -4.9, -1.3, -0.2; low -18.2, -17.8, -17.0, -2.8, -1.0, -0.2: within 0.12 dB of
+the unit's medians for white and pink, and within 0.44 dB for low, whose bands up to 9 dB carry the
+0.31 dB above. So the suppressor's effect is in the bits: it is the encoder's doing.
+
+**This library's encoder beside the unit's.** The suppressor-off bits are the first encoding by a
+DVSI encoder with its suppressor off that this library's encoders can be set beside, input for
+input; the unit's encoder is not the one that made DVSI's vectors (above). A first look, at rate 33:
+the three inputs encoded with `mbe_quality_encode --codec ambe2450` (one zero flush frame, the
+default; 3,285 rows) and decoded as above, beside the unit's suppressor-off bits through the same
+decoder. The rows are paired at the whole-frame shift, of -4 to +4, at which the two decodes' frame
+levels correlate best: this library's row r beside the unit's row r + 1 in all three (0.9937, 0.9940
+and 0.9921 over the rows compared; at +2, the next best, 0.969 to 0.972 over all the rows that
+overlap), so the unit's encoding runs one frame behind this library's. A pair is compared when the
+unit's row c has an input frame c - 2 (the 360-sample delay above in whole frames), whose level over
+the floor gives the band: 3,280 pairs per recording. One pair (pink) is identical in its 49 parameter
+bits.
+
+- **Level.** This library's decode less the unit's, the median per band as in the table: white
+  -0.8, -1.1, -1.1, -0.9, -0.5, +0.1 dB; pink -0.7, -0.6, -0.6, -0.9, -0.8, +0.1; low -0.6, -0.5,
+  -0.6, -0.6, -0.2, +0.1. Over the frames 0 to 3 dB above the floor this library's encoding decodes
+  0.64 to 0.78 dB under the unit's with its suppressor off, and more than 16 dB above the floor
+  0.09 to 0.14 dB over it; the unit's suppressor takes 13.1 to 18.5 dB off the first.
+- **Voicing.** A row counts as voiced when more than half of its harmonics are voiced in the decoded
+  model. Voiced rows: this library 34.3%, 34.1% and 34.2% (white, pink, low), the unit 32.9%, 35.1%
+  and 37.9%. The two agree on 91.3%, 91.9% and 92.4% of the 3,280 rows, much of that in the pauses,
+  where both are unvoiced (97.5% to 99.9% over the rows 0 to 6 dB above the floor, 99.1% to 100%
+  under it); over the rows more than 16 dB above the floor (1,241, 1,192 and 1,088) they agree on
+  81.8%, 84.4% and 89.1%.
+- **Pitch**, on the rows both voice (959, 1,000 and 1,058), by the decoded fundamental. One step of
+  the rate-33 pitch quantizer is 1200 x 0.0220427 = 26.45 cents by the nominal law `log2 f0 =
+  -4.322605 - 0.0220427 b0` ([Rate 33: pitch](#rate-33-pitch)); the fundamentals the decoder plays
+  lie 26.13 to 27.01 cents apart between neighbouring codes. The two have the same code on 29.7%,
+  29.4% and 28.8% of these rows, codes one apart on 39.7%, 40.8% and 40.8%, two apart on 18.2%,
+  18.1% and 18.5%, and three or more apart on the rest (at most 6, 9 and 24 codes: 159, 238 and
+  635 cents); the median distance is 26.4 cents, one code. No row is 1,100 cents or more apart: no
+  octave errors. This library's pitch is the lower on 46.4%, 46.5% and 47.6% of the rows and the
+  higher on 23.9%, 24.1% and 23.5%, lower about twice as often as higher; the cause of that lean
+  was not looked for.
+
+What this is: three recordings that share one piece of speech and differ only in the noise added,
+which is synthetic, so three views of one speech sample, and the shares above are not independent
+from recording to recording. It is a first look, not a score, and says nothing of which encoder is
+nearer the input.
+
+What none of this establishes: what the suppressor computes from a frame and the frames before it
+(the figures above are medians of its effect on three steady noises, not a rule); what it does to
+noise other than steady synthetic noise, which here only the reply's rows for DVSI's recordings
+show; what it does in P25 or D-STAR (the measurements are rate 33's, and neither unit has P25 full
+rate: [Method](#method), "Hardware"); and whether any unit's encoder reproduces DVSI's vectors:
+neither of the two seen does. The library is unchanged by it: no suppressor was added to the
+encoders (the two fitted attempts are under "Still different" below).
+
+Not provided: per-frame figures for DVSI's noisy recordings, on either unit, and the AMBE-3003's
+frame counts per band and alignment; P25's near-silent recordings (`dam40`, `dam80`) encoded with the
+suppressor off and decoded, reported as the decoded quiet frames' levels against the input, which
+would show whether DVSI's P25 encoder raises quiet frames without it ([Known
+differences](#known-differences), "The encoders' noise suppression and quiet levels") but needs one
+of DVSI's parts with P25 full rate (the AMBE-3003 takes P25's rate words but does not produce IMBE
+frames with them); and speech recorded over real background noise (a fan, a car), run the same way,
+which the issue still asks for.
 
 **This change.** The analysis estimates the background noise and uses it in the voicing decisions
 only; magnitudes are unchanged (`src/core/mbe_speech_analysis.c`, "Background noise").
@@ -8651,10 +8801,11 @@ Still different:
   not carry over to its real recordings. A second attempt in November 2026, a per-band gain over
   a tracked noise floor, did no better: its pauses stayed 3.1-7.9 dB from DVSI's encodings on the
   development vectors and 4.0-11.5 dB on the validation vectors, and it took `dam40` and `dam80`
-  down 13 dB, where DVSI's encoding lies no lower than an unsuppressed one. The unit's measurement
-  of the switch ("The switch, measured on a unit", above) gives medians per level band on four
-  recordings, which do not say what the suppressor computes from a frame and the frames before it:
-  no suppressor was built from it.
+  down 13 dB, where DVSI's encoding lies no lower than an unsuppressed one. The two units'
+  measurements of the switch ("The switch, measured on a unit" and "A second unit, and recordings
+  with their bits", above) give medians per level band, and on three steady synthetic noises a cut
+  that deepens toward low frequencies, which do not say what the suppressor computes from a frame
+  and the frames before it: no suppressor was built from them.
 - A quiet voice whose harmonics are weak beside its fundamental, low and in noise, is periodic in
   the voice band only faintly and can lose voicing like hum. A synthetic 66 Hz voice at about
   -50 dBFS with harmonics falling as 1/h², at about 10 dB SNR, keeps voicing in 33-43% of frames,
@@ -9569,11 +9720,16 @@ than in DVSI's at every rate measured.
   2.6.8, a median 9.2 dB above DVSI's encoding of the same input (0.2 to 13.6 dB per vector, `dam40`
   and `dam80` aside, whose input lies 40 and 80 dB down), and the loudest quarter sat within 2.0 dB
   on every vector but `dam10` (+4.2). The encoder changes of 2.6.12 move the level of the quietest
-  quarter by a few tenths of a dB. By another selection and reference, on an AMBE-3003 at rate 33:
+  quarter by a few tenths of a dB. By another selection and reference, on two units at rate 33:
   the suppressor's switch alone, with everything else of the encoder unchanged, takes a median of
-  12.6 to 15.1 dB (four recordings) off the decoded level of the input frames 0 to 3 dB above a
-  recording's noise floor, the 10th percentile of its frame rms
-  ([#220](https://github.com/arancormonk/mbelib-neo/issues/220), figures reported without files).
+  12.6 to 15.1 dB (an AMBE-3003, four recordings, figures reported without files) and 12.7 to
+  18.5 dB (an AMBE-3000R, six recordings; the three of the reporter's own, with steady synthetic
+  noise, reproduced here from the attached bits and decodes) off the decoded level of the input
+  frames 0 to 3 dB above a recording's noise floor, the 10th percentile of its frame rms
+  ([#220](https://github.com/arancormonk/mbelib-neo/issues/220)). Over the same frames of those three
+  recordings, our rate-33 encoding decodes 0.64 to 0.78 dB under the AMBE-3000R's encoding with its
+  suppressor off (medians, both decoded by this library), so on that unit the difference in the
+  pauses is the suppressor's.
 - The encoders' noise suppression and quiet levels. DVSI's P25 chain (its encoder, then its
   decoder: the vector's `p25/<name>.pcm` against its input) plays the pauses of ordinary recordings
   far under the input, and noise as well, which the library's chain does not: the median, over an
@@ -9595,9 +9751,10 @@ than in DVSI's at every rate measured.
   library -5.53, -10.84, -9.11, -2.96, with the raise +0.19, -0.86, -1.40, -1.53). A raise is right
   only on top of a noise suppressor. The library keeps its IMBE encoder's speech frames as they were,
   and no tone frame is raised either ([The IMBE encoder's tone frames](#the-imbe-encoders-tone-frames)).
-  Whether DVSI's P25 encoder raises quiet frames with its suppressor switched off is not known: the
-  one measurement of the switch so far is rate 33's ([Encoder voicing over background
-  noise](#encoder-voicing-over-background-noise), "The switch, measured on a unit").
+  Whether DVSI's P25 encoder raises quiet frames with its suppressor switched off is not known: both
+  measurements of the switch so far, on two units, are rate 33's, and neither unit has P25 full rate
+  ([Encoder voicing over background noise](#encoder-voicing-over-background-noise), "The switch,
+  measured on a unit").
 - DVSI hard-clips at full scale. Since the clip level ([The clip level](#the-clip-level)) the
   D-STAR, P25 and rate-33 paths do too; ProVoice and the public synthesizers keep the library's
   headroom at 0.95 of full scale. (An earlier measurement found that clipping at full scale moved
