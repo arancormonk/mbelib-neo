@@ -136,9 +136,13 @@ mbe_prediction_position(int prev_L, int L, int l) {
  * count rises (an encoder into its copy), so there the limit is L. Where the
  * count does not rise, no slot above prev_L holds it (they keep an older
  * frame's amplitudes, the initial values, or D-STAR's held history), and the
- * top harmonic, whose position (prev_L / L) L is prev_L or rounds just past
- * it, takes its upper tap from prev_L itself: a tap at the limit reads the
- * lower tap's slot, which is the previous top amplitude there. With both
+ * limit is prev_L. The top harmonic's position (prev_L / L) L is prev_L
+ * there, or rounds just past it, or just under it. In the first two cases
+ * its lower tap is slot prev_L, at the limit, and the upper tap reads that
+ * slot again, which is the previous top amplitude. In the third (27 of the
+ * pairs of counts from 9 to 56; 13 harmonics after 11 give 12.999999) the
+ * taps are slots prev_L - 1 and prev_L, both inside the model. So the limit
+ * bounds the upper tap; it is not always the highest slot read. With both
  * counts at most MBE_MAX_HARMONIC_BANDS the limit is too.
  */
 static inline int

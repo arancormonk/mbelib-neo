@@ -126,6 +126,27 @@ float_of_bits(uint32_t u) {
     return x;
 }
 
+/* How many floats apart two finite floats of one sign are, by their bit
+ * patterns: 0 for the same value, 1 for neighbours. A value that is not
+ * finite, or of the other sign, is as far as can be. */
+static double
+float_steps_apart(float a, float b) {
+    const uint32_t x = float_bits(a), y = float_bits(b);
+    if ((x & 0x7F800000u) == 0x7F800000u || (y & 0x7F800000u) == 0x7F800000u || ((x ^ y) & 0x80000000u) != 0u) {
+        return 4294967296.0;
+    }
+    return (double)((x > y) ? (x - y) : (y - x));
+}
+
+/* The spacing of the floats at a positive, normal x, from its exponent (no
+ * float subtraction, which x87 arithmetic would carry out wider). */
+static double
+float_step_at(float x) {
+    int exponent = 0;
+    (void)frexp((double)mbe_round_to_float(x), &exponent);
+    return ldexp(1.0, exponent - 24);
+}
+
 /* A previous model of P harmonics with a shape (so that the interpolation
  * weighs) and `kind` above its count. Slot 0 takes the same kind: the
  * prediction reads the first amplitude there, whatever the model holds. */
@@ -485,7 +506,7 @@ test_ambe_prediction_values(const char* name, const struct ambe_enc_tables* tabl
             ambe_predict_after(tables, L, P, ABOVE_NEGATIVE, &q);
             for (int l = 1; l <= L; l++) {
                 const float want = interpolated(extended, P, L, l);
-                const double steps = fabs((double)q.p[l] - (double)want) / (fabs((double)want) * (double)FLT_EPSILON);
+                const double steps = float_steps_apart(q.p[l], want);
                 worst = running_max(worst, steps);
                 const int same = EXACT_ARITHMETIC ? (float_bits(q.p[l]) == float_bits(want)) : (steps <= 4.0);
                 if (!same) {
@@ -569,8 +590,7 @@ test_decoder_values(const struct codec* c, int which) {
             continue;
         }
         const double rho = (which == 0) ? imbe_rho(L) : ((which == 1) ? (double)0.8f : (double)0.65f);
-        const float largest = (float)(rho * (double)TOP_MARK);
-        const double step = (double)nextafterf(largest, 2.0f * largest) - (double)largest;
+        const double step = float_step_at((float)(rho * (double)TOP_MARK));
         for (int P = FIRST_COUNT; P <= LAST_COUNT; P++) {
             struct decoded zeros, marked;
             double weight[57] = {0.0};
@@ -633,8 +653,7 @@ test_imbe_encoder_values(void) {
             break;
         }
         const double rho = imbe_rho(L);
-        const float largest = (float)(rho * (double)TOP_MARK);
-        const double step = (double)nextafterf(largest, 2.0f * largest) - (double)largest;
+        const double step = float_step_at((float)(rho * (double)TOP_MARK));
         float logm[57] = {0.0f};
         for (int l = 1; l <= L; l++) {
             logm[l] = 2.5f + (1.25f * (float)(((l * 5) % 7) - 3) / 3.0f);
