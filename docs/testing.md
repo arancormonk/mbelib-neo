@@ -804,7 +804,8 @@ The CTest suite includes:
   frame, through `mbe_decodeImbe4400Parms()` after the initial model and after a level model of the
   frame's own count, the gain vector formed in double from the decoded log2 amplitudes (Annex J's
   block means and eq 61) within 2e-5 of the step times the value's distance from centre (the largest
-  difference in Debug 1.96e-7; the entry's error was 0.010 a quantizer step), and once through the
+  difference 1.96e-7 in scalar, SSE2 and AVX2 Debug, 2.05e-7 in dev-release and 2.21e-7 in the
+  32-bit Debug build; the entry's error was 0.010 a quantizer step), and once through the
   data path with `MBE_PROCESS_FLAG_PROVOICE`: 2,736 checks. The encoder alone:
   `mbe_imbe4400_quantize_amplitudes()` on log2 amplitudes formed from a chosen gain vector by the
   inverse of eq 61, each cell of each field sending its own value at its centre and 0.4 of a step

@@ -9423,12 +9423,11 @@ L = 22 and 24, where an encoder at 0.068 would give 0.853 and one at 0.058 1.
 
 **The method finds a departure where there is one.** The decoder comparison above, run between the
 library and a build outside the repository that predicts with eq 78's M_0(-1) = 1 as printed, over
-the 43,517 frames in which those two decodes differ: alpha 0.028 +- 0.003 (0: DVSI's decode follows the library;
-jackknife over the 12 recordings), and a residual of 0.0039 of DVSI's energy for the library against
-0.0261 for the printed text. There
-DVSI's decoder departs from the text and the library follows DVSI ([Departures from the
-specification](#departures-from-the-specification)); at the Annex F entry DVSI follows the text and
-the library did not.
+the 43,517 frames in which those two decodes differ: alpha 0.028 +- 0.003 (0: DVSI's decode follows
+the library; jackknife over the 12 recordings), and a residual of 0.0039 of DVSI's energy for the
+library against 0.0261 for the printed text. There DVSI's decoder departs from the text and the
+library follows DVSI ([Departures from the specification](#departures-from-the-specification)); at
+the Annex F entry DVSI follows the text and the library did not.
 
 **Size.** Decoding DVSI's bits, on the 777 frames of 23 harmonics the decoded log2 amplitudes move
 by a median 0.163 dB per harmonic (17,871 values; 90th percentile 0.42, at most 1.73 dB), and the
@@ -9491,7 +9490,8 @@ Annex F, 240 entries by bit pattern, and the annex's regularity in whole million
 alone, every value of each of b3 to b7 at all twelve pitch codes of 22, 23 and 24 harmonics, after
 the initial model and after a level model of the frame's own count, the gain vector read back from
 the decoded amplitudes in double, and once through the ProVoice data path (the largest difference
-1.96e-7 against a tolerance of 2e-5; the 0.068 was 0.010 a quantizer step); the encoder's own
+2.2e-7, in the 32-bit Debug build, against a tolerance of 2e-5; the 0.068 was 0.010 a quantizer
+step); the encoder's own
 quantization at each cell's centre and 0.4 of a step either side, and beyond the range. The frames
 are packed by the test's own scan of clause 7.1 from its copies of Annex F and of Annex G's and
 Annex J's rows of the three counts, which a fourth part compares with the library's tables. Before
