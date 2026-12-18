@@ -2224,6 +2224,245 @@ test_dstar_corrections_never_mute(void) {
     }
 }
 
+/* ---- Known limits of the verdict (#253) ---- */
+
+/* The (23,12) code word nearest each syndrome's coset leader: the error
+ * pattern of weight 0 to 3 (bit i = cell i + 1) with that syndrome, the
+ * remainder of a 23-bit pattern by 0xC75. The code is perfect: every one of
+ * the 2,048 syndromes has exactly one. */
+static uint32_t coset_leader[2048];
+
+static uint32_t
+syndrome23(uint32_t x) {
+    for (int b = 22; b >= 11; --b) {
+        if ((x >> b) & 1u) {
+            x ^= 0xC75u << (b - 11);
+        }
+    }
+    return x;
+}
+
+static void
+add_coset_leader(uint32_t e, uint8_t seen[2048], unsigned* count) {
+    const uint32_t s = syndrome23(e);
+    assert(!seen[s]);
+    seen[s] = 1u;
+    coset_leader[s] = e;
+    ++*count;
+}
+
+static void
+init_coset_leaders(void) {
+    uint8_t seen[2048];
+    unsigned count = 0;
+    memset(seen, 0, sizeof(seen));
+    add_coset_leader(0u, seen, &count);
+    for (int a = 0; a < 23; ++a) {
+        add_coset_leader(1u << a, seen, &count);
+        for (int b = a + 1; b < 23; ++b) {
+            add_coset_leader((1u << a) | (1u << b), seen, &count);
+            for (int c = b + 1; c < 23; ++c) {
+                add_coset_leader((1u << a) | (1u << b) | (1u << c), seen, &count);
+            }
+        }
+    }
+    assert(count == 2048u);
+}
+
+/* The hard decision on a 24-cell word: the code word within three cells of
+ * cells 1 to 23, by its syndrome. */
+static uint32_t
+hard_word(uint32_t received) {
+    const uint32_t x = (received >> 1) & 0x7fffffu;
+    return ref_words[((x ^ coset_leader[syndrome23(x)]) >> 11) & 0xfffu];
+}
+
+/* The reference decode of a frame whose cells all carry one reliability: each
+ * word's least cost is its least distance, which the hard decision reaches
+ * (any other word is at least as far: the code's distance is 8, 7 over cells
+ * 1 to 23), and the reference search takes the hard decision on a tie. So
+ * each word decodes to its hard decision, C1 under the sequence of C0's. */
+static void
+equal_reliability_frame(mbe_soft_bit fr[4][24], enum codec codec, struct ref_frame* r) {
+    mbe_soft_bit c1[CELLS];
+    r->word[0] = hard_word(received_word(fr[0]));
+    get_c1(fr, data_of(r->word[0]), codec, c1);
+    r->word[1] = hard_word(received_word(c1));
+}
+
+/* An encoded frame (C0 data d0, C1 data d1) at reliability `rel` everywhere,
+ * with C0's cells `flip` flipped. */
+static void
+flipped_c0_frame(enum codec codec, uint32_t d0, uint32_t d1, uint32_t flip, uint8_t rel, mbe_soft_bit fr[4][24]) {
+    struct frame_case fc;
+    case_init(&fc, rel);
+    fc.flip[0] = flip;
+    case_frame(codec, &fc, d0, d1, fr);
+}
+
+/*
+ * Four flipped C0 cells at full reliability and one kept C0 cell a step lower
+ * (254): the four flips put the received word at distance four from the word
+ * sent and from every word sent ^ c, c a weight-8 code word through the four
+ * cells; exactly one such c also holds the weaker cell (five cells lie in one
+ * weight-8 word of the extended Golay code), and its word costs one step less
+ * than the word sent. The tie among the words at distance four is broken by
+ * the one weaker cell: C0 decodes to that wrong word, C1 descrambles with its
+ * sequence, changes, and the frame is lost.
+ */
+static void
+test_verdict_weaker_cell_breaks_tie(void) {
+    static const uint32_t k_data[] = {0x123u, 0x000u, 0x5a5u, 0xfedu};
+    for (int codec = 0; codec < 2; ++codec) {
+        for (size_t d = 0; d < sizeof(k_data) / sizeof(k_data[0]); ++d) {
+            mbe_soft_bit fr[4][24];
+            flipped_c0_frame((enum codec)codec, k_data[d], 0x456u, cell_mask(k_c0_four, 4), 255u, fr);
+            fr[0][7].reliability = 254u;
+            struct ref_frame r;
+            reference_frame(fr, (enum codec)codec, &r);
+            const uint32_t step = r.word[0] ^ ref_words[k_data[d]];
+            assert(ones(step) == 8u && (step & cell_mask(k_c0_four, 4)) == cell_mask(k_c0_four, 4));
+            assert(((step >> 7) & 1u) != 0u);
+            assert(data_of(r.word[1]) != 0x456u);
+            const struct verdict v = check_frame_against_reference((enum codec)codec, fr);
+            assert(v.k[0] == 4 && v.k[1] > 0 && v.lost);
+        }
+    }
+}
+
+/*
+ * A known limit of the verdict (docs/dvsi-parity.md, "December 2026: damaged
+ * frames with soft decisions"). Two C0 data values that differ in the top data
+ * bit (0x800) seed C1's scrambling sequence with values 0x8000 apart, and each
+ * step of the recurrence keeps them 0x8000 apart (173 is odd), so the two
+ * sequences are each other's complement in every bit; and the complement of a
+ * Golay code word is a code word (the all-ones word is in the code, over 23
+ * cells and over 24). A C0 word miscorrected to its neighbour through the top
+ * data bit therefore leaves C1 reading as a clean code word, its twelve data
+ * bits inverted, and C1 cannot veto the wrong C0 word: with four changed C0
+ * cells (2 * 4 + 0, not above 8) the frame plays, with a wrong pitch and
+ * voicing word. With one reliability in every cell this happens for the
+ * four-error patterns of C0 that lie within the cells of the weight-8 code
+ * word through the top data bit outside its parity cell: 35 of the 10,626
+ * patterns of four cells. Other pairs of C0 words leave C1 clean for some
+ * data values too, each through one more weight-8 word c with the parity cell
+ * whose sequence difference is a code word: for C0 data 0x015 one such c over
+ * 24 cells and over 23 (35 more patterns in both codecs); none for 0x000 and
+ * 0x123. A caller sees a frame played with a
+ * wrong pitch and voicing word for at most a few of every ten thousand
+ * four-error C0 patterns.
+ *
+ * Every pattern of four flipped C0 cells, C1 and the rest intact, one
+ * reliability everywhere (255, 128): the decoders' bits and flag against the
+ * reference. The frame is not flagged exactly when C1's decode changed no
+ * cell. Of those, 1,771 (cell 0 and three of cells 1 to 23: the hard decision
+ * is the word sent) decode the bits sent, 35 decode C0 data sent ^ 0x800 with
+ * C1's data inverted, and `other` (0 or 35 by data value, above)
+ * decode another C0 word whose sequence leaves C1 a code word. Rate 33 at 255 repeats every one through its own C0 count
+ * of 4; at 128 that count is 2 and the flag splits them as D-STAR's does, on
+ * its 23-cell C1.
+ */
+/* The next choice of four of the 24 cells, in increasing order; 0 after the last. */
+static int
+next_combination4(int idx[4]) {
+    int i = 3;
+    while (i >= 0 && idx[i] == 24 - 4 + i) {
+        --i;
+    }
+    if (i < 0) {
+        return 0;
+    }
+    ++idx[i];
+    for (int j = i + 1; j < 4; ++j) {
+        idx[j] = idx[j - 1] + 1;
+    }
+    return 1;
+}
+
+struct complement_counts {
+    uint32_t data;
+    int other[2]; /* rate 33, D-STAR */
+};
+
+static void
+check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int other) {
+    const uint32_t d1 = 0x2c6u;
+    int idx[4] = {0, 1, 2, 3}, right = 0, complement = 0, rare = 0, lost = 0, patterns = 0;
+    mbe_parms cur, prev, enh;
+    do {
+        mbe_soft_bit fr[4][24];
+        flipped_c0_frame(codec, d0, d1, (1u << idx[0]) | (1u << idx[1]) | (1u << idx[2]) | (1u << idx[3]), rel, fr);
+        struct ref_frame r;
+        equal_reliability_frame(fr, codec, &r);
+        if ((patterns % 211) == 0) {
+            struct ref_frame full;
+            reference_frame(fr, codec, &full);
+            assert(full.word[0] == r.word[0] && full.word[1] == r.word[1]);
+        }
+        struct verdict_cells cells;
+        struct verdict v;
+        reference_cells(fr, codec, &r, &cells);
+        reference_rule(&cells, 12, 0, &v);
+        char bits[49];
+        mbe_process_result result;
+        decode_soft(codec, fr, bits, &result);
+        assert(bits_value(bits, 12) == data_of(r.word[0]) && bits_value(bits + 12, 12) == data_of(r.word[1]));
+        const int flagged = (result.flags & MBE_PROCESS_FLAG_SOFT_REJECTED) != 0u;
+        assert(flagged == v.lost && v.k[0] == 4 && flagged == (v.k[1] > 0));
+        if (codec == RATE33 && rel == 255u) {
+            float pcm[160];
+            mbe_initMbeParms(&cur, &prev, &enh);
+            const int ret = mbe_processAmbe2450Dataf(pcm, &result, bits, &cur, &prev, &enh);
+            assert(ret == 4 + v.k[1] && result.c0_errors == 4);
+            assert((result.flags & MBE_PROCESS_FLAG_REPEAT) != 0u);
+        }
+        lost += flagged;
+        if (!flagged) {
+            if (bits_value(bits, 12) == d0) {
+                assert(bits_value(bits + 12, 12) == d1 && (idx[0] == 0));
+                ++right;
+            } else if (bits_value(bits, 12) == (d0 ^ 0x800u)) {
+                assert(bits_value(bits + 12, 12) == (d1 ^ 0xfffu));
+                ++complement;
+            } else {
+                ++rare;
+            }
+        }
+        ++patterns;
+    } while (next_combination4(idx));
+    printf("codec %d, C0 data %03x, reliability %u: %d lost, %d right, %d through 0x800, %d other\n", (int)codec,
+           (unsigned)d0, (unsigned)rel, lost, right, complement, rare);
+    assert(patterns == 10626 && right == 1771 && complement == 35 && rare == other);
+    assert(lost == patterns - right - complement - rare);
+}
+
+static void
+test_verdict_complement_limit(void) {
+    uint8_t a[25], b[25];
+    for (uint32_t d = 0; d < 0x800u; ++d) {
+        ref_sequence(d, a);
+        ref_sequence(d ^ 0x800u, b);
+        for (int i = 1; i <= 24; ++i) {
+            assert(a[i] == (b[i] ^ 1u));
+        }
+    }
+    assert(ref_words[0xfffu] == 0xffffffu);
+    assert(ones(ref_words[0x800u]) == 8u && (ref_words[0x800u] & 1u) == 1u
+           && (ref_words[0x800u] & DATA_MASK) == 0x800000u);
+    init_coset_leaders();
+    static const struct complement_counts k_counts[] = {
+        {0x000u, {0, 0}},
+        {0x123u, {0, 0}},
+        {0x015u, {35, 35}},
+    };
+    for (size_t d = 0; d < sizeof(k_counts) / sizeof(k_counts[0]); ++d) {
+        for (int codec = 0; codec < 2; ++codec) {
+            check_complement_patterns((enum codec)codec, k_counts[d].data, 255u, k_counts[d].other[codec]);
+            check_complement_patterns((enum codec)codec, k_counts[d].data, 128u, k_counts[d].other[codec]);
+        }
+    }
+}
+
 int
 main(void) {
     init_reference();
@@ -2254,6 +2493,8 @@ main(void) {
     test_imbe_and_format_ignore_the_flag();
     test_mixed_streams();
     test_dstar_corrections_never_mute();
+    test_verdict_weaker_cell_breaks_tie();
+    test_verdict_complement_limit();
     puts("test_ambe_soft_decisions: OK");
     return 0;
 }
