@@ -391,9 +391,11 @@ MBE_API int mbe_eccAmbe3600x2400C0(char ambe_fr[4][24]);
  * @brief Apply ECC to AMBE 3600x2400 data and pack parameters.
  * @param ambe_fr AMBE frame as 4x24 bitplanes.
  * @param ambe_d  Output parameter bits (49).
- * @return Bit errors in C1, parity included, as
- *         mbe_decodeAmbe3600x2400Frame() counts them, or a negative
- *         `MBE_STATUS_*` code.
+ * @return Bit errors in C1's (23,12) Golay word, its 11 parity bits
+ *         included, as mbe_decodeAmbe3600x2400Frame() counts them, or a
+ *         negative `MBE_STATUS_*` code. C1's parity cell `ambe_fr[2][10]` is
+ *         not counted: with that cell alone wrong this returns 0, where
+ *         mbe_decodeAmbe3600x2400SoftFrame() counts one C1 error.
  */
 MBE_API int mbe_eccAmbe3600x2400Data(char ambe_fr[4][24], char* ambe_d);
 /**
