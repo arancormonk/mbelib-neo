@@ -2738,7 +2738,10 @@ check_worst_neighbours(enum codec codec, uint32_t d0) {
     assert(top == 1);
 }
 
-#if defined(__OPTIMIZE__) && !defined(__SANITIZE_ADDRESS__) && !defined(__SANITIZE_THREAD__)
+/* MBE_TEST_OPTIMIZED_BUILD: CMake's release-like configurations, MSVC's among
+ * them, which defines no __OPTIMIZE__. */
+#if (defined(MBE_TEST_OPTIMIZED_BUILD) || defined(__OPTIMIZE__)) && !defined(__SANITIZE_ADDRESS__)                     \
+    && !defined(__SANITIZE_THREAD__)
 #define DECODER_SCAN 1
 #endif
 
@@ -2805,6 +2808,9 @@ test_verdict_complement_limit(void) {
     check_worst_neighbours(RATE33, 0x04eu);
 #ifdef DECODER_SCAN
     check_decoders_over_every_value();
+    puts("decoder scan over every C0 data value: run");
+#else
+    puts("decoder scan over every C0 data value: not run (unoptimized or sanitizer build)");
 #endif
     static const struct complement_counts k_counts[] = {
         {0x000u, {35, 35}}, {0x123u, {35, 35}}, {0x015u, {70, 70}}, {0x175u, {105, 105}}, {0x04eu, {105, 70}},

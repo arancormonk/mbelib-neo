@@ -1667,6 +1667,12 @@ if(MBELIB_BUILD_TESTS)
             PRIVATE MBELIB_TEST_NOTONES=1
         )
     endif()
+    # The exhaustive decoder scan runs in optimized builds; MSVC defines no
+    # __OPTIMIZE__, so the release-like configurations say it here.
+    target_compile_definitions(
+        test_ambe_soft_decisions
+        PRIVATE "$<${_mbelib_release_like_config}:MBE_TEST_OPTIMIZED_BUILD=1>"
+    )
     target_include_directories(
         test_ambe_soft_decisions
         PRIVATE
