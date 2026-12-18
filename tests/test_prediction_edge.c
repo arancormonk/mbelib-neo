@@ -31,7 +31,36 @@
  * does not rise, the top harmonic's upper tap read the slot above the count:
  * with a weight of 0 where the position is exact (a NaN there still made the
  * frame a NaN) and of up to 3.8e-6 where it rounds up.
+ *
+ * That comparison runs the library's prediction on both sides: it shows that
+ * nothing above the count is read, not which value is read in its place. So
+ * each path is also held to a value this test forms from the equations, on
+ * every pair of counts, in every build but those with fast-math
+ * (POSITIONS_AS_WRITTEN below):
+ *
+ * - The AMBE encoders' prediction: the interpolated history of a shaped
+ *   previous model against this test's own interpolation of the model as the
+ *   equations extend it (its first amplitude below it, its top amplitude
+ *   above), every harmonic, by bit pattern where the build evaluates float
+ *   arithmetic as written and within 4 float steps elsewhere.
+ * - The decoders: a previous model that is zero but for its top amplitude,
+ *   2^17, with large values above it, against a previous model of zeros. The
+ *   frame after zeros is the frame's own residual, so the other must be that
+ *   plus rho (w - mean w) 2^17, w the weight of the previous top amplitude in
+ *   each harmonic's interpolation, the slots above the count counted with it
+ *   (rho: eq 55 for P25, 0.65 for rate 33, and D-STAR's 0.8, which no public
+ *   text gives). The mark is large so that the float steps of the decoder's
+ *   sum are what limits the comparison: the bound is three float steps of
+ *   rho 2^17 (0.012 or 0.023), where an upper tap that took another value
+ *   would be off by rho 2^17 times its weight: 0.046 to 0.092 at the
+ *   smallest weight there is, 2^-20 (13 harmonics after 14), 0.09 to 0.2 at
+ *   2^-19 and 0.33 to 0.39 at 2^-18, four times the bound or more.
+ * - The IMBE encoder's residuals (mbe_imbe4400_prediction_residual(), its
+ *   prediction before any quantizer) against the same two models: after
+ *   zeros a residual is the frame's log2 amplitude itself, and after the
+ *   marked model that less rho (w - mean w) 2^17, within the same bound.
  */
+#include <float.h>
 #include <math.h>
 #include <stdint.h>
 #include <stdio.h>
@@ -40,7 +69,31 @@
 #include "ambe3600x2450_internal.h"
 #include "ambe_encoder.h"
 #include "imbe4400_internal.h"
+#include "mbe_math.h"
 #include "mbelib-neo/mbelib.h"
+#include "running_extrema.h"
+
+/* 1 where the test and the library both evaluate float arithmetic as written
+ * (no fast-math in the library, no excess precision, no contraction: the
+ * Debug builds on targets without x87 arithmetic), so that a value formed
+ * here by the same operations equals the library's bit for bit. */
+#if FLT_EVAL_METHOD == 0 && !defined(MBELIB_TEST_LIBRARY_FAST_MATH) && defined(MBELIB_TEST_FP_CONTRACT_OFF)
+#define EXACT_ARITHMETIC 1
+#else
+#define EXACT_ARITHMETIC 0
+#endif
+
+/* 1 where the library forms the positions (L(-1) / L) l as this file does:
+ * not where the library, or this file, is built with fast-math. There the
+ * compiler may form a position another way (a reciprocal, another order) and
+ * land a float step of the position away, which is as much as the edge the
+ * comparisons with the equations read: they are left out in such a build,
+ * and the comparison of each path with itself above stands alone. */
+#if defined(MBELIB_TEST_LIBRARY_FAST_MATH) || defined(__FAST_MATH__) || defined(_M_FP_FAST)
+#define POSITIONS_AS_WRITTEN 0
+#else
+#define POSITIONS_AS_WRITTEN 1
+#endif
 
 #define FIRST_COUNT 9
 #define LAST_COUNT  56
@@ -390,6 +443,264 @@ test_ambe_encoder(const char* name, const struct ambe_enc_tables* tables) {
     failures += differing;
 }
 
+/* ---- against the equations ---- */
+
+#if POSITIONS_AS_WRITTEN
+
+/* A previous model as the equations read it: its own log2 amplitudes up to
+ * its count, its top amplitude in every slot above (TIA-102.BABA eqs 57 and
+ * 79, TIA-102.BABA-1 eqs 15 and 45) and its first amplitude below (eqs 14
+ * and 44; in P25 as DVSI's decoder and this library read it). */
+static void
+extended_history(const mbe_parms* prev, float extended[58]) {
+    const int P = prev->L;
+    for (int j = 1; j <= 57; j++) {
+        extended[j] = prev->log2Ml[(j <= P) ? j : P];
+    }
+    extended[0] = extended[1];
+}
+
+/* Harmonic l of L in the extended history of P harmonics: the two neighbours
+ * of the position (P / L) l by its fraction (eqs 75 to 77's bracket). */
+static float
+interpolated(const float extended[58], int P, int L, int l) {
+    const float position = mbe_prediction_position(P, L, l);
+    const int k = (int)position;
+    const float delta = position - (float)k;
+    return (((float)1 - delta) * extended[k]) + (delta * extended[k + 1]);
+}
+
+static void
+test_ambe_prediction_values(const char* name, const struct ambe_enc_tables* tables) {
+    int pairs = 0, wrong = 0, shown = 0;
+    double worst = 0.0;
+    for (int L = FIRST_COUNT; L <= LAST_COUNT; L++) {
+        for (int P = FIRST_COUNT; P <= LAST_COUNT; P++) {
+            struct ambe_enc_frame q;
+            mbe_parms prev;
+            float extended[58];
+            int pair_wrong = 0;
+            previous_model(&prev, P, ABOVE_NEGATIVE);
+            extended_history(&prev, extended);
+            ambe_predict_after(tables, L, P, ABOVE_NEGATIVE, &q);
+            for (int l = 1; l <= L; l++) {
+                const float want = interpolated(extended, P, L, l);
+                const double steps = fabs((double)q.p[l] - (double)want) / (fabs((double)want) * (double)FLT_EPSILON);
+                worst = running_max(worst, steps);
+                const int same = EXACT_ARITHMETIC ? (float_bits(q.p[l]) == float_bits(want)) : (steps <= 4.0);
+                if (!same) {
+                    pair_wrong = 1;
+                    if (shown < 6) {
+                        printf("FAIL %s encoder: %d harmonics after %d: harmonic %d is predicted from %.9g, the "
+                               "equations give %.9g\n",
+                               name, L, P, l, (double)q.p[l], (double)want);
+                        shown++;
+                    }
+                }
+            }
+            pairs++;
+            wrong += pair_wrong;
+        }
+    }
+    printf("%s encoder's prediction against the equations (%s): %d pairs of counts, %d off, the largest difference "
+           "%.3g float steps\n",
+           name, EXACT_ARITHMETIC ? "by bit pattern" : "within 4 float steps", pairs, wrong, worst);
+    failures += wrong;
+}
+
+/* What the decoders' check puts in the previous top amplitude, and the bound
+ * on a harmonic's difference from the equations' value, in float steps of
+ * rho times that amplitude (the largest term of the decoder's sum). */
+#define TOP_MARK      131072.0f
+#define DECODER_STEPS 3.0
+
+/* A previous model of P harmonics, zero but for its top amplitude; large
+ * negative values above its count where `marked` (zeros throughout
+ * otherwise). */
+static void
+marked_model(mbe_parms* prev, int P, int marked) {
+    mbe_parms cur, enh;
+    mbe_initMbeParms(&cur, prev, &enh);
+    prev->L = P;
+    for (int l = 0; l <= 56; l++) {
+        prev->log2Ml[l] = 0.0f;
+        prev->Ml[l] = 1.0f;
+        if (marked && l == P) {
+            prev->log2Ml[l] = TOP_MARK;
+        } else if (marked && l > P) {
+            prev->log2Ml[l] = -1.0e6f - (float)l;
+        }
+    }
+}
+
+static void
+decode_marked(const struct codec* c, int code, int P, int marked, struct decoded* out) {
+    char bits[88];
+    mbe_parms cur, prev, enh;
+    mbe_initMbeParms(&cur, &prev, &enh);
+    marked_model(&prev, P, marked);
+    c->frame(code, bits);
+    memset(out, 0, sizeof(*out));
+    out->rc = c->decode(bits, &cur, &prev);
+    out->L = cur.L;
+    memcpy(out->log2Ml, cur.log2Ml, sizeof(out->log2Ml));
+}
+
+/* eq 55. */
+static double
+imbe_rho(int L) {
+    if (L <= 15) {
+        return (double)0.4f;
+    }
+    if (L <= 24) {
+        return (double)((0.03f * (float)L) - 0.05f);
+    }
+    return (double)0.7f;
+}
+
+static void
+test_decoder_values(const struct codec* c, int which) {
+    int code_of[57];
+    int pairs = 0, wrong = 0, shown = 0;
+    double worst = 0.0;
+    codes_by_count(c, code_of);
+    for (int L = FIRST_COUNT; L <= LAST_COUNT; L++) {
+        if (code_of[L] < 0) {
+            continue;
+        }
+        const double rho = (which == 0) ? imbe_rho(L) : ((which == 1) ? (double)0.8f : (double)0.65f);
+        const float largest = (float)(rho * (double)TOP_MARK);
+        const double step = (double)nextafterf(largest, 2.0f * largest) - (double)largest;
+        for (int P = FIRST_COUNT; P <= LAST_COUNT; P++) {
+            struct decoded zeros, marked;
+            double weight[57] = {0.0};
+            double mean = 0.0;
+            int pair_wrong = 0;
+            decode_marked(c, code_of[L], P, 0, &zeros);
+            decode_marked(c, code_of[L], P, 1, &marked);
+            pairs++;
+            if (zeros.rc != 0 || marked.rc != 0 || zeros.L != L || marked.L != L) {
+                printf("FAIL %s: pitch code %d after %d harmonics: status %d and %d, %d and %d harmonics\n", c->name,
+                       code_of[L], P, zeros.rc, marked.rc, zeros.L, marked.L);
+                wrong++;
+                continue;
+            }
+            for (int l = 1; l <= L; l++) {
+                const float position = mbe_prediction_position(P, L, l);
+                const int k = (int)position;
+                const double delta = (double)(position - (float)k);
+                weight[l] = ((k >= P) ? (1.0 - delta) : 0.0) + ((k + 1 >= P) ? delta : 0.0);
+                mean += weight[l];
+            }
+            mean /= (double)L;
+            for (int l = 1; l <= L; l++) {
+                const double want = (double)zeros.log2Ml[l] + (rho * (double)TOP_MARK * (weight[l] - mean));
+                const double off = fabs((double)marked.log2Ml[l] - want) / step;
+                worst = running_max(worst, off);
+                if (!(off <= DECODER_STEPS)) {
+                    pair_wrong = 1;
+                    if (shown < 6) {
+                        printf("FAIL %s decoder: %d harmonics after %d: harmonic %d decodes to %.9g after the marked "
+                               "model, the equations give %.9g\n",
+                               c->name, L, P, l, (double)marked.log2Ml[l], want);
+                        shown++;
+                    }
+                }
+            }
+            wrong += pair_wrong;
+        }
+    }
+    printf("%s decoder against the equations: %d pairs of counts, %d off, the largest difference %.3g float steps "
+           "(bound %.3g)\n",
+           c->name, pairs, wrong, worst, DECODER_STEPS);
+    failures += wrong;
+}
+
+/* The IMBE encoder's residuals against the same marked model: after zeros a
+ * residual is the frame's own log2 amplitude, so after the marked model it is
+ * that less rho (w - mean w) 2^17. */
+static void
+test_imbe_encoder_values(void) {
+    int pairs = 0, wrong = 0, shown = 0;
+    double worst = 0.0;
+    for (int b0 = 0, L = FIRST_COUNT; L <= LAST_COUNT; L++) {
+        while (b0 < 208 && imbe_count(b0) != L) {
+            b0++;
+        }
+        if (b0 == 208) {
+            printf("FAIL IMBE encoder: no pitch code of %d harmonics\n", L);
+            failures++;
+            break;
+        }
+        const double rho = imbe_rho(L);
+        const float largest = (float)(rho * (double)TOP_MARK);
+        const double step = (double)nextafterf(largest, 2.0f * largest) - (double)largest;
+        float logm[57] = {0.0f};
+        for (int l = 1; l <= L; l++) {
+            logm[l] = 2.5f + (1.25f * (float)(((l * 5) % 7) - 3) / 3.0f);
+        }
+        for (int P = FIRST_COUNT; P <= LAST_COUNT; P++) {
+            mbe_parms prev;
+            float zeros[57] = {0.0f}, marked[57] = {0.0f};
+            double weight[57] = {0.0};
+            double mean = 0.0;
+            int pair_wrong = 0;
+            marked_model(&prev, P, 0);
+            mbe_imbe4400_prediction_residual(b0, logm, &prev, zeros);
+            marked_model(&prev, P, 1);
+            mbe_imbe4400_prediction_residual(b0, logm, &prev, marked);
+            for (int l = 1; l <= L; l++) {
+                const float position = mbe_prediction_position(P, L, l);
+                const int k = (int)position;
+                const double delta = (double)(position - (float)k);
+                weight[l] = ((k >= P) ? (1.0 - delta) : 0.0) + ((k + 1 >= P) ? delta : 0.0);
+                mean += weight[l];
+            }
+            mean /= (double)L;
+            for (int l = 1; l <= L; l++) {
+                const double want = (double)zeros[l] - (rho * (double)TOP_MARK * (weight[l] - mean));
+                const double off = fabs((double)marked[l] - want) / step;
+                worst = running_max(worst, off);
+                if (float_bits(zeros[l]) != float_bits(logm[l]) || !(off <= DECODER_STEPS)) {
+                    pair_wrong = 1;
+                    if (shown < 6) {
+                        printf("FAIL IMBE encoder: %d harmonics after %d: harmonic %d has the residual %.9g after the "
+                               "marked model (%.9g after zeros, its log2 amplitude %.9g), the equations give %.9g\n",
+                               L, P, l, (double)marked[l], (double)zeros[l], (double)logm[l], want);
+                        shown++;
+                    }
+                }
+            }
+            pairs++;
+            wrong += pair_wrong;
+        }
+    }
+    printf("IMBE encoder against the equations: %d pairs of counts, %d off, the largest difference %.3g float steps "
+           "(bound %.3g)\n",
+           pairs, wrong, worst, DECODER_STEPS);
+    failures += wrong;
+}
+
+static void
+test_against_equations(void) {
+    for (int c = 0; c < 3; c++) {
+        test_decoder_values(&codecs[c], c);
+    }
+    test_imbe_encoder_values();
+    test_ambe_prediction_values("D-STAR", mbe_ambe2400_enc_tables());
+    test_ambe_prediction_values("rate-33", mbe_ambe2450_enc_tables());
+}
+
+#else
+
+static void
+test_against_equations(void) {
+    puts("against the equations: not compared in this build (the library or this test is built with fast-math, "
+         "which does not fix the last place of a position)");
+}
+
+#endif
+
 int
 main(void) {
     for (int c = 0; c < 3; c++) {
@@ -398,6 +709,7 @@ main(void) {
     test_imbe_encoder();
     test_ambe_encoder("D-STAR", mbe_ambe2400_enc_tables());
     test_ambe_encoder("rate-33", mbe_ambe2450_enc_tables());
+    test_against_equations();
     if (failures != 0) {
         printf("%d failure(s)\n", failures);
         return 1;

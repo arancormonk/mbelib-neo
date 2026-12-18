@@ -1518,6 +1518,10 @@ if(MBELIB_BUILD_TESTS)
             test_dstar_gain_table
             PRIVATE MBELIB_TEST_LIBRARY_FAST_MATH=1
         )
+        target_compile_definitions(
+            test_prediction_edge
+            PRIVATE MBELIB_TEST_LIBRARY_FAST_MATH=1
+        )
     endif()
     if(
         CMAKE_C_COMPILER_ID MATCHES "Clang|GNU"
@@ -1525,6 +1529,12 @@ if(MBELIB_BUILD_TESTS)
     )
         target_compile_definitions(
             test_ambe_block_lengths
+            PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FP_CONTRACT_OFF=1>
+        )
+        # test_prediction_edge holds the AMBE encoders' interpolated history
+        # to its own interpolation bit for bit under the same conditions.
+        target_compile_definitions(
+            test_prediction_edge
             PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FP_CONTRACT_OFF=1>
         )
     endif()

@@ -10,9 +10,10 @@
  * (G2..G6) at each harmonic count, which the P25 and ProVoice decoder and the
  * IMBE encoder both read. Three parts, each reported by itself:
  *
- * - The table: all 240 entries against this test's own copy of Annex F, the
- *   bits as numbers and the steps by bit pattern (the same six-decimal
- *   literals, converted to float alike). A second witness, so that a slip
+ * - The table: all 240 entries against this test's own copy of Annex F, by
+ *   bit pattern: the bit counts, which the table holds as floats, against
+ *   the whole numbers, and the steps against the same six-decimal literals,
+ *   converted to float alike. A second witness, so that a slip
  *   copied into both does not pass: as printed, every step of the annex is one
  *   factor of its element (3.1, 2.01, 1.68, 1.45, 1.32 for G2..G6) times one
  *   step of its bit count (0.001 at 10 bits to 0.085 at 2), checked in whole
@@ -233,7 +234,9 @@ test_table(void) {
             const int bits = annex_f_bits[L - 9][m - 3];
             const float step = annex_f_step[L - 9][m - 3];
             part_table.checks++;
-            if ((int)ba[L - 9][m - 3][0] != bits) {
+            /* The table holds the bit count as a float, which the decoder
+             * raises 2 to: it is compared as the float it is, not truncated. */
+            if (float_bits(ba[L - 9][m - 3][0]) != float_bits((float)bits)) {
                 fail(&part_table, "bits", L, m, 0, ba[L - 9][m - 3][0], bits);
             }
             if (float_bits(ba[L - 9][m - 3][1]) != float_bits(step)) {

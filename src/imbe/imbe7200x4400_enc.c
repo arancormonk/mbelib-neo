@@ -267,6 +267,16 @@ imbe_enc_pack(const struct imbe_enc_frame* q, int sync, char imbe_d[88]) {
 }
 
 void
+mbe_imbe4400_prediction_residual(int b0, const float logm[57], const mbe_parms* prev_mp, float Tl[57]) {
+    struct imbe_enc_frame q;
+    memset(&q, 0, sizeof(q));
+    imbe_enc_set_pitch(&q, b0);
+    memcpy(q.logm, logm, sizeof(q.logm));
+    imbe_enc_residual(&q, prev_mp);
+    memcpy(Tl, q.Tl, sizeof(q.Tl));
+}
+
+void
 mbe_imbe4400_quantize_amplitudes(int b0, const unsigned char bands[12], const float logm[57], const mbe_parms* prev_mp,
                                  int sync, char imbe_d[88]) {
     struct imbe_enc_frame q;
