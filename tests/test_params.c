@@ -1708,16 +1708,16 @@ dstar_frame_with_errors(const char ambe_d[49], int errors, int soft, mbe_parms* 
 }
 
 /* D-STAR mutes hard-decision streams while their error level (0.99 of the
- * last level plus the frame's corrected bits) is above 342, as DVSI's
- * AMBE-3000 mutes under sustained channel errors (#155). Six corrected bits
- * a frame cross it on the 84th frame, and clean frames bring it back. Soft
+ * last level plus the frame's corrected bits) is above 510, a limit above
+ * the 342 DVSI's AMBE-3000 mutes at (#155, #253). Six corrected bits a frame
+ * cross it on the 189th frame, and clean frames bring it back. Soft
  * decisions never mute on the level. A muted frame is synthesized as usual and only
  * its output replaced, so the hard stream's state (model, phases, overlap
  * and noise) stays byte for byte the soft stream's, apart from the record
  * that the frame was muted. */
 static void
 test_ambe2400_error_rate_mute(void) {
-    enum { FRAMES = 260, ERRORED = 200, ONSET = 83, MUTED_FRAMES = 158 };
+    enum { FRAMES = 360, ERRORED = 300, ONSET = 188, MUTED_FRAMES = 123 };
 
     static mbe_parms hard_state[FRAMES][3];
     static float hard_out[FRAMES][160];
@@ -1741,8 +1741,8 @@ test_ambe2400_error_rate_mute(void) {
             level = (0.99f * level) + (float)errors;
             unsigned flags = dstar_frame_with_errors(ambe_d, errors, soft, &state[0], &state[1], &state[2], out);
             assert((flags & MBE_PROCESS_FLAG_REPEAT) == 0u);
-            assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (!soft && level > 342.0f));
-            assert(f >= ERRORED || ((f >= ONSET) == (level > 342.0f)));
+            assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (!soft && level > 510.0f));
+            assert(f >= ERRORED || ((f >= ONSET) == (level > 510.0f)));
             if (!soft) {
                 memcpy(hard_state[f], state, sizeof(state));
                 memcpy(hard_out[f], out, sizeof(out));
@@ -1751,11 +1751,11 @@ test_ambe2400_error_rate_mute(void) {
             for (int k = 0; k < 3; ++k) {
                 /* Vl[0] (Vl is indexed from 1) records whether the frame was muted. */
                 mbe_parms hard = hard_state[f][k];
-                assert((hard.Vl[0] != 0) == (level > 342.0f) && state[k].Vl[0] == 0);
+                assert((hard.Vl[0] != 0) == (level > 510.0f) && state[k].Vl[0] == 0);
                 hard.Vl[0] = 0;
                 assert(parms_identical(&hard, &state[k]));
             }
-            if (level > 342.0f) {
+            if (level > 510.0f) {
                 /* Comfort noise where the soft stream plays the frame's speech. */
                 float hard_peak = 0.0f, soft_peak = 0.0f;
                 for (int n = 0; n < 160; ++n) {
@@ -1766,18 +1766,21 @@ test_ambe2400_error_rate_mute(void) {
                 muted++;
             }
         }
-        assert(level < 342.0f);
+        assert(level < 510.0f);
     }
-    assert(muted == MUTED_FRAMES); /* frames 83-199, and the clean ones until 240 while the level decays */
+    assert(muted == MUTED_FRAMES); /* frames 188-299, and the clean ones until 310 while the level decays */
 }
 
-/* Constant corrected-bit counts from the first frame: 3 bits a frame never
- * mute, 4 mute on the 193rd frame, 5 on the 115th and 6 on the 84th (on the
- * DVstick 30 of #155, with errors from frame 8: frames 201, 122 and 91). */
+/* Constant corrected-bit counts from the first frame: 5 bits a frame never
+ * mute in 1,000 frames, 6 mute on the 189th frame, 7 on the 130th and 8 on
+ * the 101st, the frames on which the float recurrence first passes 510 (each
+ * case's margin over the limit is at least 0.1, far beyond the rounding of
+ * any build). The DVstick 30 of #155 mutes 4, 5 and 6 bits a frame at frames
+ * 201, 122 and 91 of streams with errors from frame 8: its limit is 342. */
 static void
 test_ambe2400_error_rate_onsets(void) {
-    static const int errors[4] = {3, 4, 5, 6};
-    static const int onset[4] = {0, 193, 115, 84};
+    static const int errors[4] = {5, 6, 7, 8};
+    static const int onset[4] = {0, 189, 130, 101};
     char ambe_d[49] = {0};
     static const int b0_bits[7] = {0, 1, 2, 3, 4, 5, 48};
     for (int k = 0; k < 7; ++k) {
@@ -1789,8 +1792,11 @@ test_ambe2400_error_rate_onsets(void) {
         float out[160];
         mbe_initMbeParms(&cur, &prev, &enh);
         int first = 0;
-        for (int f = 1; f <= 500; ++f) {
+        float level = 0.0f;
+        for (int f = 1; f <= 1000; ++f) {
+            level = (0.99f * level) + (float)errors[i];
             unsigned flags = dstar_frame_with_errors(ambe_d, errors[i], 0, &cur, &prev, &enh, out);
+            assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (level > 510.0f));
             if ((flags & MBE_PROCESS_FLAG_MUTE) != 0u && first == 0) {
                 first = f;
             }
@@ -1801,7 +1807,7 @@ test_ambe2400_error_rate_onsets(void) {
 
 /* A caller's state with no valid error level in PSIl[0] (NaN, infinity, a
  * negative or an impossibly large value) starts from 0: six corrected bits a
- * frame mute from the 84th frame on, and clean frames never mute. */
+ * frame mute from the 189th frame on, and clean frames never mute. */
 static void
 test_ambe2400_error_level_from_bad_state(void) {
     static const uint32_t seeds[] = {0x7FC00000u, 0x7F800000u, 0xFF800000u, 0xBF800000u, 0x4E800000u, 0x80000000u};
@@ -1819,15 +1825,63 @@ test_ambe2400_error_level_from_bad_state(void) {
             (void)dstar_frame_with_errors(ambe_d, 0, 0, &cur, &prev, &enh, out);
             memcpy(&prev.PSIl[0], &seeds[i], sizeof(seeds[i]));
             int first = 0, muted = 0;
-            for (int f = 1; f <= 200; ++f) {
+            for (int f = 1; f <= 300; ++f) {
                 unsigned flags = dstar_frame_with_errors(ambe_d, errors, 0, &cur, &prev, &enh, out);
                 if ((flags & MBE_PROCESS_FLAG_MUTE) != 0u) {
                     first = (first == 0) ? f : first;
                     ++muted;
                 }
             }
-            assert(first == (errors ? 84 : 0) && muted == (errors ? 117 : 0));
+            assert(first == (errors ? 189 : 0) && muted == (errors ? 112 : 0));
         }
+    }
+}
+
+/* The limit itself, on the level the decoder stores: a hard-decision frame
+ * mutes when its level is above 510.0f (bits 0x43FF0000) and not when it is
+ * 510.0f or the float just under it. The seeds walk the floats around the
+ * level that decays to 510 with the frame's count; they lie under 512, as 510
+ * does, so one step of the seed moves the level by one float at most, and the
+ * stored levels cover the float under 510, 510 itself and the float over it in
+ * every build (whatever its rounding of the decay and the sum). Soft decisions
+ * with the same seeds and counts never mute. */
+static void
+test_ambe2400_error_level_at_the_limit(void) {
+    static const uint32_t limit = 0x43FF0000u; /* 510.0f */
+    static const int counts[3] = {6, 7, 8};
+    char ambe_d[49] = {0};
+    static const int b0_bits[7] = {0, 1, 2, 3, 4, 5, 48};
+    for (int k = 0; k < 7; ++k) {
+        ambe_d[b0_bits[k]] = (char)((30 >> (6 - k)) & 1);
+    }
+    ambe_d[6] = 1;
+    mbe_parms base[3];
+    float out[160];
+    mbe_initMbeParms(&base[0], &base[1], &base[2]);
+    (void)dstar_frame_with_errors(ambe_d, 0, 0, &base[0], &base[1], &base[2], out);
+    for (int i = 0; i < 3; ++i) {
+        const float centre = (510.0f - (float)counts[i]) / 0.99f;
+        uint32_t centre_bits;
+        memcpy(&centre_bits, &centre, sizeof(centre_bits));
+        int seen[3] = {0, 0, 0};
+        for (uint32_t seed = centre_bits - 64u; seed <= centre_bits + 64u; ++seed) {
+            for (int soft = 0; soft < 2; ++soft) {
+                mbe_parms s[3];
+                memcpy(s, base, sizeof(s));
+                memcpy(&s[1].PSIl[0], &seed, sizeof(seed));
+                const unsigned flags = dstar_frame_with_errors(ambe_d, counts[i], soft, &s[0], &s[1], &s[2], out);
+                uint32_t level, committed;
+                memcpy(&level, &s[0].PSIl[0], sizeof(level));
+                memcpy(&committed, &s[1].PSIl[0], sizeof(committed));
+                assert(committed == level && level > 0x43F00000u && level < 0x44000000u);
+                assert((flags & MBE_PROCESS_FLAG_REPEAT) == 0u);
+                assert(((flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (!soft && level > limit));
+                if (level + 1u >= limit && level <= limit + 1u) {
+                    seen[level + 1u - limit] = 1;
+                }
+            }
+        }
+        assert(seen[0] && seen[1] && seen[2]);
     }
 }
 
@@ -2469,6 +2523,7 @@ main(void) {
     test_ambe2400_error_rate_mute();
     test_ambe2400_error_rate_onsets();
     test_ambe2400_error_level_from_bad_state();
+    test_ambe2400_error_level_at_the_limit();
     test_ambe2400_repeat_limit_keeps_error_rate();
     test_low_band_gain();
     test_low_band_phase();

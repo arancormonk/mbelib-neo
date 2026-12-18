@@ -984,7 +984,7 @@ test_tone_muted_by_error_rate(void) {
     mbe_process_result r;
     float out[160];
     mbe_initMbeParms(&cur, &prev, &enh);
-    for (int i = 0; i < 100; ++i) {
+    for (int i = 0; i < 140; ++i) { /* 7 corrected bits a frame mute from the 130th frame on */
         make_result(&r, 7);
         assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i % NVOICE], &cur, &prev, &enh), 7);
     }
@@ -1636,7 +1636,7 @@ test_tone_transitions_after_mute(void) {
     float out[160], plain[160], ref[160];
     /* (a) muted hard-decision voice, then a soft-decision tone. */
     mbe_initMbeParms(&cur, &prev, &enh);
-    for (int i = 0; i < 100; ++i) {
+    for (int i = 0; i < 140; ++i) { /* 7 corrected bits a frame mute from the 130th frame on */
         make_result(&r, 7);
         assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i % NVOICE], &cur, &prev, &enh), 7);
     }
@@ -1654,7 +1654,7 @@ test_tone_transitions_after_mute(void) {
     }
     /* (b) a muted hard-decision tone, then soft-decision voice. */
     mbe_initMbeParms(&cur, &prev, &enh);
-    for (int i = 0; i < 100; ++i) {
+    for (int i = 0; i < 140; ++i) { /* 7 corrected bits a frame mute from the 130th frame on */
         make_result(&r, 7);
         assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i % NVOICE], &cur, &prev, &enh), 7);
     }
@@ -1796,7 +1796,7 @@ test_repeat_limit_under_error_mute(void) {
     float out[160];
     short pcm[160];
     mbe_initMbeParms(&cur, &prev, &enh);
-    for (int i = 0; i < 100; ++i) {
+    for (int i = 0; i < 140; ++i) { /* 7 corrected bits a frame mute from the 130th frame on */
         make_result(&r, 7);
         assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i % NVOICE], &cur, &prev, &enh), 7);
     }
@@ -1812,6 +1812,60 @@ test_repeat_limit_under_error_mute(void) {
         }
     }
     puts("repeat limit under the error-rate mute: stays at the mute level");
+}
+
+/*
+ * The error level's mute on received frames (#253): hard-decision frames with
+ * three corrected bits in C0 and two in C1 never mute in 1,000 frames (the
+ * level tends to 500); with three in each they mute from the 189th frame on,
+ * the first on which the level (0.99 of the last level plus the frame's
+ * corrections), computed here in float as the decoder computes it, is above
+ * 510. The same frames as soft decisions, the six cells read wrong at
+ * reliability 220, which the verdict accepts and counts as six corrections,
+ * never mute on the level.
+ */
+static void
+test_error_level_mute_on_frames(void) {
+    char voice[NVOICE][49];
+    make_voice(voice);
+    for (int c1 = 2; c1 <= 3; ++c1) {
+        mbe_parms hc, hp, he, sc, sp, se;
+        mbe_initMbeParms(&hc, &hp, &he);
+        mbe_initMbeParms(&sc, &sp, &se);
+        float level = 0.0f;
+        int first = -1;
+        for (int f = 0; f < 1000; ++f) {
+            char fr[4][24], d[49];
+            mbe_soft_bit soft[4][24];
+            float out[160];
+            mbe_process_result r;
+            air_frame(voice[f % NVOICE], fr);
+            for (int k = 0; k < 3 + c1; ++k) {
+                const int row = (k < 3) ? 0 : 1;
+                const int cell = (k < 3) ? 12 + k : 8 + k;
+                fr[row][cell] = (char)!fr[row][cell];
+            }
+            soft_frame((const char (*)[24])fr, soft);
+            for (int k = 0; k < 3 + c1; ++k) {
+                soft[(k < 3) ? 0 : 1][(k < 3) ? 12 + k : 8 + k].reliability = 220;
+            }
+            assert_status(mbe_processAmbe3600x2400Framef(out, &r, (const char (*)[24])fr, d, &hc, &hp, &he), 3 + c1);
+            assert(r.c0_errors == 3 && r.protected_errors == c1);
+            assert((r.flags & (MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_C0_UNCORRECTABLE)) == 0u);
+            level = (0.99f * level) + (float)(3 + c1);
+            const int muted = (r.flags & MBE_PROCESS_FLAG_MUTE) != 0u;
+            assert(muted == (level > 510.0f));
+            if (muted && first < 0) {
+                first = f;
+            }
+            assert_status(
+                mbe_processAmbe3600x2400SoftFramef(out, &r, (const mbe_soft_bit(*)[24])soft, d, &sc, &sp, &se), 3 + c1);
+            assert((r.flags & (MBE_PROCESS_FLAG_MUTE | MBE_PROCESS_FLAG_REPEAT | MBE_PROCESS_FLAG_SOFT_REJECTED))
+                   == 0u);
+        }
+        assert(first == ((c1 == 3) ? 188 : -1));
+    }
+    puts("error level: 3 + 2 corrections a frame never mute, 3 + 3 from the 189th frame; soft never");
 }
 
 /* Every frame advances the unvoiced noise generator once, muted frames
@@ -2183,7 +2237,7 @@ test_resume_edge_frames(void) {
 
     mbe_process_result r;
     mbe_initMbeParms(&cur, &prev, &enh);
-    for (int i = 0; i < 100; ++i) {
+    for (int i = 0; i < 140; ++i) { /* 7 corrected bits a frame mute from the 130th frame on */
         make_result(&r, 7);
         assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i % NVOICE], &cur, &prev, &enh), 7);
     }
@@ -2904,7 +2958,7 @@ test_error_rate_mute_level(void) {
     short pcm[160];
     int nonzero = 0, muted = 0;
     mbe_initMbeParms(&cur, &prev, &enh);
-    for (int i = 0; i < 200; ++i) {
+    for (int i = 0; i < 300; ++i) { /* 6 corrected bits a frame mute from the 189th frame on: 112 frames */
         make_result(&r, 6);
         assert_status(mbe_processAmbe2400Dataf(out, &r, voice[i % NVOICE], &cur, &prev, &enh), 6);
         if ((r.flags & MBE_PROCESS_FLAG_MUTE) == 0u) {
@@ -2917,7 +2971,7 @@ test_error_rate_mute_level(void) {
             nonzero += pcm[n] != 0;
         }
     }
-    assert(muted > 100);
+    assert(muted == 112);
     double share = (double)nonzero / (160.0 * muted);
     assert(share > 0.30 && share < 0.37);
     puts("error-rate mute: DVSI-level noise");
@@ -4058,7 +4112,7 @@ test_null_frame_hold_by_decision(void) {
     for (int l = 1; l <= 56; ++l) {
         base.enh.Vl[l] = (l == 3);
     }
-    base.prev.PSIl[0] = 400.0f; /* the stored error level, over the mute's 342 after its decay */
+    base.prev.PSIl[0] = 600.0f; /* the stored error level, over the mute's 510 after its decay */
     mbe_process_result hard, soft_result;
     make_result(&hard, 0);
     make_result(&soft_result, 0);
@@ -4439,12 +4493,12 @@ test_null_frame_after_repeat_limit(void) {
         check_null_frame_after_mute(&base, loud, "b0 124 (b2 46) after the repeat limit");
 
         /* The frame itself muted by the error level (the level the history
-         * carries, forged over the threshold, decays to 396 on a clean frame). */
+         * carries, forged over the threshold, decays to 594 on a clean frame). */
         struct triple muted = base, twin = base;
         float twin_out[160];
         mbe_process_result r;
-        muted.prev.PSIl[0] = 400.0f;
-        twin.prev.PSIl[0] = 400.0f;
+        muted.prev.PSIl[0] = 600.0f;
+        twin.prev.PSIl[0] = 600.0f;
         off_rules_twin(&twin);
         make_result(&r, 0);
         mbe_setThreadRngSeed(3);
@@ -4461,7 +4515,7 @@ test_null_frame_after_repeat_limit(void) {
             assert(0);
         }
         struct triple forged = base;
-        forged.prev.PSIl[0] = 400.0f;
+        forged.prev.PSIl[0] = 600.0f;
         assert_commits_its_decode(&forged, null, &muted.prev, "a muted b0 124 frame after the repeat limit");
         assert(muted.cur.repeatCount == 0);
         assert_same_pcm(out, twin_out, 160, "a muted b0 124 frame after the repeat limit");
@@ -4745,9 +4799,9 @@ smoothing_case_frame(float out[160], const struct smoothing_case* c, struct trip
         put_b2(d, c->b2);
     }
     if (c->kind == SMOOTHED_MUTED) {
-        /* The error level, forged over the threshold, decays to 396 on a
+        /* The error level, forged over the threshold, decays to 594 on a
          * clean frame: hard decisions mute. */
-        s->prev.PSIl[0] = 400.0f;
+        s->prev.PSIl[0] = 600.0f;
     }
     mbe_setThreadRngSeed(7);
     return clean_frame(out, d, s);
@@ -5278,6 +5332,7 @@ main(void) {
     test_repeat_limit_mute_holds();
     test_error_rate_mute_level();
     test_repeat_limit_under_error_mute();
+    test_error_level_mute_on_frames();
     test_repeat_limit_noise_continuity();
     test_tone_frames_hold_noise_generator();
     test_resume_after_repeat_limit();

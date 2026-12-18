@@ -450,7 +450,7 @@ lead_ending(struct triple* t, enum lead_end end) {
         case END_ERROR_MUTED: {
             mbe_process_result r;
             pack_voice(d, 42, 15, 3);
-            for (int i = 0; i < 100; ++i) {
+            for (int i = 0; i < 140; ++i) { /* 7 corrected bits a frame mute from the 130th frame on */
                 frame(out, d, 7, 0u, &t->cur, &t->prev, &t->enh, &r);
             }
             assert((r.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
@@ -562,7 +562,7 @@ test_tone_after_tone_and_muted(void) {
     {
         struct triple t;
         voiced_lead(&t, 42);
-        t.prev.PSIl[0] = 340.0f;
+        t.prev.PSIl[0] = 509.0f;
         (void)check_tone_words(&t, 145, 180, 7, 1, "muted tone frame");
         assert((t.prev.Vl[0] & (1 << 17)) != 0);
     }
@@ -949,7 +949,7 @@ test_stored_words(void) {
             triple_frame(out, d, &t);
             assert(t.enh.repeatCount == 1);
         } else {
-            t.prev.PSIl[0] = 400.0f;
+            t.prev.PSIl[0] = 600.0f;
             mbe_process_result r;
             frame(out, d, 3, 0u, &t.cur, &t.prev, &t.enh, &r);
             assert((r.flags & MBE_PROCESS_FLAG_MUTE) != 0u && (t.enh.Vl[0] & (1 << 17)) != 0);

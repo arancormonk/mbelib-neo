@@ -62,20 +62,23 @@
  * D-STAR mutes a hard-decision stream while its error level is above
  * MBE_AMBE2400_MUTE_LEVEL: level = MBE_AMBE2400_MUTE_DECAY * level + the
  * frame's corrected bit errors, parity bits of C0 and C1 included. A constant
- * count takes the level to 100 times that count, so 3 corrected bits a frame
- * never mute and 4, 5 and 6 mute after 193, 115 and 84 frames. On a DVMEGA
- * DVstick 30 (AMBE-3000) the output drops at frames 201, 122 and 91 of streams
- * whose errors start at frame 8 (here 200, 122, 91), for data and parity bits
- * alike (#155), and on DVSI's dam_e10_hd vector this mutes the same loud
- * frames as DVSI's decode (docs/dvsi-parity.md). Soft decisions do not mute
- * on it. The level lives in element 0 of PSIl, which is indexed from 1, and
- * carries across repeats with the rest of the error state (mbe_repeat.h). A
- * muted frame is synthesized as usual (model, phase, overlap and noise state
- * all advance) and played as mute noise at DVSI's level
- * (MBE_AMBE_MUTE_NOISE_AMPLITUDE, ambe_common.h).
+ * count takes the level to 100 times that count, so 5 corrected bits a frame
+ * never mute and 6, 7 and 8 mute from the 189th, 130th and 101st frame, the
+ * first on which the float recurrence passes 510 (by at least 0.1). No
+ * standard asks for a D-STAR mute. DVSI's AMBE-3000 mutes at about 342: on a
+ * DVMEGA DVstick 30 the output drops at frames 201, 122 and 91 of streams
+ * with 4, 5 and 6 corrected bits a frame from frame 8, never with 3, for data
+ * and parity bits alike (#155). The library's limit is higher on purpose
+ * (#253): the chip's limit silences speech that the decoder still renders
+ * intelligibly (docs/dvsi-parity.md, "D-STAR muting under channel errors").
+ * Soft decisions do not mute on it. The level lives in element 0 of PSIl,
+ * which is indexed from 1, and carries across repeats with the rest of the
+ * error state (mbe_repeat.h). A muted frame is synthesized as usual (model,
+ * phase, overlap and noise state all advance) and played as mute noise at
+ * DVSI's level (MBE_AMBE_MUTE_NOISE_AMPLITUDE, ambe_common.h).
  */
 #define MBE_AMBE2400_MUTE_DECAY     0.99f
-#define MBE_AMBE2400_MUTE_LEVEL     342.0f
+#define MBE_AMBE2400_MUTE_LEVEL     510.0f
 
 /*
  * D-STAR pitch law: f0 = 2^(OFFSET - SLOPE * (b0 + 0.5)) cycles per sample.

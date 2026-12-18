@@ -330,8 +330,10 @@ def verify_int16_entry_points(evaluator, reframer, root):
     for codec in ("ambe2400", "ambe2450"):
         parameters, frames = root / f"{codec}_bits.txt", root / f"{codec}_frames.txt"
         wav, params = root / f"{codec}.wav", root / f"{codec}.jsonl"
+        # D-STAR's error level mutes six corrections a frame from the 189th frame on.
+        count = 240 if codec == "ambe2400" else 160
         state, rows = 0x2400C3C3, []
-        for _ in range(160):
+        for _ in range(count):
             bits = []
             for _ in range(49):
                 state ^= (state << 13) & 0xFFFFFFFF
@@ -355,10 +357,11 @@ def verify_int16_entry_points(evaluator, reframer, root):
         data = wav.read_bytes()[44:]
         samples = struct.unpack(f"<{len(data) // 2}h", data)
         records = [json.loads(line) for line in params.read_text().splitlines()]
-        assert len(samples) == 160 * len(records) == 160 * 160
+        assert len(samples) == 160 * len(records) == 160 * count
         assert all(record["errors"] == 6 for record in records), records[-1]
         muted = [record["f"] for record in records if record["flags"] & 0x80]
         assert len(muted) > 30, (codec, len(muted))
+        assert codec != "ambe2400" or muted == list(range(188, count)), muted[:3]
         # The first muted frame of a run may fade the last frame out over its
         # first 80 samples; D-STAR's second half is the noise alone, where rate
         # 33's high-pass over time rings the fade on, so rate 33's first muted

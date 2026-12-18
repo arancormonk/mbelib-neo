@@ -412,7 +412,7 @@ reach_word(struct triple* t, enum held_word w) {
         } else {
             pack_tone(d, 32, 180);
         }
-        t->prev.PSIl[0] = 400.0f;
+        t->prev.PSIl[0] = 600.0f;
         mbe_setThreadRngSeed(47);
         const unsigned flags = dstar_flagged(out, d, t, 0u);
         assert((flags & MBE_PROCESS_FLAG_MUTE) != 0u);
@@ -1475,8 +1475,8 @@ test_refused_exits(void) {
     for (int muted = 0; muted < 2; ++muted) {
         struct triple a = t, b = t;
         if (muted) {
-            a.prev.PSIl[0] = 400.0f;
-            b.prev.PSIl[0] = 400.0f;
+            a.prev.PSIl[0] = 600.0f;
+            b.prev.PSIl[0] = 600.0f;
         }
         mark_unreadable(&b);
         float out_a[160], out_b[160];
@@ -1588,7 +1588,7 @@ test_refused_exits(void) {
         }
         pack_tone(d, 70, 180);
         dstar(out, d, &m);
-        m.prev.PSIl[0] = 400.0f;
+        m.prev.PSIl[0] = 600.0f;
         mbe_setThreadRngSeed(47);
         dstar(out, d, &m);
         m.prev.PSIl[0] = 0.0f;

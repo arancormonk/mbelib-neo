@@ -11408,8 +11408,8 @@ dstar_frame_step(const char fr[4][24], mbe_parms s[3], struct path_step* step, m
 
 /* Parameter bits as received with three corrected errors in C0 and three in
  * C1 (`f` places them): six corrections a frame, which the hard decoder
- * reports, and enough to raise the error level to the mute within 100
- * frames. */
+ * reports, and enough to raise the error level to the mute from the 189th
+ * frame on. */
 static void
 dstar_noisy_frame(const char bits[49], int f, char fr[4][24]) {
     const int encoded = mbe_encodeAmbe3600x2400Frame(bits, fr);
@@ -11456,11 +11456,15 @@ test_late_pulse_lost_frames(void) {
         double want[160];
         path_stream(PATH_DSTAR, &rng, s);
         if (muted) {
+            /* Six corrections a frame mute from the 189th frame on: the 117
+             * frame comes after 200 of them. */
+            enum { LEAD = 200 };
+
             char fr[4][24], d[49];
-            for (int f = 0; f < 106; ++f) {
-                if (f < 100) {
+            for (int f = 0; f < LEAD + 6; ++f) {
+                if (f < LEAD) {
                     dstar_unvoiced_bits(bits, 34, &rng);
-                } else if (f == 100) {
+                } else if (f == LEAD) {
                     /* At gain index 0, so that the error level's adaptive
                      * smoothing leaves the model with no voiced band: the
                      * repeats are of a pulsed model. */
@@ -11476,8 +11480,8 @@ test_late_pulse_lost_frames(void) {
                 mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
                 dstar_frame_step((const char (*)[24])fr, s, &step, &result, d);
                 assert(result.c0_errors == 3 && result.protected_errors == 3);
-                assert(f < 100 || (result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
-                if (f >= 100 && f <= 103) {
+                assert(f < LEAD || (result.flags & MBE_PROCESS_FLAG_MUTE) != 0u);
+                if (f >= LEAD && f <= LEAD + 3) {
                     /* The 117 frame and its three repeats: no voiced band as
                      * synthesized, and the 3rd repeat's mid-frame model emitted
                      * (its slot exactly 1.0f). */
@@ -11485,9 +11489,9 @@ test_late_pulse_lost_frames(void) {
                     uint32_t slot;
                     memcpy(&slot, &s[2].noiseOverlap[TEST_EMITTED_SLOT], sizeof(slot));
                     assert(!reference_voiced(&s[2]) && reference_code(&s[2], MBE_VOICED_SYNTHESIS_DVSI) == 53);
-                    assert(f != 103 || slot == one);
+                    assert(f != LEAD + 3 || slot == one);
                 }
-                if (f == 104) {
+                if (f == LEAD + 4) {
                     /* The 4th lost frame: the repeat limit's fade, silent, the
                      * state advanced as the 3rd repeat's state advanced
                      * independently to its silent copy. */
@@ -11498,7 +11502,7 @@ test_late_pulse_lost_frames(void) {
                     assert(same_bits(&s[2].noiseSeed, &advanced.noiseSeed, 1));
                     assert(same_bits(s[2].noiseOverlap, advanced.noiseOverlap, MBE_PULSED_COUNT_SLOT + 1));
                 }
-                if (f >= 100) {
+                if (f >= LEAD) {
                     /* Muted: the noise the reseeded generator gives, alone. */
                     mbe_setThreadRngSeed(0x5EED0000u + (uint32_t)f);
                     mbe_synthesizeUniformNoisef(control, mute);

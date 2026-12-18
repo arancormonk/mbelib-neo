@@ -1650,8 +1650,10 @@ main(void) {
     test_imbe_repeat_keeps_its_pitch();
     test_imbe7200_short_on_repeats_and_mutes();
     test_ambe2400_accepted_tones();
+    /* D-STAR's error level mutes nine corrected bits a frame from the 84th
+     * frame on, 117 of the 200. */
     static const struct muted_short_path dstar = {
-        "ambe2400", AMBE2400, mbe_processAmbe2400Dataf, mbe_processAmbe2400Data, 7, 0.75f, 1.0f,
+        "ambe2400", AMBE2400, mbe_processAmbe2400Dataf, mbe_processAmbe2400Data, 9, 0.75f, 1.0f,
     };
     test_muted_short_noise(&dstar);
     static const struct muted_short_path rate33 = {

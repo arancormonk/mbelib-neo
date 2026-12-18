@@ -894,7 +894,7 @@ ambe2400_is_tone(int bad) {
 
 /* Hard-decision output mutes while the error level is above its threshold
  * (MBE_AMBE2400_MUTE_LEVEL); soft decisions do not mute on it
- * (docs/dvsi-parity.md). */
+ * (docs/dvsi-parity.md, "D-STAR muting under channel errors"). */
 static int
 ambe2400_error_rate_mutes(const mbe_process_result* result, const mbe_parms* cur_mp) {
     return ((result->flags & MBE_PROCESS_FLAG_SOFT_INPUT) == 0u) && (cur_mp->PSIl[0] > MBE_AMBE2400_MUTE_LEVEL);
