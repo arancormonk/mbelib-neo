@@ -152,7 +152,9 @@ imbe_enc_rho(int L) {
 }
 
 /* eqs 52-54 against the decoder's previous log2 amplitudes, with its edge
- * values (log2 M_0(-1) = log2 M_1(-1), eq 57 above the previous L). */
+ * values (log2 M_0(-1) = log2 M_1(-1); eq 57 above the previous L: no upper
+ * tap above the slots that hold the previous top amplitude, whether the
+ * count rises or not, as in the decoder). */
 static void
 imbe_enc_residual(struct imbe_enc_frame* q, const mbe_parms* prev_mp) {
     const int prev_L = mbe_clamp_harmonic_count(prev_mp->L);
@@ -164,13 +166,17 @@ imbe_enc_residual(struct imbe_enc_frame* q, const mbe_parms* prev_mp) {
         prev[l] = prev[prev_L];
     }
     prev[0] = prev[1];
+    int top = mbe_prediction_top(prev_L, q->L);
+    if (top > MBE_MAX_HARMONIC_BANDS) {
+        top = MBE_MAX_HARMONIC_BANDS;
+    }
 
     float sum = 0.0f;
     for (int l = 1; l <= q->L; l++) {
         float flokl = mbe_prediction_position(prev_L, q->L, l);
         int intkl = (int)flokl;
         float deltal = flokl - (float)intkl;
-        int upper = (intkl + 1 > MBE_MAX_HARMONIC_BANDS) ? MBE_MAX_HARMONIC_BANDS : intkl + 1;
+        const int upper = (intkl < top) ? intkl + 1 : intkl;
         interp[l] = ((1.0f - deltal) * prev[intkl]) + (deltal * prev[upper]);
         sum += interp[l];
     }
@@ -258,6 +264,16 @@ imbe_enc_pack(const struct imbe_enc_frame* q, int sync, char imbe_d[88]) {
         imbe_d[i] = (char)((q->b[bo[L9][i - 6][0]] >> bo[L9][i - 6][1]) & 1);
     }
     imbe_d[87] = (char)sync;
+}
+
+void
+mbe_imbe4400_prediction_residual(int b0, const float logm[57], const mbe_parms* prev_mp, float Tl[57]) {
+    struct imbe_enc_frame q;
+    memset(&q, 0, sizeof(q));
+    imbe_enc_set_pitch(&q, b0);
+    memcpy(q.logm, logm, sizeof(q.logm));
+    imbe_enc_residual(&q, prev_mp);
+    memcpy(Tl, q.Tl, sizeof(q.Tl));
 }
 
 void

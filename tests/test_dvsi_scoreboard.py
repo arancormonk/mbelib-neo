@@ -562,6 +562,46 @@ def check_review_regressions(board):
     unhashed = json.loads(json.dumps(before))
     unhashed["ours"]["pcm_fnv1a"] = None
     assert board.pcm_changes({"vectors": [unhashed]}, {"vectors": [unhashed]}) == {"dstar": 1}
+    # Hash coverage of the speech decodes: every speech vector of either run hashed on both sides. A gate
+    # that expects a number of changed decodes holds this to 0, since the change counter takes a missing
+    # hash for a change: the review's case, 22 decodes changed and one unchanged vector's hash removed
+    # from the baseline, counts 23 and would pass a declared 23.
+    full = {"vectors": [before, other]}
+    assert board.pcm_unhashed(full, full) == {"dstar": 0}
+    assert board.pcm_unhashed({"vectors": [unhashed, other]}, full) == {"dstar": 1}
+    assert board.pcm_unhashed(full, {"vectors": [unhashed, other]}) == {"dstar": 1}
+    assert board.pcm_unhashed({"vectors": [before]}, full) == {"dstar": 1}
+    assert board.pcm_unhashed(full, {"vectors": [before]}) == {"dstar": 1}
+    for bad in ("", "0x0000001", "0x0000000g", "000000001", 1):
+        blank = json.loads(json.dumps(before))
+        blank["ours"]["pcm_fnv1a"] = bad
+        assert board.pcm_unhashed({"vectors": [blank, other]}, {"vectors": [blank, other]}) == {"dstar": 1}, bad
+    # One form of a hash only, the one the tools write: the same value in the other case is no hash, so
+    # that it cannot count as a changed decode with every hash present (the review's case: 0x45D1079C in
+    # one run and 0x45d1079c in the other).
+    upper, lower = json.loads(json.dumps(before)), json.loads(json.dumps(before))
+    upper["ours"]["pcm_fnv1a"], lower["ours"]["pcm_fnv1a"] = "0x45D1079C", "0x45d1079c"
+    assert board.valid_pcm_hash("0x45D1079C") and not board.valid_pcm_hash("0x45d1079c")
+    assert board.pcm_unhashed({"vectors": [upper, other]}, {"vectors": [upper, other]}) == {"dstar": 0}
+    assert board.pcm_unhashed({"vectors": [lower, other]}, {"vectors": [upper, other]}) == {"dstar": 1}
+    assert board.valid_digest("ab" * 32) and not board.valid_digest("AB" * 32)
+    tone_only = {"vectors": [{"mode": "dstar", "name": "dtmf", "partition": "tones", "tone": {}}]}
+    assert board.pcm_unhashed(tone_only, tone_only) == {}
+    coverage = {"partition": "development", "checks": [
+        {"mode": "dstar", "metric": "speech.pcm_changed_vectors", "rule": "min", "value": 1},
+        {"mode": "dstar", "metric": "speech.pcm_changed_vectors", "rule": "max", "value": 1},
+        {"mode": "dstar", "metric": "speech.pcm_unhashed_vectors", "rule": "max", "value": 0}]}
+    summary = {"dstar/development": {"vectors": [], "mean": {}}}
+    board.add_pcm_changes(summary, {"vectors": [unhashed, other]}, full)
+    assert summary["dstar/development"]["mean"]["speech.pcm_changed_vectors"] == 1, summary
+    assert summary["dstar/development"]["mean"]["speech.pcm_unhashed_vectors"] == 1, summary
+    passed, lines = board.check_gates(coverage, summary, {})
+    assert not passed and sum(line.startswith("FAIL") for line in lines) == 1, lines
+    changed_decode = json.loads(json.dumps(before))
+    changed_decode["ours"]["pcm_fnv1a"] = "0x00000003"
+    summary = {"dstar/development": {"vectors": [], "mean": {}}}
+    board.add_pcm_changes(summary, {"vectors": [changed_decode, other]}, full)
+    assert board.check_gates(coverage, summary, {})[0], summary
 
     # The low-band error against DVSI is the size of the 0-250 Hz band difference.
     low = vector("dam", "development", 7.0, 0.88)
@@ -1402,6 +1442,15 @@ def check_unscored_vectors(board):
         assert "other" in str(error), error
     else:
         raise AssertionError("an undeclared gate set must be refused")
+    # A vector held twice by a run (a partition named twice on the command line) would be counted twice
+    # by the counters: no gate set passes on such a run, whichever run holds it.
+    assert board.repeated_vectors(every, every) == []
+    twice = {"vectors": every["vectors"] + [{"mode": "dstar", "name": "dam_e1_hd"}], "lags_from": "baseline.json"}
+    assert board.repeated_vectors(twice, every) == [("dstar", "dam_e1_hd")]
+    assert board.repeated_vectors(every, twice) == [("dstar", "dam_e1_hd")]
+    for runs in ((twice, every), (fixed, twice)):
+        passed, lines = board.evaluate_gate_sets(["rate"], {"rate": rate}, summary, {}, runs)
+        assert not passed and any("more than once" in line for line in lines), lines
 
 
 def main():

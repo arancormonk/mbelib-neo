@@ -495,7 +495,7 @@ exact_frame(int dstar, const int b[9], int L, const int J[4], const struct fhist
         }
     }
     memcpy(p, h->log2Ml, sizeof(p));
-    for (int k = h->L + 1; k <= L; ++k) {
+    for (int k = h->L + 1; k <= 56; ++k) {
         p[k] = p[h->L];
     }
     p[0] = p[1];

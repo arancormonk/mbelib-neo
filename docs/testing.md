@@ -704,7 +704,10 @@ The CTest suite includes:
   merge onto the P25 decoder; its int16 hash the rounding of those), quiet at hashes of its own,
   quiet-as-ProVoice at the base's, and since P25's tone path a fourth, `imbe-tone` (quiet voice, eight
   dial-tone frames at code 141 of the dial row's group under a quiet-frame gain of about 0.53, then
-  voice). The P25 loud, quiet and tone sequences are exact only under glibc (they render through the
+  voice). Since the gain step at 23 harmonics the loud and the tone sequence, which hold three and
+  two frames of 23 harmonics, have hashes of their own, and since the prediction's upper edge the
+  quiet sequence and its ProVoice twin new float hashes (the 16-bit ones stay). The P25 loud, quiet
+  and tone sequences are exact only under glibc (they render through the
   platform's single-precision libm) and with a measured evaluation method (the declared
   `FLT_EVAL_METHOD` and two probes on volatile operands agreeing): 0 the standard hashes, 2 (x87, the
   32-bit Debug build) the loud sequence's own 16-bit hash, anything else (-1: GCC's `-mfpmath=sse,387`,
@@ -787,6 +790,99 @@ The CTest suite includes:
   entries shifted by 1/4096 (`test_ambe2400_encoder`, `test_golden_pcm`); the gain offset -0.072
   (`test_ambe2400_encoder`, `test_params`, `test_golden_pcm`); the encoder on a copy of the old table
   with the decoder on the new (`test_ambe2400_encoder`, `test_ambe_block_lengths`).
+- The IMBE gain steps (`test_imbe_gain_steps`, `test_golden_pcm`; [DVSI
+  parity](dvsi-parity.md#p25-the-gain-step-at-23-harmonics)): the uniform quantizers of the gain
+  vector, `ba[]`, which the P25 and ProVoice decoder and the IMBE encoder both read, in parts that
+  fail apart. The table: all 240 entries against the test's own copy of TIA-102.BABA Annex F, by
+  bit pattern (the bit counts, which the table holds as floats and the decoder raises 2 to, against
+  the whole numbers; the steps against the same literals) and, so that a slip copied into both does
+  not pass, the annex's regularity in whole millionths (each step a factor of its element times a unit
+  step of its bit count). The layout the test packs frames by (its own scan of clause 7.1 with its
+  copies of Annex F and of Annex G's and Annex J's rows at 22, 23 and 24 harmonics) against the
+  library's tables at those counts, so that a failure there names the packer and not the quantizers.
+  The decoder alone: every value of each of b3 to b7 at all twelve pitch codes of 22, 23 and 24
+  harmonics (b0 56 to 67), the other four fields at fixed values and all five read back on every
+  frame, through `mbe_decodeImbe4400Parms()` after the initial model and after a level model of the
+  frame's own count, the gain vector formed in double from the decoded log2 amplitudes (Annex J's
+  block means and eq 61) within 2e-5 of the step times the value's distance from centre (the largest
+  difference 1.96e-7 in scalar, SSE2 and AVX2 Debug, 2.05e-7 in dev-release and 2.21e-7 in the
+  32-bit Debug build; the entry's error was 0.010 a quantizer step), and once through the
+  data path with `MBE_PROCESS_FLAG_PROVOICE`: 2,736 checks. The encoder alone:
+  `mbe_imbe4400_quantize_amplitudes()` on log2 amplitudes formed from a chosen gain vector by the
+  inverse of eq 61, each cell of each field sending its own value at its centre and 0.4 of a step
+  either side of it, and a gain beyond the range the end value: 942 checks. On the library before
+  the change it fails with the entry named: 2 table checks, 864 decoder checks and 276 encoder
+  checks. Mutations (a scratch list outside the repository; dev-debug), 9 of 9 failing the parts
+  named and no other: the entry back at 0.068 (table, decoder, encoder); the decoder alone reading
+  0.068 there (decoder); the encoder alone (encoder); 0.058 written over b5's step at L 22, and over
+  b7's at L 24 (all three each); b7's bit count 4 → 3 at L 23 with its step left (all three, one
+  table check); two of b6's bit positions swapped in the decoder at L 23 (decoder); b3's step at L
+  22 one millionth off (table); b3's bit count at L 9 not whole, 10.5 (table: it changes the decode
+  and passed while the counts were compared after a cast to int). `test_golden_pcm`: `imbe-loud` and `imbe-tone`, which hold three and
+  two frames of 23 harmonics, take new hashes in every configuration that checks them (scalar, SSE2
+  and AVX2 Debug, and the 32-bit Debug build's 16-bit hash); every other sequence keeps its own.
+- The prediction's upper edge (`test_prediction_edge`, `test_golden_pcm`, `test_ambe_block_lengths`;
+  [DVSI parity](dvsi-parity.md#the-predictions-upper-edge)): above the previous frame's harmonic
+  count the previous top amplitude stands (TIA-102.BABA eqs 57 and 79, TIA-102.BABA-1 eqs 15 and
+  45), whatever the state holds there. For every pair of a previous count and a frame's count from 9
+  to 56 (2,304 pairs), a previous model that holds its top amplitude in every slot above its count
+  is compared, by bit pattern, with the same model holding large positive values, large negative
+  values and a NaN there: the frame each of the three parameter decoders decodes (P25, which
+  ProVoice shares, at a pitch code of each count among 0..207, D-STAR among 0..123, rate 33 among
+  0..119, through `mbe_decodeImbe4400Parms()`, `mbe_decodeAmbe2400Parms()` and
+  `mbe_decodeAmbe2450Parms()`), the IMBE encoder's 88 bits (`mbe_imbe4400_quantize_amplitudes()`,
+  with the finite values: a NaN there is no input an encoder takes) and the AMBE encoders'
+  prediction (`ambe_enc_prediction()` with D-STAR's and rate 33's tables: the interpolated history
+  and the residual). On the library before the change 1,103 pairs differ in each decoder and in
+  each AMBE prediction (the count not rising and the top harmonic's upper tap reading the slot above
+  the previous count: 1,059 with a weight of 0, where only the NaN shows, and 44 with a weight of up
+  to 3.8e-6), and the 44 in the IMBE encoder. That comparison runs the library's prediction on both
+  sides, so each path is also held to a value the test forms from the equations, on the same 2,304
+  pairs: the AMBE encoders' interpolated history against the test's own interpolation of a shaped
+  model extended as the equations say (its first amplitude below it, its top amplitude above),
+  every harmonic; the three decoders, after a previous model that is zero but for a top amplitude
+  of 2^17 with large values above it, against the same frame after zeros plus `rho (w - mean w)
+  2^17`, w the weight of the previous top amplitude in each harmonic's interpolation (rho: eq 55,
+  0.65 for rate 33, D-STAR's 0.8); and the IMBE encoder's residuals
+  (`mbe_imbe4400_prediction_residual()`, its prediction before any quantizer, exposed for this)
+  against the same two models. By configuration: the AMBE comparison is by bit pattern where the
+  test and the library evaluate float arithmetic as written, which the build states for GCC's and
+  Clang's Debug configurations alone (contraction off there, no fast-math in the library,
+  `FLT_EVAL_METHOD` 0: locally dev-debug, asan-ubsan-debug, notones-debug, SIMD and x86-64-v3
+  Debug), and within 4 float steps, counted by bit patterns, in every other build without
+  fast-math (the 32-bit builds, the Release builds, and MSVC's builds, Debug among them, for which
+  the build does not state that contraction is off; the largest difference measured is 0 in the
+  32-bit builds and 1 in the consumers' Release); the decoders' and the IMBE encoder's are within
+  three float steps of `rho 2^17` in all of those (the largest difference measured 1.67 in Debug
+  and in the consumers' Release, 0.97 in the 32-bit Debug build, 0.91 in the 32-bit Release
+  build), where a tap that took zero would be 3.2 to 3.9 times the bound off at the one pair of
+  the smallest weight (13 harmonics after 14) and 5.3 to 17 times at the other 43; in a build with
+  fast-math (dev-release, the Clang LTO builds) the comparisons with the equations are left out, because they read the
+  last place of a position `(L(-1) / L) l`, which such a build does not fix (GCC's dev-release
+  forms rate 33's a float step from the other paths'), and only the comparison of each path with
+  itself runs. Mutations (a scratch list outside the repository; dev-debug, and again in the 32-bit
+  Debug build and in the consumers' Release, where the comparisons are within bounds), 19 of 19
+  failing their own path in all three:
+  the limit taken out of the mean's pass, and out of the amplitudes' pass, of the P25 decoder, of
+  the D-STAR decoder and of the rate-33 decoder, and out of the IMBE encoder and the AMBE encoders
+  (eight; both kinds of comparison fail: that path's 1,103 pairs, or 44 for the IMBE encoder,
+  against itself, and 44 against the equations); and, failing the comparison with the equations
+  alone: the tap at the limit reading slot 0 in the P25 decoder's amplitudes' pass (50 pairs) and
+  in its mean's pass (2 pairs: a wrong tap there moves every harmonic by a share 1 / L of it), the
+  slot below in the D-STAR decoder (50), the limit one slot lower in the rate-33 decoder (27), the
+  limit taken as the frame's count where the count does not rise (27, P25 decoder), the tap taking
+  the value 0 in the IMBE encoder (50) and in the AMBE encoders (50 each), the tap reading slot 0 in
+  the IMBE encoder (50) and in the AMBE encoders (44 each by bit pattern, 40 each within 4 float
+  steps), and the copy's extension written as zero where the count rises (59 in each encoder). In
+  a build with fast-math those eleven pass.
+  `test_golden_pcm`: `imbe-quiet` and `provoice-quiet` hold one frame of 13 harmonics after one of
+  14, a pair that read the slot above with a weight of 9.5e-7, and take new float hashes (scalar and
+  SIMD); their 16-bit hashes and every other sequence stay. `test_ambe_block_lengths`: the replica
+  of the AMBE decoders extends its copy of the history in every slot above the previous count, so
+  that it reads what the decoders read now; its results are unchanged, by bit pattern where it
+  compares so (GCC's and Clang's Debug builds without excess precision, the same condition as
+  above) and within its bound of 1.6e-5 elsewhere, MSVC's Debug build included, where an error of a
+  few float steps would pass.
 - untrusted magnitudes (`test_untrusted_magnitudes`, and in `test_p25_tones`
   `test_tone_tests_see_untrusted_magnitudes`; [DVSI parity](dvsi-parity.md#untrusted-magnitudes)):
   nine classes (a negative value, a quiet and a signalling NaN of either sign, both infinities, -0,
@@ -2244,6 +2340,64 @@ of those frames play (D-STAR now plays those whose word is right, three errors a
 which it used to lose; rate 33 at full confidence still repeats every one on its C0 count), so the
 whole frames are not like for like.
 
+### The prediction's upper edge
+
+The limit on the amplitude prediction's upper tap ([DVSI parity](dvsi-parity.md#the-predictions-upper-edge))
+sits in two loops over the harmonics of every decoded frame of P25, ProVoice, D-STAR and rate 33,
+and in one loop of each encoder. Measured with `bench_replay hard <codec> 20 3` on DVSI's `dam`
+stream of each codec (`mbe_quality_reframe --from-dvsi`) and `bench_replay encode <codec> 20 3` on
+its input speech, portable Release builds with SIMD, fast-math and LTO (GCC 16.2.1), the commit
+before the limit (`0841347`), the limit as first committed (`2054880`: each harmonic tested against
+the array's bound and against the limit, the encoders' copies extended in all 56 slots) and its
+final form (`358d1f6`: one compare, the copies extended as before the limit). User-space
+instructions of the whole run (`perf stat -e instructions:u`, millions, the mean of two runs; two
+runs of one build differ by up to 0.016%):
+
+| Workload | Before | First form | Final form |
+|---|---:|---:|---:|
+| P25 decode | 11,630.1 | 11,638.6 (+0.073%) | 11,628.0 (-0.018%) |
+| D-STAR decode | 11,366.3 | 11,377.1 (+0.095%) | 11,366.3 (0.000%) |
+| Rate 33 decode | 13,629.3 | 13,643.2 (+0.102%) | 13,626.6 (-0.020%) |
+| IMBE encode | 28,610.0 | 28,623.6 (+0.048%) | 28,606.9 (-0.011%) |
+| D-STAR encode | 37,108.0 | 37,124.3 (+0.044%) | 37,105.2 (-0.007%) |
+| Rate 33 encode | 38,715.8 | 38,730.8 (+0.039%) | 38,713.6 (-0.006%) |
+
+Time, `bench_replay <mode> <codec> 60 5`, seven alternating invocations pinned to CPU 6, twice
+(one-minute load about 1.1), the median of the invocations' medians in us per frame, before against
+the final form, with the two runs' changes:
+
+| Workload | Before | Final form | Change |
+|---|---:|---:|---:|
+| P25 decode | 7.553, 7.543 | 7.565, 7.560 | +0.16%, +0.23% |
+| D-STAR decode | 7.169, 7.171 | 7.171, 7.174 | +0.03%, +0.04% |
+| Rate 33 decode | 8.718, 8.716 | 8.717, 8.729 | -0.01%, +0.15% |
+| IMBE encode | 19.931, 19.935 | 19.953, 19.943 | +0.11%, +0.04% |
+| D-STAR encode | 23.942, 23.929 | 23.954, 23.948 | +0.05%, +0.08% |
+| Rate 33 encode | 24.995, 25.004 | 25.001, 25.006 | +0.02%, +0.01% |
+
+The ranges of the seven invocations overlap in every row of both runs. The final form's instruction
+counts are under the commit's before it by up to 0.02% (P25 and rate-33 decode fall by 0.018 and
+0.020%, a little more than the 0.016% two runs of one build can differ by), so the times are not
+explained by more work; they do not exclude a cost that instructions do not show. The first form
+was timed the same way: -0.08 to +0.56% for the decoders, -0.51 to +0.15% for the encoders, ranges
+overlapping.
+
+One build is left out of the time table, and here is what was seen of it. The final form was first
+built in another directory. In that build the rate-33 encoder's median over seven invocations was
+1.87% and 1.40% over the commit's before it in the two runs; each process ran either at about 25.0
+us a frame or at 25.3 to 25.7 (11 of the 14 invocations the latter, the slowest of them 2.5% over
+the median of the commit before), with fewer instructions than before. The build timed above is a
+second build of the same tree, and its library is the same code instruction for instruction
+(compared by disassembly). Two passes with address randomization off, the environment's size
+stepped through 64 values and a process called slow over 25.2 us a frame: in the first the first
+build is slow at 27 of the 64, and the commit before and a third build of the same code (made
+before its comments were finished) at none; in the second the first build is slow at 19, and the
+second build and the commit before at none. So the slow processes go with one build of this code
+and not with two others. That makes the placement of that build (its path, its mappings, the pages
+its files lay on) the likely cause; it was not isolated, and an interaction of this code with
+placement is not excluded by it. It is recorded because a single build would have shown it as a
+cost of the change.
+
 ## TETRA Conformance
 
 EN 300 395-4 tests a TETRA speech decoder bit for bit: TE1_46.CHD (138 little-endian 16-bit
@@ -2846,6 +3000,21 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   run whose encoder-row hash is missing on either side: the row-change counter
   skips a vector the baseline has no hash for, so an identity gate on encoder
   rows holds this count to 0 too (tone encodings record no row hash).
+  `speech.pcm_unhashed_vectors` counts, per mode, the speech vectors of either
+  run whose decode has no hash on either side (a vector one run did not score,
+  or a hash that is not "0x" and eight hexadecimal digits). The change counter
+  takes a baseline vector whose hash is missing on either side for a changed
+  one, which keeps an identity gate from passing on such a run and lets a gate
+  that declares how many decodes change be met by it; and it does not see a
+  vector that only the candidate scored, or two equal strings that are no
+  hashes. A gate that declares a number of changed decodes holds this count to
+  0 beside it.
+  A hash is one in the form the tools write it only (lower case for the
+  SHA-256 digests, "0x" and upper case for the evaluator's): the same value in
+  the other case counts as no hash, not as a second spelling that would differ
+  from the first. And no gate set passes on a run that holds a vector twice
+  (a partition named twice, which the script now refuses): the counters and
+  the paired comparisons go through a run's records one by one.
   `all_no_increase` and `all_no_decrease` hold every vector to the limit, not
   just the mean, and a check's `min_coverage` fails it when its common frames
   are too few. `vector_max` bounds one named vector's value in the candidate run
@@ -2945,6 +3114,47 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   its own, after the change had been reviewed, and passes, 9 of 9 checks. The listening-quality
   limits of the change are checked by `tools/quality/link_gates.py` (below)
   ([DVSI parity](dvsi-parity.md#december-2026-damaged-frames-with-soft-decisions)).
+  The gate sets of the P25 gain step (`imbe-gain-step-development`, `-validation`, `-tones`,
+  `-channel` and `-final`, declared in `951e78e`) compare main with the tree in which only the entry
+  of TIA-102.BABA Annex F is corrected. On the P25 speech partitions: no fall of the mean
+  correlation with DVSI's decode and no rise of the mean distances from DVSI's decode and from the
+  input, with a rounding-sized allowance on a single vector (1e-6 of correlation, 0.002 dB); the
+  level against DVSI's within 0.01 dB on the mean and 0.05 dB on a vector; the rail count; the IMBE
+  encoder's two spectral distances within 0.001 dB on a mean and 0.005 dB on a vector, and its
+  level gap to DVSI's encoding not rising on the mean and by at most 0.01 dB on a vector; the
+  changed decodes and encoder rows by count (P25 23 of the 25, D-STAR and rate 33 none). The tones
+  and channel sets name the decodes that change (`alltone` and `cpvbad`; all eight of P25's channel
+  vectors; none of D-STAR's or rate 33's), hold P25's tone measures and every mode's mute decisions
+  to the baseline's, and let P25's distance from its own clean decode rise on no mean and by at most
+  0.001 dB on a vector. The sets of the prediction's upper edge (`prediction-edge-development`,
+  `-validation`, `-tones`, `-channel` and `-final`, declared in the same commit) compare that tree
+  with the branch's head in all three modes: the five gated speech measures (the waveform and the
+  envelope correlation with DVSI's decode, the distances from DVSI's decode and from the input, the
+  level against DVSI's) within a rounding-sized bound of the baseline's (1e-7 of correlation on a
+  mean and 1e-6 on a vector; 1e-5 dB and 1e-4 dB), the rail counts equal, the count of changed
+  speech decodes (D-STAR 23, P25 and rate 33 21 each), the changed tone and channel decodes by
+  name, no mute change, and no encoder row changed. In the development, validation and final sets
+  every paired measure against DVSI's decode, the input or DVSI's encoding, and since the first
+  amendment the rail counts too, is required on every vector by at least one of its checks. Both
+  families were
+  declared after builds outside the repository had been measured on the development, validation,
+  tone and channel vectors, so there they check that the committed code does what was measured;
+  `-final` holds each vector to the per-vector limits and is scored once for each family (on
+  2026-12-18: `imbe-gain-step-final` passes, 20 of 20 checks; `prediction-edge-final` fails one of
+  its 27, the count of changed encoder rows in P25, the IMBE encoder's bits for `irstia` differing
+  in three bits of two rows where the set allows no row to change, with every measure inside its
+  bound; given as measured, no limit changed after it). After
+  the review of the branch, with no limit changed, the sets were given the coverage they lacked: the
+  tone measures that only some vectors have are required on those vectors (`require_vectors`, per
+  mode), the rail counts on every vector, and the prediction-edge channel set holds the shares of
+  loud frames more than 3 and 6 dB from the decoder's own clean decode; with a tone measure, a rail
+  count or a share removed from both reports the set concerned fails, where it passed before. A
+  second review found two more of the kind, amended the same way: the speech sets hold
+  `speech.pcm_unhashed_vectors` to 0 (below: a count of changed decodes takes a missing hash for a
+  change, so a declared number of them could be met by one), and the channel sets require the clean
+  comparison's coverage on the four rates of each decision type and hold it as it was (a minimum on
+  its mean passes with one rate missing from both runs) ([DVSI
+  parity](dvsi-parity.md#december-2026-the-p25-gain-step-and-the-predictions-upper-edge)).
 
 `mbe_quality_eval --params frames.jsonl` writes one JSON record per frame:
 `bits` (the frame's parameter bits after FEC), `decoded` (the frame's own

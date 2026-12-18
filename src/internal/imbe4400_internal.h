@@ -21,6 +21,13 @@ void mbe_imbe4400_quantize_amplitudes(int b0, const unsigned char bands[12], con
                                       const mbe_parms* prev_mp, int sync, char imbe_d[88]);
 
 /*
+ * The first step of that quantization alone, exposed for the test of the
+ * prediction's edges: the residuals Tl[1..L] of eqs 52-54 for log2 amplitudes
+ * logm at pitch code b0 against prev_mp, before any transform or quantizer.
+ */
+void mbe_imbe4400_prediction_residual(int b0, const float logm[57], const mbe_parms* prev_mp, float Tl[57]);
+
+/*
  * The P25 tone table (imbe7200x4400.c, imbe_tone_rows and imbe_tone_first_row),
  * exposed for the tests that pin it. mbe_imbe4400_tone_row() gives row i's
  * pitch code, voicing word (band 1 the most significant bit) and harmonics

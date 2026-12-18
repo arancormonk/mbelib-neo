@@ -1471,9 +1471,9 @@ if(MBELIB_BUILD_TESTS)
         )
     endif()
     # The AMBE+2 and IMBE encoder tests, the AMBE vector search test, the AMBE
-    # block-length test and the D-STAR gain table test drive private quantizer
-    # steps and tables and the Hamming encoder, which the shared library does
-    # not export.
+    # block-length test, the D-STAR gain table test, the IMBE gain step test
+    # and the prediction edge test drive private quantizer steps and tables and
+    # the Hamming encoder, which the shared library does not export.
     foreach(
         _enc_test
         test_ambe2450_encoder
@@ -1481,6 +1481,8 @@ if(MBELIB_BUILD_TESTS)
         test_ambe_vector_search
         test_ambe_block_lengths
         test_dstar_gain_table
+        test_imbe_gain_steps
+        test_prediction_edge
     )
         add_executable(${_enc_test} tests/${_enc_test}.c)
         target_link_libraries(${_enc_test} PRIVATE mbe-static)
@@ -1516,6 +1518,10 @@ if(MBELIB_BUILD_TESTS)
             test_dstar_gain_table
             PRIVATE MBELIB_TEST_LIBRARY_FAST_MATH=1
         )
+        target_compile_definitions(
+            test_prediction_edge
+            PRIVATE MBELIB_TEST_LIBRARY_FAST_MATH=1
+        )
     endif()
     if(
         CMAKE_C_COMPILER_ID MATCHES "Clang|GNU"
@@ -1523,6 +1529,12 @@ if(MBELIB_BUILD_TESTS)
     )
         target_compile_definitions(
             test_ambe_block_lengths
+            PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FP_CONTRACT_OFF=1>
+        )
+        # test_prediction_edge holds the AMBE encoders' interpolated history
+        # to its own interpolation bit for bit under the same conditions.
+        target_compile_definitions(
+            test_prediction_edge
             PRIVATE $<$<CONFIG:Debug>:MBELIB_TEST_FP_CONTRACT_OFF=1>
         )
     endif()
@@ -2434,6 +2446,8 @@ if(MBELIB_BUILD_TESTS)
         test_ambe_vector_search
         test_ambe_block_lengths
         test_dstar_gain_table
+        test_imbe_gain_steps
+        test_prediction_edge
         test_speech_analysis
         test_simd_numerics
         test_noise_determinism

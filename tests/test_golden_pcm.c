@@ -115,6 +115,27 @@
  * and AVX2, s16 0x57511F5A -> 0x5500FFE4): the sequence's voice frames carry
  * random parameter bits (golden_fill_ambe_voice_frame()), so odd gain
  * indices among them. No other hash moved.
+ * The IMBE gain step of b6 at 23 harmonics (TIA-102.BABA Annex F's 0.058
+ * where the table held 0.068; docs/dvsi-parity.md, "P25: the gain step at 23
+ * harmonics") moved the P25 loud and tone sequences' hashes, in every kernel
+ * (loud: f32 0x5CCDC192 -> 0xD20ED6C6 scalar, 0x0AEBE54F -> 0xB0DE6C18 SSE2
+ * and AVX2, s16 0xA081D020 -> 0x8BD8D187, under x87 0xA705BBCB -> 0xE3AE739C;
+ * tone: f32 0x38BFE8B1 -> 0xC8A7EAA9 scalar, 0x441625C9 -> 0x2B1F567D SSE2
+ * and AVX2, s16 0x29F78940 -> 0x50C5D400, under x87 too): their voice frames
+ * carry random pitch codes under 64, and three of the loud sequence's and two
+ * of the tone sequence's (in the quiet voice after its tone) have 23
+ * harmonics. The quiet sequence, and so ProVoice's, holds no such frame, nor
+ * do the late-pulse sequences (pitch codes 133 and above): no other hash
+ * moved.
+ * The prediction's upper edge (the top harmonic's upper tap reads the
+ * previous top amplitude where the harmonic count does not rise, not the slot
+ * above the previous count; docs/dvsi-parity.md, "The prediction's upper
+ * edge") moved the float hashes of the P25 quiet sequence and of its ProVoice
+ * twin (f32 0x28546228 -> 0x22C6372D and 0xF356E69C -> 0x1DA3411D scalar,
+ * 0x0EB8EE64 -> 0x0F3CB5B9 and 0xE8B7AA45 -> 0x3ADC3633 SSE2 and AVX2): its
+ * frame 13 has 13 harmonics after a frame of 14, one of the 44 pairs of
+ * counts whose top position rounds past the previous count (by 9.5e-7
+ * there). Their int16 hashes stayed, and no other sequence holds such a pair.
  * Which sequence is exact where: the AMBE sequences and the public
  * synthesizer's as above; ProVoice's int16 hash wherever the int16 hashes are
  * strict on x86 under glibc and its float hashes in the strict float builds
@@ -213,10 +234,10 @@ golden_ambe_expected(int isa, int method) {
         e.ambe2450_s16 = 0xAF5EA7A8u;
         e.ambe2400_f32 = 0xCE4BA534u;
         e.ambe2400_s16 = 0x9A9030BCu;
-        e.imbe_loud_f32 = 0x0AEBE54Fu;
-        e.imbe_quiet_f32 = 0x0EB8EE64u;
-        e.provoice_quiet_f32 = 0xE8B7AA45u;
-        e.imbe_tone_f32 = 0x441625C9u;
+        e.imbe_loud_f32 = 0xB0DE6C18u;
+        e.imbe_quiet_f32 = 0x0F3CB5B9u;
+        e.provoice_quiet_f32 = 0x3ADC3633u;
+        e.imbe_tone_f32 = 0x2B1F567Du;
 #ifdef MBELIB_TEST_NOTONES
         e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x538CB187u;
         e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x65ACA9C3u;
@@ -237,10 +258,10 @@ golden_ambe_expected(int isa, int method) {
         e.ambe2450_s16 = 0xAF5EA7A8u;
         e.ambe2400_f32 = 0x759D85DFu;
         e.ambe2400_s16 = 0x9A9030BCu;
-        e.imbe_loud_f32 = 0x5CCDC192u;
-        e.imbe_quiet_f32 = 0x28546228u;
-        e.provoice_quiet_f32 = 0xF356E69Cu;
-        e.imbe_tone_f32 = 0x38BFE8B1u;
+        e.imbe_loud_f32 = 0xD20ED6C6u;
+        e.imbe_quiet_f32 = 0x22C6372Du;
+        e.provoice_quiet_f32 = 0x1DA3411Du;
+        e.imbe_tone_f32 = 0xC8A7EAA9u;
 #ifdef MBELIB_TEST_NOTONES
         e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0xADD17F89u;
         e.dstar_f32[GOLDEN_DSTAR_VOICE_AFTER_TONE] = 0x684AE12Du;
@@ -263,7 +284,7 @@ golden_ambe_expected(int isa, int method) {
 #else
     e.dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x2173D140u;
 #endif
-    e.imbe_loud_s16 = 0xA081D020u;
+    e.imbe_loud_s16 = 0x8BD8D187u;
     e.imbe_late_s16[0] = 0x17541C4Fu;
     e.imbe_late_s16[1] = 0x70FE9CACu;
     if (method == 2) {
@@ -272,14 +293,14 @@ golden_ambe_expected(int isa, int method) {
          * 16-bit samples. The cause is the evaluation method, not the architecture: a 32-bit build with SSE
          * arithmetic (method 0) computes the 64-bit builds' hash. The quiet, ProVoice and tone sequences' int16
          * hashes are the 64-bit builds' under x87 too. */
-        e.imbe_loud_s16 = 0xA705BBCBu;
+        e.imbe_loud_s16 = 0xE3AE739Cu;
         /* The late-pulse sequences' amplitudes are quantized under x87 too, which moves their bits. */
         e.imbe_late_s16[0] = 0xC1EC7194u;
         e.imbe_late_s16[1] = 0x4E5EE2F3u;
     }
     e.imbe_quiet_s16 = 0x6D04AF5Du;
     e.provoice_quiet_s16 = 0xDBC888BCu;
-    e.imbe_tone_s16 = 0x29F78940u;
+    e.imbe_tone_s16 = 0x50C5D400u;
     return e;
 }
 
