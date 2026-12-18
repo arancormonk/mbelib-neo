@@ -661,7 +661,8 @@ streams are hard decisions. Soft decisions followed the same rules until Decembe
 decoder checking C0's hard decisions; since then it decodes C0 and C1 with their parity cells and
 plays a frame as lost by a verdict on its soft cells (`MBE_PROCESS_FLAG_SOFT_REJECTED`), not by C0's
 hard decisions. Fully reliable soft bits still decode to the same bits as hard ones; D-STAR's soft
-count adds C1's parity cell (`fr[2][10]`), which the hard count leaves out, and the verdict is not
+count adds C1's parity cell (`fr[2][10]`) by its reliability, one error at full reliability, which the
+hard count leaves out, and the verdict is not
 the hard rule (four changed C0 cells alone, for one, play).
 
 Measured against the hardware, as frame levels (mean `|dB|` from the chip over the test frames and
@@ -15795,7 +15796,7 @@ are one buffer; `mbe_eccAmbe3600x2400C0()` counts every corrected or detected bi
 included, as the frame decoder does (a wrong Golay parity cell alone no longer leaves C0 wrong and flips
 its good extended parity cell), and `mbe_eccAmbe3600x2400Data()` the errors of C1's (23,12) Golay word,
 its 11 parity bits included, as the hard frame decoder does (not C1's parity cell in `fr[2][10]`, which
-the soft decoder counts); and `mbe_encodeDStarDVData()` refuses
+the soft decoder counts, one error at full reliability); and `mbe_encodeDStarDVData()` refuses
 a cell that is not 0 or 1. No DVSI vector without channel errors decodes otherwise in any mode, and
 neither do rate 33's and P25's hard-decision channel vectors (the scoreboard, below). What the change
 costs in instructions is in [Damaged soft frames](testing.md#damaged-soft-frames).
@@ -15937,10 +15938,12 @@ cells (`fr[2][10]` under `pr[24]` as cell 0) through the same search, rate 33's 
 (the summed reliability of the cells it changed + 127) / 255, D-STAR's C1 count with its parity cell.
 The hard decoders' bits, counts and flags do not change. With one reliability in every cell the soft
 decoders decode every frame to the same 49 bits as the hard ones; rate 33's counts then equal the hard
-ones at full reliability, D-STAR's C1 count adds its parity cell, which the hard count leaves out, and
-the flags and the verdict are the soft decoder's own (it never sets
-`MBE_PROCESS_FLAG_C0_UNCORRECTABLE`, and it plays the four-error C0 patterns that include the parity
-cell, which the hard decoder loses).
+ones at full reliability, D-STAR's C1 count at full reliability adds its parity cell (one error from a
+reliability of 128, none at 127 or less), which the hard count leaves out, and the flags and the
+verdict are the soft decoder's own: it never sets `MBE_PROCESS_FLAG_C0_UNCORRECTABLE`, and in D-STAR
+it plays the four-error C0 patterns that include the parity cell, which the hard decoder loses. At
+rate 33 the verdict accepts such a frame too, and the codec's own C0 count, weighted by reliability,
+then repeats it at reliabilities of 224 and more (four errors) and lets it play below.
 
 Figures said below to be measured before the change come from a scratch build of the same rule (an
 environment switch, outside the repository). On the simulated links below (D-STAR's bits then in the
@@ -16008,20 +16011,25 @@ the receiver measurements below with every confidence set alike, both words were
 
 A lost frame carries `MBE_PROCESS_FLAG_SOFT_REJECTED` (0x0800). D-STAR's data functions play it as
 they play an uncorrectable C0 word (`ERASURE` and `REPEAT`, `TONE` when its b0 is 126 or more, `MUTE`
-on the 4th in a row); rate 33's reject it before it is classified or its counts are read (`REPEAT`
-alone, whatever its bits read as, `MUTE` on the 4th in a row). Its counts enter the error level or
-error rate as any frame's do. The IMBE and ProVoice data functions accept the flag and ignore it, and
-`mbe_formatProcessResult()` does not print it. D-STAR's soft decoder no longer sets
-`MBE_PROCESS_FLAG_C0_UNCORRECTABLE`, which keeps its meaning for the hard decoder. A caller that
-passes the whole result on needs nothing more. One that rebuilds a result, masks its flags, decodes in
-stages without a result, or stores frames to play later has to carry the flag with the parameter bits,
-or the frame plays as the words decoded; a library of 2.6.15 or before refuses a result that carries
-it, as it refuses any flag it does not know. Measured before the change with a scratch build of the
-same rule: a replay of saved frames that keep only their error counts misses 116 of D-STAR's 117 and
-108 of rate 33's 116 live repeats on DVSI's 10.6% soft-decision files. dsd-neo builds against this
-library unchanged; of its 1,892 tests one fails, the one that states the old soft-decision D-STAR
-behaviour. That test, and its saved frames (its `.amb` and `.dmb` records store error counts alone and
-must carry the verdict), are [dsd-neo#1127](https://github.com/arancormonk/dsd-neo/issues/1127).
+on the 4th repeat in a row, or, without `MBE_PROCESS_FLAG_SOFT_INPUT` only, while the error level is
+above 510, which can mute the first of a run too); rate 33's reject it before it is classified or its
+counts are tested for a repeat (`REPEAT` alone, whatever its bits read as). Its counts enter the error
+level or error rate as any frame's do, and a rejected rate-33 frame mutes on either of two triggers:
+the 4th repeat in a row, or the error rate above 0.096, which can mute the first of a run too, with
+soft or hard decisions alike (44 frames at full confidence with two C0 and three C1 cells flipped,
+then one with three of each: `REPEAT` and `MUTE` with a repeat count of 1, the error rate 0.0968835).
+The IMBE and ProVoice data functions accept the flag and ignore it, and `mbe_formatProcessResult()`
+does not print it. D-STAR's soft decoder no longer sets `MBE_PROCESS_FLAG_C0_UNCORRECTABLE`, which
+keeps its meaning for the hard decoder. A caller that passes the whole result on needs nothing more.
+One that rebuilds a result, masks its flags, decodes in stages without a result, or stores frames to
+play later has to carry the flag with the parameter bits, or the frame plays as the words decoded; a
+library of 2.6.15 or before refuses a result that carries it, as it refuses any flag it does not know.
+Measured before the change with a scratch build of the same rule: a replay of saved frames that keep
+only their error counts misses 116 of D-STAR's 117 and 108 of rate 33's 116 live repeats on DVSI's
+10.6% soft-decision files. dsd-neo builds against this library unchanged; of its 1,892 tests one
+fails, the one that states the old soft-decision D-STAR behaviour. That test, and its saved frames
+(its `.amb` and `.dmb` records store error counts alone and must carry the verdict), are
+[dsd-neo#1127](https://github.com/arancormonk/dsd-neo/issues/1127).
 
 *No mute for soft decisions.* DVSI's soft-decision decoders mute on their own count: D-STAR above a
 level of 0.1001, rate 33 above an error rate of 0.112 (the fit above). The library keeps what it did:
@@ -16169,8 +16177,11 @@ and every sum of that state is rounded to float by itself, in every build, at it
 error rate in the D-STAR, rate-33 and IMBE paths, D-STAR's error level and IMBE's repeat threshold):
 `mbe_separate_product()` returns a product through a volatile float, which cannot be fused into the
 sum after it and which x87 rounds on the store, and the sums go through `mbe_round_to_float()`
-(`src/internal/mbe_math.h`). Builds that fuse nothing (Debug, x86-64 without FMA) store what they
-stored before, bit for bit. State that depends on the signal (the local energy, the smoothing
+(`src/internal/mbe_math.h`). Builds that already rounded every product and sum to float (Debug with
+contraction off, x86-64 without FMA) store what they stored before, bit for bit; the builds that fused,
+and the 32-bit x87 build, which fused nothing but kept its products wider, moved to those values
+(under an emulated i386, from the seed 0x4400918a, 4 and then 2 errors stored 0x43FEFFFF and played
+before, 0x43FF0001 and muted after). State that depends on the signal (the local energy, the smoothing
 thresholds formed from it) is outside this rule. `test_params` holds it ([Test
 Suites](testing.md#test-suites)).
 
@@ -16181,9 +16192,12 @@ and within 10 dB of its speech level or over it; for information, the frames pla
 flagged uncorrectable nor muted) with a wrong C0 word, and the frames with both words right that are
 lost (repeated or flagged uncorrectable). Their limits: none says which a listener
 prefers, more noise or more silence; PESQ of a decode that is mostly muted is not a measure (with a
-dither of 1e-3 it moved from 1.2 to 2.5), so it is not read there; and the twelve recordings are about
-nine independent texts (`dam`, `dam20` and `damcar` are one speech at other levels and in car noise,
-and `tambf22a` and `ucarf15a` correlate at 0.98).
+dither of 1e-3 it moved from 1.2 to 2.5), so it is not read there; and the twelve recordings are twelve
+files from seven known source groups (`tools/quality/dvsi_scoreboard.py`, `RECORDINGS`): `dam`, `dam20`
+and `damcar` (one speech at other levels and in car noise); `tambf22a`, `ucarm15a` and `ucarf15a` (one
+recording through different filters and car noise); `tia11` and `p01mirs` (one recording through
+another filter); and `tambf32b` (whose group's other file, `tambf22b`, is not among the twelve),
+`clean`, `noisy` and `fambf22c`, one group each.
 
 *Simulated radio links* (`tools/quality/link_gates.py`, [Damaged frames over simulated radio
 links](testing.md#damaged-frames-over-simulated-radio-links)): DVSI's clean encodings of the twelve
