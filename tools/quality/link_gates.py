@@ -107,9 +107,13 @@ DOPPLER_HZ = 10
 DECODER_SEED = 1
 FLAG_REPEAT, FLAG_MUTE, FLAG_C0_UNCORRECTABLE = 0x0040, 0x0080, 0x0400
 # Hard-decision D-STAR: (fading, sigma) -> bit errors %, STOI, loud wrong frames %, speech frames silenced %.
+# Declared with the bits in the order of DVSI's file bytes; with them in air order ten of the eleven
+# conditions stay within the limits' tolerances. The eleventh, steady noise at sigma 0.86, lies at the mute
+# level, where the share of speech silenced follows which frames the noise falls on: 13 in file order, 9 in
+# air order, the value the table holds since.
 HARD_TABLE = {
     (0, 0.68): (7.1, 0.85, 0.7, 0), (0, 0.74): (8.8, 0.78, 1.9, 0), (0, 0.80): (10.6, 0.69, 3.1, 0),
-    (0, 0.83): (11.4, 0.64, 3.7, 0), (0, 0.86): (12.2, 0.55, 4.1, 13), (0, 0.90): (13.3, 0.39, 1.7, 74),
+    (0, 0.83): (11.4, 0.64, 3.7, 0), (0, 0.86): (12.2, 0.55, 4.1, 9), (0, 0.90): (13.3, 0.39, 1.7, 74),
     (1, 0.35): (5.1, 0.83, 1.8, 0), (1, 0.45): (7.8, 0.73, 3.2, 0), (1, 0.52): (9.6, 0.68, 3.9, 0),
     (1, 0.60): (11.7, 0.62, 5.8, 0), (1, 0.70): (14.2, 0.55, 7.3, 0),
 }
