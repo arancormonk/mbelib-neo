@@ -1212,7 +1212,10 @@ MBE_API void mbe_imbe4400EncoderFree(mbe_imbe4400_encoder* enc);
  *        parameter bits.
  *
  * Quantizes as TIA-102.BABA chapter 6 describes, against the tables
- * mbe_decodeImbe4400Parms() dequantizes with; as in the D-STAR encoder, a
+ * mbe_decodeImbe4400Parms() dequantizes with and with that decoder's
+ * prediction (below the previous frame's first harmonic the first harmonic's
+ * amplitude stands, as DVSI's decoder predicts, where eq 56 prints
+ * M_0(-1) = 1); as in the D-STAR encoder, a
  * frame quieter than the lowest gain level can play is flattened toward that
  * level rather than played louder. imbe_d[87] is the
  * synchronization bit of 6.5: 0 in the first frame after allocation or reset,
