@@ -18,8 +18,9 @@ claim. Exit status: 0 every limit passes, 1 a limit fails (or a value it needs i
 missing), 2 a usage or run error (on stderr). A computed value meets a declared
 bound within quality_support.BOUND_TOLERANCE, 1e-9 in the metric's unit. A score
 that is not a finite number is written as null and fails the limits that need it
-as missing. A vector, a decode or a cached reference holding another number of
-frames than the run reads is a run error, named on stderr.
+as missing. A vector must hold whole frames and at least the frames the run
+reads (a longer one is read to that count); a decode and a cached reference must
+hold exactly the frames scored. Anything else is a run error, named on stderr.
 
 Sets (the recordings counted as the development material holds them; the final
 material scores irstia and mark in both soft sets):
@@ -348,7 +349,7 @@ def load_bits(context, directory, codec, recording, frames):
     path = context["vectors"] / directory / f"{recording}.bit"
     raw = np.fromfile(path, dtype=np.uint8)
     if len(raw) % 9 or len(raw) // 9 < frames:
-        raise RuntimeError(f"{path}: {len(raw)} bytes, not whole 9-byte frames and at least the {frames} frames "
+        raise RuntimeError(f"{path}: {len(raw)} bytes; it must hold whole 9-byte frames, at least the {frames} "
                            "the run reads")
     return np.unpackbits(raw[:9 * frames]).reshape(-1, 72)[:, rl.send_order(codec)]
 
