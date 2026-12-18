@@ -16008,7 +16008,7 @@ Rate 33 is the model. After the isolated lost frames of DVSI's rate-33 hard-deci
 clean decode, the library's 0.61 and 2.78 dB: DVSI's rate-33 decoder seems to predict from the damaged
 frame too (measured before the change). What the prediction is worth was measured on the simulated
 D-STAR link below (soft decisions, twelve recordings): the library with everything of this change but
-the prediction (`ffa4e79`) against the finished one, on the same received frames, the mean change of
+the prediction against the finished one, on the same received frames, the mean change of
 PESQ and STOI and the recordings better and worse in PESQ by more than 0.002:
 
 | Condition | Bit errors | PESQ | STOI | Recordings better / worse |
@@ -16244,10 +16244,11 @@ the change:
 STOI moves by -0.003 to +0.059. Against a reference that leaves out the frames the receiver lost, the
 gains are larger (up to +0.50). With the verdict off (the parity cells and the prediction alone),
 D-STAR in fading scored below the library of 2.6.15: PESQ -0.07, -0.03, -0.14, -0.18 and -0.14 at the
-five rates above. Without added noise the change repeats 7 of the 1,939 frames of the five recordings,
-each with 6 to 11 changed bits beside neighbours with none. dsd-neo loses synchronisation from 5 to 9%
-bit errors, so higher rates hardly reach the vocoder. What a receiver passes to the vocoder decides as
-much: dsd-neo issues [#1122](https://github.com/arancormonk/dsd-neo/issues/1122) (the error count of
+five rates above. Without added noise the change repeats 7 of the 1,939 frames of the five recordings.
+The receiver loses frames to synchronisation well before these rates end (of the 28,602 D-STAR frames
+sent it handed the vocoder 18,795 at 0.7% bit errors in steady noise and 7,665 at 2.8%, and 12,285 at
+4.8% in fading; of the P25 Phase 2 recording 4,312 at 2.0% and 1,102 at 6.8%), so higher rates hardly
+reach the vocoder. What a receiver passes to the vocoder decides as much: dsd-neo issues [#1122](https://github.com/arancormonk/dsd-neo/issues/1122) (the error count of
 YSF V/D type 2), [#1123](https://github.com/arancormonk/dsd-neo/issues/1123) (soft decisions for the
 modes that still decode hard ones, and a confidence for each bit for NXDN),
 [#1124](https://github.com/arancormonk/dsd-neo/issues/1124) (D-STAR's resynchronisation word) and
@@ -16280,9 +16281,11 @@ kinds). Silent: a frame peak of 2 or less; loud: within 10 dB of `dam`'s speech 
   intact, C1 decodes to a wrong word three cells away (four in D-STAR, its parity cell the fourth),
   2 k0 + k1 is 4, not over 8, and the frame plays.
 - *Weak parity cells.* A frame whose parity cells all carry a confidence of a few units beside data
-  cells at full confidence is lost whenever its decode changes a cell: the kept parity cells alone sum
-  to more than 33 R^2, in D-STAR (twice C0's 12 and C1's 12) for confidences from 1 to 10, at rate 33
-  (twice 12 and C1's 11) from 1 to 7. No receiver is known to make such frames.
+  cells at full confidence is lost when its decode changes one of them: every kept parity cell stands
+  nearly R from its full confidence, and twice C0's twelve with C1's (twelve in D-STAR, eleven at rate
+  33) come close to 33 R^2 by themselves, so that one changed cell passes it. By the library, with one
+  changed parity cell of C1: D-STAR for confidences of 1 to 11, rate 33 for 1 to 7 (with one of C0's:
+  1 to 12 and 1 to 8). No receiver is known to make such frames.
 - *Four changed C0 cells with C1 clean*, all confidences equal. 2 k0 + k1 is 8, not over 8, so the
   verdict plays such a frame; rate 33 at full confidence repeats it on its own C0 count of 4
   (TIA-102.BABA-1 5.6), D-STAR plays it, and so does rate 33 at a lower confidence, where that count
