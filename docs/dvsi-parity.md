@@ -250,10 +250,13 @@ appear here.
   decisions](#december-2026-damaged-frames-with-soft-decisions)) holds it out: what was measured for
   it read DVSI's D-STAR and rate-33 channel-error vectors (the rate-33 ones of the two 2016 archives
   among them), the 41 streams of #155 and, on the scoreboard, the development, validation, tone and
-  channel partitions, never `irstia` or `mark`, which no build of the change has decoded. Scratch
-  builds of it were measured on those four partitions before its gate sets were declared, so none of
-  them is out of sample for it. The four non-held-out sets pass; `ambe-damaged-frames-final` is
-  declared and not yet scored.
+  channel partitions, never `irstia` or `mark`, which no build of the change decoded before the
+  scoring below. Scratch builds of it were measured on those four partitions before its gate sets were
+  declared, so none of them is out of sample for it. The four non-held-out sets pass. The final
+  partition was scored once for it, on 2026-12-18, after the review passes, on the library as reviewed
+  against the library before it (`2c67e24`): `ambe-damaged-frames-final` passed, 9 of 9 checks; the
+  link gate tool on the same two recordings passed 833 of its 840 limit rows and missed seven, stated,
+  with nothing changed after the result, in "The held-out recordings" of that section.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -15836,7 +15839,8 @@ second half of DVSI's frame peaks at 13 or more (D-STAR: 3 or more) and at more 
 its first half, or when it follows a muted frame and itself peaks at 13 or more (3); unknown otherwise
 (a fade, or a clean decode as quiet as the mute). Quiet frames are labelled too, which the
 scoreboard's loud-frame measures leave out. DVSI's output was observed, never its internals. Nothing
-here read `irstia` or `mark`: no build of the change has decoded them.
+here read `irstia` or `mark` but their one scoring, after the review passes ("The held-out
+recordings", below): no build of the change decoded them before it.
 
 **D-STAR's C1 is an extended Golay word.** D-STAR sends 72 bits a frame at 3,600 bit/s, 48 of them
 speech at 2,400 bit/s, which leaves 24 code bits: twelve for each of two extended Golay (24,12) words.
@@ -15930,7 +15934,9 @@ streams, of 7 recordings (by more than 0.002 in 8, of 4 recordings), the worst -
 4,800 shared, fading at 22 dB), while every condition's mean holds or rises; D-STAR's erasure marks
 split at 180 in fading at 13 dB; loud wrong frames; and rate 33's right frames played as lost. The
 third decodes fading links with soft decisions better and buys nothing measurable on DVSI's
-hard-decision files.
+hard-decision files. The held-out recordings `irstia` and `mark`, scored once after the review passes,
+confirm the gains in the link conditions' means and miss seven of the link gate tool's guard limits,
+stated in "The held-out recordings", below.
 
 *The code words.* Both soft decoders chose C0's word over cells 1 to 23 and compared the parity cell
 afterwards, so a strong parity cell could not overrule weak cells, and D-STAR's left C1's parity cell
@@ -16356,7 +16362,7 @@ hard-decision vector) and holds rate 33's hard-decision measures to the baseline
 measured, the agreement with DVSI's decode that the change gives up on purpose (D-STAR's mute
 agreement, and its hard-decision distance from DVSI's decode, which the prediction after a lost frame
 raises with no gain by the library's own measure on those files, above). `ambe-damaged-frames-final`
-(`irstia`, `mark`) is declared and not yet scored.
+(`irstia`, `mark`) passes, 9 of 9 checks ("The held-out recordings", below).
 
 *Through a real receiver*, measured before the change with a scratch build of the same rule: dsd-neo's
 demodulator and confidences, the frames logged as it hands them to the vocoder, decoded in one history
@@ -16419,12 +16425,70 @@ kinds). Silent: a frame peak of 2 or less; loud: within 10 dB of `dam`'s speech 
   six (10 → 13, 8 → 11 and 5 → 15 frames with a confidence for each bit; 10 → 11, 8 → 10 and 6 → 13
   shared).
 
+**The held-out recordings.** `irstia` and `mark` were scored once, on 2026-12-18, after the review
+passes, on the library as reviewed against the library before the change (`2c67e24`). They were not
+used for any choice in this change, and nothing was changed after their result. On the scoreboard
+`ambe-damaged-frames-final` passes, 9 of 9 checks: in D-STAR, P25 and rate 33 no decode of their clean
+bits and no encoding changes, and none is unhashed. The link gate tool on the final material
+(`--material final --claim gain`: the links set, 80 streams in 40 conditions, 3,922 frames read on
+each link; the kinds set on four links, 2,922 frames read on each; the fading-wins limit, which needs
+the twelve development recordings, is not checked) passes 833 of its 840 limit rows and misses seven,
+and the run's exit status is 1 (loud wrong frames in percentage points of the frames):
+
+| Limit row | Where | Value | Bound |
+|---|---|---|---|
+| Loud wrong frames, condition mean (`links-mean-loud`) | FSK 4,800 shared, steady 4 dB | +0.506 points | a rise of at most 0.2 |
+| Loud wrong frames, one recording (`links-each-loud`) | FSK 4,800 shared, steady 4 dB (`mark`: 5 to 14 loud wrong frames of 920) | +0.978 points | a rise of at most 0.8 |
+| Loud wrong frames, condition mean (`links-mean-loud`) | DQPSK, fading 16 dB (`mark` 3 to 7 of 920, `irstia` 5 to 10 of 3,000) | +0.301 points | a rise of at most 0.2 |
+| Kind's mean STOI (`kinds-mean-stoi`) | FSK 4,800 separate, 29 of 72 bits missing | -0.0072 | a fall of at most 0.002 |
+| Kind's STOI in one condition (`kinds-condition-stoi`) | FSK 2,400 shared, 29 of 72 bits missing, fading 19 dB | -0.0228 | a fall of at most 0.02 |
+| Kind's PESQ in one condition (`kinds-condition-pesq`) | D-STAR, erasure marks split at 180, fading 13 dB | -0.220 | a fall of at most 0.20 |
+| Kind's STOI in one condition (`kinds-condition-stoi`) | D-STAR, erasure marks split at 180, fading 13 dB | -0.0207 | a fall of at most 0.02 |
+
+What holds on the same recordings: no link condition's mean STOI, extended STOI or PESQ is below the
+library's before (in one condition, DQPSK at 9 dB, no decode differs); the condition means gain +0.159
+of PESQ in the median and up to +0.555, and +0.008 of STOI in the median and up to +0.043; the worst
+single recording in any condition loses 0.0035 of STOI, 0.0034 of extended STOI and 0.060 of PESQ,
+inside the limits; over the 40 conditions `irstia` gains +0.201 of PESQ on average and `mark` +0.147.
+Loud wrong frames fall in 21 conditions, rise in 10 and stay in 9; in the stream with the largest rise
+(`mark`, FSK 4,800 shared at 4 dB, 8.1% bit errors) STOI goes from 0.774 to 0.801, PESQ from 1.78 to
+1.96 and the frames played with a wrong C0 word from 13.3% to 2.2%. Of the 52 means of a kind on a
+link, 4 are below the library's before in PESQ or STOI: the 29-bit kind on the two FSK links in STOI
+(its PESQ +0.028 on both), and D-STAR's erasure marks split at 180 and at 128, by at most 0.012 of
+PESQ and 0.002 of STOI.
+
+Beside the development material: in the two link conditions that miss the loud-frame limits, the
+development recordings' loud wrong frames changed by -0.095 and -0.035 points in the mean, single
+recordings by -0.86 to +0.47; the largest rise there, `dam` in the same FSK 4,800 shared condition, is
+6 frames of 1,272, where `mark`'s is 9 of 920: the limits are shares, so a frame weighs more on a
+short recording and in a mean of two. The 29-bit kind gained STOI on all six development recordings on
+FSK 4,800 separate (+0.002 to +0.011, means over the four conditions) and loses it on both held-out
+ones (-0.0066 and -0.0078): its gain in STOI does not carry over. D-STAR with erasure marks split at
+180 in fading at 13 dB loses PESQ on every development recording (-0.118 to -0.369, mean -0.195) and
+on both held-out ones (-0.111 and -0.329). No limit was changed after this result and nothing was
+tuned on these recordings: the limits stay as declared, and the tool's verdict on the final material
+for this change is a fail of those seven rows.
+
 **Known limits.**
 
 - *Erasure marks* (confidences of 0 or 255 only): D-STAR is level with before, not better (the means
-  above: +0.001 to +0.024 of PESQ; one condition, marks split at 180 in fading at 13 dB, down by 0.195
-  of PESQ and 0.014 of STOI).
-  Before the change such frames were judged by C0's hard decisions, which the verdict replaces.
+  above: +0.001 to +0.024 of PESQ; on the held-out recordings -0.012 with the marks split at 128 and
+  -0.0004 at 180), and in deep fading it loses: with the marks split at 180 in fading at 13 dB every
+  recording loses PESQ, the development recordings -0.118 to -0.369 (mean -0.195; the condition's mean
+  also 0.014 of STOI) and the held-out ones -0.111 and -0.329 (the condition's mean -0.220 of PESQ and
+  -0.0207 of STOI, past the tool's limits of 0.20 and 0.02). Before the change such frames were judged
+  by C0's hard decisions, which the verdict replaces.
+- *Loud wrong frames at rate 33* can rise where bit errors are high and both bits of a symbol share
+  one confidence, while the frames played with a wrong C0 word fall. On FSK 4,800 shared at 4 dB (8.2%
+  of the bits in error on the development recordings, 8.1% on the held-out ones) the development
+  recordings' mean share of loud wrong frames fell by 0.095 points (`dam`'s rose by 0.47) and the
+  held-out recordings' rose by 0.506 (`mark`'s by 0.978), while the held-out recordings' frames played
+  with a wrong C0 word fell from 13.4% to 1.9%; on DQPSK in fading at 16 dB the held-out recordings'
+  share rose by 0.301 points. No mechanism for the rise was measured.
+- *The 29-bit kind at rate 33* (29 of a frame's 72 bits missing in a third of the frames): it gains
+  PESQ on both FSK links on both materials, but its STOI gain on the development recordings does not
+  carry over to the held-out ones (FSK 4,800 separate: -0.0072 in the mean, past the limit of 0.002;
+  FSK 2,400 shared in fading at 19 dB: -0.0228, past 0.02).
 - *Erased cells that cover a wrong word.* Where the cells without confidence cover every cell in which
   another code word differs from what was received, the search may take that word at no cost, no
   judged cell changes and the frame plays it, as before. A word whose cells carry no confidence at all
@@ -16485,7 +16549,9 @@ kinds). Silent: a frame peak of 2 or less; loud: within 10 dB of `dam`'s speech 
 - Which of the two forms of the level arithmetic DVSI's decoder uses; they differ by one frame.
 - D-STAR's soft-decision behaviour rests on one recording's four soft-decision vectors, of which only
   `dam_e10_sd` mutes, and no soft-decision stream was measured on a unit.
-- The held-out recordings: `ambe-damaged-frames-final` is declared and not yet scored.
+- Why the held-out recordings miss seven of the link gate tool's guard limits where the development
+  recordings pass them ("The held-out recordings", above): the loud-frame rises and the 29-bit kind's
+  fall in STOI were measured, not explained.
 - P25 full rate on a chip: no unit that has reported to this project has it ([Method](#method),
   "Hardware").
 

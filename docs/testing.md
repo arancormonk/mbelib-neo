@@ -2941,9 +2941,9 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   `vector_max`), holds rate 33's hard-decision measures to the baseline's, and declares with
   measured bounds the measures of agreement with DVSI's decode that the change moves away on
   purpose (D-STAR's mute agreement and its hard-decision `channel.hd.lsd_common_db`), listing the
-  earlier sets' expectations it departs from. `-final` is declared and not yet scored: it is scored
-  once, on a run of its own, after the change has been reviewed. The listening-quality limits of
-  the change are checked by `tools/quality/link_gates.py` (below)
+  earlier sets' expectations it departs from. `-final` was scored once, on 2026-12-18, on a run of
+  its own, after the change had been reviewed, and passes, 9 of 9 checks. The listening-quality
+  limits of the change are checked by `tools/quality/link_gates.py` (below)
   ([DVSI parity](dvsi-parity.md#december-2026-damaged-frames-with-soft-decisions)).
 
 `mbe_quality_eval --params frames.jsonl` writes one JSON record per frame:
@@ -2968,17 +2968,19 @@ build: both decode the same received frames, every decode is scored against
 the baseline's decode of the clean bits, and limits declared in the tool
 (`LIMITS`) for the claim made with `--claim` are checked. It writes
 `link_gates.json` and `link_gates.md` under `--out` (readable by their owner
-alone): the claim, the path and SHA-256 of both library files, the package
-versions, the means per condition and every limit with its measured value and
-status. Exit status: 0 when every limit passes, 1 when one fails or a value it
+alone): the claim, the path and SHA-256 of both library files, the SHA-256 of
+every vector the run read (JSON only, `vectors_sha256`), the package versions,
+the means per condition and every limit with its measured value and status.
+Exit status: 0 when every limit passes, 1 when one fails or a value it
 needs is missing, 2 for a usage or run error (the error on stderr). Work files
 go in a private directory of the run's own under `--out`, removed at the end of
-every run, failed or not. A run whose libraries, evaluator or importer change
-between its first and its last decode (their SHA-256 is taken before and after),
-or whose loader selects another library file after the last decode than before
-the first (a repointed link), stops with status 2 and writes no report. A file
-or link changed and put back within one run is not seen, so nothing may rebuild
-the libraries or the tools while a run is going. A vector must hold whole frames
+every run, failed or not. Before the first decode and after the last the run
+hashes both libraries, the evaluator, the reframer and every vector it reads,
+and traces the library file the loader selects for each role (a repointed link
+reads as a change); it stops with status 2, naming the role or the file, when
+any differs, and writes no report. A file or link changed and put back within
+one run is not seen, so nothing may rebuild the libraries or the tools, or
+replace a vector, while a run is going. A vector must hold whole frames
 and at least the frames the run reads (a longer one is read to that count); a
 decode and a cached reference must hold exactly the frames scored; anything else
 is a run error too (status 2, named on stderr, no report). A computed value
@@ -3027,7 +3029,10 @@ owner-only file put in place of any old one.
   922 of `mark`; 2,000 and 922 for kinds; seeds as above with the indexes 12
   and 13), with the same limits but the fading wins, which need twelve
   recordings; the hard-decision table belongs to the twelve and is not run. The
-  report states the material scored.
+  report states the material scored. The soft-decision change of December 2026
+  passed 833 of the 840 limit rows on them and missed seven, three on loud wrong
+  frames and four on the kinds' STOI and PESQ, with nothing changed after the
+  result ([DVSI parity](dvsi-parity.md#december-2026-damaged-frames-with-soft-decisions)).
 - Links (`tools/quality/radio_links.py`), of two kinds. The FM links are an FM
   carrier at 48 kHz complex baseband, received through a channel filter (a
   129-tap FIR low-pass passing the channel bandwidth) by a
