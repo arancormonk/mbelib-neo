@@ -744,6 +744,49 @@ def check_every_vector_rules(board):
     assert board.check_gates(falling, {}, comparison)[0]
 
 
+def check_bound_tolerance(board):
+    # Every rule meets its declared bound within quality_support.BOUND_TOLERANCE: a value a last place past its
+    # bound, as a difference of shares formed from counts gives, passes; a value a millionth past it fails.
+    over = 28 / 3000 * 100 - 4 / 3000 * 100  # 0.8000000000000002
+    under = 0.1 + 0.7  # 0.7999999999999999
+    coverage = 0.7 - 0.6  # 0.09999999999999998
+    assert over > 0.8 and under < 0.8 and coverage < 0.1
+
+    def entry(delta=0.0, low=None, high=None, worst=None, share=None):
+        item = {"mean": delta, "ci95": [delta - 0.1, delta + 0.1], "worst": ("v0", delta if worst is None else worst),
+                "min": delta if low is None else low, "max": delta if high is None else high, "n": 4, "vectors": 4,
+                "paired": ["v0", "v1", "v2", "v3"], "unpaired": []}
+        if share is not None:
+            item["coverage"] = share
+        return item
+
+    def judged(check, means=None, paired=None):
+        gates = {"partition": "validation", "checks": [dict(check, mode="dstar", metric="ours.lsd_db")]}
+        summary = {"dstar/validation": {"mean": {"ours.lsd_db": means}}} if means is not None else {}
+        comparison = {"dstar/validation": {"ours.lsd_db": paired}} if paired is not None else {}
+        return board.check_gates(gates, summary, comparison)[0]
+
+    cases = (
+        ({"rule": "max", "value": 0.8}, dict(means=over), dict(means=0.8 + 1e-6)),
+        ({"rule": "min", "value": 0.8}, dict(means=under), dict(means=0.8 - 1e-6)),
+        ({"rule": "all_no_increase", "value": 0.8}, dict(paired=entry(high=over)), dict(paired=entry(high=0.8 + 1e-6))),
+        ({"rule": "all_no_decrease", "value": 0.8}, dict(paired=entry(low=-over)), dict(paired=entry(low=-0.8 - 1e-6))),
+        ({"rule": "decrease", "value": 0.8}, dict(paired=entry(-under)), dict(paired=entry(-0.8 + 1e-6))),
+        ({"rule": "increase", "value": 0.8}, dict(paired=entry(under)), dict(paired=entry(0.8 - 1e-6))),
+        ({"rule": "no_increase", "value": 0.8}, dict(paired=entry(over)), dict(paired=entry(0.8 + 1e-6))),
+        ({"rule": "no_decrease", "value": 0.8}, dict(paired=entry(-over)), dict(paired=entry(-0.8 - 1e-6))),
+        ({"rule": "abs_delta_max", "value": 0.8}, dict(paired=entry(-over, worst=0.0)),
+         dict(paired=entry(-0.8 - 1e-6, worst=0.0))),
+        ({"rule": "abs_delta_max", "value": 0.8, "worst": 0.8}, dict(paired=entry(0.0, worst=over)),
+         dict(paired=entry(0.0, worst=0.8 + 1e-6))),
+        ({"rule": "no_increase", "min_coverage": 0.1}, dict(paired=entry(share=coverage)),
+         dict(paired=entry(share=0.1 - 1e-6))),
+    )
+    for check, near, beyond in cases:
+        passes, fails = judged(check, **near), judged(check, **beyond)
+        assert passes and not fails, (check, passes, fails)
+
+
 def check_metric_on_every_vector(board):
     # A metric neither run reports for a vector is not unpaired, so a check passes on the vectors
     # that have it; "every_vector" fails it instead.
@@ -1367,6 +1410,7 @@ def main():
     check_recordings(board)
     check_group_bootstrap(board)
     check_every_vector_rules(board)
+    check_bound_tolerance(board)
     check_metric_on_every_vector(board)
     check_tone_fade_gate_holds_dstar(board)
     check_frozen_lag_pairing(board)

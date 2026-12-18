@@ -34,11 +34,11 @@ import subprocess
 import sys
 from pathlib import Path
 
-# The scoreboard's own modules (quality_support, reference_provenance) sit beside it; it imports them where
-# they are used.
+# The scoreboard's own modules (quality_support, reference_provenance) sit beside it.
 HERE = Path(__file__).resolve().parent
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+from quality_support import within_bound
 
 MODES = {"dstar": "ambe2400", "p25": "imbe7200", "r33": "ambe2450"}
 # Partitions by source recording (RECORDINGS): vectors made from one recording sit in one
@@ -1455,8 +1455,6 @@ def check_gates(gates, candidate_summary, comparison):
                 ok = changed is not None and unhashed == [] and sorted(changed) == sorted(check["value"])
                 detail = f"changed={changed} unhashed={unhashed} declared={sorted(check['value'])}"
             elif check["rule"] == "vector_max":
-                from quality_support import within_bound
-
                 # One named vector's value in this run, from the group's per-vector rows (channel groups keep
                 # them), where a group's mean would let the other vectors carry it: no value is no pass.
                 value = candidate_summary.get(group, {}).get("rows", {}).get(check["vector"], {}).get(metric)
@@ -1471,13 +1469,16 @@ def check_gates(gates, candidate_summary, comparison):
 
 
 def evaluate_check(check, metric, means, deltas):
+    """One rule on a group's means or paired deltas. Every value meets its declared bound within
+    quality_support.BOUND_TOLERANCE (within_bound()); the interval's sign tests of decrease and increase are
+    strict, as a significant change is."""
     rule = check["rule"]
     if rule == "max":
         value = means.get(metric)
-        return value is not None and value <= check["value"], f"value={value}"
+        return value is not None and within_bound(value, check["value"]), f"value={value}"
     if rule == "min":
         value = means.get(metric)
-        return value is not None and value >= check["value"], f"value={value}"
+        return value is not None and within_bound(-value, -check["value"]), f"value={value}"
     entry = deltas.get(metric)
     if entry is None or entry["mean"] is None:
         return False, "no paired data"
@@ -1498,23 +1499,24 @@ def evaluate_check(check, metric, means, deltas):
     if "min_coverage" in check:
         # A delta on too few common frames (say, both runs mute most of a vector) does not count.
         share = entry.get("coverage")
-        if share is None or share < check["min_coverage"]:
+        if share is None or not within_bound(-share, -check["min_coverage"]):
             return False, f"{detail} coverage={share} below {check['min_coverage']}"
         detail += f" coverage={share:.3f}"
     if rule == "all_no_increase":
-        return entry["max"] <= check.get("value", 0.0), f"{detail} max={entry['max']:+.4g}"
+        return within_bound(entry["max"], check.get("value", 0.0)), f"{detail} max={entry['max']:+.4g}"
     if rule == "all_no_decrease":
-        return entry["min"] >= -check.get("value", 0.0), f"{detail} min={entry['min']:+.4g}"
+        return within_bound(-entry["min"], check.get("value", 0.0)), f"{detail} min={entry['min']:+.4g}"
     if rule == "decrease":
-        return interval is not None and interval[1] < 0 and delta <= -check.get("value", 0.0), detail
+        return interval is not None and interval[1] < 0 and within_bound(delta, -check.get("value", 0.0)), detail
     if rule == "increase":
-        return interval is not None and interval[0] > 0 and delta >= check.get("value", 0.0), detail
+        return interval is not None and interval[0] > 0 and within_bound(-delta, -check.get("value", 0.0)), detail
     if rule == "no_increase":
-        return delta <= check.get("value", 0.0), detail
+        return within_bound(delta, check.get("value", 0.0)), detail
     if rule == "no_decrease":
-        return delta >= -check.get("value", 0.0), detail
+        return within_bound(-delta, check.get("value", 0.0)), detail
     if rule == "abs_delta_max":
-        return abs(delta) <= check["value"] and abs(entry["worst"][1]) <= check.get("worst", math.inf), detail
+        return (within_bound(abs(delta), check["value"])
+                and within_bound(abs(entry["worst"][1]), check.get("worst", math.inf))), detail
     raise ValueError(f"unknown gate rule {rule!r}")
 
 
