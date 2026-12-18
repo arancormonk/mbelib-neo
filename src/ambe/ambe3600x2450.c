@@ -447,9 +447,13 @@ ambe2450_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const
     }
     prev_mp->log2Ml[0] = prev_mp->log2Ml[1];
     prev_mp->Ml[0] = prev_mp->Ml[1];
-    /* TIA-102.BABA-1 eq 45: no upper tap above the slots that
-     * hold the previous top amplitude. */
-    const int top = mbe_prediction_top(prev_L, cur_mp->L);
+    /* TIA-102.BABA-1 eq 45: no upper tap above the slots that hold the
+     * previous top amplitude. Both counts are clamped above, so the limit is
+     * within the array; the bound is stated where the taps are indexed. */
+    int top = mbe_prediction_top(prev_L, cur_mp->L);
+    if (top > MBE_MAX_HARMONIC_BANDS) {
+        top = MBE_MAX_HARMONIC_BANDS;
+    }
 
     float Sum43 = 0;
     for (int l = 1; l <= cur_mp->L; l++) {
@@ -463,9 +467,8 @@ ambe2450_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const
         fprintf(stderr, "delta%i: %f ", l, deltal[l]);
 #endif
         /* The next slot, or the lower tap itself where the next slot would
-         * lie past log2Ml[57] or past the slots that hold the previous top
-         * amplitude. */
-        const int upper = (intkl[l] < MBE_MAX_HARMONIC_BANDS && intkl[l] < top) ? intkl[l] + 1 : intkl[l];
+         * lie past the slots that hold the previous top amplitude. */
+        const int upper = (intkl[l] < top) ? intkl[l] + 1 : intkl[l];
         Sum43 = Sum43 + ((((float)1 - deltal[l]) * prev_mp->log2Ml[intkl[l]]) + (deltal[l] * prev_mp->log2Ml[upper]));
     }
     Sum43 = (((float)0.65 / (float)cur_mp->L) * Sum43);
@@ -482,7 +485,7 @@ ambe2450_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const
     float BigGamma = cur_mp->gamma - (0.5f * log2f((float)cur_mp->L)) - Sum42;
 
     for (int l = 1; l <= cur_mp->L; l++) {
-        const int upper = (intkl[l] < MBE_MAX_HARMONIC_BANDS && intkl[l] < top) ? intkl[l] + 1 : intkl[l];
+        const int upper = (intkl[l] < top) ? intkl[l] + 1 : intkl[l];
         float c1 = ((float)0.65 * ((float)1 - deltal[l]) * prev_mp->log2Ml[intkl[l]]);
         float c2 = ((float)0.65 * deltal[l] * prev_mp->log2Ml[upper]);
         cur_mp->log2Ml[l] = Tl[l] + c1 + c2 - Sum43 + BigGamma;

@@ -127,17 +127,19 @@ mbe_prediction_position(int prev_L, int L, int l) {
 }
 
 /**
- * @brief The highest slot of the previous frame's log2 amplitudes that a
- * decoder's prediction of a frame of L harmonics takes an upper tap from.
+ * @brief The highest slot of the previous frame's log2 amplitudes that the
+ * prediction of a frame of L harmonics takes an upper tap from.
  *
  * Above the previous frame's harmonic count prev_L the previous top amplitude
  * stands (TIA-102.BABA eqs 57 and 79; TIA-102.BABA-1 eqs 15 and 45). A decoder
- * writes it into the slots prev_L + 1 .. L where the count rises, so there
- * the limit is L. Where the count does not rise, no slot above prev_L holds
- * it (they keep an older frame's amplitudes, or the initial values), and the
+ * writes it into the slots prev_L + 1 .. L of the previous model where the
+ * count rises (an encoder into its copy), so there the limit is L. Where the
+ * count does not rise, no slot above prev_L holds it (they keep an older
+ * frame's amplitudes, the initial values, or D-STAR's held history), and the
  * top harmonic, whose position (prev_L / L) L is prev_L or rounds just past
- * it, takes its upper tap from prev_L itself. The encoders extend a copy of
- * the previous amplitudes instead, which comes to the same values.
+ * it, takes its upper tap from prev_L itself: a tap at the limit reads the
+ * lower tap's slot, which is the previous top amplitude there. With both
+ * counts at most MBE_MAX_HARMONIC_BANDS the limit is too.
  */
 static inline int
 mbe_prediction_top(int prev_L, int L) {

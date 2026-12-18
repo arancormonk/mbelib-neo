@@ -23,6 +23,7 @@
 #include "ambe3600x2400_internal.h"
 #include "mbe_ecc.h"
 #include "mbe_encoder.h"
+#include "mbe_math.h"
 #include "mbe_simd.h" // IWYU pragma: keep (MBE_VF_WIDTH selects the SIMD codebook search)
 #include "mbe_validation.h"
 
@@ -73,23 +74,23 @@ ambe_enc_prediction(struct ambe_enc_frame* q, const struct ambe_enc_tables* t, c
     float prev_log2Ml[57];
     memcpy(prev_log2Ml, prev_mp->log2Ml, sizeof(prev_log2Ml));
     /* The decoder's edge values (TIA-102.BABA-1 eqs 14-15): above the
-     * previous count the previous top amplitude, in every slot of the copy, so
-     * that the top harmonic's upper tap reads it whether the count rises or
-     * not. */
-    for (int l = prev_L + 1; l <= MBE_MAX_HARMONIC_BANDS; l++) {
+     * previous count the previous top amplitude, and no upper tap above the
+     * slots that hold it, whether the count rises or not. */
+    for (int l = prev_L + 1; l <= q->L; l++) {
         prev_log2Ml[l] = prev_log2Ml[prev_L];
     }
     prev_log2Ml[0] = prev_log2Ml[1];
+    int top = mbe_prediction_top(prev_L, q->L);
+    if (top > MBE_MAX_HARMONIC_BANDS) {
+        top = MBE_MAX_HARMONIC_BANDS;
+    }
 
     q->mean_p = 0.0f;
     for (int l = 1; l <= q->L; l++) {
         float flokl = ambe2400_prediction_position(prev_L, q->L, l);
         int intkl = (int)flokl;
         float deltal = flokl - (float)intkl;
-        int upper = intkl + 1;
-        if (upper > MBE_MAX_HARMONIC_BANDS) {
-            upper = MBE_MAX_HARMONIC_BANDS;
-        }
+        const int upper = (intkl < top) ? intkl + 1 : intkl;
         q->p[l] = ambe2400_interpolate_prediction(deltal, prev_log2Ml[intkl], prev_log2Ml[upper]);
         q->mean_p += q->p[l];
     }
