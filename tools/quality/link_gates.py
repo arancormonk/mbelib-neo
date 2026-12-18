@@ -15,7 +15,11 @@ with --claim are checked:
   identical      every paired decode of the links and kinds sets the same.
 The hard-dstar table, which describes the candidate alone, is checked under every
 claim. Exit status: 0 every limit passes, 1 a limit fails (or a value it needs is
-missing), 2 a usage or run error (on stderr).
+missing), 2 a usage or run error (on stderr). A computed value meets a declared
+bound within quality_support.BOUND_TOLERANCE, 1e-9 in the metric's unit. A score
+that is not a finite number is written as null and fails the limits that need it
+as missing. A vector, a decode or a cached reference holding another number of
+frames than the run reads is a run error, named on stderr.
 
 Sets (the recordings counted as the development material holds them; the final
 material scores irstia and mark in both soft sets):
@@ -287,8 +291,9 @@ def check_library(evaluator, libdir, role):
     return str(expected.resolve())
 
 
-def decode(context, role, codec, rows, stem, soft):
-    """Decode a frame file with the `role` library: int16 samples (frames x 160), flags and parameter bits."""
+def decode(context, role, codec, rows, stem, soft, frames):
+    """Decode a frame file of `frames` rows with the `role` library: int16 samples (frames x 160), flags and
+    parameter bits. A decode of another number of frames is an error."""
     from quality_audio import read_pcm
 
     wav, params = stem.with_suffix(".wav"), stem.with_suffix(".jsonl")
@@ -302,8 +307,9 @@ def decode(context, role, codec, rows, stem, soft):
     samples = read_pcm(wav)
     wav.unlink()
     params.unlink()
-    if len(samples) != 160 * len(records):
-        raise RuntimeError(f"{role} decode of {rows}: {len(samples)} samples for {len(records)} frames")
+    if len(records) != frames or len(samples) != 160 * frames:
+        raise RuntimeError(f"{role} decode of {rows}: {len(records)} frames and {len(samples)} samples for "
+                           f"{frames} frames sent")
     return {"pcm": samples.reshape(-1, 160), "flags": [r["flags"] for r in records],
             "bits": [r["bits"] for r in records]}
 
@@ -333,12 +339,18 @@ def frames_used(set_, recording):
 
 
 def load_bits(context, directory, codec, recording, frames):
-    """The first `frames` frames of a vector, each frame's 72 bits in the order the link sends them."""
+    """The first `frames` frames of a vector, each frame's 72 bits in the order the link sends them. A file
+    with a partial frame or fewer than `frames` frames (changed after the arguments were checked) is an
+    error naming it."""
     import numpy as np
     import radio_links as rl
 
-    raw = np.fromfile(context["vectors"] / directory / f"{recording}.bit", dtype=np.uint8)
-    return np.unpackbits(raw[:len(raw) // 9 * 9]).reshape(-1, 72)[:frames][:, rl.send_order(codec)]
+    path = context["vectors"] / directory / f"{recording}.bit"
+    raw = np.fromfile(path, dtype=np.uint8)
+    if len(raw) % 9 or len(raw) // 9 < frames:
+        raise RuntimeError(f"{path}: {len(raw)} bytes, not whole 9-byte frames and at least the {frames} frames "
+                           "the run reads")
+    return np.unpackbits(raw[:9 * frames]).reshape(-1, 72)[:, rl.send_order(codec)]
 
 
 def sent_cells(reframer, codec, work):
@@ -422,19 +434,24 @@ def score(reference, decoded, with_pesq, estoi_seed):
 
 
 def reference_decode(context, codec, recording, bits, hard, work):
-    """The baseline's decode of the clean bits (at full confidence for soft sets), cached per stream."""
+    """The baseline's decode of the clean bits (at full confidence for soft sets), cached per stream. A cached
+    decode of another number of frames than `bits` holds is an error naming the cache file."""
     import numpy as np
     import radio_links as rl
 
     key = f"ref-{codec}-{recording}-{len(bits)}-{'hard' if hard else 'soft'}"
     cache = context["work"] / "references" / f"{key}.npz"
     if cache.is_file():
-        stored = np.load(cache)
-        return {"pcm": stored["pcm"], "flags": list(stored["flags"]), "bits": list(stored["bits"])}
+        with np.load(cache) as stored:
+            result = {"pcm": stored["pcm"], "flags": list(stored["flags"]), "bits": list(stored["bits"])}
+        if result["pcm"].shape != (len(bits), 160) or len(result["flags"]) != len(bits) \
+                or len(result["bits"]) != len(bits):
+            raise RuntimeError(f"{cache}: a cached decode of {result['pcm'].shape[0]} frames for {len(bits)}")
+        return result
     rows = work / f"{key}.rows"
     cell_bits, cell_rel = rl.frame_cells(bits, np.full(bits.shape, 255, np.uint8), context["cells"][codec])
     rows.write_text(rl.hard_rows(cell_bits) if hard else rl.soft8_rows(cell_bits, cell_rel))
-    result = decode(context, "baseline", codec, rows, work / key, not hard)
+    result = decode(context, "baseline", codec, rows, work / key, not hard, len(bits))
     rows.unlink()
     temporary = cache.with_suffix(f".{os.getpid()}.npz")
     np.savez(temporary, pcm=result["pcm"], flags=np.array(result["flags"]), bits=np.array(result["bits"]))
@@ -449,7 +466,7 @@ def score_received(context, codec, reference, cell_bits, cell_rel, hard, work, t
 
     rows = work / f"{tag}.rows"
     rows.write_text(rl.hard_rows(cell_bits) if hard else rl.soft8_rows(cell_bits, cell_rel))
-    decoded = {role: decode(context, role, codec, rows, work / f"{tag}-{role}", not hard)
+    decoded = {role: decode(context, role, codec, rows, work / f"{tag}-{role}", not hard, len(cell_bits))
                for role in ("baseline", "candidate")}
     rows.unlink()
     out = {"baseline": score(reference, decoded["baseline"], not hard, estoi_seed)}
@@ -532,7 +549,10 @@ def _scope_values(records, recordings, fn):
 
 def evaluate_limits(results, sets, claim, material="development"):
     """Each limit of `claim` and `sets` per scope: rows {id, scope, value, status (PASS, FAIL or ERROR),
-    ...}. A scope with a recording missing, or a value missing, is an ERROR."""
+    ...}. A scope with a recording missing, or a value missing, is an ERROR. A value meets its bound within
+    quality_support.BOUND_TOLERANCE (within_bound())."""
+    from quality_support import within_bound
+
     if claim not in CLAIMS:
         raise ValueError(f"unknown claim {claim!r}")
     scopes = expected_scopes(sets, material)
@@ -566,15 +586,16 @@ def evaluate_limits(results, sets, claim, material="development"):
                 if deltas is None:
                     add(scope, None, False)
                 elif limit["rule"] in ("mean_drop", "condition_drop"):
-                    add(scope, sum(deltas) / len(deltas), sum(deltas) / len(deltas) >= -bound)
+                    add(scope, sum(deltas) / len(deltas), within_bound(-sum(deltas) / len(deltas), bound))
                 elif limit["rule"] == "each_drop":
-                    add(scope, min(deltas), min(deltas) >= -bound)
+                    add(scope, min(deltas), within_bound(-min(deltas), bound))
                 elif limit["rule"] == "mean_rise":
-                    add(scope, sum(deltas) / len(deltas), sum(deltas) / len(deltas) <= bound)
+                    add(scope, sum(deltas) / len(deltas), within_bound(sum(deltas) / len(deltas), bound))
                 elif limit["rule"] == "each_rise":
-                    add(scope, max(deltas), max(deltas) <= bound)
+                    add(scope, max(deltas), within_bound(max(deltas), bound))
                 else:
-                    wins = sum(d > limit["margin"] for d in deltas)
+                    # A win is a gain beyond the margin; the count of wins meets its bound as a count.
+                    wins = sum(not within_bound(d, limit["margin"]) for d in deltas)
                     add(scope, wins, wins >= bound)
         elif limit["rule"] == "kind_mean_drop":
             groups = {}
@@ -586,7 +607,7 @@ def evaluate_limits(results, sets, claim, material="development"):
                     deltas = _scope_values(found.get(key, {}), entry["recordings"], delta)
                     means.append(None if deltas is None else sum(deltas) / len(deltas))
                 value = None if None in means else sum(means) / len(means)
-                add(f"{link} / {kind}", value, value is not None and value >= -bound)
+                add(f"{link} / {kind}", value, value is not None and within_bound(-value, bound))
         elif limit["rule"] == "identical":
             # The number of streams whose two decodes differ (PCM, flags or parameter bits).
             flags = []
@@ -603,7 +624,7 @@ def evaluate_limits(results, sets, claim, material="development"):
                                        lambda record: _value(record, "candidate", metric))
                 value = None if values is None else sum(values) / len(values)
                 tolerance = bound + limit["rounding"]
-                add(key[3], value, value is not None and abs(value - expected) <= tolerance,
+                add(key[3], value, value is not None and within_bound(abs(value - expected), tolerance),
                     expected=expected, tolerance=tolerance)
         else:
             raise ValueError(f"unknown limit rule {limit['rule']!r}")
@@ -621,8 +642,8 @@ def _mean(records, role, metric):
 
 def _cell(value, digits):
     """A value as printed; "n/a" for a missing one, so that a cell holding several values keeps their places
-    (hard-decision rows carry no PESQ)."""
-    return "n/a" if value is None else f"{value:.{digits}f}"
+    (hard-decision rows carry no PESQ); a nonfinite one is missing too."""
+    return "n/a" if value is None or not math.isfinite(value) else f"{value:.{digits}f}"
 
 
 def kinds_caption(material):
@@ -848,11 +869,32 @@ def parse_arguments(argv):
     return args
 
 
-def write_private(path, text):
-    """Write a report file readable by its owner alone, as the other quality tools' outputs are."""
-    descriptor = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
-    with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
-        stream.write(text)
+def write_private(path, data):
+    """Write a file the tool leaves in --out (text or bytes) readable by its owner alone, whether or not one was
+    there: a new owner-only file (mkstemp) beside it is written, then put in its place, so the content is
+    never readable by others and an old file's mode is not kept."""
+    path = Path(path)
+    descriptor, temporary = tempfile.mkstemp(prefix=f".{path.name}.", dir=str(path.parent))
+    try:
+        with os.fdopen(descriptor, "wb") as stream:
+            stream.write(data.encode("utf-8") if isinstance(data, str) else data)
+        os.replace(temporary, str(path))
+    except BaseException:
+        if os.path.exists(temporary):
+            os.unlink(temporary)
+        raise
+
+
+def finite_only(value):
+    """`value` with every nonfinite float replaced by None, through dicts, lists and tuples: a measurement that
+    is not a number is written as null, and the report stays JSON."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None
+    if isinstance(value, dict):
+        return {key: finite_only(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [finite_only(item) for item in value]
+    return value
 
 
 def finish(out, results, sets, meta):
@@ -863,7 +905,7 @@ def finish(out, results, sets, meta):
     report = dict(schema_version=1, sets=list(sets), decoder_seed=DECODER_SEED, note=BUILD_NOTE,
                   material_note=FINAL_NOTE if final else None, **meta,
                   limits=rows, passed=passed, streams=results)
-    write_private(out / "link_gates.json", json.dumps(report, indent=1) + "\n")
+    write_private(out / "link_gates.json", json.dumps(finite_only(report), indent=1, allow_nan=False) + "\n")
     text = markdown(results, rows, sets, meta) + f"\n{'PASS' if passed else 'FAIL'} in {meta['wall_seconds']} s\n"
     write_private(out / "link_gates.md", text)
     print(text)
@@ -908,7 +950,7 @@ def run(args):
         "reframer_sha256": identities[str(reframer)],
         "packages": package_versions(),
         "frames": frames_scored(args.sets, args.material),
-        "reference_data": retain_dataset(args.vectors.parent / "dvsi-manifest.json", args.out),
+        "reference_data": retain_dataset(args.vectors.parent / "dvsi-manifest.json", args.out, write_private),
         "wall_seconds": round(time.monotonic() - started, 1),
     }
     return finish(args.out, results, args.sets, meta)

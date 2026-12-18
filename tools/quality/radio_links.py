@@ -222,7 +222,9 @@ LINKS = {
 
 def transmit(link, bits, snr_db, doppler, rng):
     """Hard bits and 8-bit confidences (frames x 72, in the order supplied, which is the order sent) of `bits`
-    received over `link`."""
+    received over `link`. `bits` must fill whole bursts of the link: no frame is dropped unsaid."""
+    if len(bits) % LINKS[link][3]:
+        raise ValueError(f"{link}: {len(bits)} frames do not fill whole bursts of {LINKS[link][3]}")
     return LINKS[link][4](bits, snr_db, doppler, rng)
 
 

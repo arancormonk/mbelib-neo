@@ -99,8 +99,9 @@ def check_public(directory):
             raise ValueError("Reference notice hash mismatch")
 
 
-def retain_dataset(manifest_path, output):
-    """Carry acquisition evidence and notices into a local measurement report."""
+def retain_dataset(manifest_path, output, write=None):
+    """Carry acquisition evidence and notices into a local measurement report. `write(path, data)` writes a
+    retained notice (Path.write_bytes() by default)."""
     if not manifest_path.is_file():
         return {"redistribution": "unknown", "acquisition": {}, "notices": []}
     source = json.loads(manifest_path.read_text(encoding="utf-8"))
@@ -113,7 +114,10 @@ def retain_dataset(manifest_path, output):
         relative = f"notices/{index}-{original.name}"
         target = safe_path(output, relative)
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(original.read_bytes())
+        if write is None:
+            target.write_bytes(original.read_bytes())
+        else:
+            write(target, original.read_bytes())
         retained.append({**notice, "file": relative})
     return {"redistribution": evidence.get("redistribution", "unknown"), "acquisition": evidence,
             "manifest_sha256": digest(manifest_path), "notices": retained}

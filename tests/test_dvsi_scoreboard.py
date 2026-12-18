@@ -1317,6 +1317,12 @@ def check_clean_distance(board):
     assert f"{names[3]}=2.5 bound=2.0" in lines[-1], lines
     at = [result(name, low) for name in names[:3]] + [result(names[3], dict(low, own_clean_lsd_db=2.0))]
     assert board.check_gates(bound, board.aggregate(at), {})[0]
+    # A value at the bound but for its last place passes (quality_support.BOUND_TOLERANCE); one a millionth of a
+    # dB over fails.
+    for value, expected in (((0.1 + 0.2) * 10 - 1.0, True), (2.0 + 1e-6, False)):
+        near = [result(name, low) for name in names[:3]] + [result(names[3], dict(low, own_clean_lsd_db=value))]
+        verdict = board.check_gates(bound, board.aggregate(near), {})[0]
+        assert verdict == expected, (value, verdict)
     passed, lines = board.check_gates(bound, board.aggregate(gap), {})
     assert not passed and f"{names[3]}=None" in lines[-1], lines
     assert not board.check_gates(bound, board.aggregate(under[:3]), {})[0]

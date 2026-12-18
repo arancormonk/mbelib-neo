@@ -698,7 +698,9 @@ def verify_link_gates(evaluator, reframer, root):
     """The gate tool's command line, its limits, and its links where NumPy and SciPy are present."""
     gates = load_link_gates()
     verify_link_gate_limits(gates)
+    verify_bound_tolerance(gates)
     verify_link_gate_figures(gates)
+    verify_report_files(gates, root)
     tools = Path(evaluator).resolve().parent
     out = root / "gates"
     common = ["--tools", tools, "--baseline-lib", tools, "--out", out, "--claim", "gain"]
@@ -759,6 +761,7 @@ def verify_link_gates(evaluator, reframer, root):
     verify_radio_links(gates, reframer, root)
     verify_dstar_air_order(gates, reframer, root)
     verify_kinds_records(gates, evaluator, reframer, root)
+    verify_worker_reads(gates, evaluator, reframer, root)
     if importlib.util.find_spec("pystoi") is None or importlib.util.find_spec("pesq") is None:
         print("pystoi or pesq not available: extended-STOI seeding checks skipped")
         return
@@ -809,6 +812,142 @@ def verify_dstar_air_order(gates, reframer, root):
         assert dstar[f].tolist() == [(int(frame[i >> 3]) >> (i & 7)) & 1 for i in range(72)]
         assert r33[f].tolist() == [(int(frame[i >> 3]) >> (7 - (i & 7))) & 1 for i in range(72)]
     assert rl.send_order("ambe2400")[:9] == [7, 6, 5, 4, 3, 2, 1, 0, 15]
+
+
+def verify_bound_tolerance(gates):
+    """A computed value meets a declared bound within quality_support.BOUND_TOLERANCE: shares and means at a bound
+    but for their last place pass (each rise, each drop, a table limit), and values over it by more fail."""
+    sets = ("links", "kinds", "hard-dstar")
+
+    def failed(change):
+        results = fake_results(gates, sets)
+        for record in results:
+            change(record)
+        return {name for name, _ in failing(gates, results)}
+
+    def one(record, set_="links", condition="steady 8 dB"):
+        return record["set"] == set_ and record["link"] == "dstar" and record["condition"] == condition and (
+            set_ == "hard-dstar" or record["recording"] == "dam")
+
+    def loud(before, after):
+        def change(record):
+            if one(record):
+                record["baseline"]["loud"], record["candidate"]["loud"] = before / 3000 * 100, after / 3000 * 100
+        return change
+
+    # 4 and 28 loud frames of 3,000: a rise of 0.8 points, the bound, computed as 0.8000000000000002.
+    assert 28 / 3000 * 100 - 4 / 3000 * 100 > 0.8
+    assert "links-each-loud" not in failed(loud(4, 28))
+    assert "links-each-loud" in failed(loud(4, 29))
+
+    def stoi(value, **where):
+        def change(record):
+            if one(record, **where):
+                record["candidate"]["stoi"] = value
+        return change
+
+    # A drop of 0.006 STOI, the each-recording bound, computed as 0.006000000000000005; a millionth more fails.
+    assert 0.894 - 0.9 < -0.006
+    assert "links-each-stoi" not in failed(stoi(0.894))
+    assert "links-each-stoi" in failed(stoi(0.894 - 1e-6))
+    # The table: 0.875 against 0.85 declared, tolerance 0.02 + 0.005, computed as 0.025000000000000022.
+    assert abs(0.875 - 0.85) > 0.025
+    assert "hard-dstar-stoi" not in failed(stoi(0.875, set_="hard-dstar", condition="steady 0.68 sigma"))
+    assert "hard-dstar-stoi" in failed(stoi(0.875 + 1e-6, set_="hard-dstar", condition="steady 0.68 sigma"))
+
+
+def verify_report_files(gates, root):
+    """The report is written private and valid: over files of mode 0644 its files are 0600 (where the platform
+    has such modes), as a retained notice is; a nonfinite score is written as null, the limits that need it fail
+    as missing, and quality_support.load_json() reads the report."""
+    from quality_support import digest, load_json
+    from reference_provenance import retain_dataset
+
+    out = root / "report-files"
+    out.mkdir(exist_ok=True)
+    sets = ("links", "kinds", "hard-dstar")
+    meta = {"claim": "gain", "wall_seconds": 1.0, "packages": {"numpy": "9.9"}, "frames": gates.frames_scored(sets),
+            "libraries": {role: {"path": f"/{role}/libmbe-neo.so.2", "sha256": role[0] * 64}
+                          for role in ("baseline", "candidate")}}
+    for name in ("link_gates.json", "link_gates.md"):
+        (out / name).write_text("old\n")
+        os.chmod(out / name, 0o644)
+    results = fake_results(gates, sets)
+    results[0]["candidate"]["stoi"] = float("nan")
+    with contextlib.redirect_stdout(io.StringIO()):
+        status = gates.finish(out, results, sets, meta)
+    assert status == 1, status
+    private_output(out / "link_gates.json")
+    private_output(out / "link_gates.md")
+    assert sorted(path.name for path in out.iterdir()) == ["link_gates.json", "link_gates.md"], list(out.iterdir())
+    report = load_json(out / "link_gates.json")
+    assert report["streams"][0]["candidate"]["stoi"] is None, report["streams"][0]
+    scope = f"{results[0]['link']} / {results[0]['condition']}"
+    statuses = {row["id"]: row["status"] for row in report["limits"] if row["scope"] == scope}
+    assert statuses["links-mean-stoi"] == "ERROR" and statuses["links-each-stoi"] == "ERROR", statuses
+    assert not any(row["status"] == "FAIL" for row in report["limits"]), report["limits"]
+    assert "nan" not in (out / "link_gates.md").read_text()
+    # A retained notice of the reference data, written over a file of mode 0644.
+    data = root / "notice-data"
+    data.mkdir(exist_ok=True)
+    (data / "NOTICE.txt").write_text("notice\n")
+    manifest = data / "dvsi-manifest.json"
+    manifest.write_text(json.dumps({"acquisition": {"notices": [{"file": "NOTICE.txt",
+                                                                 "sha256": digest(data / "NOTICE.txt")}]}}))
+    (out / "notices").mkdir(exist_ok=True)
+    (out / "notices" / "0-NOTICE.txt").write_text("old\n")
+    os.chmod(out / "notices" / "0-NOTICE.txt", 0o644)
+    retained = retain_dataset(manifest, out, gates.write_private)
+    assert retained["notices"][0]["file"] == "notices/0-NOTICE.txt", retained
+    assert (out / "notices" / "0-NOTICE.txt").read_text() == "notice\n"
+    private_output(out / "notices" / "0-NOTICE.txt")
+
+
+def verify_worker_reads(gates, evaluator, reframer, root):
+    """What a worker reads is checked against what it asked for: a vector with a frame too few or a partial
+    frame, a decode of another number of frames and a cached reference of another length each end the task
+    with status 2 and a message naming the file; a link refuses frames that do not fill whole bursts."""
+    import numpy as np
+    import radio_links as rl
+
+    tools = Path(evaluator).resolve().parent
+    vectors, work = root / "read-vectors", root / "read-work"
+    (vectors / "dstar").mkdir(parents=True, exist_ok=True)
+    (work / "references").mkdir(parents=True, exist_ok=True)
+    context = {"vectors": vectors, "evaluator": Path(evaluator).resolve(), "work": work,
+               "libs": {"baseline": tools, "candidate": tools},
+               "cells": {codec: gates.sent_cells(reframer, codec, work) for codec in ("ambe2400", "ambe2450")}}
+    task = next(t for t in gates.plan(("links",)) if t["link"] == "dstar" and t["recording"] == "dam")
+    vector = vectors / "dstar" / "dam.bit"
+    frames = gates.frames_used("links", "dam")
+
+    def status_of(action):
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            status = gates.guarded(action)
+        return status, stream.getvalue()
+
+    for size in (9 * (frames - 1), 9 * frames + 1):
+        vector.write_bytes(bytes(size))
+        status, message = status_of(lambda: gates.run_task(context, task))
+        assert status == 2 and str(vector) in message, (size, status, message)
+    vector.write_bytes(bytes(9 * frames))
+    loaded = gates.load_bits(context, "dstar", "ambe2400", "dam", frames)
+    assert loaded.shape == (frames, 72), loaded.shape
+    rows = work / "two.rows"
+    rows.write_text(("0" * 96 + "\n") * 2)
+    status, message = status_of(lambda: gates.decode(context, "baseline", "ambe2400", rows, work / "two", False, 3))
+    assert status == 2 and str(rows) in message and "for 3 frames sent" in message, (status, message)
+    decoded = gates.decode(context, "baseline", "ambe2400", rows, work / "two", False, 2)
+    assert decoded["pcm"].shape == (2, 160), decoded["pcm"].shape
+    bits = np.zeros((3, 72), np.uint8)
+    cache = work / "references" / "ref-ambe2400-dam-3-hard.npz"
+    np.savez(cache, pcm=np.zeros((2, 160)), flags=np.zeros(2, int), bits=np.array(["0" * 49] * 2))
+    status, message = status_of(lambda: gates.reference_decode(context, "ambe2400", "dam", bits, True, work))
+    assert status == 2 and str(cache) in message, (status, message)
+    status, message = status_of(lambda: rl.transmit("dqpsk6000", np.zeros((5, 72), np.uint8), 9, 0,
+                                                    np.random.default_rng(1)))
+    assert status == 2 and "whole bursts" in message, (status, message)
 
 
 def verify_kinds_records(gates, evaluator, reframer, root):

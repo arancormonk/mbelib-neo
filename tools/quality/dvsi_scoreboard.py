@@ -34,6 +34,12 @@ import subprocess
 import sys
 from pathlib import Path
 
+# The scoreboard's own modules (quality_support, reference_provenance) sit beside it; it imports them where
+# they are used.
+HERE = Path(__file__).resolve().parent
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+
 MODES = {"dstar": "ambe2400", "p25": "imbe7200", "r33": "ambe2450"}
 # Partitions by source recording (RECORDINGS): vectors made from one recording sit in one
 # partition. Development and validation were both examined while earlier changes were
@@ -1449,10 +1455,12 @@ def check_gates(gates, candidate_summary, comparison):
                 ok = changed is not None and unhashed == [] and sorted(changed) == sorted(check["value"])
                 detail = f"changed={changed} unhashed={unhashed} declared={sorted(check['value'])}"
             elif check["rule"] == "vector_max":
+                from quality_support import within_bound
+
                 # One named vector's value in this run, from the group's per-vector rows (channel groups keep
                 # them), where a group's mean would let the other vectors carry it: no value is no pass.
                 value = candidate_summary.get(group, {}).get("rows", {}).get(check["vector"], {}).get(metric)
-                ok = value is not None and value <= check["value"]
+                ok = value is not None and within_bound(value, check["value"])
                 detail = f"{check['vector']}={value} bound={check['value']}"
             else:
                 ok, detail = evaluate_check(check, metric, candidate_summary.get(group, {}).get("mean", {}),

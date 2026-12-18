@@ -30,6 +30,21 @@ INPUT_APIS = {
     "ambe2400": "mbe_processAmbe3600x2400Framef",
 }
 BAND_METRICS = tuple(f"band_delta_db_{band}" for band in ("0_500", "500_1000", "1000_2000", "2000_3000", "3000_4000"))
+# The one tolerance with which a computed value meets a declared bound (link_gates.py's limits, the scoreboard's
+# vector_max): 1e-9 in the metric's unit. It absorbs the rounding of shares formed from counts (k / n x 100) and of
+# means of a few dozen values, which reaches some 1e-13 in these units, and nothing a decode moves: a share moves
+# in steps of 1 / n x 100 (at least 0.03 points for n <= 3,000), and the smallest bound declared (0.001 STOI) is
+# a million times the tolerance, so no excess worth a limit can pass within it.
+BOUND_TOLERANCE = 1e-9
+
+
+def within_bound(value, bound):
+    """Whether a computed `value` is at most a declared `bound`, within BOUND_TOLERANCE. Every comparison of a
+    computed float with a declared bound goes through here: a lower bound as within_bound(-value, -bound), a
+    strict excess as not within_bound(value, bound)."""
+    return value <= bound + BOUND_TOLERANCE
+
+
 LOADER_ROW = re.compile(r"^\s*(?:(\S+)\s+=>\s+)?(.+?)\s+\(0x[0-9a-fA-F]+\)\s*$")
 
 
