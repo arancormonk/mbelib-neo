@@ -30,6 +30,16 @@ INPUT_APIS = {
     "ambe2400": "mbe_processAmbe3600x2400Framef",
 }
 BAND_METRICS = tuple(f"band_delta_db_{band}" for band in ("0_500", "500_1000", "1000_2000", "2000_3000", "3000_4000"))
+LOADER_ROW = re.compile(r"^\s*(?:(\S+)\s+=>\s+)?(.+?)\s+\(0x[0-9a-fA-F]+\)\s*$")
+
+
+def trace_libraries(executable, libdir):
+    """The dynamic loader's choice for `executable` run with LD_LIBRARY_PATH=libdir (glibc's
+    LD_TRACE_LOADED_OBJECTS): the completed trace and its (name, path) rows."""
+    environment = dict(os.environ, LD_LIBRARY_PATH=str(libdir), LD_TRACE_LOADED_OBJECTS="1")
+    result = subprocess.run([str(executable)], env=environment, capture_output=True, text=True, check=False)
+    loaded = [match.groups() for line in result.stdout.splitlines() if (match := LOADER_ROW.fullmatch(line))]
+    return result, loaded
 
 
 def digest(path):

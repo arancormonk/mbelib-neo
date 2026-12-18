@@ -2,10 +2,14 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
 """Exercise quality-tool alignment, frame widths and output permissions."""
 
+import argparse
+import contextlib
 import importlib.util
+import io
 import json
 import os
 from pathlib import Path
+import platform
 import stat
 import struct
 import subprocess
@@ -398,6 +402,342 @@ def verify_dvsi_selection():
     assert [name for name in unwanted if selected(name)] == []
 
 
+def verify_soft8(evaluator, reframer, root):
+    """--soft8 rows (hard decision, then two hex digits of reliability) at reliability ff decode intact
+    encoded frames as their hard rows do; malformed rows and --soft with --soft8 are refused."""
+    parameters, frames = root / "soft8_bits.txt", root / "soft8_frames.txt"
+    soft_rows, hard_wav, soft_wav = root / "soft8_rows.txt", root / "soft8_hard.wav", root / "soft8_soft.wav"
+    for codec, width, cells in (("imbe7200", 88, 184), ("imbe7100", 88, 168), ("ambe2400", 49, 96),
+                                ("ambe2450", 49, 96)):
+        state, rows = 0x5EED8 + cells, []
+        for _ in range(24):
+            bits = []
+            for _ in range(width):
+                state ^= (state << 13) & 0xFFFFFFFF
+                state ^= state >> 17
+                state ^= (state << 5) & 0xFFFFFFFF
+                bits.append(state & 1)
+            bits[0] = 0  # voice, not a tone or erasure code
+            rows.append("".join(map(str, bits)))
+        parameters.write_text("".join(row + "\n" for row in rows))
+        run(reframer, "--codec", codec, "--in", parameters, "--out", frames)
+        hard_rows = frames.read_text().splitlines()
+        assert all(len(row) == cells for row in hard_rows), codec
+        soft_rows.write_text("".join("".join(c + "ff" for c in row) + "\n" for row in hard_rows))
+        run(evaluator, "--codec", codec, "--frames", frames, "--out", hard_wav)
+        run(evaluator, "--codec", codec, "--frames", soft_rows, "--out", soft_wav, "--soft8")
+        assert soft_wav.read_bytes() == hard_wav.read_bytes(), codec
+        private_output(soft_wav)
+        good = "".join(c + "ff" for c in hard_rows[0])
+        for bad, message in ((good[:-1] + "g", b"hex digits"), (good[:-1] + "F", b"hex digits"),
+                             ("2" + good[1:], b"hard decision"), (good[:-1], b"length/codec mismatch"),
+                             (good + "0", b"length/codec mismatch")):
+            soft_rows.write_text(bad + "\n")
+            result = run(evaluator, "--codec", codec, "--frames", soft_rows, "--out", soft_wav, "--soft8",
+                         success=False)
+            assert message in result.stderr, (codec, message, result.stderr)
+    soft_rows.write_text(good + "\n")
+    result = run(evaluator, "--codec", "ambe2450", "--frames", soft_rows, "--out", soft_wav, "--soft", "--soft8",
+                 success=False)
+    assert b"exclude each other" in result.stderr
+    result = run(evaluator, "--codec", "ambe2450", "--frames", soft_rows, "--out", soft_wav, "--soft8", "--soft8",
+                 success=False)
+    assert b"duplicate option" in result.stderr
+    result = run(evaluator, "--decoded", hard_wav, "--soft8", success=False)
+    assert b"--soft8" in result.stderr
+
+
+def load_link_gates():
+    path = Path(__file__).resolve().parents[1] / "tools" / "quality" / "link_gates.py"
+    spec = importlib.util.spec_from_file_location("link_gates", path)
+    assert spec is not None and spec.loader is not None, path
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def gate_error(gates, argv):
+    """parse_arguments(argv) must refuse; returns what it printed."""
+    stream = io.StringIO()
+    with contextlib.redirect_stderr(stream):
+        try:
+            gates.parse_arguments([str(value) for value in argv])
+        except SystemExit as stop:
+            assert stop.code == 2, stop.code
+            return stream.getvalue()
+    raise AssertionError(f"accepted {argv}")
+
+
+def fake_results(gates, sets, material="development"):
+    """Made-up scores for every stream of `sets` that pass every limit: the candidate a little better."""
+    results = []
+    for task in gates.plan(sets, material):
+        for kind in (gates.KINDS if task["set"] == "kinds" else (None,)):
+            base = {"stoi": 0.9, "estoi": 0.85, "pesq": 3.0, "loud": 1.0, "silenced": 0.0}
+            cand = dict(base, pesq=3.01)
+            if task["set"] == "hard-dstar":
+                _, stoi, loud, silenced = gates.HARD_TABLE[(task["fading"], task["sigma"])]
+                cand = dict(base, stoi=stoi, loud=loud, silenced=silenced)
+            record = {key: task[key] for key in ("set", "link", "condition", "fading", "recording")}
+            if kind is not None:
+                record["kind"] = kind
+            results.append(dict(record, bit_errors=5.0, baseline=base, candidate=cand, identical=False))
+    return results
+
+
+def failing(gates, results, sets=("links", "kinds", "hard-dstar"), claim="gain", material="development"):
+    rows = gates.evaluate_limits(results, sets, claim, material)
+    return {(row["id"], row["status"]) for row in rows if row["status"] != "PASS"}
+
+
+def verify_link_gate_limits(gates):
+    """The declared limits on made-up numbers: a pass, each kind of failure, a missing value as an error."""
+    sets = ("links", "kinds", "hard-dstar")
+    assert failing(gates, fake_results(gates, sets)) == set()
+
+    def listed(claim, results=None):
+        rows = gates.evaluate_limits(results or fake_results(gates, sets), sets, claim)
+        return {row["id"] for row in rows}
+
+    paired = {limit["id"] for limit in gates.LIMITS if "no-regression" in limit["claims"]}
+    table = {"hard-dstar-stoi", "hard-dstar-loud", "hard-dstar-silenced"}
+    # The wins limit belongs to the gain claim alone; the hard table to every claim.
+    assert listed("gain") == paired | {"links-fading-wins"}
+    assert listed("no-regression") == paired and "links-fading-wins" not in paired and table <= paired
+    assert listed("identical") == table | {"links-identical", "kinds-identical"}
+
+    def edited(change):
+        results = fake_results(gates, sets)
+        for record in results:
+            change(record)
+        return failing(gates, results)
+
+    def where(record, set_, condition, recordings=None, kind=None, link="dstar"):
+        return (record["set"] == set_ and record["link"] == link and condition in (None, record["condition"])
+                and (recordings is None or record["recording"] in recordings)
+                and (kind is None or record.get("kind") == kind))
+
+    def shift(metric, value, **match):
+        def change(record):
+            if where(record, **match):
+                record["candidate"][metric] = record["baseline"][metric] + value
+        return change
+
+    def offset(metric, value, **match):
+        def change(record):
+            if where(record, **match):
+                record["candidate"][metric] += value
+        return change
+
+    cases = (
+        (shift("stoi", -0.002, set_="links", condition="steady 8 dB"), {"links-mean-stoi"}),
+        (shift("estoi", -0.01, set_="links", condition="steady 7 dB", recordings=("tia11",)), {"links-each-estoi"}),
+        (shift("pesq", -0.02, set_="links", condition="steady 6 dB"), {"links-mean-pesq"}),
+        (shift("pesq", -0.13, set_="links", condition="steady 5 dB", recordings=("dam",)), {"links-each-pesq"}),
+        # Ties do not count as better: three recordings tied leave nine wins of the ten required.
+        (shift("pesq", 0.0, set_="links", condition="fading 22 dB", recordings=("dam", "clean", "tia11")),
+         {"links-fading-wins"}),
+        (shift("loud", 0.3, set_="links", condition="fading 19 dB"), {"links-mean-loud"}),
+        (shift("loud", 1.0, set_="links", condition="fading 16 dB", recordings=("noisy",)), {"links-each-loud"}),
+        (shift("pesq", -0.05, set_="kinds", condition=None, kind="four levels"), {"kinds-mean-pesq"}),
+        (shift("stoi", -0.03, set_="kinds", condition="fading 13 dB", kind="equal"),
+         {"kinds-condition-stoi", "kinds-mean-stoi"}),
+        # The hard-decision table: the candidate's own means against declared values and their tolerance.
+        (offset("stoi", -0.03, set_="hard-dstar", condition="steady 0.68 sigma"), {"hard-dstar-stoi"}),
+        (offset("loud", 0.6, set_="hard-dstar", condition="steady 0.9 sigma"), {"hard-dstar-loud"}),
+        (offset("silenced", 1.1, set_="hard-dstar", condition="fading 0.7 sigma"), {"hard-dstar-silenced"}),
+        (offset("silenced", 0.9, set_="hard-dstar", condition="fading 0.7 sigma"), set()),
+    )
+    for change, expected in cases:
+        assert edited(change) == {(name, "FAIL") for name in expected}, (expected, edited(change))
+    # no-regression: a candidate that ties everywhere passes; gain does not (no fading wins).
+    tied = fake_results(gates, sets)
+    for record in tied:
+        if record["set"] != "hard-dstar":
+            record["candidate"] = dict(record["baseline"])
+    assert failing(gates, tied, claim="no-regression") == set()
+    assert {name for name, _ in failing(gates, tied)} == {"links-fading-wins"}
+    # identical: passes when every links and kinds decode is the same, fails on one that differs, and needs
+    # the flag of every stream.
+    same = fake_results(gates, sets)
+    for record in same:
+        record["identical"] = True
+    assert failing(gates, same, claim="identical") == set()
+    next(r for r in same if r["set"] == "kinds")["identical"] = False
+    assert failing(gates, same, claim="identical") == {("kinds-identical", "FAIL")}
+    del next(r for r in same if r["set"] == "links")["identical"]
+    assert ("links-identical", "ERROR") in failing(gates, same, claim="identical")
+    # The held-out material (made-up numbers): links and kinds of irstia and mark, no fading-wins limit under
+    # any claim (it needs twelve recordings), no hard-dstar set.
+    final_sets = ("links", "kinds")
+    assert {task["recording"] for task in gates.plan(final_sets, "final")} == {"irstia", "mark"}
+    assert {(task["recording"], task["index"]) for task in gates.plan(("links",), "final")} == {("irstia", 12),
+                                                                                                ("mark", 13)}
+    held = fake_results(gates, final_sets, "final")
+    for claim in ("gain", "no-regression"):
+        rows = gates.evaluate_limits(held, final_sets, claim, "final")
+        assert {row["id"] for row in rows} == paired - table and all(row["status"] == "PASS" for row in rows)
+    assert {row["id"] for row in gates.evaluate_limits(held, final_sets, "identical", "final")} == {
+        "links-identical", "kinds-identical"}
+    held[0]["candidate"]["pesq"] -= 0.2
+    # Of two recordings, one 0.2 down moves the mean 0.1 down: both PESQ limits fail.
+    assert failing(gates, held, final_sets, "gain", "final") == {("links-each-pesq", "FAIL"),
+                                                                ("links-mean-pesq", "FAIL")}
+    assert failing(gates, fake_results(gates, final_sets), final_sets, "gain", "final") >= {
+        ("links-mean-stoi", "ERROR")}
+    # A value missing, or a recording missing, is an error, never skipped.
+    results = fake_results(gates, sets)
+    results[0]["candidate"]["stoi"] = None
+    assert ("links-mean-stoi", "ERROR") in failing(gates, results)
+    assert ("links-each-stoi", "ERROR") in failing(gates, results)
+    results = [r for r in fake_results(gates, sets) if not (r["set"] == "hard-dstar" and r["recording"] == "dam")]
+    assert {name for name, status in failing(gates, results)} == {"hard-dstar-stoi", "hard-dstar-loud",
+                                                                    "hard-dstar-silenced"}
+    assert {status for _, status in failing(gates, results)} == {"ERROR"}
+    results = [r for r in fake_results(gates, sets) if r["set"] != "kinds"]
+    assert {status for _, status in failing(gates, results)} == {"ERROR"}
+    assert failing(gates, results, ("links", "hard-dstar")) == set()
+
+
+def verify_link_gates(evaluator, reframer, root):
+    """The gate tool's command line, its limits, and its links where NumPy and SciPy are present."""
+    gates = load_link_gates()
+    verify_link_gate_limits(gates)
+    tools = Path(evaluator).resolve().parent
+    out = root / "gates"
+    common = ["--tools", tools, "--baseline-lib", tools, "--out", out, "--claim", "gain"]
+    if platform.system() != "Linux":
+        assert "requires Linux" in gate_error(gates, ["--vectors", root] + common)
+        return
+    assert "--sets" in gate_error(gates, ["--vectors", root, "--sets", "links,bogus"] + common)
+    assert "--sets" in gate_error(gates, ["--vectors", root, "--sets", "links,links"] + common)
+    assert "--jobs" in gate_error(gates, ["--vectors", root, "--jobs", "0"] + common)
+    assert "--claim" in gate_error(gates, ["--vectors", root] + common[:-2])
+    assert "invalid choice" in gate_error(gates, ["--vectors", root, "--material", "heldout"] + common)
+    assert "links and kinds sets only" in gate_error(gates, ["--vectors", root, "--material", "final",
+                                                             "--sets", "links,hard-dstar"] + common)
+    assert "invalid choice" in gate_error(gates, ["--vectors", root] + common[:-1] + ["better"])
+    message = gate_error(gates, ["--vectors", root] + common)
+    assert "missing DVSI vectors" in message and "dstar/dam.bit" in message, message
+    vectors = root / "vectors" / "tv-rc"
+    for directory in ("dstar", "r33"):
+        (vectors / directory).mkdir(parents=True, exist_ok=True)
+        for name in gates.RECORDINGS:
+            (vectors / directory / f"{name}.bit").write_bytes(bytes(9 * max(gates.FRAMES_USED[name][0], 2000)))
+    # A truncated download: fewer frames than the run reads from the file.
+    (vectors / "r33" / "tia11.bit").write_bytes(bytes(9 * 2999))
+    message = gate_error(gates, ["--vectors", vectors.parent] + common)
+    assert "truncated DVSI vectors" in message and "r33/tia11.bit (2999 frames, the run reads 3000)" in message
+    (vectors / "r33" / "tia11.bit").write_bytes(bytes(9 * 3000))
+    # The held-out recordings (made-up files here): their counts are pinned and checked as the others'.
+    message = gate_error(gates, ["--vectors", vectors.parent, "--material", "final"] + common)
+    assert "missing DVSI vectors" in message and "r33/irstia.bit" in message and "dstar/mark.bit" in message
+    for directory in ("dstar", "r33"):
+        (vectors / directory / "irstia.bit").write_bytes(bytes(9 * 3000))
+        (vectors / directory / "mark.bit").write_bytes(bytes(9 * 922))
+    (vectors / "dstar" / "mark.bit").write_bytes(bytes(9 * 921))
+    message = gate_error(gates, ["--vectors", vectors.parent, "--material", "final"] + common)
+    assert "truncated DVSI vectors" in message and "dstar/mark.bit (921 frames, the run reads 922)" in message
+    (vectors / "dstar" / "mark.bit").write_bytes(bytes(9 * 922))
+    # The development material never reads the held-out recordings.
+    assert not {path.stem for path, _ in gates.vector_files(vectors, gates.SETS)} & {"irstia", "mark"}
+    assert "missing executable" in gate_error(gates, ["--vectors", vectors.parent, "--tools", root,
+                                                      "--baseline-lib", tools, "--out", out, "--claim", "gain"])
+    saved = sys.modules.get("pesq")
+    sys.modules["pesq"] = None  # import pesq now fails
+    try:
+        message = gate_error(gates, ["--vectors", vectors.parent] + common)
+    finally:
+        if saved is None:
+            del sys.modules["pesq"]
+        else:
+            sys.modules["pesq"] = saved
+    assert "needs NumPy, SciPy, pystoi and pesq" in message and "pesq" in message.split("missing:")[-1], message
+    verify_link_gate_runs(gates, tools, vectors.parent, root)
+    if importlib.util.find_spec("numpy") is None or importlib.util.find_spec("scipy") is None:
+        print("NumPy or SciPy not available: link simulation checks skipped")
+        return
+    verify_radio_links(gates, reframer, root)
+
+
+def verify_link_gate_runs(gates, tools, vectors, root):
+    """Exit status 2 for a run error, leaving no work files; 0 and 1 from the limits; the report's record."""
+    out, empty = root / "gate-run", root / "no-library"
+    empty.mkdir(exist_ok=True)
+    args = argparse.Namespace(vectors=vectors / "tv-rc", tools=tools, baseline_lib=empty, out=out,
+                              sets=("links",), jobs=1, claim="gain")
+    stream = io.StringIO()
+    with contextlib.redirect_stderr(stream):
+        assert gates.guarded(lambda: gates.run(args)) == 2
+    assert "RuntimeError" in stream.getvalue() and "baseline" in stream.getvalue(), stream.getvalue()
+    assert [path.name for path in out.iterdir()] == [], list(out.iterdir())
+    sets = ("links", "kinds", "hard-dstar")
+    meta = {"claim": "no-regression", "wall_seconds": 1.0, "packages": {"numpy": "9.9"},
+            "libraries": {role: {"path": f"/{role}/libmbe-neo.so.2", "sha256": role[0] * 64}
+                          for role in ("baseline", "candidate")}}
+    with contextlib.redirect_stdout(io.StringIO()):
+        assert gates.finish(out, fake_results(gates, sets), sets, meta) == 0
+        text = (out / "link_gates.md").read_text()
+        assert "Claim: no-regression" in text and "b" * 64 in text and "numpy 9.9" in text and "single bits" in text
+        assert json.loads((out / "link_gates.json").read_text())["claim"] == "no-regression"
+        private_output(out / "link_gates.md")
+        private_output(out / "link_gates.json")
+        failed = fake_results(gates, sets)
+        failed[0]["candidate"]["stoi"] -= 0.1
+        assert gates.finish(out, failed, sets, meta) == 1
+
+
+def verify_radio_links(gates, reframer, root):
+    import numpy as np
+    import radio_links as rl
+
+    bits = np.random.default_rng(253).integers(0, 2, (240, 72)).astype(np.uint8)
+    # Measured with these bits and seed 1 (D-STAR 6.1%, 4FSK 2400 shared 6.7%, 4800 shared 7.7%, 4800
+    # separate 7.9%, DQPSK 7.4%), and on DVSI's recordings 5.9, 7.1, 8.2, 8.1 and 7.2%.
+    lowest = {"dstar": (5, 0.045, 0.075), "4fsk2400-shared": (4, 0.055, 0.095), "4fsk4800-shared": (4, 0.06, 0.10),
+              "4fsk4800-separate": (4, 0.065, 0.10), "dqpsk6000": (6, 0.055, 0.09)}
+    for link, (snr, low, high) in lowest.items():
+        hard, confidence = rl.transmit(link, bits[:48], 40, 0, np.random.default_rng(1))
+        assert np.array_equal(hard, bits[:48]), link
+        assert confidence.min() >= 200 and confidence.mean() >= 240, (link, confidence.min(), confidence.mean())
+        hard, confidence = rl.transmit(link, bits, snr, 0, np.random.default_rng(1))
+        assert low <= (hard != bits).mean() <= high, (link, (hard != bits).mean())
+        assert confidence[hard != bits].mean() < confidence[hard == bits].mean(), link
+        again = rl.transmit(link, bits, snr, 10, np.random.default_rng(7))
+        assert all(np.array_equal(a, b) for a, b in zip(again, rl.transmit(link, bits, snr, 10,
+                                                                           np.random.default_rng(7)))), link
+        assert not np.array_equal(again[1], rl.transmit(link, bits, snr, 10, np.random.default_rng(8))[1]), link
+    assert np.array_equal(rl.hard_channel(bits, 0.8, 1, np.random.default_rng(3)),
+                          rl.hard_channel(bits, 0.8, 1, np.random.default_rng(3)))
+    assert 0.08 < (rl.hard_channel(bits, 0.8, 0, np.random.default_rng(3)) != bits).mean() < 0.13
+    # Four-level symbols: both metrics 255 at a nominal level; 0.5 (half way to the sign boundary) and 2.2
+    # (near the size boundary) by hand: |min(d1, d3) - min(d2, d4)| x 255 / 4 rounded, d the squared
+    # distances from 1, 3, -1 and -3.
+    m0, m1 = rl.dibit_confidences(np.array([1.0, -3.0, 0.5, -0.5, 2.2, 1.9]))
+    assert m0.tolist() == [255, 255, 128, 128, 255, 255] and m1.tolist() == [255, 255, 255, 255, 51, 26]
+    # Phase steps: a step of pi (4) carries nothing, 2 (90 degrees off both neighbours) no size bit, 3.75 is
+    # capped at its distance from 3: (1 - 0.75) x 255 + 0.5, floored, 64.
+    m0, m1 = rl.phase_confidences(np.array([1.0, 4.0, 2.0, 2.5, -2.5, 3.75]))
+    assert m0.tolist() == [255, 0, 255, 255, 255, 64] and m1.tolist() == [255, 0, 0, 128, 128, 64]
+    hard, _ = rl.dibit_decisions(np.array([1.0, 3.0, -1.0, -3.0] * 9), *rl.dibit_confidences(
+        np.array([1.0, 3.0, -1.0, -3.0] * 9)), (1, 72))
+    assert hard[0, :8].tolist() == [0, 0, 0, 1, 1, 0, 1, 1]
+    # The file-bit to cell mapping is the importer's: DVSI frames through mbe_quality_reframe --from-dvsi
+    # give the rows the mapping builds.
+    work = root / "links"
+    work.mkdir(exist_ok=True)
+    frames = np.random.default_rng(9).integers(0, 256, (5, 9)).astype(np.uint8)
+    vector, rows = work / "frames.bit", work / "frames.txt"
+    vector.write_bytes(frames.tobytes())
+    for codec in ("ambe2400", "ambe2450"):
+        cells = gates.file_cells(reframer, codec, work)
+        run(reframer, "--codec", codec, "--from-dvsi", vector, "--out", rows)
+        cell_bits, _ = rl.frame_cells(np.unpackbits(frames, axis=1), np.zeros((5, 72), np.uint8), cells)
+        assert rows.read_text() == rl.hard_rows(cell_bits), codec
+        soft = rl.soft8_rows(*rl.frame_cells(np.unpackbits(frames, axis=1), np.full((5, 72), 200, np.uint8), cells))
+        assert [len(row) for row in soft.splitlines()] == [288] * 5 and soft.count("c8") == 5 * 72, codec
+
+
 if __name__ == "__main__":
     verify_dvsi_selection()
     with tempfile.TemporaryDirectory(prefix="mbe-quality-tools-") as directory:
@@ -407,5 +747,7 @@ if __name__ == "__main__":
             verify(sys.argv[1], sys.argv[2], Path(directory))
             verify_waveform(sys.argv[1], Path(directory))
             verify_int16_entry_points(sys.argv[1], sys.argv[2], Path(directory))
+            verify_soft8(sys.argv[1], sys.argv[2], Path(directory))
+            verify_link_gates(sys.argv[1], sys.argv[2], Path(directory))
         finally:
             os.umask(old_mask)

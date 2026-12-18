@@ -24,6 +24,7 @@ from quality_support import (
     load_gain_profile,
     measurement_errors,
     run_correctness_tests,
+    trace_libraries,
 )
 
 SEED = 0x12345678
@@ -172,15 +173,12 @@ class Runner:
         return stdout.decode("utf-8", errors="replace")
 
     def loader_check(self, libdir, role):
-        environment = dict(os.environ, LD_LIBRARY_PATH=str(libdir), LD_TRACE_LOADED_OBJECTS="1")
-        result = subprocess.run([self.tools["evaluator"]], env=environment, capture_output=True, text=True, check=False)
+        result, loaded = trace_libraries(self.tools["evaluator"], libdir)
         log = self.output / "identity" / f"{role}-loader.txt"
         log.parent.mkdir(parents=True, exist_ok=True)
         log.write_text(result.stdout + result.stderr, encoding="utf-8")
         if result.returncode:
             raise ValueError(f"{role} loader tracing failed; see {self.relative(log)}")
-        row = re.compile(r"^\s*(?:(\S+)\s+=>\s+)?(.+?)\s+\(0x[0-9a-fA-F]+\)\s*$")
-        loaded = [match.groups() for line in result.stdout.splitlines() if (match := row.fullmatch(line))]
         selected = [path for name, path in loaded if name == "libmbe-neo.so.2"]
         expected = libdir / "libmbe-neo.so.2"
         if len(selected) != 1 or not os.path.samefile(selected[0], expected):

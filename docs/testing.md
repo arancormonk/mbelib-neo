@@ -2582,7 +2582,11 @@ build/dev-debug/mbe_quality_reframe --codec ambe2400 \
   `--from-dvsi` recognizes the `_sd.bit` name and writes one lowercase hex digit
   per frame cell; `mbe_quality_eval --soft` decodes those rows through the
   `*SoftFramef` APIs, with each value's distance from 7.5 as the reliability
-  (16 to 240).
+  (16 to 240). `--soft8` takes 8-bit confidences instead, as a receiver forms
+  them: three digits per frame cell (288 a row for the AMBE codecs), the hard
+  decision 0 or 1 and two lowercase hex digits of reliability, 00 to ff,
+  passed to the library unchanged. The two options exclude each other, and a
+  row of another length or with other digits is refused, as for `--soft`.
 - Copy the inputs and DVSI's decoded files to `.raw` names before using them as
   `--ref` or `--decoded` operands. The evaluator selects the format by
   extension.
@@ -2865,6 +2869,134 @@ harmonic with `PHIl` plus the output high-pass's phase at its frequency
 (`mbe_low_band_phase()`: 180 degrees toward DC, 90 at 100 Hz, under 9 above
 1 kHz), so phase readbacks can be checked against the decoder itself. Dumping
 does not change the PCM.
+
+### Damaged frames over simulated radio links
+
+`tools/quality/link_gates.py` gates how a candidate build decodes damaged
+D-STAR and rate-33 (AMBE 3600x2400 and 3600x2450) frames against a baseline
+build: both decode the same received frames, every decode is scored against
+the baseline's decode of the clean bits, and limits declared in the tool
+(`LIMITS`) for the claim made with `--claim` are checked. It writes
+`link_gates.json` and `link_gates.md` under `--out` (readable by their owner
+alone): the claim, the path and SHA-256 of both library files, the package
+versions, the means per condition and every limit with its measured value and
+status. Exit status: 0 when every limit passes, 1 when one fails or a value it
+needs is missing, 2 for a usage or run error (the error on stderr). Work files
+go in a private directory of the run's own under `--out`, removed at the end of
+every run, failed or not.
+
+- Material: DVSI's encodings, with no channel errors, of twelve `tv-rc`
+  recordings (`dam`, `clean`, `tambf22a`, `tia11`, `ucarm15a`, `noisy`,
+  `p01mirs`, `tambf32b`, `ucarf15a`, `fambf22c`, `dam20`, `damcar`): the
+  first 3,000 frames of each, or the whole file where it is shorter, as eight
+  of them are (1,275 to 3,000 frames a recording, 28,767 in all); the kinds set
+  reads the first 2,000 of six (`dam` its 1,275; 11,275 in all). The counts are
+  pinned in the tool (`FRAMES_USED`), and a file with fewer frames than the run
+  reads from it, in `dstar/` or `r33/`, stops the run as a truncated download.
+  File bits reach frame cells by the importer's own mapping
+  (`mbe_quality_reframe --from-dvsi`, one bit at a time).
+- Held-out material: as the scoreboard's `final` partition, `irstia` and `mark`
+  are scored once per change set (`--material final`; the default,
+  `--material development`, never reads them) and never used for tuning. They
+  run in the links and kinds sets (the first 3,000 frames of `irstia` and the
+  922 of `mark`; 2,000 and 922 for kinds; seeds as above with the indexes 12
+  and 13), with the same limits but the fading wins, which need twelve
+  recordings; the hard-decision table belongs to the twelve and is not run. The
+  report states the material scored.
+- Links (`tools/quality/radio_links.py`): 48 kHz complex baseband, noise at a
+  signal-to-noise ratio in the channel bandwidth, a limiter-discriminator
+  receiver for the FM links. D-STAR: GMSK BT 0.5, 4,800 bit/s, 1.2 kHz
+  deviation, 6.25 kHz channel, one frame a burst, the confidence the sampled
+  discriminator output (1 kHz = 1) times 255. Rate 33: four-level FSK at 2,400
+  symbols/s (350 Hz per level unit, 6.25 kHz) and at 4,800 (648 Hz, 12.5 kHz),
+  four frames a burst, both bits of a dibit taking the smaller of its two bit
+  metrics; the 4,800 link again, three frames a burst, each bit its own metric;
+  differential QPSK at 6,000 symbols/s, four frames a burst, the phase metric
+  (none near +-pi). The metrics are dsd-neo's. Frames go on the air in bursts
+  of g frames every g x 20 ms with four guard symbols each side, so a fade meets
+  as many frames as it would; fading is Rayleigh, 24 summed paths at 10 Hz
+  Doppler. Conditions: four steady ratios (D-STAR 8 to 5 dB, the FSK links 7 to
+  4, DQPSK 9 to 6) and four fading ones (22, 19, 16, 13 dB) per link.
+- Kinds: the confidences of four links (D-STAR, FSK 2,400 shared, FSK 4,800
+  separate, DQPSK) at two steady ratios (6 and 5 dB; DQPSK 8 and 7) and fading
+  at 19 and 13 dB, six recordings, edited before decoding to 13 other kinds:
+  all equal; one cell at 254; two levels 64/255; multiples of 85; a quarter of
+  the scale; erasure marks 0/255 split at 128, 180 and 200; the parity cells of
+  both Golay words without confidence and with random bits in a third of the
+  frames; 5, 8 and 12 ms of a frame missing (confidence 0, random bits) or 12 ms
+  faded to confidences 1 to 5, in a third of the frames.
+- Hard-decision D-STAR: antipodal bits in Gaussian noise (and noise divided by a
+  10 Hz Rayleigh envelope floored at 0.05), eleven noise levels, decoded from
+  hard rows.
+- Decoding: `mbe_quality_eval` from `--tools` with `--soft8` (hard rows for
+  hard-decision D-STAR), `--params` and `--seed 1`, run once against each
+  library through `LD_LIBRARY_PATH`; the loader's choice is traced first and a
+  run whose loader picks another library stops. Seeds are fixed per set,
+  recording and condition (the module docstring states the rule).
+- Scoring, undithered and paired, of the 16-bit output: STOI and extended STOI
+  over the stream; narrow-band PESQ, the mean over the 8-second windows whose
+  reference has an RMS over 100 with the reference's peak scaled to 20,000 (a
+  window that fails to score, or a stream without one, stops the run); loud
+  wrong frames, the share of 20 ms frames 10 dB or more over the reference's
+  frame and within 10 dB of its speech level or over it (speech level: the mean
+  power of the reference frames within 30 dB of its loudest), and their longest
+  run; speech frames silenced (within 20 dB of the speech level in the
+  reference, decoded peak at most 2). For information: frames played with a
+  wrong C0 word, and frames with both Golay words right that are repeated.
+
+A run states what the candidate claims, and the claim picks the limits:
+
+- `gain`: every limit below. The candidate claims to decode damaged frames
+  better: in each fading condition at least 10 of the 12 recordings must score
+  better in PESQ. The change that added the tool (#253: damaged soft-decision
+  frames of D-STAR and rate 33, and D-STAR's hard-decision mute level) was gated
+  with `gain` against the library before it.
+- `no-regression`: every limit but the fading wins. For a later change that
+  claims to leave damaged-frame decoding no worse, or is not about it but may
+  touch it.
+- `identical`: every paired decode of the links and kinds sets the same, PCM,
+  flags and parameter bits; any difference fails (the paired limits then hold
+  trivially and are not listed). For a change that claims not to alter decoding
+  at all (a refactoring, a speed-up).
+
+The hard-decision D-STAR table describes the candidate alone and is checked
+under every claim; a baseline library from before #253 fails it.
+
+The limits, each with the reason it is there:
+
+| Set | Limit | Protects |
+|---|---|---|
+| links | mean STOI and extended STOI not below the baseline's by more than 0.001, PESQ by 0.01, per condition | every condition on average |
+| links | no recording below by more than 0.006 (STOI, extended STOI) or 0.12 (PESQ) | a recording a mean would hide |
+| links (`gain` only, development material) | at least 10 of 12 recordings better in PESQ (by more than 0.002) in each fading condition | a gain where damage is most frequent, for nearly every recording |
+| links | loud wrong frames at most 0.2 points over the baseline's in the mean, 0.8 for a recording | no wrong frames played loud in place of lost ones |
+| kinds | per kind and link, the mean over its four conditions not below by more than 0.03 (PESQ) and 0.002 (STOI) | callers whose confidences are equal, coarse, scaled, marks or missing |
+| kinds | no condition (mean of six recordings) below by more than 0.20 (PESQ) and 0.02 (STOI) | the same callers in any one condition |
+| hard-dstar | the candidate's means within 0.02 of the declared STOI and 0.5 points of the declared shares (plus their rounding) | hard-decision D-STAR as measured when the limits were set |
+| links, kinds (`identical` only) | no stream whose two decodes differ | a change that claims to leave decoding alone |
+
+```sh
+python3 -m venv ../link-venv && ../link-venv/bin/pip install numpy scipy pystoi pesq
+cmake -S . -B build/link-candidate -DCMAKE_BUILD_TYPE=Release -DMBELIB_BUILD_TOOLS=ON
+cmake --build build/link-candidate -j
+cmake -S ../baseline-checkout -B build/link-baseline -DCMAKE_BUILD_TYPE=Release
+cmake --build build/link-baseline -j
+../link-venv/bin/python tools/quality/link_gates.py --vectors ../dvsi-vectors \
+  --tools build/link-candidate --baseline-lib build/link-baseline \
+  --out build/quality/link-gates --claim no-regression --jobs 20
+```
+
+`--sets links,kinds,hard-dstar` picks sets (all by default). The tool runs on
+Linux only. A whole run (1,860 streams, 3,720 paired decodes) took about five
+and a half minutes with `--jobs 20` on a 16-core desktop with other builds
+running.
+
+What it does not cover: it is a simulation, with no loss of synchronisation,
+no interleaving beyond the frame's own, one Doppler rate and a receiver with
+ideal timing and frequency. Its numbers are comparable within one run only:
+other NumPy, SciPy, pystoi or pesq builds may move single bits of the received
+frames and the scores, so the paired limits compare two libraries on the same
+received frames, and the hard-decision table holds a tolerance.
 
 ### Encoder evaluation
 
