@@ -3139,7 +3139,11 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   families were
   declared after builds outside the repository had been measured on the development, validation,
   tone and channel vectors, so there they check that the committed code does what was measured;
-  `-final` holds each vector to the per-vector limits and is scored once for each family. After
+  `-final` holds each vector to the per-vector limits and is scored once for each family (on
+  2026-12-18: `imbe-gain-step-final` passes, 20 of 20 checks; `prediction-edge-final` fails one of
+  its 27, the count of changed encoder rows in P25, the IMBE encoder's bits for `irstia` differing
+  in three bits of two rows where the set allows no row to change, with every measure inside its
+  bound; given as measured, no limit changed after it). After
   the review of the branch, with no limit changed, the sets were given the coverage they lacked: the
   tone measures that only some vectors have are required on those vectors (`require_vectors`, per
   mode), the rail counts on every vector, and the prediction-edge channel set holds the shares of
