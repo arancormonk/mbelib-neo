@@ -1776,7 +1776,7 @@ test_ambe2400_error_rate_mute(void) {
  * the 101st, the frames on which the float recurrence first passes 510 (each
  * case's margin over the limit is at least 0.1, far beyond the rounding of
  * any build). The DVstick 30 of #155 mutes 4, 5 and 6 bits a frame at frames
- * 201, 122 and 91 of streams with errors from frame 8: its limit is 342. */
+ * 201, 122 and 91 of streams with errors from frame 8: a limit of about 342. */
 static void
 test_ambe2400_error_rate_onsets(void) {
     static const int errors[4] = {5, 6, 7, 8};

@@ -1820,9 +1820,9 @@ test_repeat_limit_under_error_mute(void) {
  * level tends to 500); with three in each they mute from the 189th frame on,
  * the first on which the level (0.99 of the last level plus the frame's
  * corrections), computed here in float as the decoder computes it, is above
- * 510. The same frames as soft decisions, the six cells read wrong at
- * reliability 220, which the verdict accepts and counts as six corrections,
- * never mute on the level.
+ * 510. The same frames as soft decisions, the five or six cells read wrong
+ * at reliability 220, which the verdict accepts and counts as that many
+ * corrections, never mute on the level.
  */
 static void
 test_error_level_mute_on_frames(void) {
