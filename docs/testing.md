@@ -1456,25 +1456,31 @@ Regenerate them with Python 3.10+ using `python3 tools/gen_ecc_codebooks.py >
 src/internal/mbe_ecc_codebooks.h`. A decode starts from the codeword carrying
 the hard decision's data bits. A received word that is that codeword is
 returned at once: it costs nothing, and of the codewords that cost nothing it
-ranks first. Any other word is searched: the search builds small cost tables
-on the stack (data bits by enumeration index, parity bits by value), starts
-from that codeword's cost and skips only codewords that cost more, so the
-result is exactly that of a full scan, ties included. SIMD builds screen
-candidates in groups of four (SSE2) or eight (AVX2), then resolve surviving
-candidates in enumeration order with the same exact integer scores and tie
-rules. AVX2 gathers pairs of 16-bit parity costs without reading beyond the
-cost table. Other targets use the scalar search. The search has no lazy
-initialization or shared mutable state; a portable x86-64 build only reads the
-run-time dispatch's cached ISA choice, which every thread computes identically.
+ranks first. So is that codeword when it differs from the received word in s
+cells, fewer than the code's minimum distance d (7 for Golay (23,12), 8 for
+extended Golay (24,12), 3 for the Hamming (15,11) books), and costs no more
+than the d - s least weights of the cells it keeps: every other codeword
+differs from the received word in at least d - s of those cells and so costs at
+least as much, and it wins ties as the one codeword with the hard decision's
+data bits. Any other word is searched: the search builds small cost tables on
+the stack (data bits by enumeration index, parity bits by value), starts from
+that codeword's cost and skips only codewords that cost more, so the result is
+exactly that of a full scan, ties included. SIMD builds screen candidates in
+groups of four (SSE2) or eight (AVX2), then resolve surviving candidates in
+enumeration order with the same exact integer scores and tie rules. AVX2
+gathers pairs of 16-bit parity costs without reading beyond the cost table.
+Other targets use the scalar search. The search has no lazy initialization or
+shared mutable state; a portable x86-64 build only reads the run-time
+dispatch's cached ISA choice, which every thread computes identically.
 `test_ecc` checks every clean codeword, at full confidence and under six
 confidence patterns (zero confidence among them, where other codewords can
 cost as little), then compares 1024 pseudo-random inputs per code against an
 independent oracle that scores every codeword, with zero, full, binary,
 single-bit, small tied, mostly confident and random confidences. It compares
 codewords with one to three different bits flipped at zero confidence, which
-are no codewords and so go through the search, against the same oracle, and
-checks a case in which the soft decision must override the hard decision
-although the received data bits agree with it.
+are no codewords, against the same oracle, and checks a case in which the soft
+decision must override the hard decision although the received data bits
+agree with it.
 
 `test_simd_numerics` compares tone fits to direct trigonometric projection and
 an independent solver (relative tolerance 1e-9), and, where the target has

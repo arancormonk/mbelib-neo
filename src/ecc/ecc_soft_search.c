@@ -173,6 +173,94 @@ soft_search_group(const struct mbe_soft_input* s, const struct mbe_soft_code* co
 #endif
 }
 
+/* The index of the lowest set bit of a nonzero x (a de Bruijn sequence). */
+static unsigned
+soft_lowest_bit(uint32_t x) {
+    static const uint8_t index[32] = {0,  1,  28, 2,  29, 14, 24, 3, 30, 22, 20, 15, 25, 17, 4,  8,
+                                      31, 27, 13, 23, 21, 19, 16, 7, 26, 12, 18, 6,  11, 5,  10, 9};
+    return index[((x & (0u - x)) * 0x077cb531u) >> 27];
+}
+
+/* The sum of the `keep` least weights of the cells in `cells`, which holds at
+ * least `keep` cells, or a sum below `limit` as soon as that is certain: the
+ * sum of the least weights seen so far only falls as more cells are seen. */
+static unsigned
+soft_least_weights(const uint8_t* weights, uint32_t cells, unsigned keep, unsigned limit) {
+    /* keep is 1 to MBE_SOFT_MAX_DISTANCE in every call. No cells sum to 0,
+     * and fewer cells give a lower sum, so the clamp can only refuse the
+     * early return. */
+    if (keep == 0u) {
+        return 0u;
+    }
+    if (keep > MBE_SOFT_MAX_DISTANCE) {
+        keep = MBE_SOFT_MAX_DISTANCE;
+    }
+    unsigned least[MBE_SOFT_MAX_DISTANCE] = {0};
+    unsigned count = 0, sum = 0, top = ~0u;
+    for (unsigned bit = 0; cells != 0u; ++bit, cells >>= 1) {
+        const unsigned weight = weights[bit];
+        if (!(cells & 1u) || weight >= top) {
+            continue;
+        }
+        unsigned i = count;
+        if (count < keep) {
+            ++count;
+        } else {
+            sum -= top;
+            i = keep - 1u;
+        }
+        sum += weight;
+        while (i > 0u && least[i - 1u] > weight) {
+            least[i] = least[i - 1u];
+            --i;
+        }
+        least[i] = weight;
+        if (count == keep) {
+            top = least[keep - 1u];
+            if (sum < limit) {
+                return sum;
+            }
+        }
+    }
+    return sum;
+}
+
+/* Whether the seed, the codeword with the hard decision's data bits, is the
+ * search's answer, decided without the tables. Let S be the cells where the
+ * seed differs from the received word and d the code's minimum distance. Any
+ * other codeword differs from the seed in at least d cells, at most |S| of
+ * them in S, so it differs from the received word in at least d - |S| of the
+ * cells the seed keeps and costs at least the sum of the d - |S| least
+ * weights among those cells. A seed costing no more than that sum costs
+ * least, and wins every tie: it agrees with the hard decision in data_mask
+ * (checked here; the callers' hard decisions are codewords, so it always
+ * does) and every other codeword has other data bits, which data_mask
+ * covers, so it ranks before all of them. Integers only. */
+static int
+soft_seed_wins(const struct mbe_soft_input* s, const struct mbe_soft_code* code, uint32_t seed_word) {
+    const uint32_t moved = seed_word ^ s->received;
+    const unsigned distance = code->min_distance;
+    const unsigned changed = mbe_soft_bit_count(moved);
+    if (changed >= distance || distance > MBE_SOFT_MAX_DISTANCE || ((seed_word ^ s->hard) & code->data_mask) != 0u
+        || code->width < (int)distance || code->width > (int)SOFT_MAX_BITS) {
+        return 0;
+    }
+    unsigned cost = 0;
+    for (uint32_t m = moved; m != 0u; m &= m - 1u) {
+        cost += s->weights[soft_lowest_bit(m)];
+    }
+    const uint32_t kept = ~moved & (0xffffffu >> (SOFT_MAX_BITS - (unsigned)code->width));
+    const unsigned keep = distance - changed;
+    /* keep times the least kept weight is at most the sum of the keep least:
+     * a seed costing no more than that wins without sorting the weights. */
+    unsigned least = 255u;
+    for (unsigned bit = 0; bit < (unsigned)code->width; ++bit) {
+        const unsigned weight = ((kept >> bit) & 1u) ? s->weights[bit] : 255u;
+        least = weight < least ? weight : least;
+    }
+    return cost <= keep * least || cost <= soft_least_weights(s->weights, kept, keep, cost);
+}
+
 /* Equal cost prefers the hard decision, then fewer protected-bit changes,
  * then the first enumerated candidate. Do not reorder the codebooks. */
 uint32_t
@@ -192,6 +280,11 @@ MBE_KFN(mbe_ecc_soft_search)(const struct mbe_soft_input* s, const struct mbe_so
      * them in every code). So the scan below would return it. */
     if (code->words[seed] == s->received) {
         return s->received;
+    }
+    /* A damaged word whose seed no other codeword can undercut needs no
+     * search either (soft_seed_wins() gives the bound and the tie order). */
+    if (soft_seed_wins(s, code, code->words[seed])) {
+        return code->words[seed];
     }
     struct soft_tables t;
     soft_tables_init(&t, s, code);

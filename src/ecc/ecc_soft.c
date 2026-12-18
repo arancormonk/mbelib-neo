@@ -11,15 +11,26 @@
 #include "mbe_ecc_soft_search.h"
 
 #define COUNT(array) ((unsigned)(sizeof(array) / sizeof((array)[0])))
-static const struct mbe_soft_code golay_code = {soft_golay, COUNT(soft_golay), soft_golay_data, COUNT(soft_golay_data),
-                                                23,         0x7ff800u};
+static const struct mbe_soft_code golay_code = {
+    soft_golay, COUNT(soft_golay), soft_golay_data, COUNT(soft_golay_data), 23, 0x7ff800u, 7u};
 static const struct mbe_soft_code hamming_code = {
-    soft_hamming, COUNT(soft_hamming), soft_hamming_data, COUNT(soft_hamming_data), 15, 0x7fffu};
+    soft_hamming, COUNT(soft_hamming), soft_hamming_data, COUNT(soft_hamming_data), 15, 0x7fffu, 3u};
 static const struct mbe_soft_code provoice_code = {
-    soft_provoice, COUNT(soft_provoice), soft_provoice_data, COUNT(soft_provoice_data), 15, 0x7fffu};
+    soft_provoice, COUNT(soft_provoice), soft_provoice_data, COUNT(soft_provoice_data), 15, 0x7fffu, 3u};
 /* Extended Golay (24,12): bit 0 the overall parity, bits 1 to 23 the (23,12) word. */
 static const struct mbe_soft_code golay24_code = {
-    soft_golay24, COUNT(soft_golay24), soft_golay24_data, COUNT(soft_golay24_data), 24, 0xfff000u};
+    soft_golay24, COUNT(soft_golay24), soft_golay24_data, COUNT(soft_golay24_data), 24, 0xfff000u, 8u};
+
+const struct mbe_soft_code*
+mbe_ecc_soft_book(enum mbe_soft_book book) {
+    switch (book) {
+        case MBE_SOFT_BOOK_GOLAY2312: return &golay_code;
+        case MBE_SOFT_BOOK_HAMMING1511: return &hamming_code;
+        case MBE_SOFT_BOOK_HAMMING1511_7100X4400: return &provoice_code;
+        case MBE_SOFT_BOOK_GOLAY2412: return &golay24_code;
+        default: return NULL;
+    }
+}
 
 static void
 soft_input_init(struct mbe_soft_input* s, const mbe_soft_bit* in, const char* hard, int width) {

@@ -24,7 +24,9 @@
 #include <string.h>
 
 #include "ambe3600x2400_internal.h"
+#include "mbe_cpu.h"
 #include "mbe_ecc.h"
+#include "mbe_ecc_soft_search.h"
 #include "mbe_pcm_convert.h"
 #include "mbe_tone.h"
 #include "mbelib-neo/mbelib.h"
@@ -2463,6 +2465,365 @@ test_verdict_complement_limit(void) {
     }
 }
 
+/* The soft search over the library's four books: each book's declared minimum distance, and the early return
+ * that answers a damaged word with its seed (the code word with the hard decision's data bits) when no other code
+ * word can cost less, compared with an exhaustive search of the same book. */
+
+static const struct mbe_soft_code*
+book(int b) {
+    const struct mbe_soft_code* code = mbe_ecc_soft_book((enum mbe_soft_book)b);
+    assert(code != NULL);
+    return code;
+}
+
+static uint32_t
+book_data_bits(const struct mbe_soft_code* code) {
+    uint32_t bits = 0;
+    for (unsigned j = 0; j < code->index_bits; ++j) {
+        bits |= 1u << code->data[j];
+    }
+    return bits;
+}
+
+/* Each book is linear and systematic, and its least nonzero weight, its minimum distance, is the declared one. */
+static void
+test_book_distances(void) {
+    for (int b = 0; b < MBE_SOFT_BOOK_COUNT; ++b) {
+        const struct mbe_soft_code* code = book(b);
+        const uint32_t width_mask = (uint32_t)((1ul << code->width) - 1ul);
+        assert(code->count == 1u << code->index_bits);
+        assert((book_data_bits(code) & ~code->data_mask) == 0u);
+        assert(code->words[0] == 0u);
+        unsigned least = 99u;
+        for (uint32_t i = 0; i < code->count; ++i) {
+            const uint32_t w = code->words[i];
+            assert((w & ~width_mask) == 0u);
+            for (unsigned j = 0; j < code->index_bits; ++j) {
+                assert(((w >> code->data[j]) & 1u) == ((i >> j) & 1u));
+                assert(code->words[i ^ (1u << j)] == (w ^ code->words[1u << j]));
+            }
+            if (i != 0u && ones(w) < least) {
+                least = ones(w);
+            }
+        }
+        assert(least == code->min_distance);
+        assert(code->min_distance <= MBE_SOFT_MAX_DISTANCE);
+    }
+    assert(mbe_ecc_soft_book(MBE_SOFT_BOOK_COUNT) == NULL);
+}
+
+/* The Hamming books' data_mask covers their parity cells, so the seed ranks first only when the hard decision is
+ * a code word: both Hamming hard decoders return one for every input. */
+static void
+test_hamming_hard_decisions_are_code_words(void) {
+    int (*const hard[2])(const char*, char*) = {mbe_hamming1511, mbe_7100x4400hamming1511};
+    const int books[2] = {MBE_SOFT_BOOK_HAMMING1511, MBE_SOFT_BOOK_HAMMING1511_7100X4400};
+    for (int b = 0; b < 2; ++b) {
+        const struct mbe_soft_code* code = book(books[b]);
+        for (uint32_t v = 0; v < 0x8000u; ++v) {
+            char in[15], out[15];
+            for (int i = 0; i < 15; ++i) {
+                in[i] = (char)((v >> i) & 1u);
+            }
+            const int corrected = hard[b](in, out);
+            assert(corrected == 0 || corrected == 1);
+            uint32_t word = 0, index = 0;
+            for (int i = 0; i < 15; ++i) {
+                word |= (uint32_t)(out[i] & 1) << i;
+            }
+            for (unsigned j = 0; j < code->index_bits; ++j) {
+                index |= ((word >> code->data[j]) & 1u) << j;
+            }
+            assert(code->words[index] == word);
+        }
+    }
+}
+
+/* The least (cost, rank, enumeration index) over the whole book, rank as the search's tie order: 32 for a code word
+ * whose data_mask bits differ from the hard decision's, plus its changed data_mask cells. */
+static uint32_t
+book_reference(const struct mbe_soft_input* s, const struct mbe_soft_code* code) {
+    unsigned part[3][256];
+    for (int b = 0; b < 3; ++b) {
+        for (unsigned v = 0; v < 256u; ++v) {
+            unsigned sum = 0;
+            for (int i = 0; i < 8; ++i) {
+                if (((v >> i) & 1u) && (8 * b) + i < code->width) {
+                    sum += s->weights[(8 * b) + i];
+                }
+            }
+            part[b][v] = sum;
+        }
+    }
+    unsigned best_cost = ~0u, best_rank = ~0u;
+    uint32_t best = 0;
+    for (uint32_t i = 0; i < code->count; ++i) {
+        const uint32_t w = code->words[i];
+        const uint32_t diff = w ^ s->received;
+        const unsigned cost = part[0][diff & 0xffu] + part[1][(diff >> 8) & 0xffu] + part[2][(diff >> 16) & 0xffu];
+        const unsigned rank = (((w ^ s->hard) & code->data_mask) != 0u ? 32u : 0u) + ones(diff & code->data_mask);
+        if (cost < best_cost || (cost == best_cost && rank < best_rank)) {
+            best_cost = cost;
+            best_rank = rank;
+            best = w;
+        }
+    }
+    return best;
+}
+
+static uint32_t
+check_book_search(const struct mbe_soft_input* s, const struct mbe_soft_code* code) {
+    const uint32_t expected = book_reference(s, code);
+    const uint32_t actual = mbe_ecc_soft_search(s, code);
+    if (actual != expected) {
+        printf("width %d received %06x hard %06x: search %06x, reference %06x\n", code->width, (unsigned)s->received,
+               (unsigned)s->hard, (unsigned)actual, (unsigned)expected);
+    }
+    assert(actual == expected);
+    return actual;
+}
+
+/* A code word of the book with `weight` ones, found from a random start. */
+static uint32_t
+book_word_of_weight(const struct mbe_soft_code* code, unsigned weight) {
+    uint32_t i = next_random() % code->count;
+    while (ones(code->words[i]) != weight) {
+        i = (i + 1u) % code->count;
+    }
+    return code->words[i];
+}
+
+/* The cells of `word`, its data cells first when `data_first`, else in ascending order. */
+static unsigned
+word_cells(const struct mbe_soft_code* code, uint32_t word, int data_first, unsigned cells[24]) {
+    const uint32_t data = book_data_bits(code);
+    unsigned n = 0;
+    for (int pass = 0; pass < 2; ++pass) {
+        for (unsigned bit = 0; bit < (unsigned)code->width; ++bit) {
+            const int is_data = ((data >> bit) & 1u) != 0u;
+            const int wanted = data_first ? (pass == 0) == is_data : pass == 0;
+            if (((word >> bit) & 1u) && wanted) {
+                cells[n++] = bit;
+            }
+        }
+    }
+    return n;
+}
+
+/* Spreads `total` over the first `n` cells of `cells`, every share at most 255 (the whole when `one`, in the first
+ * cell, the others zero). */
+static void
+spread_weight(struct mbe_soft_input* s, const unsigned* cells, unsigned n, unsigned total, int one) {
+    for (unsigned i = 0; i < n; ++i) {
+        const unsigned share = one ? (i == 0u ? total : 0u) : (total / n) + (i < total % n ? 1u : 0u);
+        assert(share <= 255u);
+        s->weights[cells[i]] = (uint8_t)share;
+    }
+}
+
+/* A damaged seed and a competitor at the book's minimum distance from it: the received word is the seed with the
+ * first `changed` cells of the competitor's difference changed. The other difference cells weigh `near`, every other
+ * cell `far`, and the changed cells `total` together. */
+struct edge_case {
+    uint32_t seed, difference;
+    unsigned changed, near, far, total;
+    int data_first, one;
+};
+
+static struct mbe_soft_input
+edge_input(const struct mbe_soft_code* code, const struct edge_case* e) {
+    struct mbe_soft_input s;
+    memset(&s, 0, sizeof(s));
+    unsigned cells[24] = {0};
+    const unsigned n = word_cells(code, e->difference, e->data_first, cells);
+    assert(n == ones(e->difference) && e->changed <= n);
+    uint32_t moved = 0;
+    for (unsigned i = 0; i < e->changed; ++i) {
+        moved |= 1u << cells[i];
+    }
+    s.received = e->seed ^ moved;
+    s.hard = e->seed;
+    for (int bit = 0; bit < code->width; ++bit) {
+        s.weights[bit] = (uint8_t)(((e->difference >> bit) & 1u) ? e->near : e->far);
+    }
+    spread_weight(&s, cells, e->changed, e->total, e->one);
+    return s;
+}
+
+/* The bound: the competitor's cost when `near` is below `far`. */
+static unsigned
+edge_bound(const struct edge_case* e) {
+    return (ones(e->difference) - e->changed) * e->near;
+}
+
+static void
+check_edges_of(const struct mbe_soft_code* code, struct edge_case* e) {
+    const unsigned d = code->min_distance;
+    /* Costing exactly the bound: a tie with the competitor, which the seed wins. */
+    e->total = edge_bound(e);
+    struct mbe_soft_input s = edge_input(code, e);
+    const uint32_t tie = check_book_search(&s, code);
+    if (e->changed < d) {
+        assert(tie == e->seed);
+    }
+    /* One more: the competitor costs less, so the search runs and returns it or a cheaper word. */
+    if (e->changed > 0u && e->changed < d && e->near < e->far) {
+        e->total = edge_bound(e) + 1u;
+        s = edge_input(code, e);
+        const uint32_t found = check_book_search(&s, code);
+        assert(found != e->seed);
+    }
+}
+
+static void
+check_edge_weights(const struct mbe_soft_code* code, struct edge_case* e) {
+    const unsigned d = code->min_distance;
+    /* Near cells light, the rest heavier; zero weights outside the changed cells; all weights equal. */
+    const unsigned light = next_random() % 21u;
+    const unsigned settings[4][2] = {
+        {light, light + 1u + (next_random() % 100u)},
+        {0u, 1u + (next_random() % 255u)},
+        {0u, 0u},
+        {light, light},
+    };
+    for (int k = 0; k < 4; ++k) {
+        e->near = settings[k][0];
+        e->far = settings[k][1];
+        check_edges_of(code, e);
+    }
+    /* Equal weights everywhere, the changed cells too: the seed wins when it changes no more cells than the
+     * competitor would. */
+    for (unsigned w = 0; w <= 255u; w += 255u) {
+        e->near = w;
+        e->far = w;
+        e->total = e->changed * w;
+        e->one = 0;
+        struct mbe_soft_input s = edge_input(code, e);
+        const uint32_t found = check_book_search(&s, code);
+        if (2u * e->changed <= d) {
+            assert(found == e->seed);
+        }
+    }
+    /* Zero weights inside the changed cells: the seed costs nothing. */
+    e->near = 1u + (next_random() % 255u);
+    e->far = e->near;
+    e->total = 0u;
+    struct mbe_soft_input s = edge_input(code, e);
+    const uint32_t free_seed = check_book_search(&s, code);
+    assert(free_seed == e->seed);
+}
+
+/* A hard decision that is not a code word (the Hamming books' data_mask covers parity cells): the seed shares its
+ * data bits but not its rank, and a competitor with fewer changed cells wins the tie. */
+static void
+check_hard_not_a_code_word(void) {
+    const int books[2] = {MBE_SOFT_BOOK_HAMMING1511, MBE_SOFT_BOOK_HAMMING1511_7100X4400};
+    for (int b = 0; b < 2; ++b) {
+        const struct mbe_soft_code* code = book(books[b]);
+        const uint32_t parity = code->data_mask & ~book_data_bits(code);
+        for (int trial = 0; trial < 8; ++trial) {
+            struct edge_case e;
+            memset(&e, 0, sizeof(e));
+            e.seed = code->words[next_random() % code->count];
+            e.difference = book_word_of_weight(code, code->min_distance);
+            e.changed = 2u;
+            e.far = 255u;
+            struct mbe_soft_input s = edge_input(code, &e);
+            unsigned bit = next_random() % 15u;
+            while (!((parity >> bit) & 1u)) {
+                bit = (bit + 1u) % 15u;
+            }
+            s.hard = e.seed ^ (1u << bit);
+            const uint32_t found = check_book_search(&s, code);
+            assert(found == (e.seed ^ e.difference));
+        }
+    }
+}
+
+static void
+check_edges_all_books(void) {
+    for (int b = 0; b < MBE_SOFT_BOOK_COUNT; ++b) {
+        const struct mbe_soft_code* code = book(b);
+        for (int trial = 0; trial < 6; ++trial) {
+            struct edge_case e;
+            memset(&e, 0, sizeof(e));
+            e.seed = code->words[next_random() % code->count];
+            e.difference = book_word_of_weight(code, code->min_distance);
+            e.data_first = trial & 1;
+            for (unsigned changed = 0; changed <= code->min_distance; ++changed) {
+                e.changed = changed;
+                e.one = (int)(next_random() & 1u);
+                check_edge_weights(code, &e);
+            }
+        }
+    }
+    check_hard_not_a_code_word();
+}
+
+/* A book that declares one more than its true distance shows where the early return is taken: there it returns the
+ * seed although a code word at the true distance costs less, which the full search would return. Taken at exactly
+ * the bound, with a changed cell of zero weight among the others and data cells changed, and not one above it. */
+static void
+check_early_return_taken(void) {
+    const int books[3] = {MBE_SOFT_BOOK_GOLAY2312, MBE_SOFT_BOOK_HAMMING1511, MBE_SOFT_BOOK_HAMMING1511_7100X4400};
+    for (int b = 0; b < 3; ++b) {
+        struct mbe_soft_code overstated = *book(books[b]);
+        const unsigned d = overstated.min_distance;
+        overstated.min_distance = d + 1u;
+        assert(overstated.min_distance <= MBE_SOFT_MAX_DISTANCE);
+        for (int trial = 0; trial < 8; ++trial) {
+            for (unsigned changed = 1; changed < d; ++changed) {
+                struct edge_case e;
+                memset(&e, 0, sizeof(e));
+                e.seed = overstated.words[next_random() % overstated.count];
+                e.difference = book_word_of_weight(&overstated, d);
+                e.changed = changed;
+                e.data_first = trial & 1;
+                e.one = 1;
+                e.near = 1u + (next_random() % 20u);
+                e.far = e.near + 1u + (next_random() % 60u);
+                /* The overstated bound: the d - changed near cells and one far cell. */
+                const unsigned bound = ((d - changed) * e.near) + e.far;
+                for (unsigned extra = 0; extra <= 1u; ++extra) {
+                    e.total = bound + extra;
+                    struct mbe_soft_input s = edge_input(&overstated, &e);
+                    if (changed > 1u) {
+                        /* None of the total on the first changed cell. */
+                        unsigned cells[24] = {0};
+                        (void)word_cells(&overstated, e.difference, e.data_first, cells);
+                        s.weights[cells[0]] = 0u;
+                        spread_weight(&s, cells + 1, changed - 1u, e.total, 0);
+                    }
+                    const uint32_t expected = book_reference(&s, &overstated);
+                    assert(expected != e.seed);
+                    const uint32_t actual = mbe_ecc_soft_search(&s, &overstated);
+                    assert(actual == (extra == 0u ? e.seed : expected));
+                }
+            }
+        }
+    }
+}
+
+static void
+test_seed_early_return(void) {
+    if (mbe_cpu_dispatch_enabled() && mbe_cpu_has_avx2()) {
+        const int isas[2] = {MBE_CPU_ISA_SSE2, MBE_CPU_ISA_AVX2};
+        for (int i = 0; i < 2; ++i) {
+            const int selected = mbe_cpu_select_isa(isas[i]);
+            assert(selected == 0);
+            (void)selected;
+            check_edges_all_books();
+            check_early_return_taken();
+        }
+        const int restored = mbe_cpu_select_isa(MBE_CPU_ISA_AUTO);
+        assert(restored == 0);
+        (void)restored;
+    } else {
+        check_edges_all_books();
+        check_early_return_taken();
+    }
+}
+
 int
 main(void) {
     init_reference();
@@ -2495,6 +2856,9 @@ main(void) {
     test_dstar_corrections_never_mute();
     test_verdict_weaker_cell_breaks_tie();
     test_verdict_complement_limit();
+    test_book_distances();
+    test_hamming_hard_decisions_are_code_words();
+    test_seed_early_return();
     puts("test_ambe_soft_decisions: OK");
     return 0;
 }
