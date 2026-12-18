@@ -611,8 +611,8 @@ def missing_packages():
 
 
 def vector_files(vectors, sets, material="development"):
-    """The .bit files `sets` read, each with the frames the run takes from it; the held-out recordings are
-    never among them."""
+    """The .bit files `sets` read from `material`, each with the frames the run takes from it; the held-out
+    recordings are among them only for the final material."""
     directories = {"dstar", "r33"} if {"links", "kinds"} & set(sets) else {"dstar"}
     needed = {}
     for set_ in sets:

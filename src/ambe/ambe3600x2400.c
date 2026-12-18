@@ -1181,7 +1181,8 @@ ambe2400_frame_untrusted(const mbe_process_result* result) {
  * the history's back here, as with three states, since a decode leaves the
  * amplitudes above its harmonic count as cur_mp held them, and commits them.
  * Returns whether the history is held; if not, the caller takes prev_mp's own
- * after the decode, which extends them above prev_mp's harmonic count.
+ * after the decode, if the frame is decoded (a decode extends them above
+ * prev_mp's harmonic count; a lost frame leaves them as they are).
  */
 static int
 ambe2400_take_held_amplitudes(mbe_parms* cur_mp, const mbe_parms* prev_mp, const mbe_parms* prev_mp_enhanced,
