@@ -2857,8 +2857,11 @@ test_book_distances(void) {
             const uint32_t w = code->words[i];
             assert((w & ~width_mask) == 0u);
             for (unsigned j = 0; j < code->index_bits; ++j) {
+                /* The index bit as a 32-bit value of its own: a shift used directly as an index is a 32-bit
+                 * shift widened to the index's 64 bits, which MSVC refuses (C4334). */
+                const uint32_t bit = 1u << j;
                 assert(((w >> code->data[j]) & 1u) == ((i >> j) & 1u));
-                assert(code->words[i ^ (1u << j)] == (w ^ code->words[1u << j]));
+                assert(code->words[i ^ bit] == (w ^ code->words[bit]));
             }
             if (i != 0u && ones(w) < least) {
                 least = ones(w);
