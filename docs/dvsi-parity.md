@@ -546,7 +546,7 @@ level sits about 0.1 dB under DVSI's with the corrected table when the frames' o
 On DVSI's channel-error vectors, which hold 1.1, 2.2, 4.9 and 10.6% bit errors, DVSI's decoder mutes
 D-STAR at 10.6% and not at 4.9% or below. Its rule, measured on a unit (#155, below) and fitted at a
 level of about 342, mutes hard-decision speech from about 7% bit errors in steady noise: the library
-at that level silenced 5.9% of the speech frames at 7.1% bit errors and 90.5% at 8.8% on a simulated
+at that level silenced 5.0% of the speech frames at 7.0% bit errors and 90.6% at 8.8% on a simulated
 hard-decision channel ([December 2026: damaged frames with soft
 decisions](#december-2026-damaged-frames-with-soft-decisions), "D-STAR's hard-decision mute"). With
 hard decisions this library mutes a frame while an error level is above 510 (since December 2026; 342,
@@ -9115,7 +9115,7 @@ point under either decoder; that is not this change's to correct.
 | P25 under channel errors | 7.6-7.8 (error counts, repeats, mute) and eqs 111-116; a Golay (23,12) vector corrects up to three bit errors | in its output on the vectors read, with hard decisions: a frame holding a Golay vector with exactly two bit errors is often not played as its sent bits, and the output then recovers over several frames (the figures, each with its selection, are in the linked section); what its Golay decoding returns there was not observed | specification, without eq 116's scaling ([Amplitude limit](#amplitude-limit)) and with a Golay vector's errors counted on its twelve data bits, not on the whole word ([Rate 33: error counts and repeats](#rate-33-error-counts-and-repeats)): with hard decisions every pattern of up to three errors in a Golay vector is corrected ([December 2026: P25 under channel errors](#december-2026-p25-under-channel-errors)) |
 | Soft-decision mute (rate 33; D-STAR, which no TIA text covers) | 5.7: mute above an error rate of 0.096 (rate 33); nothing on soft decisions | its own count, every bit its search flips counted 1, muting rate 33 above an error rate of about 0.112 and D-STAR above a level of about 0.1001 (a fit to its output) | rate 33: 5.7's 0.096 on counts weighted by confidence; D-STAR: no mute of soft decisions on its level ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions)) |
 | A damaged soft-decision frame (rate 33; D-STAR) | 5.6, eq 57-58: a repeat on C0's error count (rate 33) | rate 33: a repeat when the received values' distance from the decoded words, 2 q0 + q1, is over about 7.56 full contradictions on a fixed scale; D-STAR: no repeat on its words with soft decisions | both codecs: a lost frame when a distance of the same form, in the frame's own scale, is over 8.25 full contradictions (`MBE_PROCESS_FLAG_SOFT_REJECTED`); rate 33 keeps `eps_0 >= 4` beside it ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions)) |
-| D-STAR after a frame it plays as lost (no TIA text covers D-STAR) | none | the next frame predicts from the damaged frame's own decode | from the last good frame, the damaged frame not decoded: on DVSI's hard-decision files no gain by the library's own measure and up to 1.03 dB further from DVSI's decode (`dam_e5_hd` 0.955 → 1.236 dB, `dam_e10_hd` 2.703 → 3.731 dB on the frames both play); on a simulated link in fading with soft decisions PESQ +0.068 and +0.103 at 1.7 and 3.4% bit errors ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions)) |
+| D-STAR after a frame it plays as lost (no TIA text covers D-STAR) | none | the next frame predicts from the damaged frame's own decode | from the last good frame, the damaged frame not decoded: on DVSI's hard-decision files no gain by the library's own measure and up to 1.03 dB further from DVSI's decode (`dam_e5_hd` 0.955 → 1.236 dB, `dam_e10_hd` 2.703 → 3.731 dB on the frames both play); on a simulated link in fading with soft decisions PESQ +0.111 and +0.078 at 1.7 and 3.4% bit errors ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions)) |
 | D-STAR hard-decision mute (no TIA text covers it) | none | an error level of the corrected bits, C1's parity bit (`fr[2][10]`) among them, above about 342 | the level of the corrected bits without C1's parity bit, above 510 ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions), [D-STAR muting under channel errors](#d-star-muting-under-channel-errors)) |
 | Unvoiced synthesis (P25, and rate 33, whose synthesis TIA-102.BABA-1 takes from TIA-102.BABA) | eq 117-126: the 11.2 noise generator, one 256-sample window per frame | a 16-bit generator, `x <- 173 x + 13849`, and 10 ms subframes under a square-root triangular window | DVSI ([Unvoiced synthesis](#unvoiced-synthesis)) |
 | Voiced synthesis (P25, rate 33) | eq 127-141: a frame in one piece; harmonics 1-7 at steady pitch interpolate linearly, the others crossfade with `wS`; the phase advances by `l 80 (w0(-1) + w0(0))` per frame, through unvoiced frames too | two 10 ms subframes around a mid-frame model, linear crossfades, a train of pitch pulses that starts afresh after an unvoiced subframe, harmonic phases regenerated from the decoded log2 amplitudes | DVSI ([Synthesis in subframes](#synthesis-in-subframes), [Phase regeneration](#phase-regeneration)) |
@@ -9220,7 +9220,7 @@ than in DVSI's at every rate measured.
     library's own measure and moves the decode away from DVSI's: `dam_e5_hd` 3.057 → 3.035 dB from its
     own clean decode, 0.955 → 1.236 dB from DVSI's; `dam_e10_hd`, on the 72 loud frames both decoders
     play, 7.219 → 7.277 dB from its own clean decode, 2.703 → 3.731 dB from DVSI's. Its gain is in
-    fading with soft decisions (PESQ +0.068 and +0.103 on a simulated D-STAR link at 1.7 and 3.4% bit
+    fading with soft decisions (PESQ +0.111 and +0.078 on a simulated D-STAR link at 1.7 and 3.4% bit
     errors).
 - Rate-33 V/UV rows 1 and 3: as measured for 2.6.7, DVSI's decoder plays some of their columns
   between voiced and unvoiced; no reading tried resolves them, and the library plays Annex B's
@@ -15922,7 +15922,8 @@ the flags and the verdict are the soft decoder's own (it never sets
 cell, which the hard decoder loses).
 
 Figures said below to be measured before the change come from a scratch build of the same rule (an
-environment switch, outside the repository). On the simulated links below, the committed decoder with
+environment switch, outside the repository). On the simulated links below (D-STAR's bits then in the
+order of DVSI's file bytes; both builds decoded the same received frames), the committed decoder with
 the parity cells and the verdict gave the same scores as that build on 1,728 streams (every count
 equal, STOI and PESQ equal); with the prediction after a lost frame added, on 1,860 streams, every count
 was equal and STOI or PESQ differed by at most 1e-6 on 227 D-STAR streams, because the library does not
@@ -15960,7 +15961,11 @@ The form is the distance DVSI's rate-33 decoder repeats on. With DVSI's values, 
 R = 15, its q is A / 4, and its limit of 1,693 to 1,711 on 2 q0 + q1 is 2 A0 + A1 over 30.1 to
 30.4 R^2: 7.52 to 7.60 full contradictions (a changed cell at full confidence adds 4 R^2), 7.56 at the
 middle. DVSI takes it on a fixed scale; the library takes it in the frame's own, R the 12th largest
-confidence, so that the same frame at a quarter of the confidence is judged alike. Taken on the
+confidence, so that the same frame at a quarter of the confidence is judged alike, when every
+confidence scales exactly. A scale that rounds can move a verdict: a D-STAR frame with C0 data 0x120,
+C0 cells 1 to 3 and `fr[1][0]` and `fr[1][1]` flipped, every confidence 252 but 74 at `fr[0][10]`,
+plays, and with every confidence divided by four and rounded down (63 and 18) is lost, its decoded
+words the same. Taken on the
 library's words, DVSI's limit on its fixed scale repeats all 1,275 frames of the 4.9% file when every
 value is scaled to a quarter, and the largest confidence as the unit lets one strong cell among weak
 ones repeat a good frame; the 12th largest does neither. Twelve, because a word of twelve data bits
@@ -15972,11 +15977,13 @@ The limit, 33 R^2 (8.25 full contradictions, C0's counted twice): measured befor
 scratch build of the same rule, over the simulated links below, limits of 7.56, 8.06, 8.25 and 8.5
 raised the mean PESQ by 0.246, 0.245, 0.236 and 0.217 (the mean over the ten groups of each link's
 steady conditions with at least 1% bit errors and its fading ones), and none left the mean of any of
-the 40 conditions below the library's before. 8.25 keeps clear of 8.0: with equal confidences, three
-changed cells in C0 and two in C1 sum to exactly 32 R^2, and at 8.0 one kept cell a step lower than
-the rest loses such a frame, which is mostly right. On the frames of the receiver measurements below
-with every confidence set alike, both words were right in 82% of the 603 D-STAR frames whose decode
-changed 3 + 2 cells and in 87% of the 754 such rate-33 frames.
+the 40 conditions below the library's before. Those runs sent D-STAR's bits in the order of DVSI's
+file bytes, not in their order on the air, so their D-STAR figures place bursts and fades on other
+neighbours than a D-STAR receiver sees; their rate-33 links are as the tool's. 8.25 keeps clear of
+8.0: with equal confidences, three changed cells in C0 and two in C1 sum to exactly 32 R^2, and at 8.0
+one kept cell a step lower than the rest loses such a frame, which is mostly right. On the frames of
+the receiver measurements below with every confidence set alike, both words were right in 82% of the
+603 D-STAR frames whose decode changed 3 + 2 cells and in 87% of the 754 such rate-33 frames.
 
 A lost frame carries `MBE_PROCESS_FLAG_SOFT_REJECTED` (0x0800). D-STAR's data functions play it as
 they play an uncorrectable C0 word (`ERASURE` and `REPEAT`, `TONE` when its b0 is 126 or more, `MUTE`
@@ -16038,20 +16045,20 @@ Rate 33 is the model. After the isolated lost frames of DVSI's rate-33 hard-deci
 (22 of them), two frames on DVSI's decode lies 4.28 dB in level and 4.84 dB in spectrum from its own
 clean decode, the library's 0.61 and 2.78 dB: DVSI's rate-33 decoder seems to predict from the damaged
 frame too (measured before the change). What the prediction is worth was measured on the simulated
-D-STAR link below (soft decisions, twelve recordings): the library with everything of this change but
-the prediction against the finished one, on the same received frames, the mean change of
-PESQ and STOI and the recordings better and worse in PESQ by more than 0.002:
+D-STAR link below (soft decisions, twelve recordings, the bits in air order): the library with
+everything of this change but the prediction against the finished one, on the same received frames,
+the mean change of PESQ and STOI and the recordings better and worse in PESQ by more than 0.002:
 
 | Condition | Bit errors | PESQ | STOI | Recordings better / worse |
 |---|---|---|---|---|
-| steady 8 dB | 1.1% | 0.000 | 0.0000 | 0 / 0 (all twelve decodes identical) |
-| steady 7 dB | 2.1% | 0.000 | 0.0000 | 1 / 0 (seven decodes identical) |
-| steady 6 dB | 3.7% | +0.011 | +0.0003 | 7 / 1 |
-| steady 5 dB | 5.9% | +0.025 | +0.0029 | 10 / 2 |
-| fading 22 dB | 0.5% | +0.022 | +0.0011 | 10 / 0 |
-| fading 19 dB | 0.9% | +0.024 | +0.0023 | 10 / 2 |
-| fading 16 dB | 1.7% | +0.068 | +0.0063 | 12 / 0 |
-| fading 13 dB | 3.4% | +0.103 | +0.0113 | 12 / 0 |
+| steady 8 dB | 1.0% | 0.000 | 0.0000 | 0 / 0 (all twelve decodes identical) |
+| steady 7 dB | 2.1% | 0.000 | 0.0000 | 0 / 0 (ten decodes identical) |
+| steady 6 dB | 3.7% | +0.013 | +0.0011 | 8 / 1 |
+| steady 5 dB | 5.9% | +0.034 | +0.0033 | 12 / 0 |
+| fading 22 dB | 0.5% | +0.032 | +0.0014 | 10 / 2 |
+| fading 19 dB | 0.9% | +0.049 | +0.0026 | 9 / 2 |
+| fading 16 dB | 1.7% | +0.111 | +0.0074 | 12 / 0 |
+| fading 13 dB | 3.4% | +0.078 | +0.0107 | 12 / 0 |
 
 All 384 rate-33 decodes of the run's links are identical between the two: the change is D-STAR's
 alone. On DVSI's hard-decision D-STAR files the prediction buys nothing measurable by the library's
@@ -16069,9 +16076,9 @@ That is the price: up to 1.03 dB from DVSI's decode on its hard-decision files f
 against the gain in fading with soft decisions above.
 
 *D-STAR's hard-decision mute.* D-STAR mutes hard-decision input while its error level (0.99 of the
-last level plus the frame's corrected bits, parity bits included; [D-STAR muting under channel
-errors](#d-star-muting-under-channel-errors)) is above a limit. The limit was the chip's, about 342
-(about 7% bit errors), given to the library by
+last level plus the frame's corrected bits, parity bits included but for C1's overall parity bit;
+[D-STAR muting under channel errors](#d-star-muting-under-channel-errors)) is above a limit. The limit
+was the chip's, about 342 (about 7% bit errors), given to the library by
 [#163](https://github.com/arancormonk/mbelib-neo/issues/163) from #155's measurements. No standard
 asks for a D-STAR mute, and the chip's limit silences speech that the decoder still renders
 intelligibly. It is now 510, about 12% bit errors: a constant 5 corrected bits a frame never mute, and
@@ -16079,32 +16086,36 @@ intelligibly. It is now 510, about 12% bit errors: a constant 5 corrected bits a
 by at least 0.1). Soft-decision input does not mute on the level, and rate 33 keeps TIA-102.BABA-1
 5.7's mute ("The Half-Rate decoder is required to mute" above an error rate of 0.096). The link gate
 tool's hard-decision set (twelve recordings, antipodal bits in Gaussian noise, steady or divided by a
-10 Hz Rayleigh envelope floored at 0.05; [Damaged frames over simulated radio
-links](testing.md#damaged-frames-over-simulated-radio-links)), the library before this change (342,
-its prediction from damaged frames included) against the finished one (510): STOI, loud wrong frames
-(frames at least 10 dB louder than the clean decode and within 10 dB of its speech level or over it),
-speech frames silenced, all means over the twelve recordings, and the longest run of loud wrong frames
-in any recording:
+10 Hz Rayleigh envelope floored at 0.05 running along the bits in air order; [Damaged frames over
+simulated radio links](testing.md#damaged-frames-over-simulated-radio-links)), the library before this
+change (342, its prediction from damaged frames included) against the finished one (510): STOI, loud
+wrong frames (frames at least 10 dB louder than the clean decode and within 10 dB of its speech level
+or over it), speech frames silenced, all means over the twelve recordings, and the longest run of loud
+wrong frames in any recording:
 
 | Condition | Bit errors | 342: STOI / loud / silenced / run | 510: STOI / loud / silenced / run |
 |---|---|---|---|
-| steady | 7.1% | 0.804 / 0.7% / 5.9% / 8 | 0.852 / 0.7% / 0.0% / 8 |
-| steady | 8.8% | 0.401 / 0.2% / 90.5% / 3 | 0.777 / 1.9% / 0.0% / 11 |
-| steady | 10.6% | 0.383 / 0.2% / 93.0% / 4 | 0.692 / 3.1% / 0.0% / 9 |
-| steady | 11.4% | 0.380 / 0.3% / 93.4% / 7 | 0.643 / 3.7% / 0.4% / 10 |
-| steady | 12.2% | 0.380 / 0.3% / 93.8% / 9 | 0.549 / 4.1% / 13.3% / 12 |
-| steady | 13.3% | 0.376 / 0.4% / 94.1% / 8 | 0.387 / 1.7% / 73.7% / 7 |
-| fading | 5.1% | 0.826 / 1.8% / 0.0% / 6 | 0.833 / 1.8% / 0.0% / 6 |
-| fading | 7.8% | 0.725 / 3.1% / 0.2% / 12 | 0.732 / 3.2% / 0.0% / 14 |
-| fading | 9.6% | 0.629 / 3.5% / 10.4% / 10 | 0.684 / 3.9% / 0.0% / 9 |
-| fading | 11.7% | 0.392 / 1.3% / 73.6% / 8 | 0.618 / 5.8% / 0.1% / 11 |
-| fading | 14.2% | 0.381 / 0.6% / 90.2% / 7 | 0.554 / 7.3% / 0.1% / 13 |
+| steady | 7.0% | 0.815 / 0.8% / 5.0% / 8 | 0.856 / 0.7% / 0.0% / 6 |
+| steady | 8.8% | 0.400 / 0.2% / 90.6% / 5 | 0.772 / 1.6% / 0.0% / 5 |
+| steady | 10.6% | 0.387 / 0.2% / 93.0% / 5 | 0.681 / 3.3% / 0.0% / 7 |
+| steady | 11.4% | 0.386 / 0.3% / 93.3% / 5 | 0.640 / 4.0% / 0.1% / 8 |
+| steady | 12.2% | 0.379 / 0.4% / 93.7% / 10 | 0.567 / 4.3% / 8.6% / 12 |
+| steady | 13.3% | 0.375 / 0.2% / 94.1% / 10 | 0.387 / 1.4% / 73.1% / 10 |
+| fading | 5.1% | 0.817 / 1.9% / 0.0% / 6 | 0.827 / 1.8% / 0.0% / 8 |
+| fading | 7.8% | 0.718 / 3.2% / 0.1% / 7 | 0.726 / 3.0% / 0.0% / 7 |
+| fading | 9.6% | 0.628 / 3.8% / 9.7% / 10 | 0.678 / 4.0% / 0.0% / 10 |
+| fading | 11.7% | 0.405 / 1.3% / 72.7% / 6 | 0.624 / 5.6% / 0.1% / 8 |
+| fading | 14.2% | 0.379 / 0.6% / 90.5% / 7 | 0.544 / 7.3% / 0.1% / 13 |
 
-PESQ is not read here: where either decode is mostly muted it is no measure. The price is the loud
-wrong frames: where 342 had muted, 510 plays them, 3.1 to 4.1% of the frames from 10.6 to 12.2% bit
-errors in steady noise (4% of the frames is two a second) and 5.8 and 7.3% at 11.7 and 14.2% in
-fading; the longest run of them grows from 7 frames to 13 at 14.2% in fading and from 3 to 11 at 8.8%
-in steady noise, and the longest at 510, 14 frames, is at 7.8% in fading (12 at 342). When the signal
+PESQ is not read here: where either decode is mostly muted it is no measure. The tool's own table of
+these figures, which its limits hold the candidate to, was declared from measurements with the bits in
+the order of DVSI's file bytes; in air order ten of its eleven conditions stay within the declared
+tolerances, and the eleventh, steady noise at 12.2%, lies at the mute level, where the share of speech
+frames silenced follows which frames the noise falls on: 13.3% in file order, 8.6% in air order, and
+the tool's table holds 9 since. The price is the loud wrong frames: where 342 had muted, 510 plays
+them, 3.3 to 4.3% of the frames from 10.6 to 12.2% bit errors in steady noise (4% of the frames is two
+a second) and 5.6 and 7.3% at 11.7 and 14.2% in fading; the longest run of them grows from 7 frames to
+13 at 14.2% in fading, the longest at 510, where it was 10 at most at 342. When the signal
 goes altogether the higher limit plays more noise before it closes and opens again sooner. Measured
 before the change with a scratch build of the same rule, on `dam`: 50 clean frames, 30 s of random
 bits, 100 clean frames, three seeds:
@@ -16120,8 +16131,9 @@ At either limit the first frame muted comes 0.3 to 0.4 s into the noise. 510 fav
 **What was measured for the listener.** The measures: STOI and extended STOI (0 to 1) and narrow-band
 PESQ (as in [Method](#method)) of each decode against the library's decode of the clean bits, paired
 and undithered; loud wrong frames, the share of 20 ms frames 10 dB or more over the reference's frame
-and within 10 dB of its speech level or over it; for information, the frames played with a wrong C0
-word and the frames with both words right that are repeated. Their limits: none says which a listener
+and within 10 dB of its speech level or over it; for information, the frames played (neither repeated,
+flagged uncorrectable nor muted) with a wrong C0 word, and the frames with both words right that are
+lost (repeated or flagged uncorrectable). Their limits: none says which a listener
 prefers, more noise or more silence; PESQ of a decode that is mostly muted is not a measure (with a
 dither of 1e-3 it moved from 1.2 to 2.5), so it is not read there; and the twelve recordings are about
 nine independent texts (`dam`, `dam20` and `damcar` are one speech at other levels and in car noise,
@@ -16132,22 +16144,28 @@ links](testing.md#damaged-frames-over-simulated-radio-links)): DVSI's clean enco
 tv-rc recordings, 28,767 frames, sent as radio signals: GMSK for D-STAR; for rate 33 four-level FSK at
 2,400 and 4,800 symbols/s with both bits of a symbol given the smaller of their two confidences
 ("shared"), the 4,800 link again with a confidence for each bit ("separate"), and differential QPSK at
-6,000 symbols/s. Simulated: noise and Rayleigh fading at 10 Hz Doppler on the radio signal, frames in
-bursts at their pace on the air, a limiter-discriminator or phase detector, dsd-neo's formulas for the
-confidences. Not simulated: loss of synchronisation, interleaving beyond the frame's own, timing and
-frequency errors, other Doppler rates. The library before this change against the finished one on the
-same received frames, the mean over the twelve recordings:
+6,000 symbols/s. D-STAR's bits go in their order on the air, each of the nine DV data bytes least
+significant bit first; rate 33's in the order of the vocoder's channel bytes, which is no air
+interface's interleaving (each interleaves the 72 bits its own way). Simulated: noise and Rayleigh
+fading at 10 Hz Doppler on the radio signal, frames in bursts at their pace on the air, a
+limiter-discriminator or phase detector, dsd-neo's formulas for the confidences. Not simulated: loss of
+synchronisation, interleaving beyond the frame's own, timing and frequency errors, other Doppler rates.
+The links that send three or four frames a burst score whole bursts (28,748 of the 28,767 frames on the
+four-frame links, 28,761 on the three-frame one). The library before this change against the finished
+one on the same received frames, the mean over the twelve recordings (a second run of the same
+libraries, in other build trees and with another number of workers, gave the same 29,496 values to
+the last digit):
 
-| Link | Condition | Bit errors | STOI | PESQ | Loud wrong frames | Wrong C0 played | Right frames repeated |
+| Link | Condition | Bit errors | STOI | PESQ | Loud wrong frames | Wrong C0 played | Right frames lost |
 |---|---|---|---|---|---|---|---|
-| D-STAR, GMSK | steady 8 dB | 1.1% | 0.990 → 0.990 | 4.13 → 4.13 | 0.0 → 0.0% | 0.0 → 0.0% | 0.0 → 0.0% |
-|  | steady 7 dB | 2.1% | 0.981 → 0.981 | 3.89 → 3.93 | 0.0 → 0.0% | 0.0 → 0.0% | 0.3 → 0.0% |
-|  | steady 6 dB | 3.7% | 0.956 → 0.965 | 3.47 → 3.65 | 0.1 → 0.0% | 0.3 → 0.0% | 1.3 → 0.1% |
-|  | steady 5 dB | 5.9% | 0.905 → 0.929 | 2.69 → 3.05 | 0.4 → 0.1% | 1.4 → 0.3% | 3.6 → 0.5% |
-|  | fading 22 dB | 0.5% | 0.985 → 0.992 | 4.06 → 4.21 | 0.1 → 0.0% | 0.3 → 0.1% | 0.1 → 0.1% |
-|  | fading 19 dB | 0.9% | 0.971 → 0.980 | 3.69 → 3.89 | 0.2 → 0.1% | 0.8 → 0.2% | 0.3 → 0.2% |
-|  | fading 16 dB | 1.7% | 0.930 → 0.955 | 3.03 → 3.42 | 0.6 → 0.3% | 2.1 → 0.6% | 0.4 → 0.5% |
-|  | fading 13 dB | 3.4% | 0.876 → 0.911 | 2.31 → 2.73 | 1.0 → 0.6% | 4.1 → 1.1% | 0.7 → 0.5% |
+| D-STAR, GMSK | steady 8 dB | 1.0% | 0.990 → 0.990 | 4.18 → 4.19 | 0.0 → 0.0% | 0.0 → 0.0% | 0.0 → 0.0% |
+|  | steady 7 dB | 2.1% | 0.979 → 0.980 | 3.91 → 3.94 | 0.0 → 0.0% | 0.0 → 0.0% | 0.3 → 0.0% |
+|  | steady 6 dB | 3.7% | 0.955 → 0.964 | 3.45 → 3.62 | 0.1 → 0.0% | 0.2 → 0.1% | 1.4 → 0.1% |
+|  | steady 5 dB | 5.9% | 0.897 → 0.928 | 2.65 → 3.08 | 0.5 → 0.1% | 1.4 → 0.2% | 3.8 → 0.5% |
+|  | fading 22 dB | 0.5% | 0.985 → 0.989 | 4.00 → 4.13 | 0.1 → 0.0% | 0.4 → 0.1% | 0.1 → 0.2% |
+|  | fading 19 dB | 0.9% | 0.967 → 0.977 | 3.59 → 3.84 | 0.3 → 0.1% | 0.9 → 0.2% | 0.3 → 0.3% |
+|  | fading 16 dB | 1.7% | 0.938 → 0.956 | 3.01 → 3.43 | 0.6 → 0.3% | 2.0 → 0.5% | 0.4 → 0.4% |
+|  | fading 13 dB | 3.4% | 0.871 → 0.909 | 2.28 → 2.73 | 1.3 → 0.7% | 4.2 → 1.1% | 0.8 → 0.7% |
 | FSK 2,400, shared | steady 7 dB | 1.0% | 0.990 → 0.991 | 4.10 → 4.15 | 0.0 → 0.0% | 0.1 → 0.0% | 0.0 → 0.0% |
 |  | steady 6 dB | 2.2% | 0.972 → 0.977 | 3.68 → 3.82 | 0.1 → 0.0% | 0.6 → 0.1% | 0.0 → 0.2% |
 |  | steady 5 dB | 4.3% | 0.918 → 0.940 | 2.80 → 3.16 | 0.2 → 0.1% | 3.2 → 0.4% | 0.0 → 1.0% |
@@ -16185,38 +16203,40 @@ All 893 limit rows the tool declares for the claim `gain` pass. No condition's m
 STOI or PESQ falls below the library's before; the worst single recording loses 0.0031 of STOI, 0.0039
 of extended STOI and 0.065 of PESQ (`dam` each time, in FSK 4,800 conditions with little damage); in
 each of the 20 fading conditions 11 or 12 of the 12 recordings score better in PESQ (by more than
-0.002); and over the 40 conditions each recording gains 0.198 to 0.295 of PESQ on average. Loud wrong
+0.002); and over the 40 conditions each recording gains 0.210 to 0.295 of PESQ on average. Loud wrong
 frames rise by at most 0.0105 points in a condition's mean and by 0.47 points for one recording
 (`dam`, FSK 4,800 shared at 4 dB: 0.94 to 1.42%); the longest run of them is 7 frames before and
-after. The other price is at rate 33: frames with both words right that the verdict repeats, none
+after. The other price is at rate 33: frames with both words right that the verdict loses, none
 before and up to 3.4% of the frames after (FSK 4,800 shared at 4 dB, 8.2% bit errors; 2.6% on FSK
 2,400 shared at 7.1%, 1.8% on FSK 4,800 separate at 8.1%, 0.7% on DQPSK at 7.2%; 0.4% or less in every
-fading condition). D-STAR's share is at most 0.5% after, where its check of C0's hard decisions
-repeated up to 3.6% before.
+fading condition). D-STAR's share is at most 0.7% after, where its check of C0's hard decisions lost
+up to 3.8% before.
 
 *Other kinds of confidence.* The same tool edits the confidences of four of the links at two steady
-and two fading conditions, six recordings, into 13 other kinds before decoding. Change of PESQ / STOI,
+and two fading conditions, six recordings, into 13 other kinds before decoding (the stretches that are
+missing or faded are consecutive bits in the order sent; 43 bits last 8.96 ms on the D-STAR link and
+3.58 ms at 6,000 symbols/s). Change of PESQ / STOI,
 the mean of the four conditions:
 
 | Confidences | D-STAR, GMSK | FSK 2,400, shared | FSK 4,800, separate | DQPSK 6,000 |
 |---|---|---|---|---|
-| all equal | +0.206 / +0.0148 | +0.110 / +0.0048 | +0.099 / +0.0049 | +0.088 / +0.0047 |
-| all equal, one cell a step lower | +0.205 / +0.0149 | +0.110 / +0.0048 | +0.099 / +0.0049 | +0.088 / +0.0047 |
-| two levels, 64 and 255 | +0.311 / +0.0208 | +0.258 / +0.0165 | +0.182 / +0.0108 | +0.181 / +0.0137 |
-| four levels, multiples of 85 | +0.127 / +0.0100 | +0.099 / +0.0074 | +0.140 / +0.0086 | +0.058 / +0.0044 |
-| a quarter of the scale | +0.308 / +0.0212 | +0.297 / +0.0223 | +0.227 / +0.0133 | +0.179 / +0.0144 |
-| erasure marks, 0 or 255, split at 128 | -0.019 / +0.0014 | +0.059 / +0.0043 | +0.034 / +0.0024 | +0.024 / +0.0025 |
-| the same, split at 180 | -0.005 / +0.0024 | +0.269 / +0.0220 | +0.017 / +0.0016 | +0.115 / +0.0084 |
-| the same, split at 200 | +0.016 / +0.0049 | +0.376 / +0.0327 | +0.021 / +0.0024 | +0.161 / +0.0121 |
-| parity cells without confidence, random bits, in a third of the frames | +0.301 / +0.0321 | +0.141 / +0.0129 | +0.075 / +0.0051 | +0.083 / +0.0086 |
-| 5 ms of a third of the frames missing | +0.252 / +0.0317 | +0.149 / +0.0152 | +0.088 / +0.0065 | +0.103 / +0.0109 |
-| 8 ms missing | +0.194 / +0.0331 | +0.135 / +0.0089 | +0.120 / +0.0055 | +0.113 / +0.0085 |
-| 12 ms missing | +0.395 / +0.1221 | +0.434 / +0.1033 | +0.415 / +0.1008 | +0.418 / +0.1042 |
-| 12 ms faded to confidences of 1 to 5 | +0.409 / +0.1294 | +0.446 / +0.1066 | +0.443 / +0.1066 | +0.447 / +0.1111 |
+| all equal | +0.219 / +0.0145 | +0.110 / +0.0048 | +0.099 / +0.0049 | +0.088 / +0.0047 |
+| all equal, one cell a step lower | +0.220 / +0.0143 | +0.110 / +0.0048 | +0.099 / +0.0049 | +0.088 / +0.0047 |
+| two levels, 64 and 255 | +0.329 / +0.0210 | +0.258 / +0.0165 | +0.182 / +0.0108 | +0.181 / +0.0137 |
+| four levels, multiples of 85 | +0.118 / +0.0092 | +0.099 / +0.0074 | +0.140 / +0.0086 | +0.058 / +0.0044 |
+| a quarter of the scale | +0.291 / +0.0193 | +0.297 / +0.0223 | +0.227 / +0.0133 | +0.179 / +0.0144 |
+| erasure marks, 0 or 255, split at 128 | +0.024 / +0.0030 | +0.059 / +0.0043 | +0.034 / +0.0024 | +0.024 / +0.0025 |
+| the same, split at 180 | +0.001 / +0.0021 | +0.269 / +0.0220 | +0.017 / +0.0016 | +0.115 / +0.0084 |
+| the same, split at 200 | +0.016 / +0.0036 | +0.376 / +0.0327 | +0.021 / +0.0024 | +0.161 / +0.0121 |
+| parity cells without confidence, random bits, in a third of the frames | +0.275 / +0.0282 | +0.141 / +0.0129 | +0.075 / +0.0051 | +0.083 / +0.0086 |
+| 18 of the 72 bits missing, in a third of the frames | +0.277 / +0.0308 | +0.149 / +0.0152 | +0.088 / +0.0065 | +0.103 / +0.0109 |
+| 29 bits missing | +0.251 / +0.0456 | +0.135 / +0.0089 | +0.120 / +0.0055 | +0.113 / +0.0085 |
+| 43 bits missing | +0.382 / +0.1177 | +0.434 / +0.1033 | +0.415 / +0.1008 | +0.418 / +0.1042 |
+| 43 bits faded to confidences of 1 to 5 | +0.413 / +0.1226 | +0.446 / +0.1066 | +0.443 / +0.1066 | +0.447 / +0.1111 |
 
-No kind's mean falls by more than 0.019 of PESQ (D-STAR, erasure marks split at 128) and none by STOI.
-The worst single condition falls 0.153 of PESQ (D-STAR, marks split at 128, fading at 13 dB) and 0.015
-of STOI (D-STAR, marks split at 180, fading at 13 dB): see "Known limits".
+No kind's mean falls, by PESQ or by STOI (the least, D-STAR's erasure marks split at 180, +0.001 of
+PESQ). The worst single condition falls 0.195 of PESQ and 0.014 of STOI (D-STAR, marks split at 180,
+fading at 13 dB): see "Known limits".
 
 *DVSI's own damaged files.* Each decoder against its own decode of the clean bits, on the scoreboard
 (its distance `own_clean_lsd_db` over the loud frames, and the share of loud frames over 3 and over 6
@@ -16324,7 +16344,8 @@ kinds). Silent: a frame peak of 2 or less; loud: within 10 dB of `dam`'s speech 
 **Known limits.**
 
 - *Erasure marks* (confidences of 0 or 255 only): D-STAR is level with before, not better (the means
-  above: -0.019 to +0.016 of PESQ; one condition down by 0.153 of PESQ and another by 0.015 of STOI).
+  above: +0.001 to +0.024 of PESQ; one condition, marks split at 180 in fading at 13 dB, down by 0.195
+  of PESQ and 0.014 of STOI).
   Before the change such frames were judged by C0's hard decisions, which the verdict replaces.
 - *Erased cells that cover a wrong word.* Where the cells without confidence cover every cell in which
   another code word differs from what was received, the search may take that word at no cost, no
@@ -16341,18 +16362,34 @@ kinds). Silent: a frame peak of 2 or less; loud: within 10 dB of `dam`'s speech 
 - *Four changed C0 cells with C1 clean*, all confidences equal. 2 k0 + k1 is 8, not over 8, so the
   verdict plays such a frame; rate 33 at full confidence repeats it on its own C0 count of 4
   (TIA-102.BABA-1 5.6), D-STAR plays it, and so does rate 33 at a lower confidence, where that count
-  is under 4. Of the 10,626 patterns of four C0 cells, 8,820 are lost (C1 descrambled with a wrong
-  word's sequence changes), 1,771 decode the word sent (three errors and the parity cell, which
-  D-STAR's decoder used to drop), and 35 play a wrong word: two C0 data values that differ in the top
-  data bit seed C1's sequences 0x8000 apart, the recurrence keeps them so (its multiplier, 173, is
-  odd), so the two sequences are complements, and the complement of a Golay code word is a code word;
-  a C0 word miscorrected through the top data bit leaves C1 clean, its data inverted. For 482 of the
-  4,096 C0 data values (0x015 among them) one more pair does the same, 35 more patterns, for some of
-  them over C1's 23 cells only, where D-STAR's parity cell rejects them. A caller hears such a frame
-  as one frame with a wrong pitch and voicing. With equal confidences at bit error rate p it comes
-  with about 35, for some C0 data values 70, times p^4 (1 - p)^44 of D-STAR's frames (rate 33, where
-  it plays them: (1 - p)^43); at 35, one frame in about 44,000 at 5%, some 15 minutes of speech.
-  `tests/test_ambe_soft_decisions.c` pins it.
+  is under 4. Of the 10,626 patterns of four C0 cells, 1,771 decode the word sent for every C0 data
+  value (three errors and the parity cell, which D-STAR's decoder used to drop) and most of the rest
+  are lost (C1 descrambled with a wrong word's sequence changes), but some decode to a wrong C0 word
+  with C1 clean and play. Two C0 data values that differ in the top data bit seed C1's sequences
+  0x8000 apart, the recurrence keeps them so (its multiplier, 173, is odd), so the two sequences are
+  complements, and the complement of a Golay code word is a code word: a C0 word miscorrected through
+  the top data bit leaves C1 clean, its data inverted. For some data values one or two further C0
+  words have sequences that differ from the sent word's by a code word of C1's code and do the same.
+  Each such word is the hard decision for 35 patterns. Over all 4,096 C0 data values, with one
+  confidence in every cell and C1 clean, the patterns decoded to a wrong C0 word without the flag are
+  35 at 3,868 data values, 70 at 220 and 105 at 8 in D-STAR (0x175 among the eight), and 35 at 3,614,
+  70 at 448 and 105 at 34 at rate 33 (0x04e among them), whose 23-cell C1 has no parity cell to veto
+  with; in all, D-STAR plays a wrong C0 word for 151,620 of its 43,524,096 pairs of pattern and data
+  value (0.35%). The wrong word is usually a wrong pitch and voicing, heard as one frame, but not
+  always: for 70 D-STAR data values the wrong word (72 words in all) reads as a tone or lost-frame
+  class. The test pins one: C0 data 0x7c0 with C0 cells 2, 4, 5 and 6 flipped at full confidence
+  decodes without the flag to C0 0xfc0 with C1's data inverted, and plays as a tone at the path's full
+  scale (a peak of 4,681 on the float scale, where the clean frame peaks at 30); the next frame
+  carries the tone's tail over its first 80 samples, and the frames after it do not return to the
+  clean stream at once, because the tone commits no voice model and they predict from the frame before
+  it: the difference in the log2 amplitudes shrinks by about a fifth a frame, as after any frame the
+  decoder did not take. With hard decisions, and before this change with soft ones, that frame played
+  as lost. The received cells are as consistent with a tone frame damaged in four other cells, so no
+  exact rule keeps both readings. With equal confidences at bit error rate p it comes with about (35
+  to 105, 37 on average) times p^4 (1 - p)^44 of D-STAR's frames (rate 33, where it plays them:
+  (1 - p)^43); at 37, one frame in about 41,000 at 5%, some 14 minutes of speech. This assumes
+  independent bit errors, which a fading channel does not give. `tests/test_ambe_soft_decisions.c`
+  pins the counts over every data value, every pattern of the worst values and the false tone.
 - *A caller that drops the flag* (a staged decode without a result, a rebuilt result, stored frames)
   plays a rejected frame as the words decoded (above).
 
