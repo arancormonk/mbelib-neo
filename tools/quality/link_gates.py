@@ -53,12 +53,13 @@ codec order the bits their own way. The links that send three or four frames a
 burst score each recording's whole bursts only: the report gives the frames
 scored and left out per set and link.
 
-Binaries: before the first decode the run records the library file the loader
-selects for each role and the SHA-256 of both libraries, the evaluator and the
-reframer; after the last decode it traces the selections again and hashes the
-files again, and stops with status 2, naming the role or the file, when any
-differs. A file or link changed and put back within one run is not seen, so
-nothing may rebuild the libraries or the tools while a run is going.
+Binaries and inputs: before the first decode the run records the library file
+the loader selects for each role and the SHA-256 of both libraries, the
+evaluator, the reframer and every vector it reads (vector_files()); after the
+last decode it traces the selections again and hashes the files again, and
+stops with status 2, naming the role or the file, when any differs. A file or
+link changed and put back within one run is not seen, so nothing may rebuild the
+libraries or the tools, or replace a vector, while a run is going.
 
 Material: --material development (the default) scores the twelve recordings;
 --material final scores the held-out recordings irstia and mark instead, in the
@@ -730,8 +731,9 @@ def file_sha256(path):
 
 
 def file_identities(paths):
-    """SHA-256 of each file the run executes or loads, by resolved path."""
-    return {str(Path(path).resolve()): file_sha256(path) for path in paths}
+    """SHA-256 of each file the run executes, loads or reads, by absolute path (a link is hashed through, so a
+    link repointed reads as a changed file)."""
+    return {str(Path(path).absolute()): file_sha256(path) for path in paths}
 
 
 def check_selections(evaluator, libs, loaded):
@@ -746,7 +748,8 @@ def check_selections(evaluator, libs, loaded):
 
 def check_unchanged(before):
     """Raise RuntimeError naming every file of `before` (file_identities()) whose content is no longer what it
-    was: results decoded by two builds of a binary must not be reported under one hash."""
+    was: results decoded by two builds of a binary, or from two versions of a vector, must not be reported
+    under one hash."""
     changed = []
     for path, sha256 in before.items():
         try:
@@ -756,7 +759,7 @@ def check_unchanged(before):
         if now != sha256:
             changed.append(f"{path} (SHA-256 {sha256} before the first decode, {now} after the last)")
     if changed:
-        raise RuntimeError("changed during the run, so its results may come from different binaries: "
+        raise RuntimeError("changed during the run, so its results may come from different binaries or inputs: "
                            + "; ".join(changed))
 
 
@@ -927,9 +930,10 @@ def run(args):
         libs = {"baseline": args.baseline_lib.resolve(), "candidate": args.tools.resolve()}
         loaded = {role: check_library(evaluator, libdir, role) for role, libdir in libs.items()}
         reframer = (args.tools / "mbe_quality_reframe").resolve()
-        # What the run executes or loads, before the reframer's first call and the first decode; taken again
-        # after the last decode, and the run fails if any differs.
-        identities = file_identities(list(loaded.values()) + [evaluator, reframer])
+        # What the run executes, loads or reads, before the reframer's first call and the first decode; taken
+        # again after the last decode, and the run fails if any differs.
+        vectors = [path for path, _ in vector_files(args.vectors, args.sets, args.material)]
+        identities = file_identities(list(loaded.values()) + [evaluator, reframer] + vectors)
         context = {"vectors": args.vectors, "evaluator": evaluator, "libs": libs, "work": work,
                    "cells": {codec: sent_cells(reframer, codec, work) for codec in ("ambe2400", "ambe2450")}}
         tasks = plan(args.sets, args.material)
@@ -949,6 +953,7 @@ def run(args):
         "libraries": {role: {"path": path, "sha256": identities[path]} for role, path in loaded.items()},
         "evaluator_sha256": identities[str(evaluator)],
         "reframer_sha256": identities[str(reframer)],
+        "vectors_sha256": {str(path.relative_to(args.vectors)): identities[str(path.absolute())] for path in vectors},
         "packages": package_versions(),
         "frames": frames_scored(args.sets, args.material),
         "reference_data": retain_dataset(args.vectors.parent / "dvsi-manifest.json", args.out, write_private),

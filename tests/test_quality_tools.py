@@ -1149,9 +1149,10 @@ def identity_run(gates, stub, copied, vectors, out):
 
 
 def verify_run_identities(gates, evaluator, vectors, root):
-    """A run whose reframer changes, or whose SONAME link is repointed to another library file (the old one left
-    in place), between the first and the last decode stops with status 2, naming the file or the selection,
-    and writes no report; unchanged, the same run reports. Copies of the tools and the library stand for a
+    """A run whose reframer changes, whose SONAME link is repointed to another library file (the old one left
+    in place), or one of whose vectors is replaced by other data of the same length, between the first and the
+    last decode stops with status 2, naming the file or the selection, and writes no report; unchanged, the same
+    run reports, with the vectors' hashes. Copies of the tools and the library stand for a
     build, in a private directory beside the build's own (not under the temporary root, which may be
     mounted noexec); the plan is stubbed to no streams."""
     tools = Path(evaluator).resolve().parent
@@ -1174,6 +1175,15 @@ def verify_run_identities(gates, evaluator, vectors, root):
             os.replace(link, soname)
             return []
 
+        vector = vectors / "tv-rc" / "r33" / "tia11.bit"
+        kept = vector.read_bytes()
+
+        def replaced(sets, material="development"):
+            other_data = vectors / "tia11.bit.new"
+            other_data.write_bytes(bytes(range(256)) * (len(kept) // 256) + bytes(len(kept) % 256))
+            os.replace(other_data, vector)
+            return []
+
         def unchanged(sets, material="development"):
             return []
 
@@ -1186,9 +1196,18 @@ def verify_run_identities(gates, evaluator, vectors, root):
             message
         assert original.is_file() and soname.resolve() == other.resolve()
         assert not (root / "identity-run-repointed" / "link_gates.md").exists()
+        try:
+            status, message = identity_run(gates, replaced, copied, vectors, root / "identity-run-replaced")
+        finally:
+            vector.write_bytes(kept)
+        assert status == 2 and "changed during the run" in message and str(vector) in message, (status, message)
+        assert not (root / "identity-run-replaced" / "link_gates.md").exists()
         status, message = identity_run(gates, unchanged, copied, vectors, root / "identity-run-unchanged")
         assert status == 0, (status, message)
         assert (root / "identity-run-unchanged" / "link_gates.md").is_file()
+        report = json.loads((root / "identity-run-unchanged" / "link_gates.json").read_text())
+        assert report["vectors_sha256"]["r33/tia11.bit"] == gates.file_sha256(vector), report["vectors_sha256"]
+        assert len(report["vectors_sha256"]) == 2 * len(gates.RECORDINGS), sorted(report["vectors_sha256"])
     finally:
         shutil.rmtree(copied)
 
