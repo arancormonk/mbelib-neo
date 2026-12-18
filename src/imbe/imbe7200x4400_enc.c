@@ -152,7 +152,9 @@ imbe_enc_rho(int L) {
 }
 
 /* eqs 52-54 against the decoder's previous log2 amplitudes, with its edge
- * values (log2 M_0(-1) = log2 M_1(-1), eq 57 above the previous L). */
+ * values (log2 M_0(-1) = log2 M_1(-1); eq 57 above the previous L, in every
+ * slot of the copy, so that the top harmonic's upper tap reads the previous
+ * top amplitude whether the count rises or not, as the decoder's does). */
 static void
 imbe_enc_residual(struct imbe_enc_frame* q, const mbe_parms* prev_mp) {
     const int prev_L = mbe_clamp_harmonic_count(prev_mp->L);
@@ -160,7 +162,7 @@ imbe_enc_residual(struct imbe_enc_frame* q, const mbe_parms* prev_mp) {
     float prev[57];
     float interp[57];
     memcpy(prev, prev_mp->log2Ml, sizeof(prev));
-    for (int l = prev_L + 1; l <= q->L; l++) {
+    for (int l = prev_L + 1; l <= MBE_MAX_HARMONIC_BANDS; l++) {
         prev[l] = prev[prev_L];
     }
     prev[0] = prev[1];

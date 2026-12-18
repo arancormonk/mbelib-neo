@@ -126,4 +126,22 @@ mbe_prediction_position(int prev_L, int L, int l) {
     return mbe_round_to_float(ratio * (float)l);
 }
 
+/**
+ * @brief The highest slot of the previous frame's log2 amplitudes that a
+ * decoder's prediction of a frame of L harmonics takes an upper tap from.
+ *
+ * Above the previous frame's harmonic count prev_L the previous top amplitude
+ * stands (TIA-102.BABA eqs 57 and 79; TIA-102.BABA-1 eqs 15 and 45). A decoder
+ * writes it into the slots prev_L + 1 .. L where the count rises, so there
+ * the limit is L. Where the count does not rise, no slot above prev_L holds
+ * it (they keep an older frame's amplitudes, or the initial values), and the
+ * top harmonic, whose position (prev_L / L) L is prev_L or rounds just past
+ * it, takes its upper tap from prev_L itself. The encoders extend a copy of
+ * the previous amplitudes instead, which comes to the same values.
+ */
+static inline int
+mbe_prediction_top(int prev_L, int L) {
+    return (L > prev_L) ? L : prev_L;
+}
+
 #endif /* MBELIB_NEO_INTERNAL_MBE_MATH_H */

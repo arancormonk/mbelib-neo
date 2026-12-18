@@ -127,6 +127,15 @@
  * harmonics. The quiet sequence, and so ProVoice's, holds no such frame, nor
  * do the late-pulse sequences (pitch codes 133 and above): no other hash
  * moved.
+ * The prediction's upper edge (the top harmonic's upper tap reads the
+ * previous top amplitude where the harmonic count does not rise, not the slot
+ * above the previous count; docs/dvsi-parity.md, "The prediction's upper
+ * edge") moved the float hashes of the P25 quiet sequence and of its ProVoice
+ * twin (f32 0x28546228 -> 0x22C6372D and 0xF356E69C -> 0x1DA3411D scalar,
+ * 0x0EB8EE64 -> 0x0F3CB5B9 and 0xE8B7AA45 -> 0x3ADC3633 SSE2 and AVX2): its
+ * frame 13 has 13 harmonics after a frame of 14, one of the 44 pairs of
+ * counts whose top position rounds past the previous count (by 9.5e-7
+ * there). Their int16 hashes stayed, and no other sequence holds such a pair.
  * Which sequence is exact where: the AMBE sequences and the public
  * synthesizer's as above; ProVoice's int16 hash wherever the int16 hashes are
  * strict on x86 under glibc and its float hashes in the strict float builds
@@ -226,8 +235,8 @@ golden_ambe_expected(int isa, int method) {
         e.ambe2400_f32 = 0xCE4BA534u;
         e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0xB0DE6C18u;
-        e.imbe_quiet_f32 = 0x0EB8EE64u;
-        e.provoice_quiet_f32 = 0xE8B7AA45u;
+        e.imbe_quiet_f32 = 0x0F3CB5B9u;
+        e.provoice_quiet_f32 = 0x3ADC3633u;
         e.imbe_tone_f32 = 0x2B1F567Du;
 #ifdef MBELIB_TEST_NOTONES
         e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x538CB187u;
@@ -250,8 +259,8 @@ golden_ambe_expected(int isa, int method) {
         e.ambe2400_f32 = 0x759D85DFu;
         e.ambe2400_s16 = 0x9A9030BCu;
         e.imbe_loud_f32 = 0xD20ED6C6u;
-        e.imbe_quiet_f32 = 0x28546228u;
-        e.provoice_quiet_f32 = 0xF356E69Cu;
+        e.imbe_quiet_f32 = 0x22C6372Du;
+        e.provoice_quiet_f32 = 0x1DA3411Du;
         e.imbe_tone_f32 = 0xC8A7EAA9u;
 #ifdef MBELIB_TEST_NOTONES
         e.dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0xADD17F89u;

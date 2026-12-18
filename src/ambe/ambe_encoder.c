@@ -72,8 +72,11 @@ ambe_enc_prediction(struct ambe_enc_frame* q, const struct ambe_enc_tables* t, c
     q->L = mbe_clamp_harmonic_count(q->L);
     float prev_log2Ml[57];
     memcpy(prev_log2Ml, prev_mp->log2Ml, sizeof(prev_log2Ml));
-    /* The decoder's edge values (TIA-102.BABA-1 eqs 14-15). */
-    for (int l = prev_L + 1; l <= q->L; l++) {
+    /* The decoder's edge values (TIA-102.BABA-1 eqs 14-15): above the
+     * previous count the previous top amplitude, in every slot of the copy, so
+     * that the top harmonic's upper tap reads it whether the count rises or
+     * not. */
+    for (int l = prev_L + 1; l <= MBE_MAX_HARMONIC_BANDS; l++) {
         prev_log2Ml[l] = prev_log2Ml[prev_L];
     }
     prev_log2Ml[0] = prev_log2Ml[1];

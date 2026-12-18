@@ -460,6 +460,9 @@ imbe_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const flo
     }
     prev_mp->log2Ml[0] = prev_mp->log2Ml[1];
     prev_mp->Ml[0] = prev_mp->Ml[1];
+    /* eq 79: no upper tap above the slots that hold the previous top
+     * amplitude. */
+    const int top = mbe_prediction_top(prev_L, cur_L);
 
     float Sum77 = 0;
     for (int l = 1; l <= cur_L; l++) {
@@ -477,10 +480,10 @@ imbe_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const flo
 #ifdef IMBE_DEBUG
         fprintf(stderr, "deltal: %e ", deltal[l]);
 #endif
-        int upper = intkl[l] + 1;
-        if (upper > MBE_MAX_HARMONIC_BANDS) {
-            upper = MBE_MAX_HARMONIC_BANDS;
-        }
+        /* The next slot, or the lower tap itself where the next slot would
+         * lie past log2Ml[57] or past the slots that hold the previous top
+         * amplitude. */
+        const int upper = (intkl[l] < MBE_MAX_HARMONIC_BANDS && intkl[l] < top) ? intkl[l] + 1 : intkl[l];
         Sum77 = Sum77 + ((((float)1 - deltal[l]) * prev_mp->log2Ml[intkl[l]]) + (deltal[l] * prev_mp->log2Ml[upper]));
     }
     Sum77 = ((rho / (float)cur_L) * Sum77);
@@ -490,10 +493,7 @@ imbe_update_spectral_amplitudes(mbe_parms* cur_mp, mbe_parms* prev_mp, const flo
 #endif
 
     for (int l = 1; l <= cur_L; l++) {
-        int upper = intkl[l] + 1;
-        if (upper > MBE_MAX_HARMONIC_BANDS) {
-            upper = MBE_MAX_HARMONIC_BANDS;
-        }
+        const int upper = (intkl[l] < MBE_MAX_HARMONIC_BANDS && intkl[l] < top) ? intkl[l] + 1 : intkl[l];
         float c1 = (rho * ((float)1 - deltal[l]) * prev_mp->log2Ml[intkl[l]]);
         float c2 = (rho * deltal[l] * prev_mp->log2Ml[upper]);
         cur_mp->log2Ml[l] = Tl[l] + c1 + c2 - Sum77;
