@@ -126,27 +126,6 @@ float_of_bits(uint32_t u) {
     return x;
 }
 
-/* How many floats apart two finite floats of one sign are, by their bit
- * patterns: 0 for the same value, 1 for neighbours. A value that is not
- * finite, or of the other sign, is as far as can be. */
-static double
-float_steps_apart(float a, float b) {
-    const uint32_t x = float_bits(a), y = float_bits(b);
-    if ((x & 0x7F800000u) == 0x7F800000u || (y & 0x7F800000u) == 0x7F800000u || ((x ^ y) & 0x80000000u) != 0u) {
-        return 4294967296.0;
-    }
-    return (double)((x > y) ? (x - y) : (y - x));
-}
-
-/* The spacing of the floats at a positive, normal x, from its exponent (no
- * float subtraction, which x87 arithmetic would carry out wider). */
-static double
-float_step_at(float x) {
-    int exponent = 0;
-    (void)frexp((double)mbe_round_to_float(x), &exponent);
-    return ldexp(1.0, exponent - 24);
-}
-
 /* A previous model of P harmonics with a shape (so that the interpolation
  * weighs) and `kind` above its count. Slot 0 takes the same kind: the
  * prediction reads the first amplitude there, whatever the model holds. */
@@ -467,6 +446,27 @@ test_ambe_encoder(const char* name, const struct ambe_enc_tables* tables) {
 /* ---- against the equations ---- */
 
 #if POSITIONS_AS_WRITTEN
+
+/* How many floats apart two finite floats of one sign are, by their bit
+ * patterns: 0 for the same value, 1 for neighbours. A value that is not
+ * finite, or of the other sign, is as far as can be. */
+static double
+float_steps_apart(float a, float b) {
+    const uint32_t x = float_bits(a), y = float_bits(b);
+    if ((x & 0x7F800000u) == 0x7F800000u || (y & 0x7F800000u) == 0x7F800000u || ((x ^ y) & 0x80000000u) != 0u) {
+        return 4294967296.0;
+    }
+    return (double)((x > y) ? (x - y) : (y - x));
+}
+
+/* The spacing of the floats at a positive, normal x, from its exponent (no
+ * float subtraction, which x87 arithmetic would carry out wider). */
+static double
+float_step_at(float x) {
+    int exponent = 0;
+    (void)frexp((double)mbe_round_to_float(x), &exponent);
+    return ldexp(1.0, exponent - 24);
+}
 
 /* A previous model as the equations read it: its own log2 amplitudes up to
  * its count, its top amplitude in every slot above (TIA-102.BABA eqs 57 and

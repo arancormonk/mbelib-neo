@@ -140,7 +140,7 @@ mbe_prediction_position(int prev_L, int L, int l) {
  * there, or rounds just past it, or just under it. In the first two cases
  * its lower tap is slot prev_L, at the limit, and the upper tap reads that
  * slot again, which is the previous top amplitude. In the third (27 of the
- * pairs of counts from 9 to 56; 13 harmonics after 11 give 12.999999) the
+ * pairs of counts from 9 to 56; 11 harmonics after 13 give 12.999999) the
  * taps are slots prev_L - 1 and prev_L, both inside the model. So the limit
  * bounds the upper tap; it is not always the highest slot read. With both
  * counts at most MBE_MAX_HARMONIC_BANDS the limit is too.
