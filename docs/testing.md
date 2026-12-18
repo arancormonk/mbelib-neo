@@ -3009,6 +3009,12 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   vector that only the candidate scored, or two equal strings that are no
   hashes. A gate that declares a number of changed decodes holds this count to
   0 beside it.
+  A hash is one in the form the tools write it only (lower case for the
+  SHA-256 digests, "0x" and upper case for the evaluator's): the same value in
+  the other case counts as no hash, not as a second spelling that would differ
+  from the first. And no gate set passes on a run that holds a vector twice
+  (a partition named twice, which the script now refuses): the counters and
+  the paired comparisons go through a run's records one by one.
   `all_no_increase` and `all_no_decrease` hold every vector to the limit, not
   just the mean, and a check's `min_coverage` fails it when its common frames
   are too few. `vector_max` bounds one named vector's value in the candidate run

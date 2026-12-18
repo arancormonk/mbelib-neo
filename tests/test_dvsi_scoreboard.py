@@ -576,6 +576,15 @@ def check_review_regressions(board):
         blank = json.loads(json.dumps(before))
         blank["ours"]["pcm_fnv1a"] = bad
         assert board.pcm_unhashed({"vectors": [blank, other]}, {"vectors": [blank, other]}) == {"dstar": 1}, bad
+    # One form of a hash only, the one the tools write: the same value in the other case is no hash, so
+    # that it cannot count as a changed decode with every hash present (the review's case: 0x45D1079C in
+    # one run and 0x45d1079c in the other).
+    upper, lower = json.loads(json.dumps(before)), json.loads(json.dumps(before))
+    upper["ours"]["pcm_fnv1a"], lower["ours"]["pcm_fnv1a"] = "0x45D1079C", "0x45d1079c"
+    assert board.valid_pcm_hash("0x45D1079C") and not board.valid_pcm_hash("0x45d1079c")
+    assert board.pcm_unhashed({"vectors": [upper, other]}, {"vectors": [upper, other]}) == {"dstar": 0}
+    assert board.pcm_unhashed({"vectors": [lower, other]}, {"vectors": [upper, other]}) == {"dstar": 1}
+    assert board.valid_digest("ab" * 32) and not board.valid_digest("AB" * 32)
     tone_only = {"vectors": [{"mode": "dstar", "name": "dtmf", "partition": "tones", "tone": {}}]}
     assert board.pcm_unhashed(tone_only, tone_only) == {}
     coverage = {"partition": "development", "checks": [
@@ -1433,6 +1442,15 @@ def check_unscored_vectors(board):
         assert "other" in str(error), error
     else:
         raise AssertionError("an undeclared gate set must be refused")
+    # A vector held twice by a run (a partition named twice on the command line) would be counted twice
+    # by the counters: no gate set passes on such a run, whichever run holds it.
+    assert board.repeated_vectors(every, every) == []
+    twice = {"vectors": every["vectors"] + [{"mode": "dstar", "name": "dam_e1_hd"}], "lags_from": "baseline.json"}
+    assert board.repeated_vectors(twice, every) == [("dstar", "dam_e1_hd")]
+    assert board.repeated_vectors(every, twice) == [("dstar", "dam_e1_hd")]
+    for runs in ((twice, every), (fixed, twice)):
+        passed, lines = board.evaluate_gate_sets(["rate"], {"rate": rate}, summary, {}, runs)
+        assert not passed and any("more than once" in line for line in lines), lines
 
 
 def main():

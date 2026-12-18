@@ -932,8 +932,10 @@ def finite_pair(value, previous):
 
 
 def valid_digest(value):
-    """Whether `value` is a SHA-256 digest as the scoreboard records one: 64 hexadecimal characters."""
-    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdefABCDEF" for c in value)
+    """Whether `value` is a SHA-256 digest as the scoreboard records one: 64 hexadecimal characters, in the
+    lower case hashlib writes. One form only, so that two digests are compared as strings: a digest in another
+    case is no hash here, not a second spelling that would count as a change."""
+    return isinstance(value, str) and len(value) == 64 and all(c in "0123456789abcdef" for c in value)
 
 
 def channel_decisions(result):
@@ -1169,19 +1171,20 @@ def pcm_changes(candidate, baseline):
 
 
 def valid_pcm_hash(value):
-    """Whether `value` is the evaluator's hash of a decode's 16-bit samples as the scoreboard records one: "0x" and
-    eight hexadecimal digits."""
+    """Whether `value` is the evaluator's hash of a decode's 16-bit samples as it writes one: "0x" and eight
+    hexadecimal digits in upper case. One form only, as for valid_digest()."""
     return (isinstance(value, str) and len(value) == 10 and value.startswith("0x")
-            and all(c in "0123456789abcdefABCDEF" for c in value[2:]))
+            and all(c in "0123456789ABCDEF" for c in value[2:]))
 
 
 def pcm_unhashed(candidate, baseline):
     """Per mode, the speech vectors of either run whose PCM hash is missing on either side: a vector one run did
-    not decode, or recorded without a hash.
+    not decode, or recorded without a hash in the evaluator's form.
 
-    pcm_changes() counts such a vector as changed, which keeps an identity gate (a count of 0) from passing on
-    an incomplete run. A gate that expects a number of changed decodes would take the missing hash for one of
-    them, so it holds this count to 0 as well.
+    pcm_changes() counts a baseline vector with no hash at all on either side as changed, which keeps an
+    identity gate (a count of 0) from passing on such a run, and lets a gate that expects a number of changed
+    decodes be met by it; it does not see a vector only the candidate scored, or two equal strings that are no
+    hashes. So a gate that expects a number of changed decodes holds this count to 0 as well.
     """
     def hashes(report):
         return {(r["mode"], r["name"]): r["ours"].get("pcm_fnv1a") for r in report["vectors"] if "ours" in r}
@@ -1422,6 +1425,21 @@ def compare(candidate, baseline):
     return summary
 
 
+def repeated_vectors(*runs):
+    """(mode, name) held more than once by one of `runs`, sorted. The counters and the paired comparisons go
+    through a run's records one by one, so a vector scored twice (a partition named twice on the command line)
+    would be counted twice: no gate is evaluated on such a run."""
+    repeated = set()
+    for run in runs:
+        seen = set()
+        for result in run["vectors"]:
+            key = (result["mode"], result["name"])
+            if key in seen:
+                repeated.add(key)
+            seen.add(key)
+    return sorted(repeated)
+
+
 def unscored_vectors(gates, *runs):
     """(mode, name) of the gate set's partition, for every mode it gates, that one of `runs` did not score:
     a gate measured on part of its partition says nothing about the rest."""
@@ -1440,6 +1458,7 @@ def evaluate_gate_sets(names, declared, candidate_summary, comparison, runs):
     `runs` (the candidate and the baseline), and the candidate scored at fixed lags, so that compare()
     paired only vectors measured at the baseline's lags. Returns (passed, lines)."""
     passed, lines = True, []
+    repeated = repeated_vectors(*runs)
     for name in names:
         if name not in declared:
             raise ValueError(f"unknown gate set {name!r}")
@@ -1448,6 +1467,9 @@ def evaluate_gate_sets(names, declared, candidate_summary, comparison, runs):
         if missing:
             ok = False
             set_lines.append(f"FAIL {declared[name]['partition']}: not scored in both runs: {missing}")
+        if repeated:
+            ok = False
+            set_lines.append(f"FAIL {declared[name]['partition']}: scored more than once in a run: {repeated}")
         if not runs[0].get("lags_from"):
             ok = False
             set_lines.append(f"FAIL {declared[name]['partition']}: not scored at fixed lags (--lags-from)")
@@ -1657,6 +1679,9 @@ def main():
     encoder = not args.no_encoder
     decode_tools = args.decode_tools or args.tools
     results = []
+    for option, named in (("--modes", args.modes.split(",")), ("--partitions", args.partitions.split(","))):
+        if len(set(named)) != len(named):
+            sys.exit(f"{option} names one more than once: {','.join(named)}")
     for mode in args.modes.split(","):
         if mode not in MODES:
             sys.exit(f"unknown mode {mode!r}")
