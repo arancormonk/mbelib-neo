@@ -5,6 +5,7 @@
 #include "mbe_result.h"
 #include "mbelib-neo/mbelib.h"
 
+#include "mbe_ecc.h"
 #include "mbe_ecc_codebooks.h"
 
 #include "mbe_ecc_soft_search.h"
@@ -16,6 +17,9 @@ static const struct mbe_soft_code hamming_code = {
     soft_hamming, COUNT(soft_hamming), soft_hamming_data, COUNT(soft_hamming_data), 15, 0x7fffu};
 static const struct mbe_soft_code provoice_code = {
     soft_provoice, COUNT(soft_provoice), soft_provoice_data, COUNT(soft_provoice_data), 15, 0x7fffu};
+/* Extended Golay (24,12): bit 0 the overall parity, bits 1 to 23 the (23,12) word. */
+static const struct mbe_soft_code golay24_code = {
+    soft_golay24, COUNT(soft_golay24), soft_golay24_data, COUNT(soft_golay24_data), 24, 0xfff000u};
 
 static void
 soft_input_init(struct mbe_soft_input* s, const mbe_soft_bit* in, const char* hard, int width) {
@@ -28,8 +32,10 @@ soft_input_init(struct mbe_soft_input* s, const mbe_soft_bit* in, const char* ha
     }
 }
 
+/* Each public function passes its own book with its own hard decoder, so no
+ * book can reach another code's hard decoder. */
 static int
-soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code) {
+soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code, int (*hard)(const char*, char*)) {
     if (!out) {
         return MBE_STATUS_INVALID_ARGUMENT;
     }
@@ -48,13 +54,7 @@ soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code)
     for (int i = 0; i < width; ++i) {
         hard_in[i] = (char)in[i].bit;
     }
-    if (code == &golay_code) {
-        (void)mbe_golay2312(hard_in, hard_out);
-    } else if (code == &provoice_code) {
-        (void)mbe_7100x4400hamming1511(hard_in, hard_out);
-    } else {
-        (void)mbe_hamming1511(hard_in, hard_out);
-    }
+    (void)hard(hard_in, hard_out);
     struct mbe_soft_input s;
     soft_input_init(&s, in, hard_out, width);
     uint32_t best = mbe_ecc_soft_search(&s, code);
@@ -69,15 +69,37 @@ soft_decode(const mbe_soft_bit* in, char* out, const struct mbe_soft_code* code)
 
 int
 mbe_golay2312Soft(const mbe_soft_bit* in, char* out) {
-    return soft_decode(in, out, &golay_code);
+    return soft_decode(in, out, &golay_code, mbe_golay2312);
 }
 
 int
 mbe_hamming1511Soft(const mbe_soft_bit* in, char* out) {
-    return soft_decode(in, out, &hamming_code);
+    return soft_decode(in, out, &hamming_code, mbe_hamming1511);
 }
 
 int
 mbe_7100x4400hamming1511Soft(const mbe_soft_bit* in, char* out) {
-    return soft_decode(in, out, &provoice_code);
+    return soft_decode(in, out, &provoice_code, mbe_7100x4400hamming1511);
+}
+
+uint32_t
+mbe_golay2412_soft(const mbe_soft_bit cells[24]) {
+    /* The hard decision reads cells 1 to 23 alone; its data bits pick the
+     * codeword that seeds the search and wins equal costs. */
+    char hard_in[23], hard_out[23];
+    for (int i = 0; i < 23; ++i) {
+        hard_in[i] = (char)(cells[i + 1].bit & 1u);
+    }
+    (void)mbe_golay2312(hard_in, hard_out);
+    struct mbe_soft_input s;
+    s.received = 0;
+    s.hard = 0;
+    for (int i = 0; i < 24; ++i) {
+        s.received |= (uint32_t)(cells[i].bit & 1u) << i;
+        s.weights[i] = cells[i].reliability;
+    }
+    for (int i = 0; i < 23; ++i) {
+        s.hard |= (uint32_t)hard_out[i] << (i + 1);
+    }
+    return mbe_ecc_soft_search(&s, &golay24_code);
 }

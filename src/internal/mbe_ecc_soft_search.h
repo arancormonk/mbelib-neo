@@ -18,7 +18,7 @@ struct mbe_soft_code {
 
 struct mbe_soft_input {
     uint32_t received, hard;
-    uint8_t weights[23];
+    uint8_t weights[24];
 };
 
 static inline unsigned

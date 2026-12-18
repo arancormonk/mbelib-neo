@@ -5,6 +5,8 @@
 Print the immutable codebooks; no runtime initialization or external input.
 The P25 soft decoder historically enumerates data at positions 2,4,5,6,8..14,
 not the hard encoder's 4..14. Keep this order for the final tie breaker.
+The extended Golay (24,12) book follows the three others: the (23,12) word
+shifted up one bit under its overall parity bit, data in bits 12..23.
 """
 
 GOLAY = (0x63A, 0x31D, 0x7B4, 0x3DA, 0x1ED, 0x6CC,
@@ -19,6 +21,11 @@ def golay(data):
         if data & (1 << (11 - i)):
             parity ^= row
     return (data << 11) | parity
+
+
+def golay24(data):
+    word = golay(data)
+    return (word << 1) | (word.bit_count() & 1)
 
 
 def hamming(data, rows, positions):
@@ -59,6 +66,8 @@ def main():
     emit_bits("soft_hamming_data", hamming_data)
     emit("soft_provoice", [hamming(d, PROVOICE, provoice_data) for d in range(2048)])
     emit_bits("soft_provoice_data", provoice_data)
+    emit("soft_golay24", [golay24(d) for d in range(4096)])
+    emit_bits("soft_golay24_data", tuple(range(12, 24)))
 
     print("// clang-format on")
 

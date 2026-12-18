@@ -1447,9 +1447,12 @@ Include speech, losses and overloaded synthetic streams in comparisons. See
 [TETRA SIMD measurements](tetra-acelp.md#simd-optimization) for the measured
 speed and bit-exactness checks.
 
-The soft ECC codebooks are immutable 32-bit codewords (32 KiB in all) in the
-original enumeration order, with the codeword bit of each data bit. Regenerate
-them with Python 3.10+ using `python3 tools/gen_ecc_codebooks.py >
+The soft ECC codebooks are immutable 32-bit codewords (four books, 48 KiB in
+all) in the original enumeration order, with the codeword bit of each data bit.
+The fourth book is the extended Golay (24,12) code of the AMBE frames' C0, the
+(23,12) word under its overall parity bit, which the internal
+`mbe_golay2412_soft()` searches with the parity cell weighed like any other.
+Regenerate them with Python 3.10+ using `python3 tools/gen_ecc_codebooks.py >
 src/internal/mbe_ecc_codebooks.h`. A decode starts from the codeword carrying
 the hard decision's data bits. A received word that is that codeword is
 returned at once: it costs nothing, and of the codewords that cost nothing it

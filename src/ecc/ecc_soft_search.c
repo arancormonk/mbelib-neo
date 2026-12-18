@@ -28,9 +28,11 @@
  *   cost = high[index >> GROUP_BITS] + low[index % GROUP_SIZE] + parity[word & parity_mask]
  * low and high cover the data bits through the enumeration index; parity
  * covers codeword bits below the highest parity bit, with data bits weighted
- * zero. At most 23 * 255 = 5865, so 16-bit entries hold every sum. */
+ * zero. At most 24 * 255 = 6120, so 16-bit entries hold every sum. The
+ * extended Golay (24,12) code has twelve parity bits, 0 to 11, and so the
+ * largest parity table; the other codes fill only the entries they use. */
 struct soft_tables {
-    uint16_t low[GROUP_SIZE], high[GROUP_SIZE], parity[2048];
+    uint16_t low[GROUP_SIZE], high[GROUP_SIZE], parity[4096];
     uint32_t parity_mask;
 };
 
@@ -38,8 +40,8 @@ struct soft_tables {
  * bit b of received, for every v below 2^bits. Doubling the table per bit adds
  * that bit's weight, or takes it away when the received bit is set (the
  * arithmetic wraps modulo 2^16, but every true sum fits). */
-/* The longest code, Golay (23,12), has 23 bit positions. */
-#define SOFT_MAX_BITS 23u
+/* The longest code, extended Golay (24,12), has 24 bit positions. */
+#define SOFT_MAX_BITS 24u
 
 static void
 subset_costs(uint16_t* t, unsigned bits, const uint8_t* weight, uint32_t received) {
@@ -112,7 +114,8 @@ soft_consider(const struct mbe_soft_input* s, const struct mbe_soft_code* code, 
 #if defined(SOFT_SCORE_LANES)
 #if defined(__AVX2__)
 /* Gather pairs of 16-bit parity costs, then select the wanted half. This
- * reads only complete pairs within parity[2048], including its last entry. */
+ * reads only complete pairs within parity[4096]: the last pair, entries 4094
+ * and 4095, is its bytes 8,188 to 8,191. */
 static unsigned
 soft_scores(const struct soft_tables* t, const uint32_t* words, unsigned k, unsigned limit,
             uint32_t scores[SOFT_SCORE_LANES]) {
@@ -194,7 +197,7 @@ MBE_KFN(mbe_ecc_soft_search)(const struct mbe_soft_input* s, const struct mbe_so
     soft_tables_init(&t, s, code);
     unsigned bound =
         t.high[seed >> GROUP_BITS] + t.low[seed % GROUP_SIZE] + t.parity[code->words[seed] & t.parity_mask];
-    struct soft_match best = {bound, 5866u, 64u, 0};
+    struct soft_match best = {bound, 6121u, 64u, 0};
     for (unsigned first = 0; first < code->count; first += GROUP_SIZE) {
         soft_search_group(s, code, &t, first, &best);
     }
