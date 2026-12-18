@@ -51,10 +51,10 @@
  *   (rho: eq 55 for P25, 0.65 for rate 33, and D-STAR's 0.8, which no public
  *   text gives). The mark is large so that the float steps of the decoder's
  *   sum are what limits the comparison: the bound is three float steps of
- *   rho 2^17 (0.012 or 0.023), where an upper tap that took another value
- *   would be off by rho 2^17 times its weight: 0.046 to 0.092 at the
- *   smallest weight there is, 2^-20 (13 harmonics after 14), 0.09 to 0.2 at
- *   2^-19 and 0.33 to 0.39 at 2^-18, four times the bound or more.
+ *   rho 2^17 (0.012 or 0.023), where an upper tap that took zero would be
+ *   off by rho 2^17 times its weight, less the share 1 / L the mean takes:
+ *   3.2 to 3.9 times the bound at the one pair of the smallest weight,
+ *   2^-20 (13 harmonics after 14), and 5.3 to 17 times at the other 43.
  * - The IMBE encoder's residuals (mbe_imbe4400_prediction_residual(), its
  *   prediction before any quantizer) against the same two models: after
  *   zeros a residual is the frame's log2 amplitude itself, and after the
