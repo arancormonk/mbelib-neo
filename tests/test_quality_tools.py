@@ -523,6 +523,23 @@ def load_link_gates():
     return module
 
 
+@contextlib.contextmanager
+def environment(name, value):
+    """The environment variable `name` set to `value` (unset for None) for the block, as it was afterwards."""
+    saved = os.environ.get(name)
+    if value is None:
+        os.environ.pop(name, None)
+    else:
+        os.environ[name] = value
+    try:
+        yield
+    finally:
+        if saved is None:
+            os.environ.pop(name, None)
+        else:
+            os.environ[name] = saved
+
+
 def gate_error(gates, argv):
     """parse_arguments(argv) must refuse; returns what it printed."""
     stream = io.StringIO()
@@ -708,6 +725,10 @@ def verify_link_gates(evaluator, reframer, root):
         message = gate_error(gates, ["--vectors", root] + common)
         assert "requires Linux" in message, message
         return
+    # The tool refuses an inherited LD_PRELOAD (the run clears it for every other check here).
+    with environment("LD_PRELOAD", "libm.so.6"):
+        message = gate_error(gates, ["--vectors", root] + common)
+    assert "LD_PRELOAD must be unset" in message, message
     for argv, expected in ((["--sets", "links,bogus"] + common, "--sets"),
                            (["--sets", "links,links"] + common, "--sets"),
                            (["--jobs", "0"] + common, "--jobs"), (common[:-2], "--claim"),
@@ -1278,6 +1299,8 @@ if __name__ == "__main__":
             verify_waveform(sys.argv[1], Path(directory))
             verify_int16_entry_points(sys.argv[1], sys.argv[2], Path(directory))
             verify_soft8(sys.argv[1], sys.argv[2], Path(directory))
-            verify_link_gates(sys.argv[1], sys.argv[2], Path(directory))
+            # The link gates refuse an LD_PRELOAD that ctest's caller may have set; their checks run without it.
+            with environment("LD_PRELOAD", None):
+                verify_link_gates(sys.argv[1], sys.argv[2], Path(directory))
         finally:
             os.umask(old_mask)
