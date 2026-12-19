@@ -267,6 +267,15 @@ appear here.
   row of the two changing, and the link gate tool passed 840 of its 840 limit rows, 11 of 496 streams
   differing, 4 higher and 5 lower in PESQ: within its limits, and without the gain the development
   recordings show.
+  The verdict's cells without confidence ([December 2026: cells without confidence in the soft
+  verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)) do not hold it out blind: the rows the pair missed in that scoring are what chose the
+  problem. Nothing of the pair was read in choosing the rule (the development recordings, eight
+  others and frames recorded from a receiver were), and it was scored for it once, on 2026-12-18,
+  after the review, as a second scoring of the pair with its criteria declared before:
+  `ambe-cells-without-confidence-final` passed, 12 of 12 checks, against the library before it
+  (`cfb8d64`); the link gate tool against the library before the verdict (`2c67e24`) passed 837 of its
+  840 limit rows, the four rows of the kinds among them and every row that held before, and missed
+  the three loud-frame rows at the values of the earlier scoring; nothing was changed after it.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -17832,19 +17841,57 @@ words are wrong still leaves 0.739% loud wrong frames here (the mean of the reco
 
 **The held-out recordings.** `irstia` and `mark` were scored once before, for the change of the section
 above, and the rows they missed then are what chose this problem and its conditions. The rule here
-was selected on the development recordings without reading them, and they are scored for it once,
-after the review of the change: a second scoring of the pair and a check in retrospect, not a blind
-test. Declared before it, as the earlier change was scored: one run of `tools/quality/link_gates.py
---material final --claim gain` against the library before the verdict (`2c67e24`), and the
-scoreboard's `ambe-cells-without-confidence-final` against the library before this change. What has
-to hold: the run complete, every row with a value; the four rows of the kinds that #260 lists; every
-one of the 833 rows that held for the earlier change; none of the three loud-frame rows worse than
-the earlier change left it (they are not expected to improve); and the scoreboard's identity. No run
-against the library before this change is made on the pair: on two recordings the limits on a
-condition's mean against it lie within what the choice of recordings moves (above), so it could
-decide nothing. Nothing is tuned after the result.
+was selected on the development recordings without reading them, and they were scored for it once,
+on 2026-12-18, after the review of the change: a second scoring of the pair and a check in
+retrospect, not a blind test. Declared before it, as the earlier change was scored: one run of
+`tools/quality/link_gates.py --material final --claim gain` against the library before the verdict
+(`2c67e24`), and the scoreboard's `ambe-cells-without-confidence-final` against the library before
+this change. What had to hold: the run complete, every row with a value; the four rows of the kinds
+that #260 lists; every one of the 833 rows that held for the earlier change; none of the three
+loud-frame rows worse than the earlier change left it (they were not expected to improve); and the
+scoreboard's identity. No run against the library before this change was made on the pair: on two
+recordings the limits on a condition's mean against it lie within what the choice of recordings
+moves (above), so it could decide nothing. Nothing was changed after the result.
 
-The result is added here when the scoring has been run.
+All of it holds. The run is complete (496 streams, 840 limit rows, each with a value). 837 rows pass
+and three miss, so the tool's exit status is 1 as before: the three loud-frame rows, at the values
+the earlier change left them, to the last digit (+0.506 points in the mean and +0.978 for `mark` on
+FSK 4,800 shared at steady 4 dB, +0.301 in the mean on DQPSK in fading at 16 dB). Every one of the 833
+rows that held holds. The scoreboard's set passes, 12 of 12 checks: no speech decode and no encoder
+row of either recording changes in D-STAR, P25 or rate 33, and none is unhashed. The four rows of the
+kinds, as the change against the library before the verdict (the mean of the two recordings):
+
+| Limit row | Where | Earlier change | This change | Bound |
+|---|---|---|---|---|
+| Kind's PESQ in one condition (`kinds-condition-pesq`) | D-STAR, erasure marks split at 180, fading 13 dB | -0.220 | +0.317 | a fall of at most 0.20 |
+| Kind's STOI in one condition (`kinds-condition-stoi`) | the same | -0.0207 | +0.0229 | a fall of at most 0.02 |
+| Kind's mean STOI (`kinds-mean-stoi`) | FSK 4,800 separate, 29 of 72 bits missing | -0.0072 | -0.0010 | a fall of at most 0.002 |
+| Kind's STOI in one condition (`kinds-condition-stoi`) | FSK 2,400 shared, 29 of 72 bits missing, fading 19 dB | -0.0228 | -0.0092 | a fall of at most 0.02 |
+
+A row that holds is not thereby a gain. D-STAR with erasure marks gains on both recordings in that
+condition (`irstia` +0.296 of PESQ and +0.0193 of STOI, `mark` +0.337 and +0.0264), the frames played
+with a wrong C0 word falling to 0.70% and 0.76% of the frames (4.10% and 4.88% before the verdict,
+7.05% and 8.03% with the earlier change), and the kind's means over its four conditions are +0.326,
++0.255 and +0.294 of PESQ with the marks split at 128, 180 and 200, where they were -0.012, -0.0004
+and +0.035. The two 29-bit rows hold while still under the library before the verdict in STOI: on
+FSK 4,800 separate the kind's mean is +0.0026 for `irstia` and -0.0047 for `mark` (its PESQ +0.069 in
+the mean of the two, from +0.028), and in the FSK 2,400 condition both recordings still lose, 0.0137
+and 0.0046, where they lost 0.0197 and 0.0260 (PESQ +0.092 and +0.045, from -0.014 and -0.033). Of
+the 52 means of a kind on a link one is below the library before the verdict in PESQ or STOI, where
+four were: that 29-bit mean on FSK 4,800 separate.
+
+Against the earlier change's own scoring of the pair, read from the two reports (two builds of the
+library before the verdict, whose scores of a stream differ by up to 0.0028 of PESQ and 0.000001 of
+STOI): of the 208 conditions of a kind on a link, 77 are higher in PESQ by more than 0.01 and 12
+lower by more than that. The largest falls are on DQPSK at steady 8 dB, the condition that was the
+weakest on the development recordings too: with 18 bits missing its mean goes from +0.047 to -0.073
+of PESQ and from +0.0014 to -0.0075 of STOI, with 29 bits missing from -0.037 to -0.071 and from
++0.0015 to -0.0103, the row nearest its bound of 0.02 among the conditions' STOI; on FSK 2,400 shared
+at steady 6 dB with 18 bits missing from +0.050 to +0.008 of PESQ, and on FSK 4,800 separate at
+steady 5 dB with four levels from +0.094 to +0.030. All are inside the limits. The links set, whose
+confidences are the receiver's own, stands where the earlier change left it: the 40 condition means
+gain +0.158 of PESQ in the median and up to +0.555, loud wrong frames fall in 21 conditions, rise in
+10 and stay in 9, and the worst single recording loses 0.0035 of STOI and 0.060 of PESQ.
 
 **Known limits.**
 
@@ -18357,5 +18404,11 @@ and no frame's mute decision in the 24 channel records, and none of those hashes
 missing, as the sets ask of a change that can only move a soft frame with a cell at reliability 0,
 which no vector of DVSI's holds as the scoreboard reads it. Scratch builds of the rule had decoded the eight soft-decision channel
 vectors of D-STAR and rate 33 to the baseline's samples before the declaration; no scoreboard run of
-it had been made ([December 2026: cells without confidence in the soft
+it had been made. The final partition was scored once for it, on 2026-12-18, after the review and
+its fix rounds: `ambe-cells-without-confidence-final` passed, 12 of 12 checks, no speech decode and
+no encoder row of `irstia` or `mark` changing in any mode and none unhashed. It was the pair's second
+scoring by the link gate tool, the first being the earlier change's, whose misses chose this
+problem: 837 of 840 limit rows pass where 833 did, the three that miss are the loud-frame rows as
+the earlier change left them, and what was declared for the run holds, given as measured with the
+conditions that fell beside those that rose ([December 2026: cells without confidence in the soft
 verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)).

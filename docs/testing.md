@@ -3340,6 +3340,10 @@ owner-only file put in place of any old one.
   passed 833 of the 840 limit rows on them and missed seven, three on loud wrong
   frames and four on the kinds' STOI and PESQ, with nothing changed after the
   result ([DVSI parity](dvsi-parity.md#december-2026-damaged-frames-with-soft-decisions)).
+  The verdict's cells without confidence were scored on them once more, a
+  second scoring declared as one: 837 of the 840 rows pass, the four rows of
+  the kinds among them, and the three loud-frame rows miss as before ([DVSI
+  parity](dvsi-parity.md#december-2026-cells-without-confidence-in-the-soft-verdict)).
 - Links (`tools/quality/radio_links.py`), of two kinds. The FM links are an FM
   carrier at 48 kHz complex baseband, received through a channel filter (a
   129-tap FIR low-pass passing the channel bandwidth) by a
