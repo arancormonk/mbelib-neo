@@ -2325,7 +2325,7 @@ next_combination(int* idx, int k, int n) {
  * may still leave a code word), or where the four cells the decode changed are
  * four of the eight cells of the code word of C0's top data bit (cells 0, 2,
  * 4, 5, 6, 10, 11 and 23: the decoded word then fits no better than its
- * neighbour through that bit, under which C1 reads the same, #261). The latter
+ * neighbour through that bit, which C1's cells fit as well, #261). The latter
  * are the 35 patterns with the parity cell and three of the seven others,
  * which decode the word sent; the 35 with four of the seven, which decode the
  * neighbour; and 140 that decode another word (a tetrad of the eight with the

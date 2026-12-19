@@ -252,7 +252,7 @@ typedef struct mbe_soft_bit {
  * and the soft one-call paths) did not trust the frame's code words: they
  * contradict too much of what was received, or C0's word fits what was
  * received no better than the word whose data differ in the top bit alone,
- * under which C1 reads the same (the rule is at
+ * which C1's cells fit exactly as well (the rule is at
  * mbe_decodeAmbe3600x2400SoftFrame()). Pass that result on to the codec's
  * data API (mbe_processAmbe2400Dataf(), mbe_processAmbe2450Dataf() and their
  * `short` twins), which plays the frame as a lost frame, with or without
@@ -462,9 +462,10 @@ MBE_API int mbe_decodeAmbe3600x2400Frame(const char ambe_fr[4][24], char ambe_d[
  *
  * A frame the decode changed is lost too when C0's decoded word fits its received cells no better than
  * its neighbour, the word whose data differ in the top bit alone. The two words differ in eight cells
- * (`ambe_fr[0]` 0, 2, 4, 5, 6, 10, 11 and 23) and seed complementary scrambling sequences, under which C1
- * decodes with the same cells changed: C1 cannot choose between the two frames, which differ in 13
- * parameter bits. The frame is lost when the decode changed at least one of the eight, the changed
+ * (`ambe_fr[0]` 0, 2, 4, 5, 6, 10, 11 and 23) and seed complementary scrambling sequences: every C1 word
+ * under one has its complement under the other, which changes the same received cells, so C1's least cost
+ * is the same under both (the word its search takes among equal ones need not be the complement) and C1
+ * cannot choose between the two frames, which differ in 13 parameter bits. The frame is lost when the decode changed at least one of the eight, the changed
  * ones' reliabilities sum to what the kept ones' sum to (the cells' own reliabilities, not capped at R),
  * and the kept ones hold no more cells of reliability 0 than the changed ones. With one reliability in
  * every cell that is four changed cells of the eight; the bits decoded may then be the frame sent or its

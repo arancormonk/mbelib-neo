@@ -1124,12 +1124,22 @@ case_frame(enum codec codec, const struct frame_case* fc, uint32_t d0, uint32_t 
     put_c1(fr, c1, d0, codec);
 }
 
+/* The case's frame with random data in both words: C1's drawn first, then
+ * C0's, in separate statements (as arguments of one call their order would be
+ * the compiler's choice, and the frames with it). */
+static void
+case_random_frame(enum codec codec, const struct frame_case* fc, mbe_soft_bit fr[4][24]) {
+    const uint32_t d1 = next_random() % WORDS;
+    const uint32_t d0 = next_random() % WORDS;
+    case_frame(codec, fc, d0, d1, fr);
+}
+
 /* The case decoded with random words sent: the decoders' bits, counts and flag
  * as the reference has them, and the reference's verdict. */
 static struct verdict
 case_verdict(enum codec codec, const struct frame_case* fc) {
     mbe_soft_bit fr[4][24];
-    case_frame(codec, fc, next_random() % WORDS, next_random() % WORDS, fr);
+    case_random_frame(codec, fc, fr);
     return check_frame_against_reference(codec, fr);
 }
 
@@ -1351,7 +1361,7 @@ test_verdict_twelfth(void) {
             fc.flip[0] = random_flips(1 + (int)(next_random() % 3u), 24);
             fc.flip[1] = random_flips(1 + (int)(next_random() % 3u), 23) << 1;
             mbe_soft_bit fr[4][24];
-            case_frame((enum codec)codec, &fc, next_random() % WORDS, next_random() % WORDS, fr);
+            case_random_frame((enum codec)codec, &fc, fr);
             const struct verdict v = check_frame_against_reference((enum codec)codec, fr);
             struct ref_frame r;
             struct verdict_cells cells;
@@ -1388,7 +1398,7 @@ test_verdict_twelfth(void) {
                 fc.flip[1] = cell_mask(c1_lo, 3);
             }
             mbe_soft_bit fr[4][24];
-            case_frame((enum codec)codec, &fc, next_random() % WORDS, next_random() % WORDS, fr);
+            case_random_frame((enum codec)codec, &fc, fr);
             const struct verdict v = check_frame_against_reference((enum codec)codec, fr);
             struct ref_frame r;
             struct verdict_cells cells;
@@ -1551,7 +1561,7 @@ test_verdict_random(void) {
                     }
                     fc.flip[w] = random_flips((int)(next_random() % 6u), 24);
                 }
-                case_frame((enum codec)codec, &fc, next_random() % WORDS, next_random() % WORDS, fr);
+                case_random_frame((enum codec)codec, &fc, fr);
             }
             const struct verdict v = check_frame_against_reference((enum codec)codec, fr);
             ++lost[v.lost];
@@ -2394,6 +2404,7 @@ enum tie_reading {
     TIE_ALL_CONFIDENT,           /* only where each of the eight carries a confidence */
     TIE_WITHIN_ONE,              /* sums no more than one unit apart */
     TIE_FOUR_CELLS,              /* four of the eight changed, whatever they weigh */
+    TIE_FOUR_WHERE_BLANK,        /* where the eight carry no confidence at all, only with four of them changed */
     TIE_CAPPED,                  /* reliabilities capped at R */
     TIE_FOUR_CHANGED,            /* only where the decode changed exactly four C0 cells */
     TIE_CLEAN_C1                 /* only where C1's decode changed nothing */
@@ -2435,6 +2446,7 @@ tie_reading_of(const struct verdict_cells* v, const struct verdict* verdict, enu
         case TIE_ALL_CONFIDENT: return stated && blank_kept + blank_moved == 0;
         case TIE_WITHIN_ONE: return cells_moved > 0 && apart <= 1u && blank_kept <= blank_moved;
         case TIE_FOUR_CELLS: return cells_moved == 4;
+        case TIE_FOUR_WHERE_BLANK: return stated && (moved + kept != 0u || cells_moved == 4);
         case TIE_CAPPED: return cells_moved > 0 && capped_moved == capped_kept && blank_kept <= blank_moved;
         case TIE_FOUR_CHANGED: return stated && verdict->k[0] == 4;
         case TIE_CLEAN_C1: return stated && verdict->k[1] == 0;
@@ -2449,7 +2461,7 @@ struct tie_case {
     uint32_t changed0; /* the C0 cells the decode changes */
     uint32_t step;     /* the decoded C0 data against the data sent */
     uint32_t rr;       /* R, where the case rests on it; 0 where it does not */
-    int cell0;         /* one further C0 cell at reliability rel0, or -1 */
+    uint32_t weak0;    /* further C0 cells at reliability rel0 */
     int blank_c1;      /* C1's cells without confidence */
     int flip1;         /* one C1 cell flipped at reliability rel1, or -1 */
     int lost;          /* by the tie: the distance accepts every case */
@@ -2463,8 +2475,10 @@ struct tie_case {
 #define EIGHT(r) {r, r, r, r, r, r, r, r}
 
 /*
- * Frames the distance accepts, decided by the tie alone. Flipped are cells of
- * the top data bit's word: four with the parity cell (0, 2, 4, 5: the hard
+ * Frames the distance accepts, decided by the tie alone: "lost" and "accepted"
+ * are the frame decoder's flag, not what a codec then plays (rate 33 repeats
+ * an accepted frame on its own C0 count). Flipped are, in most, cells of the
+ * top data bit's word: four with the parity cell (0, 2, 4, 5: the hard
  * decision is the word sent), four without it (2, 4, 5, 6: it is the
  * neighbour through the top data bit, which changes 0, 10, 11 and 23), or
  * three. Where the two words cost the same the search takes the hard
@@ -2477,7 +2491,6 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 255u,
      .top = EIGHT(255u),
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000035u,
      .lost = 1,
@@ -2487,7 +2500,6 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 255u,
      .top = EIGHT(255u),
      .flip0 = 0x000074u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x800c01u,
      .step = 0x800u,
@@ -2498,7 +2510,6 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 1u,
      .top = EIGHT(1u),
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000035u,
      .lost = 1,
@@ -2508,40 +2519,50 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 0u,
      .top = EIGHT(0u),
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000035u,
      .lost = 1,
      .apart = TIE_ALL_CONFIDENT},
-    {.what = "no confidence anywhere, three of the eight changed: played",
+    {.what = "no confidence anywhere, three of the eight changed: accepted",
      .d0 = 0x123u,
      .rest = 0u,
      .top = EIGHT(0u),
      .flip0 = 0x000034u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000034u,
      .lost = 0,
      .apart = TIE_BLANKS_IGNORED},
+    /* The eight without confidence in a word otherwise at 255, cells 0 to 6 and 10 flipped, cells 1 and 3 at 1: the
+     * word sent costs 2 and is taken (the neighbour too, with two more changed data cells). Six of the eight
+     * changed against two kept, every one without confidence. */
+    {.what = "the eight without confidence, six of them changed against two kept: lost",
+     .d0 = 0x123u,
+     .rest = 255u,
+     .top = EIGHT(0u),
+     .flip0 = 0x00047fu,
+     .weak0 = 0x00000au,
+     .rel0 = 1u,
+     .flip1 = -1,
+     .changed0 = 0x00047fu,
+     .lost = 1,
+     .apart = TIE_FOUR_WHERE_BLANK},
     /* 0 + 4 + 4 + 4 changed against 3 + 3 + 3 + 3 kept. */
     {.what = "12 against 12, a cell without confidence among the changed ones only: lost",
      .d0 = 0x123u,
      .rest = 255u,
      .top = {0u, 3u, 3u, 3u, 3u, 4u, 4u, 4u},
      .flip0 = 0x000074u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x800c01u,
      .step = 0x800u,
      .lost = 1,
      .apart = TIE_EQUAL_BLANKS},
-    /* 3 + 3 + 3 + 3 changed against 0 + 4 + 4 + 4 kept: the wrong word plays. */
-    {.what = "12 against 12, such a cell among the kept ones only: played (a limit)",
+    /* 3 + 3 + 3 + 3 changed against 0 + 4 + 4 + 4 kept: the wrong word is accepted. */
+    {.what = "12 against 12, such a cell among the kept ones only: accepted (a limit)",
      .d0 = 0x123u,
      .rest = 255u,
      .top = {3u, 0u, 4u, 4u, 4u, 3u, 3u, 3u},
      .flip0 = 0x000074u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x800c01u,
      .step = 0x800u,
@@ -2553,30 +2574,28 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 255u,
      .top = {0u, 0u, 4u, 4u, 4u, 4u, 4u, 4u},
      .flip0 = 0x000074u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x800c01u,
      .step = 0x800u,
      .lost = 1,
      .apart = TIE_ALL_CONFIDENT},
     /* 255 + 254 + 255 + 255 changed against 1,020 kept: the word sent costs less. */
-    {.what = "1,019 against 1,020, the weaker cell among the changed ones: played",
+    {.what = "1,019 against 1,020, the weaker cell among the changed ones: accepted",
      .d0 = 0x123u,
      .rest = 255u,
      .top = {255u, 254u, 255u, 255u, 255u, 255u, 255u, 255u},
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000035u,
      .lost = 0,
      .apart = TIE_WITHIN_ONE},
-    /* Cell 6 at 254: the neighbour costs 1,019 and the word sent 1,020, so the wrong word is taken and plays. */
-    {.what = "1,019 against 1,020, the weaker cell on the neighbour's side: played, the wrong word (a limit)",
+    /* Cell 6 at 254: the neighbour costs 1,019 and the word sent 1,020, so the wrong word is taken and accepted
+     * (D-STAR then plays it; rate 33 repeats it on its own C0 count, 1,019 rounding to 4). */
+    {.what = "1,019 against 1,020, the weaker cell on the neighbour's side: accepted, the wrong word (a limit)",
      .d0 = 0x123u,
      .rest = 255u,
      .top = {255u, 255u, 255u, 255u, 254u, 255u, 255u, 255u},
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x800c40u,
      .step = 0x800u,
@@ -2588,18 +2607,16 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 255u,
      .top = {5u, 5u, 5u, 3u, 3u, 3u, 3u, 3u},
      .flip0 = 0x000015u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000015u,
      .lost = 1,
      .apart = TIE_FOUR_CELLS},
     /* R = 100. Four at 50 changed (200) against 150 + 50 + 30 + 20 kept (250): capped at R the kept ones sum to 200 too. */
-    {.what = "200 against 250, equal once capped at R: played",
+    {.what = "200 against 250, equal once capped at R: accepted",
      .d0 = 0x123u,
      .rest = 100u,
      .top = {50u, 50u, 50u, 50u, 150u, 50u, 30u, 20u},
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000035u,
      .rr = 100u,
@@ -2611,18 +2628,16 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 100u,
      .top = {120u, 40u, 40u, 10u, 110u, 40u, 40u, 20u},
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000035u,
      .rr = 100u,
      .lost = 1,
      .apart = TIE_CAPPED},
-    {.what = "4 against 1,020, C1 without confidence: played",
+    {.what = "4 against 1,020, C1 without confidence: accepted",
      .d0 = 0x123u,
      .rest = 255u,
      .top = {1u, 1u, 1u, 1u, 255u, 255u, 255u, 255u},
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .blank_c1 = 1,
      .flip1 = -1,
      .changed0 = 0x000035u,
@@ -2633,7 +2648,6 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 255u,
      .top = {5u, 5u, 5u, 3u, 3u, 3u, 3u, 3u},
      .flip0 = 0x000015u,
-     .cell0 = -1,
      .blank_c1 = 1,
      .flip1 = -1,
      .changed0 = 0x000015u,
@@ -2646,7 +2660,7 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 255u,
      .top = EIGHT(10u),
      .flip0 = 0x000037u,
-     .cell0 = 1,
+     .weak0 = 0x000002u,
      .rel0 = 1u,
      .flip1 = -1,
      .changed0 = 0x000037u,
@@ -2657,7 +2671,6 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 255u,
      .top = EIGHT(10u),
      .flip0 = 0x000035u,
-     .cell0 = -1,
      .flip1 = 7,
      .rel1 = 1u,
      .changed0 = 0x000035u,
@@ -2670,7 +2683,6 @@ static const struct tie_case k_tie_cases[] = {
      .rest = 255u,
      .top = EIGHT(255u),
      .flip0 = 0x0c0202u,
-     .cell0 = -1,
      .flip1 = -1,
      .changed0 = 0x000c41u,
      .step = 0x0c0u,
@@ -2693,8 +2705,10 @@ test_tie_cases(void) {
             for (int i = 0; i < 8; ++i) {
                 fc.rel[0][k_top_cells[i]] = t->top[i];
             }
-            if (t->cell0 >= 0) {
-                fc.rel[0][t->cell0] = t->rel0;
+            for (int i = 0; i < CELLS; ++i) {
+                if ((t->weak0 >> i) & 1u) {
+                    fc.rel[0][i] = t->rel0;
+                }
             }
             if (t->blank_c1) {
                 memset(fc.rel[1], 0, sizeof(fc.rel[1]));
@@ -2720,7 +2734,7 @@ test_tie_cases(void) {
             if (flagged != t->lost || v.tied != t->lost || changed != t->changed0) {
                 printf("codec %d, tie case \"%s\": the decode changes C0 cells %06x, the reference %s it, the decoder "
                        "%s it\n",
-                       codec, t->what, (unsigned)changed, v.tied ? "loses" : "plays", flagged ? "loses" : "plays");
+                       codec, t->what, (unsigned)changed, v.tied ? "loses" : "accepts", flagged ? "loses" : "accepts");
             }
             /* The decode the case describes, accepted by the distance. */
             assert(changed == t->changed0 && data_of(r.word[0]) == (t->d0 ^ t->step));
@@ -2766,8 +2780,8 @@ test_tie_cases(void) {
  * every frame (check_frame_against_reference()). The generator starts from
  * one fixed state, so the frames are the same whatever ran before; of each
  * codec's 6,000, more than 1,000 are lost by the tie alone, more than 2,000
- * play, and more than 500 of those play with equal sums, on the cells without
- * confidence.
+ * are accepted, and more than 500 of those with equal sums, on the cells
+ * without confidence.
  */
 static void
 test_tie_random_frames(void) {
@@ -2775,7 +2789,7 @@ test_tie_random_frames(void) {
     const uint32_t saved = rng_state;
     rng_state = 0x2f6e2b1du;
     for (int codec = 0; codec < 2; ++codec) {
-        int only_tied = 0, played = 0, blank_decides = 0;
+        int only_tied = 0, accepted = 0, blank_decides = 0;
         for (int n = 0; n < 6000; ++n) {
             struct frame_case fc;
             case_init(&fc, k_rest[next_random() % 4u]);
@@ -2818,10 +2832,10 @@ test_tie_random_frames(void) {
                 fc.rel[1][cell] = (uint8_t)(next_random() % 2u);
             }
             mbe_soft_bit fr[4][24];
-            case_frame((enum codec)codec, &fc, next_random() % WORDS, next_random() % WORDS, fr);
+            case_random_frame((enum codec)codec, &fc, fr);
             const struct verdict v = check_frame_against_reference((enum codec)codec, fr);
             only_tied += v.tied && !v.lost;
-            played += !v.tied && !v.lost;
+            accepted += !v.tied && !v.lost;
             /* Equal sums that the cells without confidence decide for the decoded word. */
             struct ref_frame r;
             struct verdict_cells cells;
@@ -2829,10 +2843,10 @@ test_tie_random_frames(void) {
             reference_cells(fr, (enum codec)codec, &r, &cells);
             blank_decides += !v.tied && !v.lost && tie_reading_of(&cells, &v, TIE_BLANKS_IGNORED);
         }
-        printf("codec %d: of 6000 frames at or beside the tie, the tie alone loses %d and %d play (%d of them with "
-               "equal sums, on the cells without confidence)\n",
-               codec, only_tied, played, blank_decides);
-        assert(only_tied > 1000 && played > 2000 && blank_decides > 500);
+        printf("codec %d: of 6000 frames at or beside the tie, the tie alone loses %d and %d are accepted (%d of "
+               "them with equal sums, on the cells without confidence)\n",
+               codec, only_tied, accepted, blank_decides);
+        assert(only_tied > 1000 && accepted > 2000 && blank_decides > 500);
     }
     rng_state = saved;
 }
@@ -3176,30 +3190,41 @@ test_tie_stops_a_false_tone(void) {
     const double limit_peak = peak_of(limit.pcm[2], 0, 160);
     const double next_peak = peak_of(damaged.pcm[3], 0, 160);
     const double limit_tail = max_difference(limit.pcm[3], clean.pcm[3], 0, 80);
+    const double limit_rest = max_difference(limit.pcm[3], clean.pcm[3], 80, 160);
     printf("tie on a tone word: the clean frame peaks at %.2f, the lost frame at %.2f, the frame after it at %.2f; "
-           "with a blank kept cell the tone plays at %.2f, its tail %.2f from the clean stream's next frame\n",
-           clean_peak, lost_peak, next_peak, limit_peak, limit_tail);
+           "with a blank kept cell the tone plays at %.2f, the next frame %.2f from the clean stream's over its first "
+           "80 samples and %.2f over its last 80\n",
+           clean_peak, lost_peak, next_peak, limit_peak, limit_tail, limit_rest);
     /* Bounds with room for the optimized builds' arithmetic, which moves the
      * quiet frames' samples by some tens. No tone, and no tail of one. */
-    assert(clean_peak < 100.0 && lost_peak < 200.0 && next_peak < 300.0);
-    /* The limit: the frame is not flagged and plays the wrong word, a tone. */
-    assert(limit.flags[2] == (voiced | MBE_PROCESS_FLAG_TONE));
-    if (tones_played()) {
-        assert(limit_peak > 4600.0 && limit_tail > 4000.0);
-    } else {
-        assert(limit_peak < 100.0 && limit_tail < 300.0);
+    assert(clean_peak < 100.0 && lost_peak < 200.0 && next_peak < 300.0 && peak_of(clean.pcm[3], 0, 160) < 200.0);
+    /* The limit: the frame is not flagged and plays the wrong word, a tone,
+     * whose tail ends with the first half of the next frame. */
+    for (int f = 0; f < FALSE_TONE_FRAMES; ++f) {
+        assert(limit.flags[f] == (f == 2 ? (voiced | MBE_PROCESS_FLAG_TONE) : voiced));
     }
-    /* After the lost frame the stream predicts from the frame before it and
-     * keeps differing from the clean stream: the same pitch and harmonic
-     * count, a history predicted from another frame, its difference shrinking. */
-    double last = 1e9;
-    for (int f = 3; f < FALSE_TONE_FRAMES; ++f) {
-        const double gap = max_log2_difference(&clean.states[f][1], &damaged.states[f][1]);
-        assert(clean.states[f][1].L == damaged.states[f][1].L
-               && same_floats(&clean.states[f][1].w0, &damaged.states[f][1].w0, 1));
-        assert(gap > 0.5 && gap < last && gap < 4.0);
-        assert(!same_floats(clean.pcm[f], damaged.pcm[f], 160) && peak_of(damaged.pcm[f], 0, 160) < 400.0);
-        last = gap;
+    if (tones_played()) {
+        assert(limit_peak > 4600.0 && limit_tail > 4000.0 && limit_rest < 300.0);
+    } else {
+        assert(limit_peak < 100.0 && limit_tail < 300.0 && limit_rest < 300.0);
+    }
+    /* After the lost frame, and after the tone of the limit, which commits no
+     * voice model, the stream predicts from the frame before it and keeps
+     * differing from the clean stream: the same pitch and harmonic count, a
+     * history predicted from another frame, its difference shrinking. */
+    const struct tone_run* const others[2] = {&damaged, &limit};
+    for (int n = 0; n < 2; ++n) {
+        double last = 1e9;
+        for (int f = 3; f < FALSE_TONE_FRAMES; ++f) {
+            const double gap = max_log2_difference(&clean.states[f][1], &others[n]->states[f][1]);
+            assert(clean.states[f][1].L == others[n]->states[f][1].L
+                   && same_floats(&clean.states[f][1].w0, &others[n]->states[f][1].w0, 1));
+            assert(gap > 0.5 && gap < last && gap < 4.0);
+            assert(!same_floats(clean.pcm[f], others[n]->pcm[f], 160));
+            /* Frame 3 of the limit holds the tone's tail; every other frame is at the clean stream's levels. */
+            assert((n == 1 && f == 3) || peak_of(others[n]->pcm[f], 0, 160) < 400.0);
+            last = gap;
+        }
     }
 }
 
@@ -3328,7 +3353,7 @@ check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int wrong_
     uint32_t x[4];
     const int n = clean_neighbours(codec, d0, x);
     assert(n >= 1 && n <= 4);
-    int idx[4] = {0, 1, 2, 3}, per[4] = {0, 0, 0, 0}, played[4] = {0, 0, 0, 0};
+    int idx[4] = {0, 1, 2, 3}, per[4] = {0, 0, 0, 0}, accepted[4] = {0, 0, 0, 0};
     int right = 0, right_lost = 0, wrong = 0, lost = 0, patterns = 0;
     mbe_parms cur, prev, enh;
     do {
@@ -3374,7 +3399,7 @@ check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int wrong_
             }
             assert(k < n && c1 == neighbour_c1_data(d0, x[k], d1));
             ++per[k];
-            played[k] += !flagged;
+            accepted[k] += !flagged;
             wrong += !flagged;
         } else {
             ++lost;
@@ -3382,14 +3407,14 @@ check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int wrong_
         ++patterns;
     } while (next_combination4(idx));
     printf(
-        "codec %d, C0 data %03x, reliability %u: %d right and played, %d right and lost by the tie, %d played with a "
-        "wrong C0 word (%d neighbours), %d lost by the distance\n",
+        "codec %d, C0 data %03x, reliability %u: %d right and accepted, %d right and lost by the tie, %d accepted with "
+        "a wrong C0 word (%d neighbours), %d lost by the distance\n",
         (int)codec, (unsigned)d0, (unsigned)rel, right, right_lost, wrong, n, lost);
     assert(patterns == 10626 && right == 1736 && right_lost == 35 && wrong == wrong_want);
     assert(lost == patterns - 1771 - (35 * n));
     for (int k = 0; k < n; ++k) {
-        /* Each neighbour for 35 patterns; of the one through the top data bit none plays, of another 34 or 35. */
-        assert(per[k] == 35 && (x[k] == 0x800u ? played[k] == 0 : played[k] >= 34));
+        /* Each neighbour for 35 patterns; of the one through the top data bit none is accepted, of another 34 or 35. */
+        assert(per[k] == 35 && (x[k] == 0x800u ? accepted[k] == 0 : accepted[k] >= 34));
     }
 }
 

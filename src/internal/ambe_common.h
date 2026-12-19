@@ -113,8 +113,9 @@ struct mbe_ambe_soft_words {
  * (R + r)^2 over those it changed, and the frame is lost when a judged cell
  * changed and 2 A0 + A1 > 33 R^2. A damaged frame is lost too when C0's
  * decoded word fits its received cells no better than the word whose data
- * differ in the top bit alone, under which C1 decodes with the same cells
- * changed: of the eight cells in which the two words differ (0, 2, 4, 5, 6,
+ * differ in the top bit alone, which C1's cells fit exactly as well (each C1
+ * word under one sequence has its complement under the other at the same
+ * cost): of the eight cells in which the two words differ (0, 2, 4, 5, 6,
  * 10, 11, 23) at least one changed, the changed ones' reliabilities sum to
  * what the kept ones' do (uncapped), and the kept ones hold no more cells of
  * reliability 0 than the changed ones. A frame with no changed cell is never

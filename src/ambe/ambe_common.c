@@ -303,10 +303,12 @@ ambe_soft_frame_lost(const struct mbe_ambe_soft_words* w, uint32_t changed0, uin
  * top bit seed C1's sequence with values 0x8000 apart, and each step of the
  * recurrence keeps them 0x8000 apart: the two sequences are complements in
  * every bit, and the complement of a Golay word is a Golay word. Whatever was
- * received, C1 decodes under the neighbour to the complement of its word with
- * the same cells changed, so C1 cannot choose between two frames that differ
- * in 13 parameter bits: the eight cells in which the two C0 words differ
- * choose alone. The decode changed some of the eight and kept the rest; the
+ * received, each C1 word under one sequence has its complement under the
+ * other, which changes the same received cells at the same cost: C1's least
+ * cost is the same under both (which of several equal words its search takes
+ * may differ, by its own order of ties), so C1 cannot choose between two
+ * frames that differ in 13 parameter bits, and the eight cells in which the
+ * two C0 words differ choose alone. The decode changed some of the eight and kept the rest; the
  * neighbour changes the kept ones and keeps the changed ones. The search took
  * a word of least summed reliability, so the kept cells never sum to less
  * than the changed ones. Where they sum to the same and hold no more cells

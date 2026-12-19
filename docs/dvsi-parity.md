@@ -17269,16 +17269,17 @@ over 23. So the frame with C0 data d and C1 data e and the frame with d's top bi
 inverted, their other bits equal, put the same C1 cells on the air. They differ in 13 parameter bits
 and, on the air, in exactly the eight cells of the code word of C0's top data bit, `0x800c75`: C0
 cells 0, 2, 4, 5, 6, 10, 11 and 23 (`tests/test_ambe_soft_decisions.c` checks the sequences of every
-such pair of data values and the word). For any received C1 cells and any confidences, each C1 word under
-one reading has its complement under the other, which disagrees with the received cells in the same
-cells: C1 fits both readings alike, whatever its damage, and only those eight C0 cells can tell them
-apart. The two readings' costs in the soft search differ by the summed reliability of the cells of
-the eight that one changes against that of the cells the other changes. With one confidence in every
-cell they are equal exactly when four of the eight are wrong; with varying confidences whenever the
-two sums are equal, three cells against five as well as four against four. Among words of equal cost
-the search takes the hard decision, which is the word sent for the 35 patterns of four that hold the
-parity cell and the other word for the 35 that do not. The distance of the damaged-frame change
-counts 2 x 4 + 0 = 8 full contradictions, not over its limit of 8.25, and accepted both.
+such pair of data values and the word). For any received C1 cells and any confidences, each C1 word
+under one reading has its complement under the other, which disagrees with the received cells in the
+same cells: C1 fits both readings alike, whatever its damage, and only those eight C0 cells can tell
+them apart. The two readings' costs in the soft search differ by the summed reliability of the cells
+of the eight that one changes against that of the cells the other changes. With one positive
+confidence in every cell they are equal exactly when four of the eight are wrong (with no confidence
+in the eight they are always equal, at 0); with varying confidences whenever the two sums are equal,
+three cells against five as well as four against four. Among words of equal cost the search takes the
+hard decision, which is the word sent for the 35 patterns of four that hold the parity cell and the
+other word for the 35 that do not. The distance of the damaged-frame change counts 2 x 4 + 0 = 8 full
+contradictions, not over its limit of 8.25, and accepted both.
 
 **Not a parity matter.** The ambiguity is in the coding of the frame, and that such a frame was
 accepted was this library's own verdict: its form comes from DVSI's rate-33 decoder, but the frame's
@@ -17298,37 +17299,45 @@ The frame is lost when the neighbour comes out no worse: the decode changed at l
 eight, the changed ones' reliabilities sum to what the kept ones' sum to, and the kept ones hold no
 more cells of reliability 0 than the changed ones (`ambe_soft_c0_tied()` in `src/ambe/ambe_common.c`,
 beside the distance; integers only). C1's cells and confidences take no part, nor does the number of
-changed cells: with one confidence everywhere, and with none anywhere, it is four of the eight; three
-changed cells against five kept of the same sum are lost; four changed cells at a reliability of 1
-against four kept at 255 play; sums one unit apart play. The frame carries
+changed cells: with one positive confidence everywhere it is four of the eight, and with no confidence
+in any of the eight it is four or more of them, by the second step; three changed cells against five
+kept of the same sum, none of them without confidence, are lost; four changed cells at a reliability of
+1 against four kept at 255 are accepted, and so are sums one unit apart. The frame carries
 `MBE_PROCESS_FLAG_SOFT_REJECTED` as a frame the distance rejects does, with its bits and counts as
 decoded. The second step reads a cell without confidence as a weak vote for its received bit, which
 holds for confidences cut off at a level and not for bits that were never received; it is a choice,
 measured below, and its limit is given under "What stays".
 
 **One confidence in every cell, C1 clean.** Every pattern of four flipped C0 cells for every C0 data
-value, 4,096 x 10,626 = 43,524,096 cases a codec, by the test's own code and recurrence and, in
-optimized builds, by the decoders themselves (`tests/test_ambe_soft_decisions.c`). Right: both
-protected words decoded as sent. A rule is applied to the cells the decode changed.
+value, 4,096 x 10,626 = 43,524,096 cases a codec. Right: both protected words decoded as sent.
+Accepted: not flagged by the frame decoder. A rule is applied to the cells the decode changed.
 
-| | D-STAR: right, played | wrong C0 word, played | lost | Rate 33: right, played | wrong C0 word, played | lost |
+| | D-STAR: right, accepted | wrong C0 word, accepted | rejected | Rate 33: right, accepted | wrong C0 word, accepted | rejected |
 |---|---:|---:|---:|---:|---:|---:|
 | Before | 7,254,016 | 151,620 | 36,118,460 | 7,254,016 | 161,420 | 36,108,660 |
 | With the rule | 7,110,656 | 8,144 | 36,405,296 | 7,110,656 | 17,812 | 36,395,628 |
 
-"Played" here is "not flagged": at rate 33 and full confidence the codec's own C0 count of 4
-repeats every one of these frames, flagged or not, so there the table holds for confidences of 223
-and less. The rule takes 143,476 of D-STAR's wrong decodes and 143,608 of rate 33's, for 143,360 right
-ones in each (35 of the 1,771 right patterns of every data value). What stays is the further words
-whose sequence differs from the sent word's by a code word of C1's code: a data value keeps 0, 34,
-35, 68, 69 or 70 wrong patterns (D-STAR: 3,868 values keep none; rate 33: 3,614). Weighted by the C0
-data values of the 28,767 frames of the development recordings, a frame's wrong patterns fall from
-36.5 to 1.5 of the 10,626 in D-STAR and from 40.4 to 5.3 at rate 33. Wrong words with the six top
-data bits set (a tone frame at rate 33; a tone or lost-frame class in D-STAR): 277 of D-STAR's 2,520
-stay, at 8 data values, and 381 of rate 33's 2,625. With independent bit errors at rate p and one
-confidence everywhere, a wrong word through the top data bit came with 35 p^4 (1 - p)^44 of D-STAR's
-frames, one in 43,673 at 5% and one in 434,375 at 2%, and the right frames the rule now loses come at
-the same rate.
+The totals are from an enumeration outside the repository, with a model of the search's hard decision
+and of the rule, over all 43,524,096 cases. `tests/test_ambe_soft_decisions.c` holds what the
+repository checks of them. From the test's own code and recurrence, with no decoder run: for every
+data value the words that leave C1 clean (35 patterns each: the "wrong" column before the rule) and
+the wrong decodes the rule leaves (the "wrong" column with it). With the decoders: all 10,626 patterns
+at five data values a codec and two confidences; and, in optimized builds, over every data value one
+pattern of each of the 253 weight-8 words with the parity cell, all 35 patterns of each word that
+leaves C1 clean and the 35 right patterns the rule loses, 1,326,936 D-STAR decodes and 1,336,456
+rate-33 ones, not all 43,524,096. What an accepted frame then plays is the codec's next decision: at
+rate 33 and a confidence of 224 or more its own C0 count of 4 repeats every one of these frames,
+flagged or not, and a word of a lost-frame class plays as lost in either codec. The rule takes 143,476
+of D-STAR's wrong decodes and 143,608 of rate 33's, for 143,360 right ones in each (35 of the 1,771
+right patterns of every data value). What stays is the further words whose sequence differs from the
+sent word's by a code word of C1's code: a data value keeps 0, 34, 35, 68, 69 or 70 wrong patterns
+(D-STAR: 3,868 values keep none; rate 33: 3,614). Weighted by the C0 data values of the 28,767 frames
+of the development recordings, a frame's wrong patterns fall from 36.5 to 1.5 of the 10,626 in D-STAR
+and from 40.4 to 5.3 at rate 33. Wrong words with the six top data bits set (a tone frame at rate 33;
+a tone or lost-frame class in D-STAR): 277 of D-STAR's 2,520 stay, at 8 data values, and 381 of rate
+33's 2,625. With independent bit errors at rate p and one confidence everywhere, a wrong word through
+the top data bit came with 35 p^4 (1 - p)^44 of D-STAR's frames, one in 43,673 at 5% and one in
+434,375 at 2%, and the right frames the rule now loses come at the same rate.
 
 **The link gate tool's streams.** Every stream of the tool's `links` and `kinds` sets on the
 development recordings, made as the tool makes them: 1,150,176 frames of the five links with a
@@ -17348,13 +17357,17 @@ of the three kinds with erasure marks rise by 0.0004 to 0.0007 of PESQ. Those st
 frames of the kind to judge the rule; the next paragraph does.
 
 **Ties put in on purpose.** DVSI's clean encodings of the twelve development recordings, one
-confidence in every cell (D-STAR 255; rate 33 at 223, since from 224 its own count repeats such
-frames whatever the rule), with four of the eight cells flipped, chosen at random, in every 25th or
-every 100th frame (1,151 and 289 frames over the twelve): with the parity cell among the four for a
-tie whose hard decision is the word sent ("right"), without it for the other. Both libraries decode
-the same frames and are scored against the decode of the clean frames with the link gate tool's
-scoring. This library minus the one before, mean of the twelve recordings: PESQ / STOI / extended
-STOI / loud wrong frames in points; recordings better / worse by PESQ (by more than 0.002).
+confidence in every cell (D-STAR 255; rate 33 at 223, since from 224 its own count repeats such frames
+whatever the rule), with four of the eight cells flipped in frames 10, 35, 60 and so on of each
+recording, or 10, 110, 210 and so on (counted from 0, short of the recording's last two frames: 1,151
+and 289 frames over the twelve): the parity cell and three of the seven others for a tie whose hard
+decision is the word sent ("right"), four of the seven for the other, drawn with NumPy's
+`default_rng(261600 + k)`, k the recording's place in the tool's list from 0, the right ties' cells
+for every position first. Each mix starts anew in every recording: "three right in four" is three
+right ties and then a wrong one, "three right in five" three right and then two wrong. Both libraries
+decode the same frames and are scored against the decode of the clean frames with the link gate tool's
+scoring. This library minus the one before, mean of the twelve recordings: PESQ / STOI / extended STOI
+/ loud wrong frames in points; recordings better / worse by PESQ (by more than 0.002).
 
 | Ties, one in 25 frames | D-STAR | Rate 33 |
 |---|---|---|
@@ -17403,35 +17416,38 @@ show, and the rule's costs in them:
 way with a scratch build (an environment switch, outside the repository): 185 of the 840 limit rows
 fail, the mean PESQ falling by 0.27 for D-STAR at 5 dB and by 0.28 for DQPSK at 6 dB; on the links it
 rejects 9,349 right frames for 3,035 with a wrong C0 word and 733 with C1 alone wrong. Equal sums
-without the second step, a cell without confidence weighing nothing, would reject 369 accepted
-decodes of the tool's streams, 273 of them right. Requiring every one of the eight to carry a
-confidence changes three flags and no sample there, and leaves a caller that gives no confidence
-where it was.
+without the second step (a changed cell among the eight still required, a cell without confidence
+weighing nothing) would reject 193 accepted decodes of the tool's streams, all in the kinds: 114
+right, 67 with a wrong C0 word and 12 with C1 alone wrong, where the rule rejects 36. Requiring every
+one of the eight to carry a confidence changes three flags and no sample there, and leaves a caller
+that gives no confidence where it was.
 
 **DVSI's vectors.** The gate sets `ambe-c0-tie-development`, `-validation`, `-tones` and `-channel`
 (declared in `737c111`, before the change; a scratch build of the rule had been compared on the
 channel vectors before that, so they check that the committed code does what was measured) pass, 60
 of 60 check lines: no speech, tone or channel decode of the three modes changes, no mute decision
-and no encoder row, each decode hashed in both runs. No frame of DVSI's soft-decision channel vectors
-meets the rule. What it costs in instructions is in [Damaged soft
+and no encoder row of a speech vector, each decode hashed in both runs (the tone encodings record no
+row hash and are not gated; the change touches no encoder). No frame of DVSI's soft-decision channel
+vectors meets the rule. What it costs in instructions is in [Damaged soft
 frames](testing.md#damaged-soft-frames).
 
 **What stays.**
 
-- *The further words.* 8,144 of D-STAR's cases and 17,812 of rate 33's still play a wrong C0 word
-  with C1 clean, through a word other than the one of the top data bit, some of them as a tone. The
-  test pins one: D-STAR voice bits with C0 data 0x4e7 (b0 38), C0 cells 1, 8, 16 and 17 flipped at
-  255, decode without the flag to C0 data 0xfd7, tone index 63. Losing every such frame needs each
-  data value's further words (354 pairs of D-STAR data values and 718 at rate 33) or a scan of the
-  code on frames with four changed C0 cells; it is not done here.
+- *The further words.* 8,144 of D-STAR's cases and 17,812 of rate 33's are still accepted with a wrong
+  C0 word and C1 clean, through a word other than the one of the top data bit, some of them tone
+  words. The test pins one: D-STAR voice bits with C0 data 0x4e7 (b0 38), C0 cells 1, 8, 16 and 17
+  flipped at 255, decode without the flag to C0 data 0xfd7, tone index 63, and play as that tone.
+  Losing every such frame needs each data value's further words (354 pairs of D-STAR data values and
+  718 at rate 33) or a scan of the code on frames with four changed C0 cells; it is not done here.
 - *A word that costs one unit more is no tie.* With four of the eight flipped at 255, the parity
   cell among them, and one of the four others at 254, the search takes the neighbour, the wrong
-  word, at 1,019 against 1,020, and it plays.
+  word, at 1,019 against 1,020, and the frame is accepted: D-STAR plays it, and rate 33 repeats it
+  on its own C0 count, 1,019 rounding to four errors.
 - *Cells without confidence among the kept ones.* Where the sums are equal and the kept cells hold
-  more cells of reliability 0 than the changed ones, the frame plays. The frame that used to play
-  the false tone (C0 data 0x7c0 sent, cells 2, 4, 5 and 6 flipped) with the reliabilities 3, 0, 4,
-  4, 4, 3, 3, 3 in cells 0, 2, 4, 5, 6, 10, 11 and 23 still plays it; with 0, 3, 3, 3, 3, 4, 4, 4 it
-  is lost.
+  more cells of reliability 0 than the changed ones, the frame is accepted. The D-STAR frame that used
+  to play the false tone (C0 data 0x7c0 sent, cells 2, 4, 5 and 6 flipped) with the reliabilities 3,
+  0, 4, 4, 4, 3, 3, 3 in cells 0, 2, 4, 5, 6, 10, 11 and 23 still plays it; with 0, 3, 3, 3, 3, 4, 4,
+  4 it is lost.
 - *Five or more wrong cells of the eight* at one confidence make the wrong reading the cheaper one,
   as before.
 - *Right frames lost.* At one confidence the 35 patterns with the parity cell and three of the seven
