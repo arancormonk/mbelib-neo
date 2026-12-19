@@ -2320,9 +2320,17 @@ next_combination(int* idx, int k, int n) {
  * AMBE-3000 plays exactly the weight-4 frames as lost, #155). The soft decoder
  * never sets that flag: at full reliability it judges the frame by its changed
  * cells, lost when 2 k0 + k1 > 8 (#253), so no pattern of weight 1 to 3 is
- * lost, and one of weight 4 is lost exactly where C1 changes too (which takes
- * another C0 word than the one sent: C1 then descrambles with another
- * sequence, which may still leave a code word).
+ * lost, and one of weight 4 is lost where C1 changes too (which takes another
+ * C0 word than the one sent: C1 then descrambles with another sequence, which
+ * may still leave a code word), or where the four cells the decode changed are
+ * four of the eight cells of the code word of C0's top data bit (cells 0, 2,
+ * 4, 5, 6, 10, 11 and 23: the decoded word then fits no better than its
+ * neighbour through that bit, which C1's cells fit as well, #261). The latter
+ * are the 35 patterns with the parity cell and three of the seven others,
+ * which decode the word sent; the 35 with four of the seven, which decode the
+ * neighbour; and 140 that decode another word (a tetrad of the eight with the
+ * parity cell lies in four more weight-8 words, 35 tetrads), where in this
+ * frame C1 changes too. The tie alone loses the first 70.
  */
 static void
 test_c0_uncorrectable_detection(void) {
@@ -2332,6 +2340,7 @@ test_c0_uncorrectable_detection(void) {
     mbe_process_result r;
     assert_status(mbe_decodeAmbe3600x2400Frame((const char (*)[24])fr, clean_d, &r), 0);
     int flagged[5] = {0, 0, 0, 0, 0}, patterns[5] = {0, 0, 0, 0, 0}, soft_lost[5] = {0, 0, 0, 0, 0};
+    int tied_right = 0, tied_neighbour = 0, tied_other = 0, tied_alone = 0;
     for (int w = 1; w <= 4; ++w) {
         int idx[4] = {0, 1, 2, 3};
         do {
@@ -2353,9 +2362,27 @@ test_c0_uncorrectable_detection(void) {
             assert((r.flags & MBE_PROCESS_FLAG_C0_UNCORRECTABLE) == 0u);
             assert(r.c0_errors == w);
             const int rejected = (r.flags & MBE_PROCESS_FLAG_SOFT_REJECTED) != 0u;
-            assert(rejected == ((2 * w) + r.protected_errors > 8));
-            /* A C0 word chosen right leaves C1 as sent. */
-            assert(!rejected || memcmp(d, clean_d, 12) != 0);
+            /* The cells the decode changed: the received C0 cells against the code word of the decoded bits. */
+            char word[4][24];
+            air_frame(d, word);
+            int changed = 0, of_the_eight = 0;
+            for (int c = 0; c < 24; ++c) {
+                const int differs = ((bad[0][c] ^ word[0][c]) & 1) != 0;
+                changed += differs;
+                of_the_eight += differs && ((UINT32_C(0x800c75) >> c) & 1u) != 0u;
+            }
+            assert(changed == w);
+            const int tied = of_the_eight == 4;
+            assert(rejected == (((2 * w) + r.protected_errors > 8) || tied));
+            /* A C0 word chosen right leaves C1 as sent: only the tie loses such a frame. */
+            const int right = memcmp(d, clean_d, 12) == 0;
+            assert(!right || (r.protected_errors == 0 && memcmp(d, clean_d, sizeof(d)) == 0 && rejected == tied));
+            /* The neighbour through the top data bit: C0's first bit other than sent, its eleven others as sent. */
+            const int neighbour = d[0] != clean_d[0] && memcmp(d + 1, clean_d + 1, 11) == 0;
+            tied_right += tied && right;
+            tied_neighbour += tied && neighbour;
+            tied_other += tied && !right && !neighbour;
+            tied_alone += tied && (2 * w) + r.protected_errors <= 8;
             flagged[w] += is_flagged;
             soft_lost[w] += rejected;
             ++patterns[w];
@@ -2364,7 +2391,13 @@ test_c0_uncorrectable_detection(void) {
     assert(patterns[1] == 24 && patterns[2] == 276 && patterns[3] == 2024 && patterns[4] == 10626);
     assert(flagged[4] == 10626);
     assert(soft_lost[1] == 0 && soft_lost[2] == 0 && soft_lost[3] == 0 && soft_lost[4] > 0);
-    printf("C0: %d of 10626 weight-4 patterns lost with soft decisions\n", soft_lost[4]);
+    printf("C0: %d of 10626 weight-4 patterns lost with soft decisions (at the tie: %d that decode the word sent, %d "
+           "its neighbour through the top data bit, %d another word; %d lost by the tie alone)\n",
+           soft_lost[4], tied_right, tied_neighbour, tied_other, tied_alone);
+    /* The frame's C0 word has one neighbour under which C1 reads clean, the one through the top data bit: all but
+     * 1,736 of the 10,626 are lost (the 1,771 that decode the word sent, less the 35 of the tie). */
+    assert(tied_right == 35 && tied_neighbour == 35 && tied_other == 140 && tied_alone == 70);
+    assert(soft_lost[4] == 10626 - 1736);
     puts("C0: every weight-4 error pattern, and none lighter, is uncorrectable");
 }
 

@@ -19101,5 +19101,333 @@
         "value": 0
       }
     ]
+  },
+  "ambe-c0-tie-development": {
+    "description": "A soft-decision D-STAR or rate-33 frame whose decoded C0 word fits its received cells no better than its neighbour through the top data bit plays as a lost frame (issue #261; docs/dvsi-parity.md, \"December 2026: a C0 word level with its neighbour\"): of the eight C0 cells in which the two words differ (0, 2, 4, 5, 6, 10, 11 and 23), the decode changed at least one, the changed ones' reliabilities sum to what the kept ones' sum to, and the kept ones hold no more cells of reliability 0 than the changed ones; the frame then carries MBE_PROCESS_FLAG_SOFT_REJECTED, its bits and counts as decoded. Only a soft frame the decode changed can meet the rule, so no speech, tone or encoder output of the three modes changes, no hard-decision decode, and no P25 decode at all. On DVSI's soft-decision channel vectors of D-STAR and rate 33 no frame is expected to meet it either, so every channel decode and every mute decision stays as it is: a scratch build of the same rule (outside the repository), compared with main before these sets were declared, gave the same samples, flags and bits on the eight. What the rule is for does not show on these vectors: its listening-quality limits, on simulated radio links, are checked by tools/quality/link_gates.py. The baseline is main at cfb8d64. This set: the development partition's speech decodes and encoder rows, every one unchanged and hashed in both runs.",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "ambe-c0-tie-validation": {
+    "description": "A soft-decision D-STAR or rate-33 frame whose decoded C0 word fits its received cells no better than its neighbour through the top data bit plays as a lost frame (issue #261; docs/dvsi-parity.md, \"December 2026: a C0 word level with its neighbour\"): of the eight C0 cells in which the two words differ (0, 2, 4, 5, 6, 10, 11 and 23), the decode changed at least one, the changed ones' reliabilities sum to what the kept ones' sum to, and the kept ones hold no more cells of reliability 0 than the changed ones; the frame then carries MBE_PROCESS_FLAG_SOFT_REJECTED, its bits and counts as decoded. Only a soft frame the decode changed can meet the rule, so no speech, tone or encoder output of the three modes changes, no hard-decision decode, and no P25 decode at all. On DVSI's soft-decision channel vectors of D-STAR and rate 33 no frame is expected to meet it either, so every channel decode and every mute decision stays as it is: a scratch build of the same rule (outside the repository), compared with main before these sets were declared, gave the same samples, flags and bits on the eight. What the rule is for does not show on these vectors: its listening-quality limits, on simulated radio links, are checked by tools/quality/link_gates.py. The baseline is main at cfb8d64. This set: the validation partition's speech decodes and encoder rows, every one unchanged and hashed in both runs.",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "ambe-c0-tie-tones": {
+    "description": "A soft-decision D-STAR or rate-33 frame whose decoded C0 word fits its received cells no better than its neighbour through the top data bit plays as a lost frame (issue #261; docs/dvsi-parity.md, \"December 2026: a C0 word level with its neighbour\"): of the eight C0 cells in which the two words differ (0, 2, 4, 5, 6, 10, 11 and 23), the decode changed at least one, the changed ones' reliabilities sum to what the kept ones' sum to, and the kept ones hold no more cells of reliability 0 than the changed ones; the frame then carries MBE_PROCESS_FLAG_SOFT_REJECTED, its bits and counts as decoded. Only a soft frame the decode changed can meet the rule, so no speech, tone or encoder output of the three modes changes, no hard-decision decode, and no P25 decode at all. On DVSI's soft-decision channel vectors of D-STAR and rate 33 no frame is expected to meet it either, so every channel decode and every mute decision stays as it is: a scratch build of the same rule (outside the repository), compared with main before these sets were declared, gave the same samples, flags and bits on the eight. What the rule is for does not show on these vectors: its listening-quality limits, on simulated radio links, are checked by tools/quality/link_gates.py. The baseline is main at cfb8d64. This set: the tone vectors' decodes, none changed, each hashed in both runs, and the tone detector's agreement the same on every vector.",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.detector_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "every_vector": true
+      }
+    ]
+  },
+  "ambe-c0-tie-channel": {
+    "description": "A soft-decision D-STAR or rate-33 frame whose decoded C0 word fits its received cells no better than its neighbour through the top data bit plays as a lost frame (issue #261; docs/dvsi-parity.md, \"December 2026: a C0 word level with its neighbour\"): of the eight C0 cells in which the two words differ (0, 2, 4, 5, 6, 10, 11 and 23), the decode changed at least one, the changed ones' reliabilities sum to what the kept ones' sum to, and the kept ones hold no more cells of reliability 0 than the changed ones; the frame then carries MBE_PROCESS_FLAG_SOFT_REJECTED, its bits and counts as decoded. Only a soft frame the decode changed can meet the rule, so no speech, tone or encoder output of the three modes changes, no hard-decision decode, and no P25 decode at all. On DVSI's soft-decision channel vectors of D-STAR and rate 33 no frame is expected to meet it either, so every channel decode and every mute decision stays as it is: a scratch build of the same rule (outside the repository), compared with main before these sets were declared, gave the same samples, flags and bits on the eight. What the rule is for does not show on these vectors: its listening-quality limits, on simulated radio links, are checked by tools/quality/link_gates.py. The baseline is main at cfb8d64. This set: the channel-error vectors' decodes and mute decisions, none changed, and the common-frame distance from DVSI's decode, the agreement on muted frames and the shares of muted and repeated frames the same on each of the eight vectors of every mode.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.mute_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.lsd_common_db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.hd.repeat_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_hd",
+          "dam_e1_hd",
+          "dam_e2_hd",
+          "dam_e5_hd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.lsd_common_db",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_sd",
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.mute_agreement",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_sd",
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.mute_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_sd",
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd"
+        ]
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.sd.repeat_rate",
+        "rule": "abs_delta_max",
+        "value": 0.0,
+        "worst": 0.0,
+        "require_vectors": [
+          "dam_e10_sd",
+          "dam_e1_sd",
+          "dam_e2_sd",
+          "dam_e5_sd"
+        ]
+      }
+    ]
+  },
+  "ambe-c0-tie-final": {
+    "description": "A soft-decision D-STAR or rate-33 frame whose decoded C0 word fits its received cells no better than its neighbour through the top data bit plays as a lost frame (issue #261; docs/dvsi-parity.md, \"December 2026: a C0 word level with its neighbour\"): of the eight C0 cells in which the two words differ (0, 2, 4, 5, 6, 10, 11 and 23), the decode changed at least one, the changed ones' reliabilities sum to what the kept ones' sum to, and the kept ones hold no more cells of reliability 0 than the changed ones; the frame then carries MBE_PROCESS_FLAG_SOFT_REJECTED, its bits and counts as decoded. Only a soft frame the decode changed can meet the rule, so no speech, tone or encoder output of the three modes changes, no hard-decision decode, and no P25 decode at all. On DVSI's soft-decision channel vectors of D-STAR and rate 33 no frame is expected to meet it either, so every channel decode and every mute decision stays as it is: a scratch build of the same rule (outside the repository), compared with main before these sets were declared, gave the same samples, flags and bits on the eight. What the rule is for does not show on these vectors: its listening-quality limits, on simulated radio links, are checked by tools/quality/link_gates.py. The baseline is main at cfb8d64. This set: the held-out partition's speech decodes and encoder rows, every one unchanged and hashed in both runs; scored once, at the end of the change.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
   }
 }
