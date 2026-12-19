@@ -3237,7 +3237,10 @@ one run is not seen, so nothing may rebuild the libraries or the tools, or
 replace a vector, while a run is going. A vector must hold whole frames
 and at least the frames the run reads (a longer one is read to that count); a
 decode and a cached reference must hold exactly the frames scored; anything else
-is a run error too (status 2, named on stderr, no report). A computed value
+is a run error too (status 2, named on stderr, no report). So are two records of
+one stream (the same set, link, kind, condition and recording) at the limits'
+evaluation: no run of the tool makes them, and kept, whichever came later would
+decide its limits. A computed value
 meets a declared bound within 1e-9 in the metric's unit
 (`quality_support.BOUND_TOLERANCE`). The tolerance is there so that a value
 equal to its bound does not fail by the rounding of shares formed from counts and
