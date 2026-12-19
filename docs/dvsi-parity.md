@@ -257,6 +257,16 @@ appear here.
   against the library before it (`2c67e24`): `ambe-damaged-frames-final` passed, 9 of 9 checks; the
   link gate tool on the same two recordings passed 833 of its 840 limit rows and missed seven, stated,
   with nothing changed after the result, in "The held-out recordings" of that section.
+  The tie through C0's top data bit ([December 2026: a C0 word level with its
+  neighbour](#december-2026-a-c0-word-level-with-its-neighbour)) holds it out: its study, its gates
+  and its two reviews read the development recordings of the link gate tool and the development,
+  validation, tone and channel partitions, never `irstia` or `mark`; a scratch build of the rule had
+  been measured on those before its gate sets were declared, so none of them is out of sample for
+  it. The final partition and the link gate tool's held-out pair were scored once for it, on
+  2026-12-18, after the reviews: `ambe-c0-tie-final` passed, 12 of 12 check lines, no decode or encoder
+  row of the two changing, and the link gate tool passed 840 of its 840 limit rows, 11 of 496 streams
+  differing, 4 higher and 5 lower in PESQ: within its limits, and without the gain the development
+  recordings show.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -17260,8 +17270,8 @@ them as a tone at the path's full scale. Since this change a damaged soft frame 
 is lost when its decoded C0 word fits what was received no better than the word whose data differ in
 the top bit alone. The hard decoders, the decoded bits, the counts and every intact frame are as they
 were. Every measurement below is on the twelve development recordings of the link gate tool, on
-DVSI's vectors of the development, validation, tone and channel partitions, or an enumeration; none
-of it read the held-out recordings `irstia` and `mark`.
+DVSI's vectors of the development, validation, tone and channel partitions, or an enumeration; the
+held-out recordings `irstia` and `mark`, read by none of it, are in the last paragraph.
 
 **What happens.** A frame's C1 word is scrambled by a sequence seeded from C0's twelve data bits. Two
 C0 data values that differ in the top data bit seed the sequence with values 0x8000 apart, and each
@@ -17473,6 +17483,27 @@ frames](testing.md#damaged-soft-frames).
 - The second step of the rule on bits that were never received: no accepted decode of the tool's
   kinds with missing bits meets it.
 - A listener's judgement of a repeated right frame against a played wrong one, beyond PESQ and STOI.
+
+**The held-out recordings** (`irstia`, `mark`), scored once, on 2026-12-18, after the two reviews of the
+branch and their fixes, on the library as reviewed against the library before the change (`cfb8d64`);
+nothing of the two had been read for this change before, and nothing was changed after. What decides
+was written down before the run: every check of the scoreboard's set and every limit row of the link
+gate tool's claim.
+
+- The scoreboard: `ambe-c0-tie-final` passes, 12 of 12 check lines. No decode and no encoder row of
+  either recording changes in any mode, each carrying both hashes: as on the other partitions, it
+  shows no harm and cannot show the rule's use.
+- The link gate tool, `--material final`, claim `no-regression`: 840 of 840 limit rows pass. 11 of
+  the 496 streams differ, none of the 80 of the links set: 9 in the kinds with erasure marks and 2
+  in "equal". In 9 of the 11 the share of frames played with a wrong C0 word falls, by 0.05 points
+  in `irstia`'s streams and 0.11 in `mark`'s (one frame of the 2,000 and of the 920 read); in 2 the
+  share of right frames lost rises by as much, in one of them beside a wrong frame stopped. By PESQ 4
+  of the 11 score higher (the best +0.021), 5 lower (the worst -0.008) and 2 the same; by more than
+  0.002, 2 higher and 4 lower. By STOI 3 are higher, 5 lower and 3 the same (-0.0018 to +0.0027). Of
+  the nine streams in which a wrong frame is stopped, PESQ rises in four, two of them by 0.00001,
+  and falls in four. The pair does not show the gain the development recordings show, where 22 of
+  the 27 such streams rise and 3 fall (19 and 1 by more than 0.002): one repeat in place of one wrong
+  frame is not always the better score. The means of the kinds move by -0.0002 to +0.0005 of PESQ.
 
 ### Untrusted magnitudes
 
@@ -17927,3 +17958,15 @@ set allows none, the IMBE encoder's bits for `irstia` differing in three bits of
 rows of 3,073, at a quantizer's boundary, the two encodings measuring the same; given as measured,
 with nothing changed after it ([December 2026: the P25 gain step and the prediction's upper
 edge](#december-2026-the-p25-gain-step-and-the-predictions-upper-edge)).
+
+The tie through C0's top data bit (December 2026) was scored on the development, validation, tone and
+channel partitions at gate sets declared in the branch's first commit, `737c111`, a build of main
+(`cfb8d64`) against builds of the branch: on its first form, and again on the library as reviewed,
+all four sets passing, 60 of 60 check lines, no decode, mute decision or speech encoder row changing.
+A scratch build of the rule had been compared with main on the soft-decision channel vectors before
+the declaration. The final partition was scored once, on 2026-12-18, after the two reviews and their
+fixes, the same build of main against the build of the reviewed library (`b2b6436`, which the
+branch's later commit leaves as it is): `ambe-c0-tie-final` passed, 12 of 12 check lines, no decode
+and no encoder row of `irstia` or `mark` changing in any mode, all entries carrying both hashes: no
+harm shown, and the rule's use not shown, which the link gate tool measures ([December 2026: a C0
+word level with its neighbour](#december-2026-a-c0-word-level-with-its-neighbour)).

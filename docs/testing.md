@@ -3155,7 +3155,8 @@ $SB --tools build/tools-debug --out $Q/candidate --lags-from $JOINT \
   common-frame distance from DVSI's decode, the agreement on muted frames and the shares of muted and
   repeated frames. A scratch build of the rule had been compared with main on the soft-decision
   channel vectors before the sets were declared, so they check that the committed code does what was
-  measured. What the rule changes is judged by `tools/quality/link_gates.py`
+  measured. `-final` was scored once, on 2026-12-18, after the change had been reviewed, and passes, 12
+  of 12 check lines. What the rule changes is judged by `tools/quality/link_gates.py`
   ([DVSI parity](dvsi-parity.md#december-2026-a-c0-word-level-with-its-neighbour)).
   The gate sets of the P25 gain step (`imbe-gain-step-development`, `-validation`, `-tones`,
   `-channel` and `-final`, declared in `951e78e`) compare main with the tree in which only the entry
