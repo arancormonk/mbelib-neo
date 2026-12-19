@@ -17020,8 +17020,10 @@ for this change is a fail of those seven rows.
   (C1 descrambled with a wrong word's sequence changes), but some decode to a wrong C0 word with C1
   clean: a word whose sequence differs from the sent word's by a code word of C1's code, the word
   through the top data bit for every data value and one or two further words for some. As this change
-  left it, such a frame played: 151,620 of D-STAR's 43,524,096 pairs of pattern and data value and
-  161,420 of rate 33's, a false tone at the path's full scale among them. The later change of
+  left it, such a frame was accepted, and played unless the codec's own rules repeated it (rate 33's
+  C0 count from a confidence of 224; a word of a lost-frame class): 151,620 of D-STAR's 43,524,096
+  pairs of pattern and data value and 161,420 of rate 33's, a false tone at the path's full scale
+  among D-STAR's. The later change of
   [December 2026: a C0 word level with its neighbour](#december-2026-a-c0-word-level-with-its-neighbour)
   loses the frame where the decoded word is level with its neighbour through the top data bit, which
   takes 143,476 and 143,608 of those wrong decodes, the pinned false tone among them, and 35 of the
@@ -17277,8 +17279,9 @@ of the eight that one changes against that of the cells the other changes. With 
 confidence in every cell they are equal exactly when four of the eight are wrong (with no confidence
 in the eight they are always equal, at 0); with varying confidences whenever the two sums are equal,
 three cells against five as well as four against four. Among words of equal cost the search takes the
-hard decision, which is the word sent for the 35 patterns of four that hold the parity cell and the
-other word for the 35 that do not. The distance of the damaged-frame change counts 2 x 4 + 0 = 8 full
+hard decision where it is one of them, as it is with four of the eight flipped at one confidence: the
+word sent for the 35 patterns of four that hold the parity cell and the other word for the 35 that do
+not. The distance of the damaged-frame change counts 2 x 4 + 0 = 8 full
 contradictions, not over its limit of 8.25, and accepted both.
 
 **Not a parity matter.** The ambiguity is in the coding of the frame, and that such a frame was
@@ -17302,7 +17305,8 @@ beside the distance; integers only). C1's cells and confidences take no part, no
 changed cells: with one positive confidence everywhere it is four of the eight, and with no confidence
 in any of the eight it is four or more of them, by the second step; three changed cells against five
 kept of the same sum, none of them without confidence, are lost; four changed cells at a reliability of
-1 against four kept at 255 are accepted, and so are sums one unit apart. The frame carries
+1 against four kept at 255 are not lost by it, nor are sums one unit apart (the distance judges them
+as before). The frame carries
 `MBE_PROCESS_FLAG_SOFT_REJECTED` as a frame the distance rejects does, with its bits and counts as
 decoded. The second step reads a cell without confidence as a weak vote for its received bit, which
 holds for confidences cut off at a level and not for bits that were never received; it is a choice,
@@ -17437,19 +17441,22 @@ frames](testing.md#damaged-soft-frames).
   C0 word and C1 clean, through a word other than the one of the top data bit, some of them tone
   words. The test pins one: D-STAR voice bits with C0 data 0x4e7 (b0 38), C0 cells 1, 8, 16 and 17
   flipped at 255, decode without the flag to C0 data 0xfd7, tone index 63, and play as that tone.
-  Losing every such frame needs each data value's further words (354 pairs of D-STAR data values and
-  718 at rate 33) or a scan of the code on frames with four changed C0 cells; it is not done here.
+  Losing every such frame needs each data value's further words or a scan of the code on frames with
+  four changed C0 cells; it is not done here. For the cases counted here, where the hard decision
+  wins, those are the words whose difference holds the parity cell: 118 pairs of D-STAR data values
+  and 258 at rate 33. With every weight-8 word, which varying confidences can reach, 354 and 718.
 - *A word that costs one unit more is no tie.* With four of the eight flipped at 255, the parity
   cell among them, and one of the four others at 254, the search takes the neighbour, the wrong
-  word, at 1,019 against 1,020, and the frame is accepted: D-STAR plays it, and rate 33 repeats it
-  on its own C0 count, 1,019 rounding to four errors.
+  word, at 1,019 against 1,020, and the tie does not lose the frame. Where the distance accepts it
+  too (C1 clean, say), D-STAR plays it when the wrong word is a voice word (C0 data 0x123 sent, for
+  one) and rate 33 repeats it on its own C0 count, 1,019 rounding to four errors.
 - *Cells without confidence among the kept ones.* Where the sums are equal and the kept cells hold
-  more cells of reliability 0 than the changed ones, the frame is accepted. The D-STAR frame that used
-  to play the false tone (C0 data 0x7c0 sent, cells 2, 4, 5 and 6 flipped) with the reliabilities 3,
-  0, 4, 4, 4, 3, 3, 3 in cells 0, 2, 4, 5, 6, 10, 11 and 23 still plays it; with 0, 3, 3, 3, 3, 4, 4,
-  4 it is lost.
-- *Five or more wrong cells of the eight* at one confidence make the wrong reading the cheaper one,
-  as before.
+  more cells of reliability 0 than the changed ones, the tie does not lose the frame. The D-STAR frame
+  that used to play the false tone (C0 data 0x7c0 sent, cells 2, 4, 5 and 6 flipped) with the
+  reliabilities 3, 0, 4, 4, 4, 3, 3, 3 in cells 0, 2, 4, 5, 6, 10, 11 and 23 still plays it; with 0,
+  3, 3, 3, 3, 4, 4, 4 it is lost.
+- *Five or more wrong cells of the eight* at one positive confidence make the wrong reading the
+  cheaper one, as before.
 - *Right frames lost.* At one confidence the 35 patterns with the parity cell and three of the seven
   others, which decode the frame sent, are lost with the 35 that decode the neighbour: nothing
   received tells them apart. A receiver with varying confidences can lose a right frame too, where

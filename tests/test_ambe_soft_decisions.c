@@ -2482,8 +2482,9 @@ struct tie_case {
  * decision is the word sent), four without it (2, 4, 5, 6: it is the
  * neighbour through the top data bit, which changes 0, 10, 11 and 23), or
  * three. Where the two words cost the same the search takes the hard
- * decision; where one costs less it takes that one. The outcomes are worked
- * by hand from the reliabilities given.
+ * decision when it is one of them, else the one that changes fewer data
+ * cells; where one costs less it takes that one. The outcomes are worked by
+ * hand from the reliabilities given.
  */
 static const struct tie_case k_tie_cases[] = {
     {.what = "one confidence everywhere, the four with the parity cell: the word sent, lost",
@@ -2533,8 +2534,9 @@ static const struct tie_case k_tie_cases[] = {
      .lost = 0,
      .apart = TIE_BLANKS_IGNORED},
     /* The eight without confidence in a word otherwise at 255, cells 0 to 6 and 10 flipped, cells 1 and 3 at 1: the
-     * word sent costs 2 and is taken (the neighbour too, with two more changed data cells). Six of the eight
-     * changed against two kept, every one without confidence. */
+     * word sent and its neighbour both cost 2 (the hard decision, another word four cells from the received one,
+     * costs at least 510), and the word sent is taken, changing no data cell where the neighbour changes one
+     * (cell 23). Six of the eight changed against two kept, every one without confidence. */
     {.what = "the eight without confidence, six of them changed against two kept: lost",
      .d0 = 0x123u,
      .rest = 255u,
@@ -3320,7 +3322,7 @@ test_tie_leaves_a_further_neighbours_tone(void) {
  * (255, 128), the decoders' bits and flag against the reference. The frame is
  * flagged exactly when C1's decode changed a cell or the four changed C0
  * cells are four of the eight. Of the 1,771 patterns that decode the bits
- * sent (cell 0 and three of cells 1 to 23), 1,736 play and 35 are lost; the
+ * sent (cell 0 and three of cells 1 to 23), 1,736 are accepted and 35 are lost; the
  * rest decode one of the clean neighbours, 35 patterns each, C1's data as the
  * neighbour's sequence makes it.
  */

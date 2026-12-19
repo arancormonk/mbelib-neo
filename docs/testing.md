@@ -2363,8 +2363,10 @@ in the whole frame), the channel decode, before → after:
 
 An intact frame and hard-decision input cost what they did. In the classes of the table whose
 frames reach the test (the distance accepts them, and the decode changed one of the eight cells) the
-decode costs 74 to 79 instructions more, about 0.07% of a whole frame (112,000 instructions for
-D-STAR and 136,000 for rate 33 on these frames); a frame the distance already rejects is not tested,
+decode costs 74 to 79 instructions more, about 0.07% of a frame that is decoded and synthesized
+(112,000 instructions for D-STAR and 136,000 for rate 33 in this program) and 0.4% of one rate 33
+repeats or mutes on its own C0 count (20,300, the class of four flipped cells at full confidence); a
+frame the distance already rejects is not tested,
 and at 5% and 10% random errors the mean is 24 to 41 more, 0.02% to 0.03% of the whole frame. Whole
 frames were not compared for the tie: a frame the rule loses is repeated or muted where it was
 decoded and synthesized, and the program damages every frame of a run, so that all but the first
