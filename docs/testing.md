@@ -2377,50 +2377,52 @@ parity](dvsi-parity.md#december-2026-cells-without-confidence-in-the-soft-verdic
 the lost-frame verdict alone, which only a soft frame its decode changed reaches. Measured the same
 way with a program written anew for it (outside the repository; 1,275 frames a class from made-up
 voice parameter bits through the public encoders, eight passes over them, the same run with no pass
-subtracted), portable Release builds (GCC 16.2.1) of the library before that change (`cfb8d64`) and
-with it. Its frames are not the table's above, so its counts stand near that table's "after" column
-without equalling it. Each figure is the mean over its class's 1,275 frames. The last two classes
-hold cells at 0 on purpose; in the others a weak cell's reliability is drawn from 0 to 63 and a
-wrong random cell's from 0 to 127, so a few of their frames hold one too. Two runs give the same
-decode counts to the instruction; the whole frames' move by up to 14.
+subtracted), portable Release builds (GCC 16.2.1) of the library before that change (`0279393`, which
+holds the tie through C0's top data bit above) and with it. Its frames are not the table's above, so
+its counts stand near that table's "after" column without equalling it. Each figure is the mean over
+its class's 1,275 frames. The last two classes hold cells at 0 on purpose; in the others a weak
+cell's reliability is drawn from 0 to 63 and a wrong random cell's from 0 to 127, so a few of their
+frames hold one too. Two runs give the same decode counts to the instruction; the whole frames' move
+by up to 14.
 
 | Frames | D-STAR, decode | D-STAR, whole frame | AMBE 3600x2450, decode | AMBE 3600x2450, whole frame |
 |---|---:|---:|---:|---:|
-| intact, full confidence | 3,582 → 3,586 | 171,640 → 171,637 (0.00%) | 3,999 → 4,002 | 189,956 → 189,959 (0.00%) |
-| intact, varied confidence | 3,582 → 3,586 | 174,010 → 174,014 (0.00%) | 3,999 → 4,002 | 192,313 → 192,316 (0.00%) |
-| C0: one weak data cell flipped | 6,167 → 6,235 | 177,762 → 177,823 (+0.03%) | 6,570 → 6,637 | 193,951 → 194,019 (+0.04%) |
-| C1: one weak cell flipped | 6,150 → 6,219 | 177,738 → 177,807 (+0.04%) | 6,544 → 6,612 | 193,912 → 193,979 (+0.03%) |
-| C0 and C1: one weak cell each | 6,463 → 6,532 | 175,408 → 175,477 (+0.04%) | 6,857 → 6,925 | 192,636 → 192,718 (+0.04%) |
-| C0 parity cell flipped, weak | 6,133 → 6,202 | 175,157 → 175,232 (+0.04%) | 6,536 → 6,604 | 196,922 → 196,990 (+0.03%) |
-| fr[2][10] flipped, weak (D-STAR: C1's parity cell) | 6,133 → 6,202 | 175,157 → 175,232 (+0.04%) | 3,999 → 4,002 | 194,399 → 194,402 (0.00%) |
-| C0: four cells flipped, all confidences equal | 6,186 → 6,255 | not compared | 6,589 → 6,657 | not compared |
-| 3 + 2 cells flipped, varied confidence | 9,811 → 9,880 | 177,629 → 177,698 (+0.04%) | 10,210 → 10,278 | 197,903 → 197,957 (+0.03%) |
-| 5% random errors, channel-like confidences | 6,510 → 6,572 | 174,542 → 174,598 (+0.03%) | 6,850 → 6,911 | 190,419 → 190,480 (+0.03%) |
-| 10% random errors, channel-like confidences | 10,088 → 10,156 | 177,704 → 177,773 (+0.04%) | 10,141 → 10,209 | 193,229 → 193,400 (+0.09%) |
+| intact, full confidence | 3,582 → 3,584 | 171,640 → 171,642 (0.00%) | 3,997 → 3,999 | 189,968 → 189,956 (-0.01%) |
+| intact, varied confidence | 3,582 → 3,584 | 174,017 → 174,012 (0.00%) | 3,997 → 3,999 | 192,325 → 192,327 (0.00%) |
+| C0: one weak data cell flipped | 6,175 → 6,247 | 177,770 → 177,842 (+0.04%) | 6,576 → 6,648 | 193,957 → 194,029 (+0.04%) |
+| C1: one weak cell flipped | 6,152 → 6,224 | 177,740 → 177,812 (+0.04%) | 6,544 → 6,616 | 193,912 → 193,997 (+0.04%) |
+| C0 and C1: one weak cell each | 6,470 → 6,542 | 175,415 → 175,488 (+0.04%) | 6,862 → 6,934 | 192,655 → 192,713 (+0.03%) |
+| C0 parity cell flipped, weak | 6,209 → 6,282 | 175,240 → 175,305 (+0.04%) | 6,610 → 6,683 | 196,996 → 197,083 (+0.04%) |
+| fr[2][10] flipped, weak (D-STAR: C1's parity cell) | 6,135 → 6,207 | 175,166 → 175,237 (+0.04%) | 3,997 → 3,999 | 194,383 → 194,385 (0.00%) |
+| C0: four cells flipped, all confidences equal | 6,263 → 6,336 | not compared | 6,664 → 6,737 | not compared |
+| 3 + 2 cells flipped, varied confidence | 9,812 → 9,884 | 177,630 → 177,702 (+0.04%) | 10,210 → 10,282 | 197,888 → 197,960 (+0.04%) |
+| 5% random errors, channel-like confidences | 6,535 → 6,600 | 174,560 → 174,632 (+0.04%) | 6,873 → 6,937 | 190,427 → 190,506 (+0.04%) |
+| 10% random errors, channel-like confidences | 10,129 → 10,201 | 177,746 → 177,818 (+0.04%) | 10,181 → 10,253 | 193,255 → 193,444 (+0.10%) |
 | hard input, intact | 1,889 → 1,889 | 169,955 → 169,955 (0.00%) | 1,948 → 1,948 | 187,905 → 187,905 (0.00%) |
-| hard input, one error in each word | 1,910 → 1,910 | 170,000 → 170,000 (0.00%) | 1,969 → 1,969 | 187,964 → 187,964 (0.00%) |
-| hard input, 5% random errors | 1,920 → 1,920 | 169,028 → 169,028 (0.00%) | 1,979 → 1,979 | 184,833 → 184,833 (0.00%) |
-| C0's cells 1 to 11 and `fr[1][0..10]` at 0, C0's cell 0 flipped at 255 | 11,520 → 11,682 | not compared | 11,923 → 12,084 | not compared |
-| every third cell of both words at 0, one weak C0 data cell flipped | 10,695 → 10,832 | 179,719 → 179,862 (+0.08%) | 11,098 → 11,234 | 201,498 → 201,620 (+0.06%) |
+| hard input, one error in each word | 1,910 → 1,910 | 170,000 → 169,993 (0.00%) | 1,969 → 1,969 | 187,964 → 187,964 (0.00%) |
+| hard input, 5% random errors | 1,920 → 1,920 | 169,028 → 169,028 (0.00%) | 1,979 → 1,979 | 184,847 → 184,833 (-0.01%) |
+| C0's cells 1 to 11 and `fr[1][0..10]` at 0, C0's cell 0 flipped at 255 | 11,596 → 11,685 | not compared | 11,997 → 12,086 | not compared |
+| every third cell of both words at 0, one weak C0 data cell flipped | 10,697 → 10,837 | 179,728 → 179,867 (+0.08%) | 11,098 → 11,238 | 201,498 → 201,638 (+0.07%) |
 
-An intact soft frame executes 4 (D-STAR) and 3 (rate 33) instructions more in the channel decode, of
-3,582 and 3,999, and calls nothing new: the verdict is a function of its own, kept out of line, and an
-intact frame does not reach it. The difference is where the compiler places the shared routine's
-loops: traced one instruction at a time (gdb, the routine's callees stepped over), the routine
-executes one (D-STAR) and two (rate 33) fewer instructions other than no-ops than before, and five
-more of the no-ops that pad its loop heads. With the verdict inlined into the routine, as it was, the
-longer function cost every frame two more saved registers, 6 and 4 instructions more than before;
-that is why it is out of line. Hard-decision input is unchanged to the instruction in the decode. In
-the classes of soft frames the decode changed, the decode costs 61 to 69 instructions more a frame
-(the call, and the count of the cells at 0), and 136 to 162 in the two classes built with cells at
-0: 0.03 to 0.09% of a whole frame. The same frames are played before and after in every class
-compared but one: in rate 33's class of 10% random errors one frame of the 1,275 holds a cell at 0
-through which its verdict changes (it is lost with the change), so that row's whole frame (+0.09%)
-includes one changed verdict and what a repeat does to the frames after it, whose samples differ
-too. The two rows not compared play differently before and after or
-by codec: the frames of four equal flipped C0 cells are repeated and muted at rate 33, and the
-frames with the parity cells at 0 are played before the change and lost with it (three repeats and
-then the mute, over a run of them).
+An intact soft frame executes 2 instructions more in the channel decode in both codecs, of 3,582
+and 3,997, and calls nothing new: the distance's verdict is a function of its own, kept out of line,
+and an intact frame does not reach it. The difference is where the compiler places the shared
+routine's loops: traced one instruction at a time (gdb, the routine's callees stepped over), the
+routine executes one (D-STAR) and two (rate 33) fewer instructions other than no-ops than before,
+and three and four more of the no-ops that pad its loop heads. Measured before the tie rule was
+under this change, on the library of `cfb8d64`: 4 and 3 instructions more out of line, and 6 and 4
+with the verdict inlined into the routine, as it was, where the longer function cost every frame two
+more saved registers; that is why it is out of line. Hard-decision input is unchanged to the
+instruction in the decode. In the classes of soft frames the decode changed, the decode costs 64 to
+73 instructions more a frame (the call, and the count of the cells at 0), and 89 and 140 in the two
+classes built with cells at 0 (a frame the distance loses skips the tie's test): 0.03 to 0.10% of a
+whole frame. The same frames are played before and after in every class compared but one: in rate
+33's class of 10% random errors one frame of the 1,275 holds a cell at 0 through which its verdict
+changes (it is lost with the change), so that row's whole frame includes one changed verdict and
+what a repeat does to the frames after it, whose samples differ too. The two rows not compared play
+differently before and after or by codec: the frames of four equal flipped C0 cells are repeated and
+muted at rate 33, and the frames with the parity cells at 0 are played before the change and lost
+with it (three repeats and then the mute, over a run of them).
 
 ### The prediction's upper edge
 
@@ -3340,10 +3342,13 @@ owner-only file put in place of any old one.
   passed 833 of the 840 limit rows on them and missed seven, three on loud wrong
   frames and four on the kinds' STOI and PESQ, with nothing changed after the
   result ([DVSI parity](dvsi-parity.md#december-2026-damaged-frames-with-soft-decisions)).
-  The verdict's cells without confidence were scored on them once more, a
-  second scoring declared as one: 837 of the 840 rows pass, the four rows of
-  the kinds among them, and the three loud-frame rows miss as before ([DVSI
+  The verdict's cells without confidence were scored on them once more,
+  declared as a further scoring, as a change to the library of `cfb8d64` and
+  against the library before that soft-decision change (`2c67e24`): 837 of the
+  840 rows pass, the four rows of the kinds among them, and the three
+  loud-frame rows miss as before ([DVSI
   parity](dvsi-parity.md#december-2026-cells-without-confidence-in-the-soft-verdict)).
+  That change and the tie rule together, as merged, were not scored on them.
 - Links (`tools/quality/radio_links.py`), of two kinds. The FM links are an FM
   carrier at 48 kHz complex baseband, received through a channel filter (a
   129-tap FIR low-pass passing the channel bandwidth) by a

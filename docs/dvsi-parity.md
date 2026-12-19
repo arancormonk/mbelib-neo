@@ -268,14 +268,18 @@ appear here.
   differing, 4 higher and 5 lower in PESQ: within its limits, and without the gain the development
   recordings show.
   The verdict's cells without confidence ([December 2026: cells without confidence in the soft
-  verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)) do not hold it out blind: the rows the pair missed in that scoring are what chose the
-  problem. Nothing of the pair was read in choosing the rule (the development recordings, eight
-  others and frames recorded from a receiver were), and it was scored for it once, on 2026-12-18,
-  after the review, as a second scoring of the pair with its criteria declared before:
+  verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)) do not hold it out blind:
+  the rows the pair missed in the damaged-frame change's scoring are what chose the problem. Nothing
+  of the pair was read in choosing the rule (the development recordings, eight others and frames
+  recorded from a receiver were), and it was scored for it once, on 2026-12-18, after the review, on
+  the library of `cfb8d64` with the change (before the tie rule was under it), as a further scoring
+  of the pair with its criteria declared before:
   `ambe-cells-without-confidence-final` passed, 12 of 12 checks, against the library before it
   (`cfb8d64`); the link gate tool against the library before the verdict (`2c67e24`) passed 837 of its
   840 limit rows, the four rows of the kinds among them and every row that held before, and missed
-  the three loud-frame rows at the values of the earlier scoring; nothing was changed after it.
+  the three loud-frame rows at the values of the earlier scoring; nothing was changed after it. The
+  two changes together, as merged, were measured on the development recordings and the four other
+  partitions, and never on the pair.
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -9650,7 +9654,7 @@ where an error of a few float steps would pass.
 | Rate-33 repeat | eq 57-58: `eps_0 >= 4`, or `eps_0 >= 2` and `eps_T >= 6` | `eps_0 >= 4` | DVSI |
 | P25 under channel errors | 7.6-7.8 (error counts, repeats, mute) and eqs 111-116; a Golay (23,12) vector corrects up to three bit errors | in its output on the vectors read, with hard decisions: a frame holding a Golay vector with exactly two bit errors is often not played as its sent bits, and the output then recovers over several frames (the figures, each with its selection, are in the linked section); what its Golay decoding returns there was not observed | specification, without eq 116's scaling ([Amplitude limit](#amplitude-limit)) and with a Golay vector's errors counted on its twelve data bits, not on the whole word ([Rate 33: error counts and repeats](#rate-33-error-counts-and-repeats)): with hard decisions every pattern of up to three errors in a Golay vector is corrected ([December 2026: P25 under channel errors](#december-2026-p25-under-channel-errors)) |
 | Soft-decision mute (rate 33; D-STAR, which no TIA text covers) | 5.7: mute above an error rate of 0.096 (rate 33); nothing on soft decisions | its own count, every bit its search flips counted 1, muting rate 33 above an error rate of about 0.112 and D-STAR above a level of about 0.1001 (a fit to its output) | rate 33: 5.7's 0.096 on counts weighted by confidence; D-STAR: no mute of soft decisions on its level ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions)) |
-| A damaged soft-decision frame (rate 33; D-STAR) | 5.6, eq 57-58: a repeat on C0's error count (rate 33) | rate 33: a repeat when the received values' distance from the decoded words, 2 q0 + q1, is over about 7.56 full contradictions on a fixed scale; D-STAR: no repeat on its words with soft decisions | both codecs: a lost frame when a distance of the same form, in the frame's own scale, is over 8.25 full contradictions, a cell without confidence counted as a weak one where both words have 12 or more cells with one (`MBE_PROCESS_FLAG_SOFT_REJECTED`); rate 33 keeps `eps_0 >= 4` beside it ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions), [December 2026: cells without confidence in the soft verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)); and a lost frame when C0's decoded word fits its received cells no better than the word whose data differ in the top bit alone, which C1 cannot tell from it ([December 2026: a C0 word level with its neighbour](#december-2026-a-c0-word-level-with-its-neighbour)) |
+| A damaged soft-decision frame (rate 33; D-STAR) | 5.6, eq 57-58: a repeat on C0's error count (rate 33) | rate 33: a repeat when the received values' distance from the decoded words, 2 q0 + q1, is over about 7.56 full contradictions on a fixed scale; D-STAR: no repeat on its words with soft decisions | both codecs: a lost frame when, both words having 12 or more cells with a confidence, one of those changed and a distance of the same form, in the frame's own scale, is over 8.25 full contradictions, a cell without confidence counted in it as a weak one (with fewer such cells in a word: when twice C0's changed cells plus C1's exceed 8) (`MBE_PROCESS_FLAG_SOFT_REJECTED`); rate 33 keeps `eps_0 >= 4` beside it ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions), [December 2026: cells without confidence in the soft verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)); and a lost frame when C0's decoded word fits its received cells no better than the word whose data differ in the top bit alone, which C1 cannot tell from it ([December 2026: a C0 word level with its neighbour](#december-2026-a-c0-word-level-with-its-neighbour)) |
 | D-STAR after a frame it plays as lost (no TIA text covers D-STAR) | none | after a C0 word uncorrectable by hard decisions, the next frame predicts from the damaged frame's own decode (its soft-decision decoder is not known to test a soft frame's words) | from the last good frame, the damaged frame not decoded: on DVSI's hard-decision files no gain by the library's own measure and up to 1.03 dB further from DVSI's decode (`dam_e5_hd` 0.955 → 1.236 dB, `dam_e10_hd` 2.703 → 3.731 dB on the frames both play); on a simulated link in fading with soft decisions PESQ +0.111 and +0.078 at 1.7 and 3.4% bit errors ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions)) |
 | D-STAR hard-decision mute (no TIA text covers it) | none | an error level of the corrected bits, C1's parity bit (`fr[2][10]`) among them, above about 342 | the level of the corrected bits without C1's parity bit, above 510 ([December 2026: damaged frames with soft decisions](#december-2026-damaged-frames-with-soft-decisions), [D-STAR muting under channel errors](#d-star-muting-under-channel-errors)) |
 | Unvoiced synthesis (P25, and rate 33, whose synthesis TIA-102.BABA-1 takes from TIA-102.BABA) | eq 117-126: the 11.2 noise generator, one 256-sample window per frame | a 16-bit generator, `x <- 173 x + 13849`, and 10 ms subframes under a square-root triangular window | DVSI ([Unvoiced synthesis](#unvoiced-synthesis)) |
@@ -17039,10 +17043,10 @@ for this change is a fail of those seven rows.
   loss on the held-out pair is not established.
 - *Erased cells that cover a wrong word.* Where the cells without confidence cover every cell in which
   another code word differs from what was received, the search may take that word at no cost, no
-  cell that carries a confidence changes and the frame plays it, as before, and as it still does:
-  where both words have at least 12 confident cells, the cells at 0 count only in a frame in which
-  one of those changed too. A word whose cells
-  carry no confidence at all
+  cell that carries a confidence changes and the frame plays it, as before. The distance still
+  leaves such a frame alone: where both words have at least 12 confident cells, the cells at 0 count
+  only in a frame in which one of those changed too (the tie through C0's top data bit, a rule apart,
+  can lose one). A word whose cells carry no confidence at all
   is judged as hard decisions are: with four wrong cells among cells 1 to 23 of such a C1 and C0
   intact, C1 decodes to a wrong word three cells away (four in D-STAR, its parity cell the fourth),
   2 k0 + k1 is 4 in D-STAR and 3 at rate 33, not over 8, and the frame plays.
@@ -17572,7 +17576,7 @@ Since this change, where both words of a soft D-STAR or rate-33 frame have 12 or
 reliability above 0, a cell at reliability 0 enters its word's distance as a cell at R / 8, R the
 frame's 12th largest reliability: (7/8 R)^2 where the decode kept its hard decision and (9/8 R)^2
 where it changed it, C0's counted twice as its other cells are. Everything else of the verdict stands:
-such a frame is judged only when one of its cells above 0 changed, the limit is 33 R^2, and where a
+such a frame is judged by its distance only when one of its cells above 0 changed, the limit is 33 R^2, and where a
 word has fewer than 12 cells above 0 every cell of both words is judged alike, as hard decisions are
 (there a changed cell at 0 counts as any other changed cell, as before). The search, the decoded bits, the error counts and the
 hard decoders are untouched, and a frame without a cell at 0 in C0 or C1 is judged exactly as before.
@@ -17629,7 +17633,8 @@ C1, k0 and k1 the changed cells above 0; the share of right decodes:
 | Rate 33, 18 or 29 bits missing, 2 k0 + k1 of 1 or 2 | 100% | 95.1% | 81.4% | 27.5% | 11.6% |
 | Rate 33, 18 or 29 bits missing, 2 k0 + k1 of 3 or 4 | 97.8% | 84.4% | 53.0% | 14.0% | 5.7% |
 
-The verdict before this change lost none of the frames of this table.
+The verdict of the library these were counted on (`cfb8d64`, before the tie rule was under this
+change) lost none of the frames of this table.
 
 **The rule, and what was tried beside it.** A cell at 0 still holds the caller's hard decision, and
 whether the decode kept it tells something where the caller's decisions do. Over the frames the
@@ -17682,7 +17687,7 @@ bits. The rows of #260 on the development recordings, as the change against the 
 verdict (the tool's figures: means over the recordings, and for shares of frames the mean of the
 recordings' shares, not the pooled share):
 
-| Row | Before this change | With it |
+| Row | Before this change (`cfb8d64`) | With it |
 |---|---|---|
 | D-STAR, erasure marks split at 180, fading 13 dB: PESQ / STOI | -0.195 / -0.0143 | +0.515 / +0.0433 |
 | the same, each of the six recordings: PESQ | -0.369 to -0.118 | +0.370 to +0.676 |
@@ -17768,6 +17773,34 @@ frame's mute decision in the 24 channel records; none differs and none is missin
 soft-decision channel vectors of D-STAR and rate 33 are among them. Portable Release builds of the
 library before this change (`cfb8d64`) and of this change's.
 
+**With the tie rule under it.** Everything above was measured and reviewed, and the held-out pair
+scored (below), as a change to the library of `cfb8d64`. Before it was merged, the tie through C0's
+top data bit ([December 2026: a C0 word level with its
+neighbour](#december-2026-a-c0-word-level-with-its-neighbour)) went in under it (`0279393`): a second
+way for a damaged frame to be lost, beside the distance. It reads the cells at 0 too and acts mostly
+on erasure marks, so the two were measured together on the development recordings, this change
+rebased onto that library:
+
+- `tools/quality/link_gates.py`, all three sets: against `0279393` with the claim `no-regression`,
+  873 of 873 limit rows pass; against the library before the verdict with `gain`, 893 of 893; the 132
+  hard-decision streams decode identically.
+- By their scores (STOI, extended STOI, PESQ, loud wrong frames, frames played with a wrong C0 word,
+  right frames lost), the tie rule alone had changed 28 of the library's 1,728 soft-decision streams
+  (27 with erasure marks, one with four levels). With this change over it, one stream is scored
+  otherwise than with this change alone: D-STAR, marks split at 180, steady 5 dB, `tia11` (PESQ 2.405
+  to 2.418, STOI 0.8851 to 0.8856). In the other 27 the two give the same scores. A frame's flag can
+  differ without moving any of these scores; the scores are what was compared. So every figure of this section
+  against the library before the verdict stands as printed, and against the library before this
+  change the erasure marks' gains are smaller by what the tie rule had gained there: +0.160 to +0.331
+  of PESQ by link with the marks split at 128, +0.106 to +0.362 at 180 and +0.070 to +0.364 at 200,
+  the sum of the 52 means +4.20.
+- The scoreboard's four sets against `0279393`: 33 of 33 checks again.
+- None of the constructed frames the test holds for this change is one the tie loses; the test
+  asserts that for each.
+- The held-out pair was not scored again. Each of the two changes had its one scoring of it alone
+  (this one: the link gates against the library before the verdict, `2c67e24`, and the scoreboard
+  against `cfb8d64`; the tie rule's is in its section), and the two together have none.
+
 **What it costs.**
 
 - *Right frames lost.* The verdict now loses some right frames that hold cells at 0. On the
@@ -17801,7 +17834,8 @@ library before this change (`cfb8d64`) and of this change's.
   (2,112); with C0's cells 1 to 11 and `fr[1][0..8]` filled as `mbe_softBitFromLlr(0)` gives them
   (bit 0 at reliability 0, which is not the bit sent in some of C1's cells of this frame) and C0's
   cell 0 flipped it is lost; where the bits sent in those cells are all 0 the same fill is kept
-  whole, the sum is 2,031 and the frame plays. Four frames of the first kind in a row
+  whole and the sum is 2,031, under the limit (by the rule's arithmetic, 512 + 22 * 49 + 9 * 49; the
+  test holds no such frame). Four frames of the first kind in a row
   after a clean one are three repeats and a mute, where all four were played. A contradiction beside
   such cells does not lose every frame: with every parity cell of both words at 0 but `fr[1][10]`,
   flipped at full confidence, the frame plays (1,971 in D-STAR, 1,922 at rate 33; C1's distance
@@ -17842,8 +17876,8 @@ words are wrong still leaves 0.739% loud wrong frames here (the mean of the reco
 **The held-out recordings.** `irstia` and `mark` were scored once before, for the change of the section
 above, and the rows they missed then are what chose this problem and its conditions. The rule here
 was selected on the development recordings without reading them, and they were scored for it once,
-on 2026-12-18, after the review of the change: a second scoring of the pair and a check in
-retrospect, not a blind test. Declared before it, as the earlier change was scored: one run of
+on 2026-12-18, after the review of the change, as a change to the library of `cfb8d64` (the tie rule
+was not yet under it): a further scoring of the pair and a check in retrospect, not a blind test. Declared before it, as the earlier change was scored: one run of
 `tools/quality/link_gates.py --material final --claim gain` against the library before the verdict
 (`2c67e24`), and the scoreboard's `ambe-cells-without-confidence-final` against the library before
 this change. What had to hold: the run complete, every row with a value; the four rows of the kinds
@@ -17897,8 +17931,9 @@ gain +0.158 of PESQ in the median and up to +0.555, loud wrong frames fall in 21
 
 - *The step at 0, and right frames with many cells at 0* ("What it costs", above).
 - *A frame in which no cell above 0 changed*, where both words have at least 12 such cells, is still
-  never judged, whatever the cells at 0 did: the search may take a wrong word through them alone and
-  the frame plays it ("Erased cells that cover a wrong word", above). At rate 33 with 18 or 29 bits
+  never judged by its distance, whatever the cells at 0 did: the search may take a wrong word through
+  them alone and, unless the tie through C0's top data bit loses it, the frame plays it ("Erased cells
+  that cover a wrong word", above). At rate 33 with 18 or 29 bits
   missing, on the development recordings (270,472 frames), the frames the decode changed without
   changing a confident cell, with at least 12 confident cells in both words and 2 e0 + e1 of 25 or
   more, are 10,023, and 45.7% of them are right. Letting such frames meet the distance was measured
@@ -18406,9 +18441,11 @@ which no vector of DVSI's holds as the scoreboard reads it. Scratch builds of th
 vectors of D-STAR and rate 33 to the baseline's samples before the declaration; no scoreboard run of
 it had been made. The final partition was scored once for it, on 2026-12-18, after the review and
 its fix rounds: `ambe-cells-without-confidence-final` passed, 12 of 12 checks, no speech decode and
-no encoder row of `irstia` or `mark` changing in any mode and none unhashed. It was the pair's second
-scoring by the link gate tool, the first being the earlier change's, whose misses chose this
-problem: 837 of 840 limit rows pass where 833 did, the three that miss are the loud-frame rows as
-the earlier change left them, and what was declared for the run holds, given as measured with the
-conditions that fell beside those that rose ([December 2026: cells without confidence in the soft
-verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)).
+no encoder row of `irstia` or `mark` changing in any mode and none unhashed. The link gate tool had
+scored the pair for the damaged-frame change, whose misses chose this problem (and once for the tie
+rule, apart): 837 of 840 limit rows pass where 833 did, the three that miss are the loud-frame rows
+as the damaged-frame change left them, and what was declared for the run holds, given as measured
+with the conditions that fell beside those that rose. After that scoring the tie rule was merged
+under the change (`0279393`), and the four other sets were scored again against it, the change
+rebased: 33 of 33 checks pass; the final partition was not scored again ([December 2026: cells
+without confidence in the soft verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)).

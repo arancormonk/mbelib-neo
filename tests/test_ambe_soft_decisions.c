@@ -1973,7 +1973,7 @@ test_verdict_marked_cells_wrong_word(void) {
     struct verdict v = check_frame_against_reference(DSTAR, fr);
     decode_soft(DSTAR, fr, bits, &result);
     assert(bits_value(bits, 12) == 0x3cfu);
-    assert(!v.all_alike && v.k[0] == 1 && v.lost);
+    assert(!v.all_alike && v.k[0] == 1 && v.lost && !v.tied);
     assert(!lost_with(DSTAR, fr, &k_blank_left_out));
 
     fc.flip[0] = 1u << 17;
@@ -1981,7 +1981,7 @@ test_verdict_marked_cells_wrong_word(void) {
     v = check_frame_against_reference(DSTAR, fr);
     decode_soft(DSTAR, fr, bits, &result);
     assert(bits_value(bits, 12) == 0x2a5u && bits_value(bits + 12, 12) == 0x3c9u);
-    assert(!v.all_alike && v.k[0] == 1 && v.k[1] == 0 && !v.lost);
+    assert(!v.all_alike && v.k[0] == 1 && v.k[1] == 0 && !v.lost && !v.tied);
     assert(v.sum == ((UINT64_C(512) + (UINT64_C(2) * 8u * 49u) + (UINT64_C(11) * 49u)) * 65025u));
 }
 
@@ -2028,7 +2028,7 @@ test_verdict_missing_stretch_wrong_word(void) {
         }
         const struct verdict v = check_frame_against_reference(RATE33, fr);
         decode_soft(RATE33, fr, bits, &result);
-        assert(!v.all_alike);
+        assert(!v.all_alike && !v.tied);
         assert(!lost_with(RATE33, fr, &k_blank_left_out));
         if (variant == 0) {
             assert(bits_value(bits, 12) == 0x021u && v.k[0] == 1 && v.lost);
