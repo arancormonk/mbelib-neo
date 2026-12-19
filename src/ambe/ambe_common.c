@@ -291,6 +291,51 @@ ambe_soft_frame_lost(const struct mbe_ambe_soft_words* w, uint32_t changed0, uin
     return (2u * a0) + a1 > 33u * rr * rr;
 }
 
+/* The code word of C0's top data bit (data 0x800): cells 0, 2, 4, 5, 6, 10, 11
+ * and 23 (k_cells in ambe_soft_c0_tied()). Two C0 words whose data differ in
+ * that bit alone differ in these eight cells. */
+#define AMBE_C0_TOP_BIT_WORD 0x800c75u
+
+/*
+ * Whether C0's decoded word fits the received cells no better than its
+ * neighbour through the top data bit (docs/dvsi-parity.md, "December 2026: a
+ * C0 word level with its neighbour"). Two C0 data values that differ in the
+ * top bit seed C1's sequence with values 0x8000 apart, and each step of the
+ * recurrence keeps them 0x8000 apart: the two sequences are complements in
+ * every bit, and the complement of a Golay word is a Golay word. Whatever was
+ * received, C1 decodes under the neighbour to the complement of its word with
+ * the same cells changed, so C1 cannot choose between two frames that differ
+ * in 13 parameter bits: the eight cells in which the two C0 words differ
+ * choose alone. The decode changed some of the eight and kept the rest; the
+ * neighbour changes the kept ones and keeps the changed ones. The search took
+ * a word of least summed reliability, so the kept cells never sum to less
+ * than the changed ones. Where they sum to the same and hold no more cells
+ * without confidence than the changed ones, the neighbour fits as well: the
+ * search's order of ties chose between the two, and the frame is not trusted.
+ * The reliabilities are the cells' own, not capped at the distance's R.
+ */
+static int
+ambe_soft_c0_tied(const struct mbe_ambe_soft_words* w, uint32_t changed0) {
+    static const uint8_t k_cells[8] = {0, 2, 4, 5, 6, 10, 11, 23};
+    if ((changed0 & AMBE_C0_TOP_BIT_WORD) == 0u) {
+        return 0;
+    }
+    unsigned moved = 0, kept = 0;
+    int blank_moved = 0, blank_kept = 0;
+    for (int n = 0; n < 8; n++) {
+        const int i = k_cells[n];
+        const unsigned r = w->reliability[0][i];
+        if ((changed0 >> i) & 1u) {
+            moved += r;
+            blank_moved += r == 0u;
+        } else {
+            kept += r;
+            blank_kept += r == 0u;
+        }
+    }
+    return moved == kept && blank_kept <= blank_moved;
+}
+
 void
 mbe_eccAmbe3600SoftFrame_common(const mbe_soft_bit fr[4][24], int c1_parity, char out49[49],
                                 struct mbe_ambe_soft_words* words) {
@@ -298,10 +343,12 @@ mbe_eccAmbe3600SoftFrame_common(const mbe_soft_bit fr[4][24], int c1_parity, cha
     ambe_soft_c1(fr, c1_parity, words);
     words->errors[0] = ambe_soft_word_errors(words, 0);
     words->errors[1] = ambe_soft_word_errors(words, 1);
-    /* An intact frame is never lost; only a damaged one is judged. */
+    /* An intact frame is never lost; only a damaged one is judged, by its
+     * distance from what was received and by C0's tie with its neighbour. */
     const uint32_t changed0 = (words->received[0] ^ words->decoded[0]) & words->cells[0];
     const uint32_t changed1 = (words->received[1] ^ words->decoded[1]) & words->cells[1];
-    words->lost = (changed0 | changed1) != 0u && ambe_soft_frame_lost(words, changed0, changed1);
+    words->lost = (changed0 | changed1) != 0u
+                  && (ambe_soft_frame_lost(words, changed0, changed1) || ambe_soft_c0_tied(words, changed0));
     /* The two words' data (cells 23 to 12, MSB first), then C2 and C3 as
      * received; out49[24] is fr[2][10] as received in both codecs. */
     for (int i = 0; i < 12; i++) {

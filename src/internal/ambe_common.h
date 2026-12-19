@@ -111,8 +111,14 @@ struct mbe_ambe_soft_words {
  * two words' cells and r = min(c, R) for a judged cell of reliability c, A0
  * and A1 sum (R - r)^2 over a word's judged cells the decode kept and
  * (R + r)^2 over those it changed, and the frame is lost when a judged cell
- * changed and 2 A0 + A1 > 33 R^2. A frame with no changed cell is never lost
- * and is not judged.
+ * changed and 2 A0 + A1 > 33 R^2. A damaged frame is lost too when C0's
+ * decoded word fits its received cells no better than the word whose data
+ * differ in the top bit alone, under which C1 decodes with the same cells
+ * changed: of the eight cells in which the two words differ (0, 2, 4, 5, 6,
+ * 10, 11, 23) at least one changed, the changed ones' reliabilities sum to
+ * what the kept ones' do (uncapped), and the kept ones hold no more cells of
+ * reliability 0 than the changed ones. A frame with no changed cell is never
+ * lost and is not judged. The verdict changes neither the bits nor the counts.
  *
  * @param fr        AMBE frame as 4x24 soft bitplanes; bits validated (0 or 1).
  *                  Must not overlap `out49`.

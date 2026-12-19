@@ -250,7 +250,10 @@ typedef struct mbe_soft_bit {
  * Processing/result flag (context): a soft-decision frame decoder of an AMBE
  * codec (mbe_decodeAmbe3600x2400SoftFrame(), mbe_decodeAmbe3600x2450SoftFrame()
  * and the soft one-call paths) did not trust the frame's code words: they
- * contradict too much of what was received. Pass that result on to the codec's
+ * contradict too much of what was received, or C0's word fits what was
+ * received no better than the word whose data differ in the top bit alone,
+ * under which C1 reads the same (the rule is at
+ * mbe_decodeAmbe3600x2400SoftFrame()). Pass that result on to the codec's
  * data API (mbe_processAmbe2400Dataf(), mbe_processAmbe2450Dataf() and their
  * `short` twins), which plays the frame as a lost frame, with or without
  * MBE_PROCESS_FLAG_SOFT_INPUT and MBE_PROCESS_FLAG_C0_VALID. The IMBE and
@@ -440,7 +443,8 @@ MBE_API int mbe_decodeAmbe3600x2400Frame(const char ambe_fr[4][24], char ambe_d[
  * @param ambe_d  Output hard parameter bits (49).
  * @param result  Optional output status; also sets `MBE_PROCESS_FLAG_SOFT_INPUT`, and
  *                `MBE_PROCESS_FLAG_SOFT_REJECTED` when the decoded code words contradict too much of
- *                what was received (the frame then plays as a lost frame); never
+ *                what was received or C0's word is level with its neighbour (the verdict, below; the
+ *                frame then plays as a lost frame); never
  *                `MBE_PROCESS_FLAG_C0_UNCORRECTABLE`, which only the hard decoder sets. Its counts
  *                are reliability-weighted: each codeword's soft bits that disagree with the decoded
  *                codeword, parity bits included, weighted by reliability in units of a fully reliable
@@ -454,7 +458,20 @@ MBE_API int mbe_decodeAmbe3600x2400Frame(const char ambe_fr[4][24], char ambe_d[
  * C1's exceed 8. Otherwise, with R the 12th largest reliability of the two words' cells and r a
  * judged cell's reliability capped at R, A0 and A1 sum (R - r)^2 over a word's judged cells the decode
  * kept and (R + r)^2 over those it changed, and the frame is lost when a judged cell changed and
- * 2 A0 + A1 > 33 R^2. A frame the decode did not change is never lost. Integer arithmetic only.
+ * 2 A0 + A1 > 33 R^2.
+ *
+ * A frame the decode changed is lost too when C0's decoded word fits its received cells no better than
+ * its neighbour, the word whose data differ in the top bit alone. The two words differ in eight cells
+ * (`ambe_fr[0]` 0, 2, 4, 5, 6, 10, 11 and 23) and seed complementary scrambling sequences, under which C1
+ * decodes with the same cells changed: C1 cannot choose between the two frames, which differ in 13
+ * parameter bits. The frame is lost when the decode changed at least one of the eight, the changed
+ * ones' reliabilities sum to what the kept ones' sum to (the cells' own reliabilities, not capped at R),
+ * and the kept ones hold no more cells of reliability 0 than the changed ones. With one reliability in
+ * every cell that is four changed cells of the eight; the bits decoded may then be the frame sent or its
+ * neighbour, and nothing received says which.
+ *
+ * A frame the decode did not change is never lost. Integer arithmetic only. The flag changes neither
+ * the parameter bits nor the counts returned.
  */
 MBE_API int mbe_decodeAmbe3600x2400SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[49],
                                              mbe_process_result* result);
@@ -831,13 +848,14 @@ MBE_API int mbe_decodeAmbe3600x2450Frame(const char ambe_fr[4][24], char ambe_d[
  * @param ambe_d  Output hard parameter bits (49).
  * @param result  Optional output status; also sets `MBE_PROCESS_FLAG_SOFT_INPUT`, and
  *                `MBE_PROCESS_FLAG_SOFT_REJECTED` when the decoded code words contradict too much of
- *                what was received (the frame then plays as a lost frame). Called with a null
+ *                what was received or C0's word is level with its neighbour (the frame then plays as
+ *                a lost frame). Called with a null
  *                `result`, the decoder cannot report its verdict: the parameter bits alone play as
  *                the words decoded.
  * @return Corrected error total (`c0_errors + protected_errors`).
  *
- * The verdict is mbe_decodeAmbe3600x2400SoftFrame()'s, on C0's 24 cells and C1's 23 (`ambe_fr[2][10]`
- * is a parameter bit here, no part of C1).
+ * The verdict is mbe_decodeAmbe3600x2400SoftFrame()'s, both parts, on C0's 24 cells and C1's 23
+ * (`ambe_fr[2][10]` is a parameter bit here, no part of C1).
  */
 MBE_API int mbe_decodeAmbe3600x2450SoftFrame(const mbe_soft_bit ambe_fr[4][24], char ambe_d[49],
                                              mbe_process_result* result);
