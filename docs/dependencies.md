@@ -201,6 +201,49 @@ and disconnected mode, and both release/VCS recipes generated the expected
 `.SRCINFO` with makepkg. Windows, macOS and ARM execution remains covered by
 the existing CI matrix and was not run on this Linux x86 host.
 
+### pffft-neo update to e8596da
+
+The update from `fd97fd6` to `e8596da` changes no output. The fork's commits in
+between add a copy of the 4-lane transforms compiled for AVX2 and FMA (in a new
+translation unit, `src/pffft_v3_tu.c`, used only where both it and `pffft.c`
+are built with `PFFFT_V3_TU`), whole-line stores in the NEON radix-4 passes on
+systems whose cores are all Cortex-A53 (in another, `src/pffft_lines_tu.c`,
+with `PFFFT_LINES_TU`), and a single sweep in the real radix-8 backward pass
+where the passes prefetch (with `PFFFT_PREFETCH_TU`). None of the three units is
+compiled here and none of the three definitions is set, so the 4-lane code of
+this project's builds keeps its arithmetic. The rest of the library's changes
+run 8 lanes for large complex transforms on Haswell-X, unroll the 8-lane complex
+steps with GCC, clear the upper halves of the AVX registers on return in GCC's
+`-Os` builds, keep profiling hooks out of inlined helpers, look up the 8-lane
+dispatch tables without a switch, keep two buffer pointers within their arrays,
+let the vector types alias callers' buffers (a fault of the 4-lane scalar build
+compiled together with its caller), and assert the 16-byte alignment of every
+buffer at the public entries in Debug builds; the rest touches the fork's CMake,
+CI, benchmarks, tests, tools and README. This project's FFT buffers are slices of
+one `pffft_aligned_malloc()` block at multiples of the transform size, so every
+one is 16-byte aligned, and it always passes its own work buffer. Under MSVC x64
+the separately built `src/pffft_wide_tu.c` gains one constant that records what
+the object holds. The compiled files are still `src/pffft.c` and
+`src/pffft_common.c` (and that unit under MSVC), so the source lists stay as
+they are; the new headers they include are the fork's own GPL-2.0-or-later code,
+and the fork's `LICENSE`, `third_party/pffft/LicenseRef-PFFFT.txt` and public
+header are unchanged, so `LICENSES/LicenseRef-PFFFT.txt` and the notice hashes
+in `legal/components.json` stay as they are. Both pins were regenerated from the
+immutable archive.
+
+The forward and backward 256- and 512-point real transforms gave the same bits
+under both pins (2,000 inputs per size, with and without a work buffer) built
+with GCC (scalar at `-O0` and `-O2`, SSE2 at `-O0` and `-O2`,
+`-march=x86-64-v3` at `-O0`, `-O2` and `-Os`, `-march=native` at `-O2`, and
+fast-math at `-O3` with and without LTO, 32-bit x87 at `-O0` and `-O2` and
+32-bit SSE2 at `-O2`) and with Clang (`-O0`, `-O2`, and fast-math with LTO at
+`-march=x86-64-v3` and `-march=native`), with the definitions the libraries
+use and Debug's `PFFFT_DISABLE_FMA` at `-O0`. The suite
+passed in Debug (scalar, SIMD, `-march=x86-64-v3`), Release, ASan/UBSan, NOTONES,
+Clang Release with fast-math and LTO (portable and `-march=x86-64-v3`), 32-bit
+x87 Debug and Release and the consumers' plain Release configure, each fetching
+the new pin, with every golden hash (scalar, SSE2, AVX2) unchanged.
+
 ### pffft-neo update to fd97fd6
 
 The update from `ac99e75` to `fd97fd6` changes no output. The fork's commits in

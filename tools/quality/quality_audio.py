@@ -14,7 +14,7 @@ import numpy as np
 def package_versions():
     try:
         # importlib.metadata is Python 3.8's; its PackageNotFoundError is an ImportError.
-        from importlib import metadata
+        import importlib.metadata as metadata
 
         importlib.import_module("numpy")
         importlib.import_module("scipy")
