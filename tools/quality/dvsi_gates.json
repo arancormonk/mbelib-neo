@@ -19429,5 +19429,185 @@
         "value": 0
       }
     ]
+  },
+  "ambe-cells-without-confidence-development": {
+    "description": "Cells without confidence in the lost-frame verdict of the soft AMBE frame decoders (issue #260; docs/dvsi-parity.md, \"December 2026: cells without confidence in the soft verdict\"). The verdict of a damaged D-STAR or rate-33 soft frame (lost when a cell that carries a confidence changed and 2 A0 + A1 > 33 R^2) left the cells at reliability 0 out of its distances; they are to enter them as cells at an eighth of R, the frame's 12th largest reliability: (7/8 R)^2 where the decode kept the cell's hard decision and (9/8 R)^2 where it changed it. Only a soft frame that holds a cell at reliability 0 in C0 or C1, with 12 or more cells above 0 in each word and one of those changed by the decode, can be judged differently; the rule for fewer than 12 such cells, the search and every decoded bit stay as they are. None of DVSI's vectors holds a cell at 0: the scoreboard reads DVSI's four-bit soft decisions as reliabilities of 16 to 240 (mbe_quality_eval --soft), hard decisions go through the hard decoders, and P25's decoders have no such verdict. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change. What the sets hold to that: the hash of every decode of DVSI's bits in D-STAR, P25 and rate 33; the hash of the encoder's rows for the speech vectors (the tone encodings record no row hash, so the tone set holds the tone decodes alone); and, in the channel set, every frame's mute decision. None of those may differ and none may be missing. Measured before these sets were declared: scratch builds of the rule (outside the repository) decoded the soft-decision channel vectors of D-STAR and rate 33 (dam_e1_sd, dam_e2_sd, dam_e5_sd and dam_e10_sd of each) to the baseline's samples and frame records; no scoreboard run of the change was made, and nothing of the held-out partition (irstia and mark) was read. The listening-quality limits of the change, on simulated radio links whose frames hold cells at 0, are checked by tools/quality/link_gates.py, not by these sets. The baseline is main as the change stands on it: cfb8d64 when the sets were declared and first scored, the final set's one scoring among them, and 0279393 once the tie through C0's top data bit (the ambe-c0-tie sets) had been merged under the change, against which the development, validation, tones and channel sets were scored again; the candidate is the branch's head. How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), one build of the tools decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counters have a value only in a run that holds speech vectors, so they are declared in the development, validation and final sets and not in the tones or channel sets. Development: every speech decode and every speech vector's encoder rows of the three modes the baseline's, none unhashed (the counters over the run).",
+    "partition": "development",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "ambe-cells-without-confidence-validation": {
+    "description": "Cells without confidence in the lost-frame verdict of the soft AMBE frame decoders (issue #260; docs/dvsi-parity.md, \"December 2026: cells without confidence in the soft verdict\"). The verdict of a damaged D-STAR or rate-33 soft frame (lost when a cell that carries a confidence changed and 2 A0 + A1 > 33 R^2) left the cells at reliability 0 out of its distances; they are to enter them as cells at an eighth of R, the frame's 12th largest reliability: (7/8 R)^2 where the decode kept the cell's hard decision and (9/8 R)^2 where it changed it. Only a soft frame that holds a cell at reliability 0 in C0 or C1, with 12 or more cells above 0 in each word and one of those changed by the decode, can be judged differently; the rule for fewer than 12 such cells, the search and every decoded bit stay as they are. None of DVSI's vectors holds a cell at 0: the scoreboard reads DVSI's four-bit soft decisions as reliabilities of 16 to 240 (mbe_quality_eval --soft), hard decisions go through the hard decoders, and P25's decoders have no such verdict. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change. What the sets hold to that: the hash of every decode of DVSI's bits in D-STAR, P25 and rate 33; the hash of the encoder's rows for the speech vectors (the tone encodings record no row hash, so the tone set holds the tone decodes alone); and, in the channel set, every frame's mute decision. None of those may differ and none may be missing. Measured before these sets were declared: scratch builds of the rule (outside the repository) decoded the soft-decision channel vectors of D-STAR and rate 33 (dam_e1_sd, dam_e2_sd, dam_e5_sd and dam_e10_sd of each) to the baseline's samples and frame records; no scoreboard run of the change was made, and nothing of the held-out partition (irstia and mark) was read. The listening-quality limits of the change, on simulated radio links whose frames hold cells at 0, are checked by tools/quality/link_gates.py, not by these sets. The baseline is main as the change stands on it: cfb8d64 when the sets were declared and first scored, the final set's one scoring among them, and 0279393 once the tie through C0's top data bit (the ambe-c0-tie sets) had been merged under the change, against which the development, validation, tones and channel sets were scored again; the candidate is the branch's head. How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), one build of the tools decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counters have a value only in a run that holds speech vectors, so they are declared in the development, validation and final sets and not in the tones or channel sets. Validation: every speech decode and every speech vector's encoder rows of the three modes the baseline's, none unhashed (the counters over the run).",
+    "partition": "validation",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
+  },
+  "ambe-cells-without-confidence-tones": {
+    "description": "Cells without confidence in the lost-frame verdict of the soft AMBE frame decoders (issue #260; docs/dvsi-parity.md, \"December 2026: cells without confidence in the soft verdict\"). The verdict of a damaged D-STAR or rate-33 soft frame (lost when a cell that carries a confidence changed and 2 A0 + A1 > 33 R^2) left the cells at reliability 0 out of its distances; they are to enter them as cells at an eighth of R, the frame's 12th largest reliability: (7/8 R)^2 where the decode kept the cell's hard decision and (9/8 R)^2 where it changed it. Only a soft frame that holds a cell at reliability 0 in C0 or C1, with 12 or more cells above 0 in each word and one of those changed by the decode, can be judged differently; the rule for fewer than 12 such cells, the search and every decoded bit stay as they are. None of DVSI's vectors holds a cell at 0: the scoreboard reads DVSI's four-bit soft decisions as reliabilities of 16 to 240 (mbe_quality_eval --soft), hard decisions go through the hard decoders, and P25's decoders have no such verdict. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change. What the sets hold to that: the hash of every decode of DVSI's bits in D-STAR, P25 and rate 33; the hash of the encoder's rows for the speech vectors (the tone encodings record no row hash, so the tone set holds the tone decodes alone); and, in the channel set, every frame's mute decision. None of those may differ and none may be missing. Measured before these sets were declared: scratch builds of the rule (outside the repository) decoded the soft-decision channel vectors of D-STAR and rate 33 (dam_e1_sd, dam_e2_sd, dam_e5_sd and dam_e10_sd of each) to the baseline's samples and frame records; no scoreboard run of the change was made, and nothing of the held-out partition (irstia and mark) was read. The listening-quality limits of the change, on simulated radio links whose frames hold cells at 0, are checked by tools/quality/link_gates.py, not by these sets. The baseline is main as the change stands on it: cfb8d64 when the sets were declared and first scored, the final set's one scoring among them, and 0279393 once the tie through C0's top data bit (the ambe-c0-tie sets) had been merged under the change, against which the development, validation, tones and channel sets were scored again; the candidate is the branch's head. How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), one build of the tools decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counters have a value only in a run that holds speech vectors, so they are declared in the development, validation and final sets and not in the tones or channel sets. Tones: no tone decode of the three modes changed, by name, and none without a hash in either run.",
+    "partition": "tones",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "tone.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      }
+    ]
+  },
+  "ambe-cells-without-confidence-channel": {
+    "description": "Cells without confidence in the lost-frame verdict of the soft AMBE frame decoders (issue #260; docs/dvsi-parity.md, \"December 2026: cells without confidence in the soft verdict\"). The verdict of a damaged D-STAR or rate-33 soft frame (lost when a cell that carries a confidence changed and 2 A0 + A1 > 33 R^2) left the cells at reliability 0 out of its distances; they are to enter them as cells at an eighth of R, the frame's 12th largest reliability: (7/8 R)^2 where the decode kept the cell's hard decision and (9/8 R)^2 where it changed it. Only a soft frame that holds a cell at reliability 0 in C0 or C1, with 12 or more cells above 0 in each word and one of those changed by the decode, can be judged differently; the rule for fewer than 12 such cells, the search and every decoded bit stay as they are. None of DVSI's vectors holds a cell at 0: the scoreboard reads DVSI's four-bit soft decisions as reliabilities of 16 to 240 (mbe_quality_eval --soft), hard decisions go through the hard decoders, and P25's decoders have no such verdict. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change. What the sets hold to that: the hash of every decode of DVSI's bits in D-STAR, P25 and rate 33; the hash of the encoder's rows for the speech vectors (the tone encodings record no row hash, so the tone set holds the tone decodes alone); and, in the channel set, every frame's mute decision. None of those may differ and none may be missing. Measured before these sets were declared: scratch builds of the rule (outside the repository) decoded the soft-decision channel vectors of D-STAR and rate 33 (dam_e1_sd, dam_e2_sd, dam_e5_sd and dam_e10_sd of each) to the baseline's samples and frame records; no scoreboard run of the change was made, and nothing of the held-out partition (irstia and mark) was read. The listening-quality limits of the change, on simulated radio links whose frames hold cells at 0, are checked by tools/quality/link_gates.py, not by these sets. The baseline is main as the change stands on it: cfb8d64 when the sets were declared and first scored, the final set's one scoring among them, and 0279393 once the tie through C0's top data bit (the ambe-c0-tie sets) had been merged under the change, against which the development, validation, tones and channel sets were scored again; the candidate is the branch's head. How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), one build of the tools decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counters have a value only in a run that holds speech vectors, so they are declared in the development, validation and final sets and not in the tones or channel sets. Channel errors (hard and soft decisions): no decode of the three modes and no frame's mute decision changed, by name, the soft-decision vectors of D-STAR and rate 33 among them, and none without a hash or without decisions in either run.",
+    "partition": "channel",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.pcm_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "channel.mute_changed_vectors",
+        "rule": "changed_names",
+        "value": []
+      }
+    ]
+  },
+  "ambe-cells-without-confidence-final": {
+    "description": "Cells without confidence in the lost-frame verdict of the soft AMBE frame decoders (issue #260; docs/dvsi-parity.md, \"December 2026: cells without confidence in the soft verdict\"). The verdict of a damaged D-STAR or rate-33 soft frame (lost when a cell that carries a confidence changed and 2 A0 + A1 > 33 R^2) left the cells at reliability 0 out of its distances; they are to enter them as cells at an eighth of R, the frame's 12th largest reliability: (7/8 R)^2 where the decode kept the cell's hard decision and (9/8 R)^2 where it changed it. Only a soft frame that holds a cell at reliability 0 in C0 or C1, with 12 or more cells above 0 in each word and one of those changed by the decode, can be judged differently; the rule for fewer than 12 such cells, the search and every decoded bit stay as they are. None of DVSI's vectors holds a cell at 0: the scoreboard reads DVSI's four-bit soft decisions as reliabilities of 16 to 240 (mbe_quality_eval --soft), hard decisions go through the hard decoders, and P25's decoders have no such verdict. So nothing a decoder or an encoder produces from DVSI's bits or inputs may change. What the sets hold to that: the hash of every decode of DVSI's bits in D-STAR, P25 and rate 33; the hash of the encoder's rows for the speech vectors (the tone encodings record no row hash, so the tone set holds the tone decodes alone); and, in the channel set, every frame's mute decision. None of those may differ and none may be missing. Measured before these sets were declared: scratch builds of the rule (outside the repository) decoded the soft-decision channel vectors of D-STAR and rate 33 (dam_e1_sd, dam_e2_sd, dam_e5_sd and dam_e10_sd of each) to the baseline's samples and frame records; no scoreboard run of the change was made, and nothing of the held-out partition (irstia and mark) was read. The listening-quality limits of the change, on simulated radio links whose frames hold cells at 0, are checked by tools/quality/link_gates.py, not by these sets. The baseline is main as the change stands on it: cfb8d64 when the sets were declared and first scored, the final set's one scoring among them, and 0279393 once the tie through C0's top data bit (the ambe-c0-tie sets) had been merged under the change, against which the development, validation, tones and channel sets were scored again; the candidate is the branch's head. How the sets are scored: the development, validation, tones and channel sets in one combined run of those four partitions (both runs aligning freely first, then at their joint lags), one build of the tools decoding both runs' encodings; the final set on a run of its own, once, after the change has been reviewed. The counters count the whole run, whichever partition a set judges; here nothing may change anywhere, so a counter of 0 over the run is what each set asks. The encoder-row counters have a value only in a run that holds speech vectors, so they are declared in the development, validation and final sets and not in the tones or channel sets. Final (irstia and mark), declared with the others, nothing of it read before, and scored once, on a run of its own, after the change has been reviewed: a prediction of no change, which asks no gain and can show none: every speech decode and every speech vector's encoder rows of the three modes the baseline's, none unhashed.",
+    "partition": "final",
+    "checks": [
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "speech.pcm_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_changed_vectors",
+        "rule": "max",
+        "value": 0
+      },
+      {
+        "mode": [
+          "dstar",
+          "p25",
+          "r33"
+        ],
+        "metric": "encoder.rows_unhashed_vectors",
+        "rule": "max",
+        "value": 0
+      }
+    ]
   }
 }

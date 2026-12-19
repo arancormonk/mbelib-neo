@@ -552,7 +552,8 @@ def _scope_values(records, recordings, fn):
 def evaluate_limits(results, sets, claim, material="development"):
     """Each limit of `claim` and `sets` per scope: rows {id, scope, value, status (PASS, FAIL or ERROR),
     ...}. A scope with a recording missing, or a value missing, is an ERROR. A value meets its bound within
-    quality_support.BOUND_TOLERANCE (within_bound())."""
+    quality_support.BOUND_TOLERANCE (within_bound()). A stream scored twice (two records of one set, link,
+    kind, condition and recording) raises ValueError: no order of the records may decide a limit."""
     from quality_support import within_bound
 
     if claim not in CLAIMS:
@@ -561,7 +562,10 @@ def evaluate_limits(results, sets, claim, material="development"):
     found = {}
     for record in results:
         key = (record.get("set"), record.get("link"), record.get("kind"), record.get("condition"))
-        found.setdefault(key, {})[record.get("recording")] = record
+        if record.get("recording") in found.setdefault(key, {}):
+            stream = ", ".join(str(part) for part in key + (record.get("recording"),) if part is not None)
+            raise ValueError(f"a stream was scored twice: {stream}")
+        found[key][record.get("recording")] = record
     rows = []
     for limit in LIMITS:
         if limit["set"] not in sets or claim not in limit["claims"] or material not in limit.get("materials",

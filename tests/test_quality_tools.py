@@ -724,6 +724,32 @@ def verify_link_gate_limits(gates):
     results = [r for r in fake_results(gates, sets) if r["set"] != "kinds"]
     assert {status for _, status in failing(gates, results)} == {"ERROR"}
     assert failing(gates, results, ("links", "hard-dstar")) == set()
+    # A stream scored twice (the same set, link, kind, condition and recording) is a run error, not a limit's
+    # verdict: whichever record comes first, and when the two are equal too. Kept, the later one would decide.
+    # Streams that differ in their kind alone are no duplicates (fake_results() holds them, and passes above).
+    results = fake_results(gates, sets)
+    for set_ in ("links", "kinds", "hard-dstar"):
+        twin = next(r for r in results if r["set"] == set_ and r["recording"] == "dam")
+        worse = dict(twin, candidate=dict(twin["candidate"], stoi=twin["candidate"]["stoi"] - 0.5))
+        for doubled in (results + [worse], [worse] + results, results + [dict(twin)]):
+            try:
+                gates.evaluate_limits(doubled, sets, "gain")
+            except ValueError as error:
+                assert "scored twice" in str(error) and "dam" in str(error) and set_ in str(error), error
+            else:
+                raise AssertionError(f"a {set_} stream scored twice was accepted")
+            stream = io.StringIO()
+            with contextlib.redirect_stderr(stream):
+                assert gates.guarded(lambda doubled=doubled: gates.evaluate_limits(doubled, sets, "gain")) == 2
+            assert "scored twice" in stream.getvalue(), stream.getvalue()
+    # Through the run's last step: status 2 for that reason, and no report written.
+    with tempfile.TemporaryDirectory(prefix="mbe-link-gates-twice-") as directory:
+        meta = {"claim": "gain", "material": "development", "wall_seconds": 0.0}
+        stream = io.StringIO()
+        with contextlib.redirect_stderr(stream):
+            assert gates.guarded(lambda: gates.finish(Path(directory), results + [dict(results[0])], sets, meta)) == 2
+        assert "scored twice" in stream.getvalue(), stream.getvalue()
+        assert not list(Path(directory).iterdir())
 
 
 def verify_link_gates(evaluator, reframer, root):

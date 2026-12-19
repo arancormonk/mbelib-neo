@@ -17,6 +17,7 @@
 #include <stdint.h>
 #include <string.h>
 #include "mbe_adaptive.h"
+#include "mbe_compiler.h"
 #include "mbe_ecc.h"
 #include "mbelib-neo/mbelib.h"
 
@@ -264,18 +265,31 @@ ambe_soft_distance(const struct mbe_ambe_soft_words* w, int k, uint32_t judged, 
     return a;
 }
 
+/* A cell without confidence (reliability 0) in the verdict's distance: it
+ * still holds the caller's hard decision and is judged as a cell of
+ * reliability R / 8. With the distance taken times 64 it adds 7^2 R^2 where
+ * the decode kept that decision and 9^2 R^2 where it changed it. */
+enum { AMBE_SOFT_DISTANCE_SCALE = 64, AMBE_SOFT_BLANK_KEPT = 49, AMBE_SOFT_BLANK_CHANGED = 81 };
+
 /*
  * Whether a frame whose decode changed at least one cell contradicts too much
  * of what was received to be trusted (docs/dvsi-parity.md, "December 2026:
- * damaged frames with soft decisions"). The cells that carry a confidence are
- * judged; where C0 or C1 has fewer than 12 of them (a word of 12 data bits
- * cannot be known from fewer), every cell is, all alike, as hard decisions
- * are: lost when 2 k0 + k1 > 8, k the changed cells. Otherwise, with R the
- * 12th largest reliability of the frame, lost when a judged cell changed and
- * 2 A0 + A1 > 33 R^2 (8.25 full contradictions, C0's counted twice). Integers
- * only: the sums stay below 2^25.
+ * damaged frames with soft decisions" and "December 2026: cells without
+ * confidence in the soft verdict"). Where C0 or C1 has fewer than 12 cells
+ * that carry a confidence (a word of 12 data bits cannot be known from fewer),
+ * every cell is judged, all alike, as hard decisions are: lost when
+ * 2 k0 + k1 > 8, k the changed cells. Otherwise, with R the 12th largest
+ * reliability of the frame, every cell of a word enters its distance: one that
+ * carries a confidence as ambe_soft_distance() has it, one without as a cell at
+ * R / 8, (7/8 R)^2 kept and (9/8 R)^2 changed. The frame is lost when a cell
+ * that carries a confidence changed and 2 A0 + A1 > 33 R^2 (8.25 full
+ * contradictions, C0's counted twice). Integers only, every term times 64: the
+ * largest sum, 72 cells' weight of 64 * 510^2, stays below 2^31. Out of line:
+ * only a frame the decode changed comes here, and inlined into its one caller
+ * it costs every intact frame two more saved registers (GCC 16, x86-64;
+ * docs/testing.md, "Damaged soft frames").
  */
-static int
+static MBE_NOINLINE int
 ambe_soft_frame_lost(const struct mbe_ambe_soft_words* w, uint32_t changed0, uint32_t changed1) {
     const uint32_t judged0 = ambe_soft_confident_cells(w, 0);
     const uint32_t judged1 = ambe_soft_confident_cells(w, 1);
@@ -288,7 +302,15 @@ ambe_soft_frame_lost(const struct mbe_ambe_soft_words* w, uint32_t changed0, uin
     const uint32_t rr = ambe_soft_twelfth_reliability(w);
     const uint32_t a0 = ambe_soft_distance(w, 0, judged0, changed0, rr);
     const uint32_t a1 = ambe_soft_distance(w, 1, judged1, changed1, rr);
-    return (2u * a0) + a1 > 33u * rr * rr;
+    const uint32_t blank0 = w->cells[0] & ~judged0;
+    const uint32_t blank1 = w->cells[1] & ~judged1;
+    const uint32_t kept =
+        (2u * (uint32_t)ambe_soft_cell_count(blank0 & ~changed0)) + (uint32_t)ambe_soft_cell_count(blank1 & ~changed1);
+    const uint32_t moved =
+        (2u * (uint32_t)ambe_soft_cell_count(blank0 & changed0)) + (uint32_t)ambe_soft_cell_count(blank1 & changed1);
+    const uint32_t blanks = ((uint32_t)AMBE_SOFT_BLANK_KEPT * kept) + ((uint32_t)AMBE_SOFT_BLANK_CHANGED * moved);
+    const uint32_t scale = (uint32_t)AMBE_SOFT_DISTANCE_SCALE;
+    return (scale * ((2u * a0) + a1)) + (blanks * rr * rr) > 33u * scale * rr * rr;
 }
 
 /* The code word of C0's top data bit (data 0x800): cells 0, 2, 4, 5, 6, 10, 11

@@ -104,14 +104,14 @@ struct mbe_ambe_soft_words {
  *
  * The verdict: a frame whose decoded words contradict too much of what was
  * received is not trusted (`words->lost`; the soft frame decoders flag it
- * MBE_PROCESS_FLAG_SOFT_REJECTED). Judged are the cells of both words that
- * carry a confidence; where C0 or C1 has fewer than 12 such cells, every cell
- * of both words is judged alike and the frame is lost when 2 k0 + k1 > 8 (k
- * the changed cells). Otherwise, with R the 12th largest reliability of the
- * two words' cells and r = min(c, R) for a judged cell of reliability c, A0
- * and A1 sum (R - r)^2 over a word's judged cells the decode kept and
- * (R + r)^2 over those it changed, and the frame is lost when a judged cell
- * changed and 2 A0 + A1 > 33 R^2. A damaged frame is lost too when C0's
+ * MBE_PROCESS_FLAG_SOFT_REJECTED). Where C0 or C1 has fewer than 12 cells
+ * that carry a confidence, every cell of both words is judged alike and the
+ * frame is lost when 2 k0 + k1 > 8 (k the changed cells). Otherwise, with R
+ * the 12th largest reliability of the two words' cells, every cell enters its
+ * word's distance at r: min(c, R) for a cell of reliability c above 0, R / 8
+ * for a cell at 0. A0 and A1 sum (R - r)^2 over a word's cells the decode
+ * kept and (R + r)^2 over those it changed, and the frame is lost when a cell
+ * that carries a confidence changed and 2 A0 + A1 > 33 R^2. A damaged frame is lost too when C0's
  * decoded word fits its received cells no better than the word whose data
  * differ in the top bit alone, which C1's cells fit exactly as well (each C1
  * word under one sequence has its complement under the other at the same

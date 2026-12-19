@@ -5,7 +5,7 @@
 
 /**
  * @file
- * @brief Soft decisions of the AMBE frame decoders (#253).
+ * @brief Soft decisions of the AMBE frame decoders (#253, #260).
  *
  * C0 of D-STAR and of AMBE 3600x2450 is an extended Golay (24,12) word: cell 0 is the overall parity bit and
  * cells 1 to 23 the (23,12) code word. mbe_golay2412_soft() searches all 24 cells. The reference here shares
@@ -482,9 +482,21 @@ struct verdict {
     int lost;      /* by the distance */
     int tied;      /* C0's neighbour through the top data bit fits no worse (reference_tied()) */
     uint32_t rr;   /* R; 1 where every cell is judged alike */
-    uint32_t sum;  /* 2 A0 + A1 (below 2^25) */
+    uint64_t sum;  /* 64 (2 A0 + A1): the distance in units of R^2 / 64 (below 2^31) */
     int k[2];      /* changed cells of each word */
 };
+
+/* What a cell at reliability 0 adds to its word's distance, in units of R^2 / 64. */
+struct blank_weights {
+    uint32_t kept, moved;
+};
+
+/* The rule (#260): such a cell is judged as a cell at R / 8, (7/8 R)^2 where
+ * the decode kept its hard decision and (9/8 R)^2 where it changed it. */
+static const struct blank_weights k_blank_weak = {49u, 81u};
+/* The rule before #260 left such a cell out. Only to show that a case tells
+ * the two apart. */
+static const struct blank_weights k_blank_left_out = {0u, 0u};
 
 /* The `rank`-th largest reliability of the cells of word `word`, or of both
  * words (word 2), by sorting them. */
@@ -542,20 +554,24 @@ reference_tied(const struct verdict_cells* v) {
 }
 
 /*
- * The rule as #253 states it. With fewer than 12 cells with confidence (above
- * 0) in C0 or in C1 every cell of both words is judged alike, and the frame is
- * lost when 2 k0 + k1 > 8. Otherwise only cells with confidence are judged:
- * R the 12th largest reliability of both words' cells, r = min(c, R), A0 and
- * A1 the sums of (R - r)^2 over a word's kept cells and (R + r)^2 over its
- * changed ones, lost when a judged cell changed and 2 A0 + A1 > 33 R^2. A frame
- * with no changed cell is never lost. `rank` and `per_word` (R of each word
- * alone, the limit taken in each word's own scale) give the rule with another
- * R, only to show that a case tells them apart. Beside the distance (`lost`)
- * stands the tie of #261 (`tied`, reference_tied()): a frame carries the flag
- * when either holds.
+ * The rule as #253 states it, with the cells at reliability 0 as #260 judges
+ * them. With fewer than 12 cells with confidence (above 0) in C0 or in C1 every
+ * cell of both words is judged alike, and the frame is lost when
+ * 2 k0 + k1 > 8. Otherwise R is the 12th largest reliability of both words'
+ * cells and every cell of a word enters its distance: a cell with confidence at
+ * r = min(c, R), (R - r)^2 kept and (R + r)^2 changed; a cell at 0 as a cell at
+ * R / 8, (7/8 R)^2 kept and (9/8 R)^2 changed (`blank`, in units of R^2 / 64).
+ * A0 and A1 are those sums, and the frame is lost when a cell with confidence
+ * changed and 2 A0 + A1 > 33 R^2. A frame with no changed cell is never lost.
+ * Every sum is taken times 64, in 64 bits. `rank`, `per_word` (R of each word
+ * alone, the limit taken in each word's own scale) and other weights for the
+ * cells at 0 give the rule's neighbours, only to show that a case tells them
+ * apart. Beside the distance (`lost`) stands the tie of #261 (`tied`,
+ * reference_tied()): a frame carries the flag when either holds.
  */
 static void
-reference_rule(const struct verdict_cells* v, int rank, int per_word, struct verdict* out) {
+reference_rule(const struct verdict_cells* v, int rank, int per_word, const struct blank_weights* blank,
+               struct verdict* out) {
     int confident[2] = {0, 0};
     memset(out, 0, sizeof(*out));
     for (int w = 0; w < 2; ++w) {
@@ -573,7 +589,7 @@ reference_rule(const struct verdict_cells* v, int rank, int per_word, struct ver
     if (confident[0] < 12 || confident[1] < 12) {
         out->all_alike = 1;
         out->rr = 1u;
-        out->sum = 4u * (uint32_t)((2 * out->k[0]) + out->k[1]);
+        out->sum = UINT64_C(64) * 4u * (uint64_t)((2 * out->k[0]) + out->k[1]);
         out->lost = (2 * out->k[0]) + out->k[1] > 8;
         return;
     }
@@ -583,22 +599,27 @@ reference_rule(const struct verdict_cells* v, int rank, int per_word, struct ver
     int judged_changed = 0;
     for (int w = 0; w < 2; ++w) {
         for (int i = 0; i < CELLS; ++i) {
-            if (!v->member[w][i] || v->c[w][i] == 0u) {
+            if (!v->member[w][i]) {
+                continue;
+            }
+            if (v->c[w][i] == 0u) {
+                a[w] += (uint64_t)(v->changed[w][i] ? blank->moved : blank->kept) * rr[w] * rr[w];
                 continue;
             }
             const uint64_t r = v->c[w][i] < rr[w] ? v->c[w][i] : rr[w];
             const uint64_t z = v->changed[w][i] ? rr[w] + r : rr[w] - r;
-            a[w] += z * z;
+            a[w] += 64u * z * z;
             judged_changed |= v->changed[w][i];
         }
     }
     out->rr = (uint32_t)rr[0];
-    out->sum = (uint32_t)((2u * a[0]) + a[1]);
+    out->sum = (2u * a[0]) + a[1];
     if (per_word) {
         out->lost = judged_changed
-                    && (2u * a[0] * rr[1] * rr[1]) + (a[1] * rr[0] * rr[0]) > 33u * rr[0] * rr[0] * rr[1] * rr[1];
+                    && (2u * a[0] * rr[1] * rr[1]) + (a[1] * rr[0] * rr[0])
+                           > UINT64_C(33) * 64u * rr[0] * rr[0] * rr[1] * rr[1];
     } else {
-        out->lost = judged_changed && out->sum > 33u * rr[0] * rr[0];
+        out->lost = judged_changed && out->sum > UINT64_C(33) * 64u * rr[0] * rr[0];
     }
 }
 
@@ -682,7 +703,7 @@ check_frame_against_reference(enum codec codec, mbe_soft_bit fr[4][24]) {
     struct verdict verdict;
     reference_frame(fr, codec, &want);
     reference_cells(fr, codec, &want, &cells);
-    reference_rule(&cells, 12, 0, &verdict);
+    reference_rule(&cells, 12, 0, &k_blank_weak, &verdict);
     char bits[49];
     mbe_process_result result;
     decode_soft(codec, fr, bits, &result);
@@ -1163,7 +1184,8 @@ static const int k_c0_four[] = {0, 5, 9, 14};
 
 /* The numerator at R = 200: three C0 and two C1 cells flipped at R give
  * 32 R^2; each kept cell at R / 2 adds R^2 / 4 (twice that in C0), one at
- * R - 1 adds 1. 33 R^2 is not lost, anything above it is. */
+ * R - 1 adds 1. 33 R^2 is not lost, anything above it is. The reference's sum
+ * holds every term times 64. */
 static void
 numerator_case(struct frame_case* fc, int c1_halves, int c0_halves, int step) {
     static const int c1_cells[] = {3, 5, 8, 10, 22, 6, 11, 16};
@@ -1194,7 +1216,7 @@ test_verdict_limits(void) {
             const struct verdict v = case_verdict((enum codec)codec, &fc);
             const uint32_t want =
                 (32u * 40000u) + (10000u * (uint32_t)k_numerators[n].quarters) + (uint32_t)k_numerators[n].step;
-            assert(!v.all_alike && v.rr == 200u && v.k[0] == 3 && v.k[1] == 2 && v.sum == want);
+            assert(!v.all_alike && v.rr == 200u && v.k[0] == 3 && v.k[1] == 2 && v.sum == 64u * (uint64_t)want);
             assert(v.lost == (want > 33u * 40000u));
         }
         /* 32 R^2 in a frame at full reliability. */
@@ -1202,7 +1224,7 @@ test_verdict_limits(void) {
         fc.flip[0] = cell_mask(k_c0_three, 3);
         fc.flip[1] = cell_mask(k_c1_two, 2);
         struct verdict v = case_verdict((enum codec)codec, &fc);
-        assert(v.sum == 32u * 65025u && !v.lost);
+        assert(v.sum == UINT64_C(64) * 32u * 65025u && !v.lost);
 
         /* Every cell judged alike (no confidence anywhere): 2 k0 + k1 = 8
          * plays, 9 is lost. */
@@ -1225,8 +1247,8 @@ test_verdict_limits(void) {
 }
 
 /* Three flips in each word on cells without confidence: lost when every
- * cell is judged alike (2 * 3 + 3 > 8), not when only cells with confidence
- * are (none of them changed). */
+ * cell is judged alike (2 * 3 + 3 > 8), not where both words have 12 or more
+ * cells with confidence (none of those changed, so the frame is not judged). */
 static void
 flips_without_confidence(struct frame_case* fc) {
     static const int c0[] = {12, 15, 18};
@@ -1282,7 +1304,8 @@ test_verdict_confident_cells(void) {
         /* The parity cells of both words (cells 0 to 11; rate 33's C1 has no
          * cell 0) without confidence, holding the bits sent, every one
          * flipped, or random bits; the data cells at full confidence: 12
-         * judged cells in each word and none changed, so never lost. */
+         * cells with confidence in each word and none of them changed, so
+         * never lost. */
         for (int bits = 0; bits < 3; ++bits) {
             struct frame_case fc;
             case_init(&fc, 255u);
@@ -1368,9 +1391,9 @@ test_verdict_twelfth(void) {
             reference_frame(fr, (enum codec)codec, &r);
             reference_cells(fr, (enum codec)codec, &r, &cells);
             struct verdict alt[3];
-            reference_rule(&cells, 11, 0, &alt[0]);
-            reference_rule(&cells, 13, 0, &alt[1]);
-            reference_rule(&cells, 12, 1, &alt[2]);
+            reference_rule(&cells, 11, 0, &k_blank_weak, &alt[0]);
+            reference_rule(&cells, 13, 0, &k_blank_weak, &alt[1]);
+            reference_rule(&cells, 12, 1, &k_blank_weak, &alt[2]);
             rank11 += alt[0].lost != v.lost;
             rank13 += alt[1].lost != v.lost;
             per_word += alt[2].lost != v.lost;
@@ -1405,7 +1428,7 @@ test_verdict_twelfth(void) {
             struct verdict alt;
             reference_frame(fr, (enum codec)codec, &r);
             reference_cells(fr, (enum codec)codec, &r, &cells);
-            reference_rule(&cells, k == 0 ? 11 : 13, 0, &alt);
+            reference_rule(&cells, k == 0 ? 11 : 13, 0, &k_blank_weak, &alt);
             assert(v.rr == (k == 0 ? 200u : 255u) && !v.lost && alt.lost);
         }
         /* A weak C0 beside a strong C1: R is C1's, and C0's kept cells weigh
@@ -1469,7 +1492,11 @@ test_verdict_scaled(void) {
  * distance (8 is not above 8), nor by the tie where, as here, the four are
  * not four of the eight cells of the top data bit's word (test_tie_cases()).
  * Rate 33's own C0 count then repeats the 4 + 0 frame at full confidence;
- * D-STAR plays it. */
+ * D-STAR plays it. At reliability 1 the step lower is 0, a cell without
+ * confidence, judged as a cell at R / 8: kept in C0 it adds 2 * 49 to the
+ * 3 + 2 frame's 32 * 64 = 2,048, and 2,146 is over the limit of 2,112, so
+ * that frame is lost (#260); kept in C1 beside 4 + 0 it adds 49 to 2,048,
+ * under the limit. */
 static void
 test_verdict_equal_reliabilities(void) {
     static const uint8_t k_levels[] = {255u, 128u, 1u};
@@ -1484,7 +1511,10 @@ test_verdict_equal_reliabilities(void) {
                 fc.flip[0] = cell_mask(k_c0_three, 3);
                 fc.flip[1] = cell_mask(k_c1_two, 2);
                 struct verdict v = case_verdict((enum codec)codec, &fc);
-                assert(v.k[0] == 3 && v.k[1] == 2 && !v.lost);
+                const int blank_step = lower && k_levels[l] == 1u;
+                assert(v.k[0] == 3 && v.k[1] == 2 && v.lost == blank_step);
+                assert(v.sum
+                       == (blank_step ? 2146u : 2048u * (uint64_t)k_levels[l] * k_levels[l] + (lower ? 2u * 64u : 0u)));
                 fc.flip[1] = cell_mask(k_c1_three, 3);
                 v = case_verdict((enum codec)codec, &fc);
                 assert(v.k[0] == 3 && v.k[1] == 3 && v.lost);
@@ -1620,14 +1650,15 @@ test_verdict_cases(void) {
         v = case_verdict((enum codec)codec, &fc);
         assert(!v.lost);
         /* The parity cells at 1 and C0's parity cell flipped at no confidence:
-         * D-STAR's distance is above the limit, but no judged cell changed. */
+         * D-STAR's distance is above the limit, but no cell with confidence
+         * changed. */
         case_set(&fc, 0, PARITY_CELLS, 1u);
         case_set(&fc, 1, PARITY_CELLS, 1u);
         fc.rel[0][0] = 0u;
         fc.flip[0] = 1u;
         v = case_verdict((enum codec)codec, &fc);
         assert(v.k[0] == 1 && !v.lost);
-        assert(!dstar || v.sum > 33u * 65025u);
+        assert(!dstar || v.sum > UINT64_C(64) * 33u * 65025u);
 
         /* 11 and 12 C0 cells at 255 and nothing else, four C1 cells wrong:
          * every cell judged alike (C1 has no confidence); the hard decision
@@ -1670,6 +1701,361 @@ test_verdict_cases(void) {
         fc.rel[1][14] = 40u;
         v = case_verdict((enum codec)codec, &fc);
         assert(!v.all_alike && v.k[0] == 1 && v.k[1] == 1 && !v.lost);
+    }
+}
+
+/* ---- Cells without confidence in the verdict (#260) ---- */
+
+/* The frame of 49 zero parameter bits through the public encoder, every cell
+ * at `rel`, and the bits it decodes to (D-STAR's parameter bit 24 is the
+ * received fr[2][10], C1's parity cell, which is not 0 there). */
+static void
+zero_frame(enum codec codec, uint8_t rel, mbe_soft_bit fr[4][24], char clean[49]) {
+    char bits[49], hard[4][24];
+    memset(bits, 0, sizeof(bits));
+    memset(hard, 0, sizeof(hard));
+    const int ret =
+        codec == DSTAR ? mbe_encodeAmbe3600x2400Frame(bits, hard) : mbe_encodeAmbe3600x2450Frame(bits, hard);
+    assert(ret == 0);
+    (void)ret;
+    set_frame(fr, (const char (*)[24])hard, rel);
+    mbe_process_result result;
+    decode_soft(codec, fr, clean, &result);
+    assert(result.total_errors == 0 && (result.flags & MBE_PROCESS_FLAG_SOFT_REJECTED) == 0u);
+}
+
+/* Cells `from` to `to` of row `row` at reliability 0. */
+static void
+blank_cells(mbe_soft_bit fr[4][24], int row, int from, int to) {
+    for (int j = from; j <= to; ++j) {
+        fr[row][j].reliability = 0u;
+    }
+}
+
+/* The hard decisions of cells `from` to `to` of row `row` inverted. */
+static void
+invert_cells(mbe_soft_bit fr[4][24], int row, int from, int to) {
+    for (int j = from; j <= to; ++j) {
+        fr[row][j].bit = (uint8_t)(fr[row][j].bit ^ 1u);
+    }
+}
+
+/* A damaged frame: the decoders' flag is the reference's verdict, the bits are
+ * `clean`, the distance's verdict is `lost` and the tie of #261 takes no part
+ * (C0's neighbour through the top data bit fits worse). Returns the
+ * reference's verdict. */
+static struct verdict
+expect_verdict(enum codec codec, mbe_soft_bit fr[4][24], const char clean[49], int lost) {
+    const struct verdict v = check_frame_against_reference(codec, fr);
+    char bits[49];
+    mbe_process_result result;
+    decode_soft(codec, fr, bits, &result);
+    assert(memcmp(bits, clean, sizeof(bits)) == 0);
+    assert(v.lost == lost && !v.tied);
+    return v;
+}
+
+/* What the reference decides with other weights for the cells at 0. */
+static int
+lost_with(enum codec codec, mbe_soft_bit fr[4][24], const struct blank_weights* blank) {
+    struct ref_frame r;
+    struct verdict_cells cells;
+    struct verdict v;
+    reference_frame(fr, codec, &r);
+    reference_cells(fr, codec, &r, &cells);
+    reference_rule(&cells, 12, 0, blank, &v);
+    return v.lost;
+}
+
+/* The limit with cells at 0, to one unit of the numerator (taken times 64):
+ * 33 * 64 R^2 - 1 plays, 33 * 64 R^2 plays, 33 * 64 R^2 + 1 is lost. In each
+ * frame C0's cell 0 is flipped at R (2 * 4 * 64 R^2). */
+static void
+test_verdict_blank_limit(void) {
+    for (int codec = 0; codec < 2; ++codec) {
+        mbe_soft_bit fr[4][24];
+        char clean[49];
+        /* R 7: C0's cells 1 to 10 kept at 0 (2 * 10 * 49 R^2); of fr[1][0..10]
+         * at 0, two flipped (2 * 81 R^2) and nine kept (9 * 49 R^2); fr[1][11]
+         * at 5 and fr[1][12] at 4, kept (64 * 4 and 64 * 9). */
+        zero_frame((enum codec)codec, 7u, fr, clean);
+        blank_cells(fr, 0, 1, 10);
+        blank_cells(fr, 1, 0, 10);
+        invert_cells(fr, 0, 0, 0);
+        invert_cells(fr, 1, 0, 1);
+        fr[1][11].reliability = 5u;
+        fr[1][12].reliability = 4u;
+        struct verdict v = expect_verdict((enum codec)codec, fr, clean, 0);
+        assert(!v.all_alike && v.rr == 7u && v.sum == (UINT64_C(33) * 64u * 49u) - 1u);
+        /* R 5: C0's cells 1 to 11 kept at 0; of fr[1][0..9] at 0, one flipped
+         * and nine kept. */
+        zero_frame((enum codec)codec, 5u, fr, clean);
+        blank_cells(fr, 0, 1, 11);
+        blank_cells(fr, 1, 0, 9);
+        invert_cells(fr, 0, 0, 0);
+        invert_cells(fr, 1, 0, 0);
+        v = expect_verdict((enum codec)codec, fr, clean, 0);
+        assert(!v.all_alike && v.rr == 5u && v.sum == UINT64_C(33) * 64u * 25u);
+        /* Rate 33's C1 has no parity cell: fr[2][10] is a parameter bit there,
+         * and no bit or reliability of it moves the frame at the limit;
+         * parameter bit 24 follows it. */
+        for (unsigned value = 0; codec == RATE33 && value < 512u; ++value) {
+            mbe_soft_bit other[4][24];
+            char bits[49], want[49];
+            mbe_process_result result;
+            memcpy(other, fr, sizeof(other));
+            other[2][10].bit = (uint8_t)(value >> 8);
+            other[2][10].reliability = (uint8_t)(value & 0xffu);
+            const struct verdict w = check_frame_against_reference(RATE33, other);
+            assert(!w.lost && w.rr == 5u && w.sum == UINT64_C(33) * 64u * 25u);
+            decode_soft(RATE33, other, bits, &result);
+            memcpy(want, clean, sizeof(want));
+            want[24] = (char)(value >> 8);
+            assert(memcmp(bits, want, sizeof(bits)) == 0);
+        }
+        /* R 5: C0's cells 1 to 7 kept at 0; fr[1][0..10] at 0, all flipped
+         * (11 * 81 R^2); fr[1][11] at 2, kept (64 * 9). */
+        zero_frame((enum codec)codec, 5u, fr, clean);
+        blank_cells(fr, 0, 1, 7);
+        blank_cells(fr, 1, 0, 10);
+        invert_cells(fr, 0, 0, 0);
+        invert_cells(fr, 1, 0, 10);
+        fr[1][11].reliability = 2u;
+        v = expect_verdict((enum codec)codec, fr, clean, 1);
+        assert(!v.all_alike && v.rr == 5u && v.sum == (UINT64_C(33) * 64u * 25u) + 1u);
+    }
+}
+
+/* A cell at 0 that the decode keeps weighs less than one it changes. C0's
+ * cells 1 to 11 and fr[1][0..9] at 0 and C0's cell 0 flipped at R: with every
+ * cell at 0 holding the decoded word's bit the numerator is 2,080 R^2 (taken
+ * times 64) and the frame plays; with one of C1's inverted it is 2,112 R^2,
+ * the limit, and plays; with two it is 2,144 R^2 and the frame is lost. The
+ * same at every R: the terms scale exactly. */
+static void
+test_verdict_blank_kept_and_changed(void) {
+    static const uint8_t k_r[] = {255u, 200u, 100u, 50u, 5u, 1u};
+    for (int codec = 0; codec < 2; ++codec) {
+        for (size_t n = 0; n < sizeof(k_r) / sizeof(k_r[0]); ++n) {
+            for (int inverted = 0; inverted <= 2; ++inverted) {
+                mbe_soft_bit fr[4][24];
+                char clean[49];
+                zero_frame((enum codec)codec, k_r[n], fr, clean);
+                blank_cells(fr, 0, 1, 11);
+                blank_cells(fr, 1, 0, 9);
+                invert_cells(fr, 0, 0, 0);
+                if (inverted > 0) {
+                    invert_cells(fr, 1, 0, inverted - 1);
+                }
+                const struct verdict v = expect_verdict((enum codec)codec, fr, clean, inverted == 2);
+                const uint64_t r2 = (uint64_t)k_r[n] * k_r[n];
+                assert(!v.all_alike && v.rr == k_r[n] && v.sum == (2080u + (32u * (uint64_t)inverted)) * r2);
+                /* With the cells at 0 left out the numerator is 512 R^2 in all three. */
+                assert(!lost_with((enum codec)codec, fr, &k_blank_left_out));
+            }
+        }
+    }
+}
+
+/* Where a word has fewer than 12 cells with confidence the other rule judges
+ * every cell alike, cells at 0 among them, as before: C0's parity cells and
+ * fr[1][0..12] at 0 leave C1 ten cells with confidence (eleven in D-STAR), and
+ * five changed C0 cells at 0 are lost (2 * 5 > 8) though both words decode as
+ * sent with no error counted. */
+static void
+test_verdict_blank_cells_judged_alike(void) {
+    for (int codec = 0; codec < 2; ++codec) {
+        mbe_soft_bit fr[4][24];
+        char clean[49], bits[49];
+        mbe_process_result result;
+        zero_frame((enum codec)codec, 255u, fr, clean);
+        blank_cells(fr, 0, 0, 11);
+        blank_cells(fr, 1, 0, 12);
+        invert_cells(fr, 0, 0, 4);
+        const struct verdict v = expect_verdict((enum codec)codec, fr, clean, 1);
+        assert(v.all_alike && v.k[0] == 5 && v.k[1] == 0);
+        decode_soft((enum codec)codec, fr, bits, &result);
+        assert(result.total_errors == 0);
+    }
+}
+
+/* What the rule costs, pinned as it is (docs/dvsi-parity.md): right frames
+ * that the rule before #260 played (the reference with cells at 0 left out)
+ * and the rule loses, and its step at 0. Each decodes to the clean frame's
+ * bits. */
+static void
+test_verdict_blank_costs(void) {
+    for (int codec = 0; codec < 2; ++codec) {
+        mbe_soft_bit fr[4][24];
+        char clean[49];
+        /* a. C0's cells 1 to 11 and fr[1][0..10] at 0 (the eleven parity cells
+         * of each word's (23,12) code; C0's cell 0 and, in D-STAR, C1's parity
+         * cell fr[2][10] keep their confidence), and C0's cell 0 contradicted
+         * at full confidence: 512 + 2 * 11 * 49 + 11 * 49 = 2,129 R^2, lost. */
+        zero_frame((enum codec)codec, 255u, fr, clean);
+        blank_cells(fr, 0, 1, 11);
+        blank_cells(fr, 1, 0, 10);
+        invert_cells(fr, 0, 0, 0);
+        struct verdict v = expect_verdict((enum codec)codec, fr, clean, 1);
+        assert(v.k[0] == 1 && v.k[1] == 0 && v.sum == UINT64_C(2129) * 65025u);
+        assert(!lost_with((enum codec)codec, fr, &k_blank_left_out));
+        /* b. One cell at 0 fewer in C1 and one of the others inverted: the
+         * limit, 2,112 R^2, plays. c. The step at 0: a right cell of b raised
+         * from reliability 0 to 1 counts (R - 1)^2 where it counted
+         * (7/8 R)^2, and the frame is lost. */
+        zero_frame((enum codec)codec, 255u, fr, clean);
+        blank_cells(fr, 0, 1, 11);
+        blank_cells(fr, 1, 0, 9);
+        invert_cells(fr, 0, 0, 0);
+        invert_cells(fr, 1, 0, 0);
+        v = expect_verdict((enum codec)codec, fr, clean, 0);
+        assert(v.sum == UINT64_C(2112) * 65025u);
+        fr[1][1].reliability = 1u;
+        v = expect_verdict((enum codec)codec, fr, clean, 1);
+        assert(v.sum == (UINT64_C(2112) * 65025u) - (UINT64_C(49) * 65025u) + (UINT64_C(64) * 254u * 254u));
+        assert(!lost_with((enum codec)codec, fr, &k_blank_left_out));
+        /* d. The cells at 0 as mbe_softBitFromLlr(0) gives them, bit 0 at
+         * reliability 0, whatever was sent there: C0's cells 1 to 11 (all 0 in
+         * this frame's C0 word) and fr[1][0..8] (the scrambling sequence's
+         * bits, of which the fill changes some), C0's cell 0 contradicted.
+         * Lost. */
+        zero_frame((enum codec)codec, 255u, fr, clean);
+        for (int j = 1; j <= 11; ++j) {
+            fr[0][j] = mbe_softBitFromLlr(0);
+        }
+        for (int j = 0; j <= 8; ++j) {
+            fr[1][j] = mbe_softBitFromLlr(0);
+        }
+        invert_cells(fr, 0, 0, 0);
+        v = expect_verdict((enum codec)codec, fr, clean, 1);
+        assert(v.k[0] == 1 && v.k[1] >= 1 && v.k[1] <= 9);
+        assert(!lost_with((enum codec)codec, fr, &k_blank_left_out));
+        /* e. A contradiction in C1 counts once, and such a frame plays: every
+         * parity cell of both words at 0 (C0's cells 0 to 11, fr[1][0..9] and,
+         * in D-STAR, fr[2][10]) but fr[1][10], contradicted at full
+         * confidence. 2 * 12 * 49 + 11 * 49 + 256 = 1,971 R^2 in D-STAR and,
+         * with C1's ten cells at 0, 1,922 at rate 33, under 2,112. */
+        zero_frame((enum codec)codec, 255u, fr, clean);
+        blank_cells(fr, 0, 0, 11);
+        blank_cells(fr, 1, 0, 9);
+        if (codec == DSTAR) {
+            blank_cells(fr, 2, 10, 10);
+        }
+        invert_cells(fr, 1, 10, 10);
+        v = expect_verdict((enum codec)codec, fr, clean, 0);
+        assert(v.k[0] == 0 && v.k[1] == 1 && v.sum == (uint64_t)(codec == DSTAR ? 1971 : 1922) * 65025u);
+    }
+}
+
+/* Weak spot 1 of #260 as one frame: D-STAR with marked cells (reliability 0 or
+ * 255). The word sent, C0 data 0x2a5, has a code word eight cells from it, in
+ * cells 3, 4, 11, 13, 15, 17, 18 and 20. Five of those cells arrive marked and
+ * holding the neighbour's bits, two more arrive wrong at full confidence, and
+ * one arrives right; three more C0 cells and C1's cells 1 to 11 are marked
+ * too. The search takes the neighbour (it changes one confident cell where the
+ * word sent changes two), C1 is descrambled with the wrong sequence, and the
+ * rule before #260, which left the marked cells out, played the frame: its
+ * numerator was 8 R^2 of 33. The rule loses it. The right counterpart, the
+ * same marks with one confident cell wrong, decodes as sent and plays. */
+static void
+test_verdict_marked_cells_wrong_word(void) {
+    static const int k_neighbour[] = {3, 4, 11, 13, 15, 17, 18, 20};
+    static const int k_marked[] = {3, 4, 11, 13, 15, 21, 22, 23};
+    struct frame_case fc;
+    mbe_soft_bit fr[4][24];
+    char bits[49];
+    mbe_process_result result;
+    case_init(&fc, 255u);
+    case_set(&fc, 0, cell_mask(k_marked, 8), 0u);
+    case_set(&fc, 1, 0x000ffeu, 0u);
+    fc.flip[0] = cell_mask(k_neighbour, 7);
+    case_frame(DSTAR, &fc, 0x2a5u, 0x3c9u, fr);
+    struct verdict v = check_frame_against_reference(DSTAR, fr);
+    decode_soft(DSTAR, fr, bits, &result);
+    assert(bits_value(bits, 12) == 0x3cfu);
+    assert(!v.all_alike && v.k[0] == 1 && v.lost && !v.tied);
+    assert(!lost_with(DSTAR, fr, &k_blank_left_out));
+
+    fc.flip[0] = 1u << 17;
+    case_frame(DSTAR, &fc, 0x2a5u, 0x3c9u, fr);
+    v = check_frame_against_reference(DSTAR, fr);
+    decode_soft(DSTAR, fr, bits, &result);
+    assert(bits_value(bits, 12) == 0x2a5u && bits_value(bits + 12, 12) == 0x3c9u);
+    assert(!v.all_alike && v.k[0] == 1 && v.k[1] == 0 && !v.lost && !v.tied);
+    assert(v.sum == ((UINT64_C(512) + (UINT64_C(2) * 8u * 49u) + (UINT64_C(11) * 49u)) * 65025u));
+}
+
+/* Weak spot 3 of #260 as one frame: rate 33 with 29 consecutive bits of the
+ * frame missing, bits 8 to 36 in the order DMR sends a voice frame's 72 bits
+ * (the cells below, row * 24 + column): twelve cells of C0, ten of C1 and seven
+ * unprotected ones at reliability 0. The word sent, C0 data 0x2a5, has a code
+ * word eight cells from it in cells 0, 2, 5, 9, 10, 14, 19 and 21; five of
+ * those lie in the stretch and arrive holding the neighbour's bits, cells 5
+ * and 9 arrive wrong at full confidence and cell 10 right. The search takes the
+ * neighbour, and the rule before #260 played the frame. The rule loses it.
+ * With the stretch holding the bits sent and nothing contradicted the frame is
+ * not judged and plays; with one confident cell contradicted it decodes as sent
+ * and is lost all the same: with so many cells missing the rule cannot tell that
+ * frame from the first (one of its costs). */
+static void
+test_verdict_missing_stretch_wrong_word(void) {
+    static const uint8_t k_stretch[29] = {21, 3,  32, 49, 20, 2,  31, 48, 19, 1,  30, 85, 18, 0, 29,
+                                          84, 17, 46, 28, 83, 16, 45, 27, 82, 15, 44, 26, 81, 14};
+    static const int k_neighbour[] = {0, 2, 14, 19, 21, 5, 9, 10};
+    for (int variant = 0; variant < 3; ++variant) {
+        struct frame_case fc;
+        mbe_soft_bit fr[4][24];
+        char bits[49];
+        mbe_process_result result;
+        case_init(&fc, 255u);
+        for (size_t n = 0; n < sizeof(k_stretch); ++n) {
+            const int row = k_stretch[n] / 24, col = k_stretch[n] % 24;
+            if (row == 0) {
+                fc.rel[0][col] = 0u;
+            } else if (row == 1) {
+                fc.rel[1][col + 1] = 0u;
+            }
+        }
+        /* 0: the neighbour's bits in the stretch and cells 5 and 9 wrong;
+         * 1: nothing wrong; 2: cell 5 wrong. */
+        fc.flip[0] = variant == 0 ? cell_mask(k_neighbour, 7) : (variant == 1 ? 0u : 1u << 5);
+        case_frame(RATE33, &fc, 0x2a5u, 0x3c9u, fr);
+        for (size_t n = 0; n < sizeof(k_stretch); ++n) {
+            const int row = k_stretch[n] / 24, col = k_stretch[n] % 24;
+            if (row >= 2) {
+                fr[row][col].reliability = 0u;
+            }
+        }
+        const struct verdict v = check_frame_against_reference(RATE33, fr);
+        decode_soft(RATE33, fr, bits, &result);
+        assert(!v.all_alike && !v.tied);
+        assert(!lost_with(RATE33, fr, &k_blank_left_out));
+        if (variant == 0) {
+            assert(bits_value(bits, 12) == 0x021u && v.k[0] == 1 && v.lost);
+        } else {
+            assert(bits_value(bits, 12) == 0x2a5u && bits_value(bits + 12, 12) == 0x3c9u);
+            assert(v.k[0] == variant - 1 && v.k[1] == 0 && v.lost == (variant == 2));
+        }
+    }
+}
+
+/* The largest numerators a decode reaches with every cell at 255: four changed
+ * cells in each word in D-STAR, 64 * 48 * 255^2, and four and three at rate 33,
+ * 64 * 44 * 255^2. (The bound of the arithmetic, every cell changed at 255, is
+ * 72 * 64 * 510^2 < 2^31; no decode reaches it, since the search never returns
+ * a word that far from what was received.) */
+static void
+test_verdict_largest_sums(void) {
+    static const int c1_four[] = {0, 7, 12, 20};
+    for (int codec = 0; codec < 2; ++codec) {
+        const int dstar = codec == DSTAR;
+        struct frame_case fc;
+        case_init(&fc, 255u);
+        fc.flip[0] = cell_mask(k_c0_four, 4);
+        fc.flip[1] = dstar ? cell_mask(c1_four, 4) : cell_mask(c1_four + 1, 3);
+        const struct verdict v = case_verdict((enum codec)codec, &fc);
+        assert(v.k[0] == 4 && v.k[1] == (dstar ? 4 : 3) && v.lost);
+        assert(v.sum == (dstar ? 199756800u : 183110400u));
     }
 }
 
@@ -1730,6 +2116,73 @@ energy(const float* pcm, int from, int to) {
         e += (double)pcm[n] * (double)pcm[n];
     }
     return e;
+}
+
+/* Four frames a of test_verdict_blank_costs() after a clean frame: each is
+ * rejected and repeated, the fourth is muted. The staged path and the one-call
+ * path agree in every sample, state, return value and field of the result
+ * (one corrected C0 cell at full reliability in each damaged frame). */
+static void
+test_verdict_blank_run(void) {
+    for (int codec = 0; codec < 2; ++codec) {
+        mbe_soft_bit clean_fr[4][24], damaged[4][24];
+        char clean[49];
+        zero_frame((enum codec)codec, 255u, clean_fr, clean);
+        memcpy(damaged, clean_fr, sizeof(damaged));
+        blank_cells(damaged, 0, 1, 11);
+        blank_cells(damaged, 1, 0, 10);
+        invert_cells(damaged, 0, 0, 0);
+        float pcm[2][5][160];
+        mbe_parms state[2][5][3];
+        mbe_process_result results[2][5];
+        int returned[2][5];
+        for (int staged = 0; staged < 2; ++staged) {
+            mbe_parms s[3];
+            mbe_setThreadRngSeed(1u);
+            mbe_initMbeParms(&s[0], &s[1], &s[2]);
+            for (int f = 0; f < 5; ++f) {
+                const mbe_soft_bit(*sf)[24] = (const mbe_soft_bit(*)[24])(f == 0 ? clean_fr : damaged);
+                mbe_process_result r;
+                char d[49];
+                int ret;
+                mbe_initProcessResult(&r);
+                if (staged) {
+                    ret = codec == DSTAR ? mbe_decodeAmbe3600x2400SoftFrame(sf, d, &r)
+                                         : mbe_decodeAmbe3600x2450SoftFrame(sf, d, &r);
+                    assert(ret >= 0);
+                    ret = codec == DSTAR ? mbe_processAmbe2400Dataf(pcm[staged][f], &r, d, &s[0], &s[1], &s[2])
+                                         : mbe_processAmbe2450Dataf(pcm[staged][f], &r, d, &s[0], &s[1], &s[2]);
+                } else {
+                    ret = codec == DSTAR
+                              ? mbe_processAmbe3600x2400SoftFramef(pcm[staged][f], &r, sf, d, &s[0], &s[1], &s[2])
+                              : mbe_processAmbe3600x2450SoftFramef(pcm[staged][f], &r, sf, d, &s[0], &s[1], &s[2]);
+                }
+                assert(memcmp(d, clean, sizeof(d)) == 0);
+                returned[staged][f] = ret;
+                results[staged][f] = r;
+                memcpy(state[staged][f], s, sizeof(s));
+            }
+        }
+        const unsigned lost = MBE_PROCESS_FLAG_SOFT_REJECTED | MBE_PROCESS_FLAG_REPEAT;
+        assert((results[0][0].flags & (lost | MBE_PROCESS_FLAG_MUTE)) == 0u);
+        for (int f = 1; f < 5; ++f) {
+            assert((results[0][f].flags & lost) == lost);
+            assert(((results[0][f].flags & MBE_PROCESS_FLAG_MUTE) != 0u) == (f == 4));
+        }
+        for (int f = 0; f < 5; ++f) {
+            const mbe_process_result *one = &results[0][f], *two = &results[1][f];
+            const int errors = f == 0 ? 0 : 1;
+            assert(one->flags == two->flags && one->c0_errors == two->c0_errors
+                   && one->protected_errors == two->protected_errors && one->c4_errors == two->c4_errors
+                   && one->total_errors == two->total_errors && returned[0][f] == returned[1][f]);
+            assert(one->c0_errors == errors && one->protected_errors == 0 && one->total_errors == errors
+                   && returned[0][f] == errors);
+            assert(same_floats(pcm[0][f], pcm[1][f], 160));
+            for (int i = 0; i < 3; ++i) {
+                assert(same_state(&state[0][f][i], &state[1][f][i]));
+            }
+        }
+    }
 }
 
 /* Kinds of parameter bits. */
@@ -2727,7 +3180,7 @@ test_tie_cases(void) {
             struct verdict v;
             reference_frame(fr, (enum codec)codec, &r);
             reference_cells(fr, (enum codec)codec, &r, &cells);
-            reference_rule(&cells, 12, 0, &v);
+            reference_rule(&cells, 12, 0, &k_blank_weak, &v);
             char bits[49];
             mbe_process_result result;
             decode_soft((enum codec)codec, fr, bits, &result);
@@ -3371,7 +3824,7 @@ check_complement_patterns(enum codec codec, uint32_t d0, uint8_t rel, int wrong_
         struct verdict_cells cells;
         struct verdict v;
         reference_cells(fr, codec, &r, &cells);
-        reference_rule(&cells, 12, 0, &v);
+        reference_rule(&cells, 12, 0, &k_blank_weak, &v);
         char bits[49];
         mbe_process_result result;
         decode_soft(codec, fr, bits, &result);
@@ -4152,6 +4605,16 @@ main(void) {
     test_book_distances();
     test_hamming_hard_decisions_are_code_words();
     test_seed_early_return();
+    /* The cases of #260 run last: three of them draw from the shared generator,
+     * and the tests above keep the frames they were written on. */
+    test_verdict_blank_limit();
+    test_verdict_blank_kept_and_changed();
+    test_verdict_blank_cells_judged_alike();
+    test_verdict_blank_costs();
+    test_verdict_marked_cells_wrong_word();
+    test_verdict_missing_stretch_wrong_word();
+    test_verdict_largest_sums();
+    test_verdict_blank_run();
     puts("test_ambe_soft_decisions: OK");
     return 0;
 }
