@@ -193,7 +193,12 @@ typedef struct mbe_parameters mbe_parms;
  *
  * `bit` carries the caller's hard decision (0 or 1). `reliability` is the
  * confidence in that hard decision, where 0 means unknown/erasure-like and
- * 255 means highly reliable.
+ * 255 means highly reliable. A soft decoder may change a cell at 0 at no
+ * cost. Its hard decision is still read by the verdict of the AMBE soft frame
+ * decoders (mbe_decodeAmbe3600x2400SoftFrame()): where both code words have
+ * 12 or more cells above 0 it is judged as a weak cell's, adding to the
+ * frame's distance from the decoded words, less where the decode kept it than
+ * where it changed it; otherwise as any hard decision.
  */
 typedef struct mbe_soft_bit {
     uint8_t bit;
@@ -312,7 +317,8 @@ MBE_API mbe_soft_bit mbe_softBitFromHard(int bit, uint8_t reliability);
 /**
  * @brief Build one soft bit from a signed LLR.
  * @param llr Signed log-likelihood-like value; positive maps to bit 1, non-positive maps to bit 0.
- * @return Soft bit with reliability equal to `abs(llr)` clamped to `0..255`.
+ * @return Soft bit with reliability equal to `abs(llr)` clamped to `0..255`; an LLR of 0 gives bit 0
+ *         at reliability 0, a cell without confidence.
  */
 MBE_API mbe_soft_bit mbe_softBitFromLlr(int16_t llr);
 /**
@@ -452,13 +458,14 @@ MBE_API int mbe_decodeAmbe3600x2400Frame(const char ambe_fr[4][24], char ambe_d[
  *                the parameter bits alone play as the words decoded.
  * @return Corrected error total (`c0_errors + protected_errors`).
  *
- * The verdict: the cells of C0 (24) and of C1 (24, its parity cell in `ambe_fr[2][10]`) that carry
- * a reliability above 0 are judged; where either word has fewer than 12 such cells, every cell of
- * both is judged alike, as hard decisions, and the frame is lost when twice C0's changed cells plus
- * C1's exceed 8. Otherwise, with R the 12th largest reliability of the two words' cells and r a
- * judged cell's reliability capped at R, A0 and A1 sum (R - r)^2 over a word's judged cells the decode
- * kept and (R + r)^2 over those it changed, and the frame is lost when a judged cell changed and
- * 2 A0 + A1 > 33 R^2.
+ * The verdict, on the cells of C0 (24) and of C1 (24, its parity cell in `ambe_fr[2][10]`): where
+ * either word has fewer than 12 cells with a reliability above 0, every cell of both is judged alike,
+ * as hard decisions, and the frame is lost when twice C0's changed cells plus C1's exceed 8.
+ * Otherwise, with R the 12th largest reliability of the two words' cells, every cell enters its
+ * word's distance at r: its reliability capped at R, or R / 8 for a cell at reliability 0, which
+ * carries no confidence but still the caller's hard decision. A0 and A1 sum (R - r)^2 over a word's
+ * cells the decode kept and (R + r)^2 over those it changed, and the frame is lost when a cell with
+ * a reliability above 0 changed and 2 A0 + A1 > 33 R^2.
  *
  * A frame the decode changed is lost too when C0's decoded word fits its received cells no better than
  * its neighbour, the word whose data differ in the top bit alone. The two words differ in eight cells
