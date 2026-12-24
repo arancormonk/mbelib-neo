@@ -19,10 +19,6 @@ jobs:
   scorecard:
     name: OpenSSF Scorecard
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-fast-2
-      cancel-in-progress: false
-      queue: max
     permissions:
       contents: read
       id-token: write

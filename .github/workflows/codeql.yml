@@ -21,27 +21,19 @@ jobs:
   analyze:
     name: analyze (${{ matrix.language }})
     runs-on: ubuntu-latest
-    concurrency:
-      group: ${{ matrix.ci_group }}
-      cancel-in-progress: false
-      queue: max
     permissions:
       contents: read
       security-events: write
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         include:
           - language: c-cpp
             build-mode: manual
-            ci_group: ci-worker-10
           - language: actions
             build-mode: ""
-            ci_group: ci-fast-2
           - language: python
             build-mode: ""
-            ci_group: ci-fast-1
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -75,3 +67,5 @@ jobs:
 
       - name: Perform CodeQL Analysis
         uses: github/codeql-action/analyze@819595899d1cfe1cc8699600736abce75d59edb3 # v4.39.6
+        with:
+          category: /language:${{ matrix.language }}

@@ -52,44 +52,30 @@ jobs:
       (needs.semgrep.result == 'success' || needs.semgrep.result == 'skipped')
     name: ${{ matrix.os }} • preset=${{ matrix.preset }}
     runs-on: ${{ matrix.os }}
-    concurrency:
-      group: ${{ matrix.ci_group }}
-      cancel-in-progress: false
-      queue: max
     strategy:
       fail-fast: false
-      max-parallel: 4
       matrix:
         include:
           - os: ubuntu-latest
             preset: dev-debug
-            ci_group: ci-worker-01
           - os: ubuntu-latest
             preset: dev-release
-            ci_group: ci-worker-02
             require_avx2: true
           - os: ubuntu-latest
             preset: notones-debug
-            ci_group: ci-worker-03
           - os: macos-latest
             preset: dev-debug
-            ci_group: ci-worker-04
           - os: macos-latest
             preset: dev-release
-            ci_group: ci-worker-05
           - os: macos-latest
             preset: notones-debug
-            ci_group: ci-worker-06
           - os: windows-latest
             preset: dev-debug
-            ci_group: ci-worker-07
           - os: windows-latest
             preset: dev-release
-            ci_group: ci-worker-08
             require_avx2: true
           - os: windows-latest
             preset: notones-debug
-            ci_group: ci-worker-09
     env:
       CI_RUN_CHECK: ${{ needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false' }}
     steps:
@@ -149,10 +135,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: linux • Clang • Release
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-01
-      cancel-in-progress: false
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install Clang and LLD
@@ -192,10 +174,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: linux • Release • ctest (x86-64-v3, fast-math)
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-02
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -232,10 +210,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: linux • Release • ctest (consumer defaults, GCC)
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-03
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -259,7 +233,7 @@ jobs:
       - name: Build (Release, default options)
         run: cmake --build build/consumer --parallel
       - name: Test (Release, default options)
-        run: ctest --test-dir build/consumer --output-on-failure
+        run: ctest --test-dir build/consumer --output-on-failure --parallel "$(nproc)"
       # The portable variant packagers build: baseline x86-64 code generation,
       # with the AVX2 kernels dispatched at run time.
       - name: Configure (Release, portable)
@@ -272,7 +246,7 @@ jobs:
       - name: Build (Release, portable)
         run: cmake --build build/consumer-portable --parallel
       - name: Test (Release, portable)
-        run: ctest --test-dir build/consumer-portable --output-on-failure
+        run: ctest --test-dir build/consumer-portable --output-on-failure --parallel "$(nproc)"
       # Multi-config generators pick the configuration at build time: SIMD,
       # LTO and the native tuning must reach Release without a build type.
       - name: Configure (Ninja Multi-Config, LTO)
@@ -287,7 +261,7 @@ jobs:
           set -euo pipefail
           for config in Release Debug; do
             cmake --build build/multi-config --config "$config" --parallel
-            ctest --test-dir build/multi-config -C "$config" --output-on-failure
+            ctest --test-dir build/multi-config -C "$config" --output-on-failure --parallel "$(nproc)"
           done
 
   # The consumer defaults on musl: dsd-neo's Linux installer builds this library
@@ -308,10 +282,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: linux • Release • ctest (consumer defaults, Alpine musl)
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-12
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -373,10 +343,6 @@ jobs:
       (needs.semgrep.result == 'success' || needs.semgrep.result == 'skipped')
     name: linux • Release • ctest (GCC 9, Ubuntu 20.04, ${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    concurrency:
-      group: ${{ matrix.ci_group }}
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     strategy:
       fail-fast: false
@@ -386,12 +352,10 @@ jobs:
             runner: ubuntu-latest
             image_var: UBUNTU_2004_AMD64_IMAGE
             cmake_sha_var: CMAKE_LINUX_X86_64_SHA256
-            ci_group: ci-worker-03
           - arch: aarch64
             runner: ubuntu-24.04-arm
             image_var: UBUNTU_2004_ARM64_IMAGE
             cmake_sha_var: CMAKE_LINUX_AARCH64_SHA256
-            ci_group: ci-worker-05
     env:
       CI_RUN_CHECK: ${{ needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false' }}
     steps:
@@ -485,10 +449,6 @@ jobs:
       (needs.semgrep.result == 'success' || needs.semgrep.result == 'skipped')
     name: linux • Release • ctest (GCC ${{ matrix.gcc }}, ${{ matrix.distro }}, aarch64)
     runs-on: ubuntu-24.04-arm
-    concurrency:
-      group: ${{ matrix.ci_group }}
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -499,13 +459,11 @@ jobs:
             gcc_version: 12.2.0
             plan: full
             image_var: DEBIAN_12_ARM64_IMAGE
-            ci_group: ci-worker-05
           - gcc: "11.4"
             distro: Ubuntu 22.04
             gcc_version: 11.4.0
             plan: release
             image_var: UBUNTU_2204_ARM64_IMAGE
-            ci_group: ci-worker-06
     env:
       CI_RUN_CHECK: ${{ needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false' }}
     steps:
@@ -586,10 +544,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: linux • Release • ctest (x86-64-v3, fast-math, clang)
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-12
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -682,10 +636,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: linux • GCC LTO link (x86-64-v4)
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-13
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -744,10 +694,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: linux • Debug • SIMD (SSE2 baseline + AVX2 dispatch)
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-06
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -799,19 +745,12 @@ jobs:
       (needs.semgrep.result == 'success' || needs.semgrep.result == 'skipped')
     name: linux • ARM32 Release • FPU=${{ matrix.fpu }} • QEMU tests
     runs-on: ubuntu-latest
-    concurrency:
-      group: ${{ matrix.ci_group }}
-      cancel-in-progress: false
-      queue: max
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         include:
           - fpu: default
-            ci_group: ci-worker-08
           - fpu: neon
-            ci_group: ci-worker-09
     defaults:
       run:
         shell: bash
@@ -862,7 +801,7 @@ jobs:
         run: cmake --build build/arm32 --parallel
       - name: Test ARM32 Release under QEMU
         if: env.CI_RUN_CHECK == 'true'
-        run: ctest --test-dir build/arm32 --output-on-failure
+        run: ctest --test-dir build/arm32 --output-on-failure --parallel "$(nproc)"
 
   sanitize-linux:
     needs: [changes, format-check, clang-tidy, cppcheck, lizard, scan-build, semgrep]
@@ -877,10 +816,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: linux • Debug • sanitizers
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-11
-      cancel-in-progress: false
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Configure (asan-ubsan-debug)
@@ -898,10 +833,6 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false') }}
     name: clang-format
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-fast-2
-      cancel-in-progress: false
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check Docker Hub credentials
@@ -950,10 +881,6 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false') }}
     name: clang-tidy
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-10
-      cancel-in-progress: false
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Check Docker Hub credentials
@@ -1051,10 +978,6 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false') }}
     name: cppcheck
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-01
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1107,10 +1030,6 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false') }}
     name: scan-build
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-11
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1159,10 +1078,6 @@ jobs:
     if: ${{ !cancelled() && (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false') }}
     name: semgrep
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-fast-1
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 20
     permissions:
       contents: read
@@ -1217,10 +1132,6 @@ jobs:
   lizard:
     name: lizard
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-fast-1
-      cancel-in-progress: false
-      queue: max
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -1245,10 +1156,6 @@ jobs:
     name: Validate release tag
     if: startsWith(github.ref, 'refs/tags/v') || (github.event_name == 'workflow_dispatch' && (inputs.release_tag != '' || inputs.release_run_id != '' || inputs.rebuild_packages || inputs.update_aur_only))
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-control
-      cancel-in-progress: false
-      queue: max
     permissions:
       contents: read
       actions: read
@@ -1616,7 +1523,13 @@ jobs:
         if: steps.aur_up.outputs.available == 'true'
         run: |
           cd aur-package
-          current_pkgver=$(sed -n 's/^pkgver=//p' PKGBUILD | head -n1)
+          # The version the AUR shows, whatever PKGBUILD computes it from. A new package has none.
+          current_pkgver=0
+          if [ -f .SRCINFO ]; then
+            current_pkgver=$(sed -n 's/^[[:space:]]*pkgver = //p' .SRCINFO | head -n1)
+            [ -n "$current_pkgver" ] || { echo "No pkgver in .SRCINFO" >&2; exit 1; }
+          fi
+          echo "current_pkgver=$current_pkgver" >> "$GITHUB_OUTPUT"
           current_sha256=$(sed -n "s/^sha256sums=('\\([0-9a-f]\\{64\\}\\)').*/\\1/p" PKGBUILD | head -n1)
           echo "Current pkgver: $current_pkgver"
           echo "Current sha256: $current_sha256"
@@ -1627,6 +1540,11 @@ jobs:
              git diff --quiet -- PKGBUILD; then
             echo "needs_update=false" >> "$GITHUB_OUTPUT"
             echo "No update needed"
+          elif [ "$current_pkgver" != "${{ steps.release_meta.outputs.pkgver }}" ] &&
+             [ "$(printf '%s\n' "$current_pkgver" "${{ steps.release_meta.outputs.pkgver }}" | sort -V | tail -n1)" = "$current_pkgver" ]; then
+            # An older tag's run that finishes late must not take the package back.
+            echo "needs_update=false" >> "$GITHUB_OUTPUT"
+            echo "::notice title=AUR release update skipped::The AUR already has the newer $current_pkgver"
           else
             echo "needs_update=true" >> "$GITHUB_OUTPUT"
             echo "Update needed"
@@ -1634,12 +1552,13 @@ jobs:
 
       - name: Update PKGBUILD
         if: steps.aur_up.outputs.available == 'true' && steps.check.outputs.needs_update == 'true'
+        env:
+          CURRENT_PKGVER: ${{ steps.check.outputs.current_pkgver }}
         run: |
           set -euo pipefail
           cd aur-package
-          current_pkgver=$(sed -n 's/^pkgver=//p' PKGBUILD | head -n1)
           next_pkgrel=1
-          if [ "$current_pkgver" = "${{ steps.release_meta.outputs.pkgver }}" ]; then
+          if [ "$CURRENT_PKGVER" = "${{ steps.release_meta.outputs.pkgver }}" ]; then
             current_pkgrel=$(sed -n 's/^pkgrel=//p' PKGBUILD | head -n1)
             next_pkgrel=$((current_pkgrel + 1))
           fi
@@ -1679,19 +1598,12 @@ jobs:
       (needs.semgrep.result == 'success' || needs.semgrep.result == 'skipped')
     name: install + consume (pkg-config/CMake) (${{ matrix.os }})
     runs-on: ${{ matrix.os }}
-    concurrency:
-      group: ${{ matrix.ci_group }}
-      cancel-in-progress: false
-      queue: max
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         include:
           - os: ubuntu-latest
-            ci_group: ci-worker-02
           - os: macos-latest
-            ci_group: ci-worker-04
     env:
       CI_RUN_CHECK: ${{ needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false' }}
     steps:
@@ -1777,10 +1689,6 @@ jobs:
       (needs.changes.result != 'success' || needs.changes.outputs.native_needed != 'false')
     name: install + consume (CMake, Windows)
     runs-on: windows-latest
-    concurrency:
-      group: ci-worker-07
-      cancel-in-progress: false
-      queue: max
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The release asset's configuration: portable code generation, with the
@@ -1835,10 +1743,6 @@ jobs:
       (startsWith(github.ref, 'refs/tags/v') ||
        (github.event_name == 'workflow_dispatch' && inputs.rebuild_packages))
     runs-on: ${{ matrix.os }}
-    concurrency:
-      group: ${{ matrix.ci_group }}
-      cancel-in-progress: false
-      queue: max
     permissions:
       actions: read
       attestations: write
@@ -1847,15 +1751,11 @@ jobs:
       id-token: write
     strategy:
       fail-fast: false
-      max-parallel: 3
       matrix:
         include:
           - os: ubuntu-latest
-            ci_group: ci-worker-01
           - os: macos-latest
-            ci_group: ci-worker-04
           - os: windows-latest
-            ci_group: ci-worker-07
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -2047,7 +1947,7 @@ jobs:
     needs: [validate-release-tag, package-release]
     runs-on: ubuntu-latest
     concurrency:
-      group: ci-fast-2
+      group: release-publish
       cancel-in-progress: false
       queue: max
     if: >-
