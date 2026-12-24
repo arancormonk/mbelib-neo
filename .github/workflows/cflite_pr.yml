@@ -29,22 +29,15 @@ jobs:
     if: ${{ !cancelled() }}
     name: PR fuzzing (${{ matrix.sanitizer }})
     runs-on: ubuntu-latest
-    concurrency:
-      group: ${{ matrix.ci_group }}
-      cancel-in-progress: false
-      queue: max
     permissions:
       contents: read
       pull-requests: read
     strategy:
       fail-fast: false
-      max-parallel: 2
       matrix:
         include:
           - sanitizer: address
-            ci_group: ci-worker-12
           - sanitizer: undefined
-            ci_group: ci-worker-13
     env:
       CI_RUN_CHECK: ${{ needs.changes.result != 'success' || needs.changes.outputs.fuzz_targets != '0' }}
     steps:

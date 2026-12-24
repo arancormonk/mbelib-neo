@@ -45,49 +45,38 @@ Branch protection must require the repository guardrail job for pull requests.
 Keep `repository guardrails` required whenever new repository-level security
 guardrails are added.
 
-## CI Runner Budget
+## CI Job Scheduling
 
-All runner jobs share 18 fixed, repository-wide concurrency groups. This leaves
-headroom below the account's 20-runner limit for dispatch and cancellation. It is
-an independent budget for mbelib-neo, not a reservation against dsd-neo's budget:
-GitHub concurrency groups do not coordinate between repositories. If both run at
-once, the account limit still applies.
+GitHub schedules the jobs. The repository adds no limit of its own, so once a job's
+dependencies are done it waits only for a runner within the account's limit (40
+concurrent jobs on GitHub Pro, 5 of them macOS, by GitHub's
+[published limits](https://docs.github.com/en/actions/reference/limits)), which the
+account's other repositories share. Workflow-level concurrency cancels an older run
+of the same workflow and PR/ref. CI additionally separates event types, so manual
+release recovery cannot cancel the regular main push checks.
 
-Each group runs one job and uses `cancel-in-progress: false` with `queue: max`,
-so a new main run does not replace pending PR jobs. GitHub allows up to 100 queued
-jobs per group; the queue is bounded, and dispatch order between groups is not
-guaranteed. See [GitHub's concurrency documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
-Workflow-level concurrency still cancels an older run of the same workflow and
-PR/ref. CI additionally separates event types, so manual release recovery cannot
-cancel the regular main push checks. Matrix `max-parallel` limits the largest bursts within a run; the fixed
-groups enforce the budget across workflows and overlapping PR/main runs.
+A job-level concurrency group makes its jobs run one at a time across every branch
+and PR, so only jobs that write the same published thing have one:
 
-| Group | Jobs sharing the runner |
+| Lock | Jobs |
 | --- | --- |
-| `ci-worker-01` | Linux Debug, cppcheck, Clang Release, Linux release package |
-| `ci-worker-02` | Linux Release, optimized GCC tests, Linux install/consumer |
-| `ci-worker-03` | Linux NOTONES, consumer-defaults GCC tests, GCC 9 x86_64 tests, warnings build |
-| `ci-worker-04` | macOS Debug, macOS install/consumer, macOS release package |
-| `ci-worker-05` | macOS Release, GCC 9 aarch64 tests, GCC 12.2 aarch64 tests |
-| `ci-worker-06` | macOS NOTONES, GCC 11.4 aarch64 tests |
-| `ci-worker-07` | Windows Debug, Windows install/consumer, Windows release package |
-| `ci-worker-08` | Windows Release, ARM32 default-FPU tests |
-| `ci-worker-09` | Windows NOTONES, ARM32 NEON tests |
-| `ci-worker-10` | clang-tidy/IWYU/GCC analyzer, C/C++ CodeQL |
-| `ci-worker-11` | scan-build, ASAN/UBSAN tests |
-| `ci-worker-12` | optimized Clang tests, address-sanitizer fuzzing |
-| `ci-worker-13` | AVX-512 link check, undefined-behavior fuzzing |
-| `ci-fast-1` | PR classification, Semgrep, Lizard, OSV, Python CodeQL |
-| `ci-fast-2` | formatting, other guardrails, Actions CodeQL, dependency review, Scorecard, release publication |
-| `ci-control` | closed-PR cleanup, release-tag validation |
-| `aur-mbelib-neo-git`, `aur-mbelib-neo` | the existing AUR publication locks |
+| `release-publish` | release publication, from a tag or a manual recovery |
+| `aur-mbelib-neo-git`, `aur-mbelib-neo` | the updates of each AUR package |
 
-`tools/workflow_lint.sh` also runs `tools/check_ci_concurrency.py`. Every runner
-job must use a fixed group from this table and a non-replacing queue. New matrix
-entries must declare `ci_group`; only the budgeted local classifier may be called
-as a reusable workflow. actionlint 1.7.12 does not recognize `queue` yet, so its
-exact unknown-key diagnostic is suppressed after the budget checker validates
-that setting. Other actionlint diagnostics still fail.
+Locks use `cancel-in-progress: false` with `queue: max`, so a waiting publisher is
+not replaced by the next one. GitHub holds up to 100 queued jobs per group. See
+[GitHub's concurrency documentation](https://docs.github.com/en/actions/how-tos/write-workflows/choose-when-workflows-run/control-workflow-concurrency).
+
+Builds can finish out of order, so the AUR release update never replaces a newer
+version with an older one.
+
+`tools/workflow_lint.sh` also runs `tools/check_ci_concurrency.py`, which holds the
+table of jobs and locks. It rejects any other job-level group, a `max-parallel`
+limit, a job with write access to the repository's contents that is not in the
+table, and a YAML layout it does not read. It does not recognize a step that
+publishes with a token of its own. actionlint 1.7.12 does not recognize `queue` yet, so its exact
+unknown-key diagnostic is suppressed after that check validates the setting. Other
+actionlint diagnostics still fail.
 
 PR workflows classify paths before allocating expensive jobs. Only known prose
 (`docs/*.md` and the root README, CHANGELOG, CONTRIBUTING, SECURITY and AGENTS
@@ -114,14 +103,8 @@ lifetime when GitHub clears the association after merge), and preserves open or
 reopened PRs. Push, release, scheduled and unrelated PR runs are excluded. This
 hook becomes active after the workflow is merged into the default branch.
 
-The October 2026 review found 39 PR jobs, including a burst of 20 build/test jobs
-after analysis. PR #133's CI continued for 37 minutes after merge, using about
-21 runner-minutes after closure. Its overlapping main CI took 37 minutes versus
-7 minutes for a quiet main run earlier that day. Native test steps were only
-5–27 seconds (about a minute under ARM emulation), so CTest remains serial.
-Scorecard already runs directly without a polling runner. After rollout, compare
-queue time and completion time for overlapping PR/main runs, confirm all 40
-required contexts appear, and confirm closed PRs stop consuming runners.
+The ARM32 jobs and the GCC consumer-defaults job run CTest with one test per processor: under
+emulation the tests add up to about eight minutes, the longest to under three.
 
 ## Project-Specific Guardrails
 

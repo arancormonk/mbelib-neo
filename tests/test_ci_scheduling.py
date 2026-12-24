@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
-"""Exercise runner-budget escapes and PR cleanup without contacting GitHub."""
+"""Exercise the job-lock check and PR cleanup without contacting GitHub."""
 
 import copy
 import hashlib
@@ -8,7 +8,9 @@ import importlib.util
 import os
 import pathlib
 import re
+import shutil
 import subprocess
+import sys
 import tempfile
 import textwrap
 import unittest
@@ -23,20 +25,24 @@ def load(name):
     return module
 
 
-budget = load("check_ci_concurrency")
+locks = load("check_ci_concurrency")
 cleanup = load("ci_cancel_closed_pr")
 WORKFLOW = """name: test
 on: workflow_dispatch
 jobs:
   build:
     runs-on: ubuntu-latest
-    concurrency:
-      group: ci-worker-01
-      cancel-in-progress: false
-      queue: max
     steps:
       - run: echo checked
 """
+LOCKED = WORKFLOW.replace(
+    "    steps:\n",
+    "    concurrency:\n"
+    "      group: release-publish\n"
+    "      cancel-in-progress: false\n"
+    "      queue: max\n"
+    "    steps:\n",
+)
 PR = {
     "number": 12,
     "state": "closed",
@@ -57,21 +63,268 @@ RUN = {
 }
 
 
-class BudgetTests(unittest.TestCase):
+ALL_LOCKS = {lock for held in locks.LOCKS.values() for lock in held.values()}
+
+
+class JobLockTests(unittest.TestCase):
+    def assert_rejected(self, source, *args):
+        with self.assertRaises(ValueError):
+            locks.check_workflow(source, *args)
+
+    def test_repository(self):
+        # The whole tree through the entry point, as workflow_lint.sh runs it.
+        result = subprocess.run(
+            [sys.executable, str(ROOT / "tools/check_ci_concurrency.py")],
+            cwd=ROOT,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        with_argument = subprocess.run(
+            [sys.executable, str(ROOT / "tools/check_ci_concurrency.py"), "x.yml"],
+            cwd=ROOT,
+            capture_output=True,
+            check=False,
+        )
+        self.assertEqual(with_argument.returncode, 2)
+
+    def test_which_jobs_share_a_lock(self):
+        # Stated apart from the table, so that a wrong table fails too.
+        self.assertEqual(
+            locks.LOCKS,
+            {
+                "ci.yml": {
+                    "publish-release": "release-publish",
+                    "update-aur-git": "aur-mbelib-neo-git",
+                    "update-aur-release": "aur-mbelib-neo",
+                }
+            },
+        )
+
+    def test_each_lock_stays_on_its_own_job(self):
+        for name, held in locks.LOCKS.items():
+            source = (ROOT / ".github/workflows" / name).read_text()
+            for job, lock in held.items():
+                with self.subTest(workflow=name, job=job):
+                    for other in ALL_LOCKS - {lock}:
+                        self.assert_rejected(source, {**held, job: other})
+                    start = source.index(f"\n  {job}:\n")
+                    unlocked = source[:start] + source[start:].replace(
+                        locks.lock_block(lock) + "\n", "", 1
+                    )
+                    self.assertNotEqual(unlocked, source)
+                    self.assert_rejected(unlocked, held)
+
+    def test_jobs_without_a_lock_are_left_to_github(self):
+        locks.check_workflow(WORKFLOW)
+        locks.check_workflow(LOCKED, {"build": "release-publish"})
+        self.assert_rejected(LOCKED)
+        self.assert_rejected(WORKFLOW, {"build": "release-publish"})
+        self.assert_rejected(WORKFLOW, {"gone": "release-publish"})
+        self.assert_rejected(WORKFLOW.replace("    runs-on: ubuntu-latest\n", ""))
+        self.assert_rejected("on: push\njobs:\n  build:\n")
+
+    def test_other_spellings_of_a_group_are_rejected(self):
+        for setting in (
+            "    concurrency: ci-worker-01\n",
+            "    concurrency: {group: ci-worker-01}\n",
+            '    "concurrency": ci-worker-01\n',
+            "    ? concurrency\n    : ci-worker-01\n",
+        ):
+            with self.subTest(setting=setting):
+                self.assert_rejected(
+                    WORKFLOW.replace("    steps:\n", setting + "    steps:\n")
+                )
+        reindented = "\n".join(
+            "  " + line if line.startswith("    ") else line
+            for line in LOCKED.splitlines()
+        )
+        self.assert_rejected(reindented)
+        self.assert_rejected(reindented, {"build": "release-publish"})
+        self.assert_rejected(
+            "on: push\njobs:\n  build:\n    {runs-on: x, concurrency: y}\n"
+        )
+        self.assert_rejected("on: push\njobs: {build: {concurrency: y}}\n")
+
+    def test_lock_settings_are_exact(self):
+        for old, new in (
+            ("      queue: max\n", "      queue: single\n"),
+            ("      queue: max\n", "      queue: max'\n"),
+            ("      queue: max\n", ""),
+            ("cancel-in-progress: false", "cancel-in-progress: true"),
+            ("group: release-publish", "group: release-publish'"),
+            ("group: release-publish", "group: release-publish-${{ github.ref }}"),
+        ):
+            with self.subTest(new=new):
+                self.assert_rejected(
+                    LOCKED.replace(old, new), {"build": "release-publish"}
+                )
+
+    def test_jobs_that_may_publish_need_the_lock(self):
+        def granting(lines, source=WORKFLOW):
+            return source.replace("    steps:\n", lines + "    steps:\n")
+
+        write = "    permissions:\n      actions: read\n      contents: write # why\n"
+        self.assert_rejected(granting(write))
+        locks.check_workflow(granting(write, LOCKED), {"build": "release-publish"})
+        locks.check_workflow(granting("    permissions: {}\n"))
+        locks.check_workflow(
+            granting("    permissions:\n      contents: read # no contents: write\n")
+        )
+        for unreadable in (
+            "    permissions: {contents: write}\n",
+            "    permissions: write-all\n",
+            "    permissions:\n      contents: write\n      contents: read\n",
+            "    permissions:\n      contents: 'write'\n",
+            "    permissions:\n      contents: # why\n        write\n",
+            "    permissions:\n      actions: &level write\n      contents: *level\n",
+        ):
+            with self.subTest(permissions=unreadable):
+                self.assert_rejected(granting(unreadable))
+        locks.check_workflow("# permissions are set per job\n" + WORKFLOW)
+        self.assert_rejected("\ufeff" + WORKFLOW)
+        self.assert_rejected("on: push\njobs:\n  # build:\n")
+        for head in (
+            "permissions:\n  contents: write\n",
+            "permissions: write-all\n",
+            '"permissions": {contents: write}\n',
+            "? permissions\n: write-all\n",
+        ):
+            with self.subTest(head=head):
+                self.assert_rejected(WORKFLOW.replace("jobs:\n", head + "jobs:\n"))
+        self.assert_rejected(
+            WORKFLOW.replace("echo checked", "git clone aur@aur.archlinux.org:x.git")
+        )
+        self.assert_rejected("env:\n  AUR: aur@aur.archlinux.org\n" + WORKFLOW)
+
+    def test_only_the_changes_workflow_is_called(self):
+        call = "on: push\njobs:\n  call:\n    uses: {}\n"
+        locks.check_workflow(call.format(locks.CHANGES_WORKFLOW + " # reason"))
+        self.assert_rejected(call.format("owner/repo/.github/workflows/build.yml@main"))
+
+    def test_matrices_are_literal_unlimited_and_always_expand(self):
+        matrix = WORKFLOW.replace(
+            "    steps:\n",
+            "    needs: changes\n    if: ${{ !cancelled() }}\n"
+            "    strategy:\n      fail-fast: false\n      matrix:\n        include:\n"
+            "          - arch: x64\n    steps:\n",
+        )
+        locks.check_workflow(matrix)
+        condition = "if: ${{ !cancelled() }}"
+        for old, new in (
+            ("fail-fast: false", "max-parallel: 1"),
+            ("        include:\n", "        arch: [x64, arm64]\n        include:\n"),
+            ("        include:\n          - arch: x64\n", "        include: ${{ x }}\n"),
+            ("          - arch: x64\n", ""),
+            ("          - arch: x64\n", "            arch: x64\n"),
+            ("          - arch: x64\n", "          *legs\n"),
+            ("          - arch: x64\n", '          "\\x24{{ fromJSON(x) }}"\n'),
+            ("arch: x64", "arch: ${{ needs.changes.outputs.native_needed }}"),
+            (condition, "if: needs.changes.outputs.native_needed == 'true'"),
+            ("needs: changes", "needs: [*classifier]"),
+            ("needs: changes", "needs:\n      - changes"),
+        ):
+            with self.subTest(new=new):
+                self.assert_rejected(matrix.replace(old, new))
+        # Analysis jobs may come first, but a skipped one must not hide the checks.
+        gate = "(needs.lint.result == 'success' || needs.lint.result == 'skipped')"
+        gated = matrix.replace("needs: changes", "needs: [changes, lint]").replace(
+            condition, f"if: >-\n      !cancelled() &&\n      {gate}"
+        )
+        locks.check_workflow(gated)
+        for old, new in (
+            (" || needs.lint.result == 'skipped'", ""),
+            ("|| needs.lint.result", "|| needs.other.result"),
+            ("!cancelled() &&", "success() &&"),
+            ("needs.lint.result", "needs.changes.result"),
+            (gate, gate + " &&\n      needs.changes.outputs.native_needed == 'true'"),
+        ):
+            with self.subTest(gate=new):
+                self.assert_rejected(gated.replace(old, new))
+        self.assert_rejected(
+            gated.replace("needs: [changes, lint]", "needs:\n      - changes").replace(
+                "!cancelled()", "needs.changes.outputs.native_needed == 'true'"
+            )
+        )
+
+    def test_aliases_and_duplicates_are_rejected(self):
+        for invalid in (
+            WORKFLOW.replace("  build:\n", "  build: &build\n"),
+            WORKFLOW.replace("    steps:\n", "    steps: &steps\n"),
+            WORKFLOW + "  test:\n    runs-on: ubuntu-latest\n    steps: *steps\n",
+            WORKFLOW.replace("    steps:\n", "    <<: *hidden\n    steps:\n"),
+            WORKFLOW.replace("    steps:\n", "    runs-on: other\n    steps:\n"),
+            WORKFLOW + WORKFLOW[WORKFLOW.index("  build:") :],
+        ):
+            with self.subTest(workflow=invalid):
+                self.assert_rejected(invalid)
+
+
+class WorkflowTests(unittest.TestCase):
+    @unittest.skipUnless(
+        os.name == "posix" and shutil.which("bash"), "requires a POSIX Bash runner"
+    )
+    def test_aur_release_never_goes_back(self):
+        source = (ROOT / ".github/workflows/ci.yml").read_text()
+        job = source[source.index("\n  update-aur-release:\n") :]
+        step = job[job.index("        id: check\n") :].split("      - name:", 1)[0]
+        script = textwrap.dedent(step.split("        run: |\n", 1)[1])
+        for published, released, needed in (
+            ("2.9.0", "2.10.0", "true"),
+            ("2.10.0", "2.9.0", "false"),
+            ("2.10.0", "2.10.0", "true"),  # same version, new checksum
+            (None, "2.9.0", "true"),  # a new package
+            ("", "2.9.0", None),  # unreadable: stop
+        ):
+            # Python 3.8, on Ubuntu 20.04, has no parenthesized context managers.
+            with self.subTest(
+                published=published, released=released
+            ), tempfile.TemporaryDirectory() as tmp:
+                package = pathlib.Path(tmp, "aur-package")
+                package.mkdir()
+                # PKGBUILD may compute the version; .SRCINFO has the result.
+                (package / "PKGBUILD").write_text(
+                    f"pkgver=$_ver\nsha256sums=('{'0' * 64}')\n"
+                )
+                if published is not None:
+                    (package / ".SRCINFO").write_text(
+                        f"pkgbase = x\n\tpkgver = {published}\n\tpkgrel = 1\n"
+                    )
+                output = pathlib.Path(tmp, "output")
+                run = script.replace(
+                    "${{ steps.release_meta.outputs.pkgver }}", released
+                ).replace("${{ steps.release_meta.outputs.sha256 }}", "1" * 64)
+                self.assertNotIn("${{", run)
+                result = subprocess.run(
+                    ["bash", "-euo", "pipefail", "-c", run],
+                    cwd=tmp,
+                    env={**os.environ, "GITHUB_OUTPUT": str(output)},
+                    check=False,
+                    capture_output=True,
+                )
+                self.assertEqual(result.returncode == 0, needed is not None)
+                self.assertEqual(
+                    output.read_text() if output.exists() else None,
+                    None
+                    if needed is None
+                    else f"current_pkgver={published or 0}\nneeds_update={needed}\n",
+                )
+
     def test_dispatch_does_not_cancel_push_ci(self):
         workflow = (ROOT / ".github/workflows/ci.yml").read_text()
-        concurrency = budget.block(workflow, "concurrency", 0)
+        concurrency = locks.block(workflow, "concurrency", 0)
         self.assertIn("${{ github.event_name }}", concurrency)
 
     @unittest.skipIf(os.name == "nt", "AUR metadata runs in the Linux job")
     def test_aur_recovery_uses_validated_release_not_dispatch_branch(self):
-        jobs = budget.block((ROOT / ".github/workflows/ci.yml").read_text(), "jobs", 0)
-        aur = budget.block(jobs, "update-aur-release", 2)
+        jobs = locks.block((ROOT / ".github/workflows/ci.yml").read_text(), "jobs", 0)
+        aur = locks.block(jobs, "update-aur-release", 2)
         self.assertIn("github.event_name == 'workflow_dispatch'", aur)
         self.assertIn("github.ref == 'refs/heads/main'", aur)
         self.assertIn("ref: ${{ needs.validate-release-tag.outputs.commit }}", aur)
         self.assertIn("RELEASE_TAG: ${{ needs.validate-release-tag.outputs.tag }}", aur)
-        publisher = budget.block(jobs, "publish-release", 2)
+        publisher = locks.block(jobs, "publish-release", 2)
         self.assertIn("!inputs.update_aur_only", publisher)
         step = aur.split("      - name: Compute release metadata\n", 1)[1].split("      - name:", 1)[0]
         script = textwrap.dedent(step.split("        run: |\n", 1)[1])
@@ -107,9 +360,9 @@ class BudgetTests(unittest.TestCase):
                 self.assertIn(message, result.stderr)
 
     def test_release_jobs_ignore_skipped_ancestors_but_require_successful_checks(self):
-        jobs = budget.block((ROOT / ".github/workflows/ci.yml").read_text(), "jobs", 0)
+        jobs = locks.block((ROOT / ".github/workflows/ci.yml").read_text(), "jobs", 0)
         for name in ("package-release", "update-aur-release"):
-            job = budget.block(jobs, name, 2)
+            job = locks.block(jobs, name, 2)
             condition = re.search(r"^    if: >-\n((?:      .+(?:\n|$))+)", job, re.MULTILINE)[1]
             self.assertIn("!cancelled()", condition)
             needs = re.search(r"^    needs: \[([^\]]+)\]$", job, re.MULTILINE)[1].split(",")
@@ -117,107 +370,15 @@ class BudgetTests(unittest.TestCase):
                 with self.subTest(job=name, dependency=dependency):
                     self.assertIn(f"needs.{dependency.strip()}.result == 'success'", condition)
 
-    def test_repository_budget(self):
-        used = set()
-        for path in (ROOT / ".github/workflows").glob("*.y*ml"):
-            with self.subTest(workflow=path.name):
-                used.update(budget.check_workflow(path.read_text()))
-        self.assertEqual(len(used), 18)
-
-    def test_shared_slot(self):
-        self.assertEqual(budget.check_workflow(WORKFLOW), {"ci-worker-01"})
-        two = WORKFLOW + WORKFLOW[WORKFLOW.index("  build:") :].replace(
-            "  build:", "  test:", 1
+    def test_codeql_category_does_not_follow_the_matrix(self):
+        # The default category lists every matrix value, so a change to the
+        # matrix would orphan the results already uploaded for main.
+        source = (ROOT / ".github/workflows/codeql.yml").read_text()
+        self.assertRegex(
+            source,
+            r"\n        uses: github/codeql-action/analyze@.*\n        with:\n"
+            r"          category: /language:\$\{\{ matrix\.language \}\}\n",
         )
-        self.assertEqual(budget.check_workflow(two), {"ci-worker-01"})
-
-    def test_ref_specific_or_extra_slots_are_rejected(self):
-        for group in (
-            "ci-worker-14",
-            "ci-worker-${{ github.ref }}",
-            "ci-worker-${{ github.run_id }}",
-        ):
-            with self.subTest(group=group), self.assertRaises(ValueError):
-                budget.check_workflow(WORKFLOW.replace("ci-worker-01", group))
-
-    def test_replacing_or_missing_queue_is_rejected(self):
-        for replacement in ("      queue: single\n", "      queue: typo\n", ""):
-            with self.subTest(queue=replacement), self.assertRaises(ValueError):
-                budget.check_workflow(
-                    WORKFLOW.replace("      queue: max\n", replacement)
-                )
-        with self.assertRaises(ValueError):
-            budget.check_workflow(
-                WORKFLOW.replace(
-                    "cancel-in-progress: false", "cancel-in-progress: true"
-                )
-            )
-
-    def test_unbudgeted_runner_and_external_workflow_are_rejected(self):
-        for invalid in (
-            WORKFLOW + "  escaped:\n    runs-on: ubuntu-latest\n    steps: []\n",
-            "jobs:\n  call:\n    uses: owner/repo/.github/workflows/build.yml@main\n",
-        ):
-            with self.subTest(workflow=invalid), self.assertRaises(ValueError):
-                budget.check_workflow(invalid)
-        self.assertEqual(
-            budget.check_workflow(
-                f"jobs:\n  call:\n    uses: {budget.CHANGES_WORKFLOW}\n"
-            ),
-            set(),
-        )
-
-    def test_matrix_entries_need_fixed_slots(self):
-        matrix = WORKFLOW.replace(
-            "group: ci-worker-01", "group: ${{ matrix.ci_group }}"
-        ).replace(
-            "    steps:\n",
-            "    strategy:\n      matrix:\n        include:\n"
-            "          - arch: x64\n            ci_group: ci-worker-01\n"
-            "          - arch: arm64\n            ci_group: ci-worker-02\n    steps:\n",
-        )
-        self.assertEqual(
-            budget.check_workflow(matrix), {"ci-worker-01", "ci-worker-02"}
-        )
-        classified = matrix.replace(
-            "  build:\n",
-            "  build:\n    needs: [changes, analysis]\n    if: >-\n"
-            "      !cancelled() &&\n"
-            "      (needs.analysis.result == 'success' || needs.analysis.result == 'skipped')\n",
-        )
-        self.assertEqual(
-            budget.check_workflow(classified), {"ci-worker-01", "ci-worker-02"}
-        )
-        for invalid in (
-            matrix.replace("            ci_group: ci-worker-02\n", ""),
-            matrix.replace("ci-worker-02", "${{ github.ref }}"),
-            matrix.replace(
-                "  build:\n",
-                "  build:\n    needs: changes\n    if: needs.changes.outputs.native_needed == 'true'\n",
-            ),
-            classified.replace(
-                "!cancelled() &&", "!cancelled() && needs.changes.outputs.native_needed == 'true' &&"
-            ),
-            classified.replace("!cancelled()", "success()"),
-            matrix.replace(
-                "        include:\n", "        arch: [x64, arm64]\n        include:\n"
-            ),
-        ):
-            with self.subTest(matrix=invalid), self.assertRaises(ValueError):
-                budget.check_workflow(invalid)
-
-    def test_flow_alias_and_duplicate_mappings_are_rejected(self):
-        for invalid in (
-            WORKFLOW.replace("    concurrency:\n", "    concurrency: &slot\n"),
-            WORKFLOW.replace("  build:\n", "  build: &build\n"),
-            WORKFLOW.replace("    steps:\n", "    <<: *unbudgeted\n    steps:\n"),
-            WORKFLOW.replace(
-                "      queue: max\n", "      queue: max\n      queue: single\n"
-            ),
-            WORKFLOW + WORKFLOW[WORKFLOW.index("  build:") :],
-        ):
-            with self.subTest(workflow=invalid), self.assertRaises(ValueError):
-                budget.check_workflow(invalid)
 
 
 class FakeAPI:

@@ -23,10 +23,6 @@ jobs:
     name: Classify PR changes
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    concurrency:
-      group: ci-fast-1
-      cancel-in-progress: false
-      queue: max
     outputs:
       native_needed: ${{ steps.changes.outputs.native_needed }}
       cmake_format_files: ${{ steps.changes.outputs.cmake_format_files }}
