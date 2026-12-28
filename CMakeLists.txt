@@ -2344,6 +2344,15 @@ if(MBELIB_BUILD_TESTS)
                     ${MBELIB_BASH_EXECUTABLE} ${GIT_EXECUTABLE}
                     ${PROJECT_SOURCE_DIR}/tools/push_changed_files.sh
             )
+            # The lint wrappers must read every name git lists.
+            add_test(
+                NAME test_lint_file_names
+                COMMAND
+                    ${Python3_EXECUTABLE} -I -X utf8
+                    ${PROJECT_SOURCE_DIR}/tests/test_lint_file_names.py
+                    ${PROJECT_SOURCE_DIR} ${MBELIB_BASH_EXECUTABLE}
+                    ${GIT_EXECUTABLE}
+            )
             add_test(
                 NAME test_pre_push_paths
                 COMMAND

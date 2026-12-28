@@ -276,7 +276,7 @@ else
     done
   else
     echo "python3 not found; falling back to git ls-files (may include files not in compile database)." >&2
-    mapfile -t FILES < <(git ls-files '*.c' '*.cc' '*.cpp' '*.cxx' ':!:build/**' ':!:src/external/**')
+    mapfile -d '' -t FILES < <(git ls-files -z '*.c' '*.cc' '*.cpp' '*.cxx' ':!:build/**' ':!:src/external/**')
   fi
 fi
 if [ ${#FILES[@]} -eq 0 ]; then

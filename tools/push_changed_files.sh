@@ -18,8 +18,8 @@ usage() {
   cat << 'USAGE'
 Usage: tools/push_changed_files.sh <remote-name> <local-ref> <local-sha> <remote-sha>
 
-Writes the paths the push of <local-sha> adds, copies, modifies or renames
-(--diff-filter=ACMR), NUL-separated and unquoted, to stdout. The arguments are
+Writes the paths the push of <local-sha> adds, copies, modifies, renames or
+turns into a symlink or back (--diff-filter=ACMRT), NUL-separated and unquoted, to stdout. The arguments are
 one line of a pre-push hook's input, plus the remote's name.
 
 - An existing ref is compared with what the remote has (<remote-sha>...<local-sha>).
@@ -105,7 +105,7 @@ select_best_remote_merge_base() {
 }
 
 diff_or_die() {
-  if ! git diff -z --name-only --diff-filter=ACMR "$@"; then
+  if ! git diff -z --name-only --diff-filter=ACMRT "$@"; then
     echo "push-changed-files: git diff $* failed for ${local_ref}" >&2
     exit 1
   fi

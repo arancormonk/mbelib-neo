@@ -106,6 +106,17 @@ def main():
         expect_paths("no remote branches: compared with the empty tree", "origin", ZEROS,
                      "src/keep.c", "src/x.c", "src/y.c", "src/z.c")
 
+        # A file replaced by a symlink is a type change to git, and is still a changed file.
+        os.remove(os.path.join(repo, "src/x.c"))
+        os.symlink("keep.c", os.path.join(repo, "src/x.c"))
+        linked = commit(git_exe, repo, "source replaced by a link")
+        status = git(git_exe, repo, "diff", "--name-status", head, linked)
+        assert status.startswith("T"), status
+        returncode, stdout, stderr = list_paths(bash, git_exe, script, repo, "origin", linked, head)
+        assert returncode == 0, stderr
+        assert stdout == b"src/x.c\0", stdout
+        print("PASS a file replaced by a symlink is listed")
+
         git(git_exe, repo, "config", "diff.context", "notanumber")
         returncode, _, stderr = list_paths(bash, git_exe, script, repo, "origin", head, c1)
         assert returncode != 0, stderr
