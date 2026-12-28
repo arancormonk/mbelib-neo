@@ -207,7 +207,8 @@ if [[ ${#fuzz_targets[@]} -gt 0 ]]; then
   mapfile -t fuzz_targets < <(sort_unique_array "${fuzz_targets[@]}")
 fi
 
-read_diff_paths --diff-filter=ACMR
+# T: a file replaced by a symlink (or the reverse) is a type change, not a modification.
+read_diff_paths --diff-filter=ACMRT
 changed_paths=("${diff_paths[@]}")
 
 if [[ ${#changed_paths[@]} -eq 0 ]]; then

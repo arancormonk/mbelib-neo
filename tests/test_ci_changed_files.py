@@ -185,6 +185,18 @@ def main():
         assert outputs["semgrep_targets"] == "3" and outputs["format_files"] == "3", outputs
         print(f"PASS raw names with non-ASCII, quote and tab: fuzz_targets={count}")
 
+        # A file replaced by a symlink is a type change to git, and is still a changed file.
+        def link_source(repo_dir):
+            os.remove(os.path.join(repo_dir, "src/core/mbelib.c"))
+            os.symlink(os.path.join("..", "..", "docs", "notes.md"), os.path.join(repo_dir, "src/core/mbelib.c"))
+
+        _, listed, outputs = fuzz_targets(bash, git, script, repo, base, link_source)
+        status = run(git, repo, "diff", "--name-status", base, "HEAD")
+        assert status.startswith("T"), status
+        assert listed == ["src/core/mbelib.c"], listed
+        assert outputs["changed_paths"] == "1" and outputs["semgrep_targets"] == "1", outputs
+        print("PASS a file replaced by a symlink is listed")
+
         # The selection follows the pull request's own changes (base...head), as GitHub's paths filter did. An
         # edit main already made the same way stays in scope against the head; against the merge commit it would
         # vanish, which is why cflite_pr.yml passes the pull request's head.
