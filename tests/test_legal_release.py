@@ -225,6 +225,10 @@ class Headers(unittest.TestCase):
                     self.assertIn(f"{name}: below the header: ", self.errors_with(name, self.header(name) + guard + text + "\n"))
         text = "\nThe copyright notice (c) stays.\n"
         self.assertEqual(self.errors_with("README.md", self.header("README.md") + text), "")
+        # Markdown: the header is whole lines of one comment each
+        for text in ("<!-- One --> text <!-- Copyright (C) 2020 Somebody -->\n", "<!--\nCopyright (C) 2020 Somebody\n-->\n"):
+            with self.subTest(text=text):
+                self.assertIn("README.md: below the header: ", self.errors_with("README.md", self.header("README.md") + text))
         quoting = '\n"""\n// SPDX-License-Identifier: MIT\n/* Copyright (C) 2026 Somebody */\n"""\n'
         self.assertIn("quotes_notices", self.errors_with("README.md", self.header("README.md") + quoting))
         self.assertEqual(self.errors_with("tools/legal_inventory.py", self.header("tools/legal_inventory.py") + quoting), "")

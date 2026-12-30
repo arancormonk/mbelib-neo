@@ -7,6 +7,7 @@ import argparse
 from datetime import date
 import fnmatch
 import hashlib
+import itertools
 import json
 from pathlib import Path
 import re
@@ -51,10 +52,11 @@ def top_comment(name, text):
     """The comments above the first line that is none, or a whole .license file."""
     if name.endswith(".license"):
         return text
-    if name.endswith(C_SUFFIXES):
-        comment = r"/\*.*?\*/|//[^\n]*"
-    else:
-        comment = r"<!--.*?-->" if name.endswith(".md") else r"#[^\n]*"
+    if name.endswith(".md"):
+        # whole lines of one comment each
+        comments = itertools.takewhile(lambda line: line.startswith("<!--") and line.find("-->") == len(line) - 3, text.split("\n"))
+        return "\n".join(comments)
+    comment = r"/\*.*?\*/|//[^\n]*" if name.endswith(C_SUFFIXES) else r"#[^\n]*"
     return re.match(rf"(?:\s*(?:{comment}))*", text, re.DOTALL)[0]
 
 
