@@ -11,7 +11,7 @@
 # Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
 cmake_minimum_required(VERSION 3.20)
 
-project(mbelib-neo VERSION 2.6.16 LANGUAGES C)
+project(mbelib-neo VERSION 2.6.17 LANGUAGES C)
 if(POLICY CMP0083)
     cmake_policy(SET CMP0083 NEW)
 endif()
