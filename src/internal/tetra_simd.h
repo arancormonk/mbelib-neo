@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /* Private fixed-point SIMD for TETRA. Four independent samples per vector; the
  * eight-lane adaptive codebook kernel (tetra_acelp_avx2.c) is the only AVX2 code
  * and the run-time dispatch (mbe_cpu.h) or an AVX2 target selects it. */

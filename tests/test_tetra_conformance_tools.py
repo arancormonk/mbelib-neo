@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 """Exercise tools/quality/tetra_conformance.py, and mbe_tetra_decode when its path is given.
 
     test_tetra_conformance_tools.py [path/to/mbe_tetra_decode]

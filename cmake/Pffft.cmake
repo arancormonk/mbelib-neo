@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 # Embed the pinned pffft-neo implementation in both library artifacts.
 include(FetchContent)
 

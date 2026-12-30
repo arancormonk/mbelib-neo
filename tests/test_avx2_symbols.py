@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 """Check that the AVX2 translation units export only *_avx2 symbols.
 
 A baseline caller must never reach code compiled for AVX2 except through the

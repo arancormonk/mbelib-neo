@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 # Language part removed. With clang-format >=20.1, the C and Cpp are separately handled,
 # so either there is no language at all, or we need to create 2 formats for C and Cpp, separately
 

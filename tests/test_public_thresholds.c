@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /* A caller of the public muting thresholds, compiled apart from the library
  * and, with GCC, in ISO C's excess-precision mode (CMakeLists.txt), as a
  * caller's own build may compile it. A threshold stored in a model must

@@ -1,4 +1,5 @@
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 # Replacements for the vulnerable versions Semgrep pins, for `uv pip compile --override`.
 # Kept out of .github/requirements/ and its subdirectories: Dependabot compiles what it
 # finds there with pip-compile, which has no overrides and fails on these conflicts.

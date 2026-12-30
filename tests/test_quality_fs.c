@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /** @file Regression tests for quality-tool file identities and path aliases. */
 #include <assert.h>
 #include <errno.h>

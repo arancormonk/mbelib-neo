@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # Reference data provenance and distribution
 
 Reviewed 2026-10-17. DVSI materials and ETSI reference archives, vectors,

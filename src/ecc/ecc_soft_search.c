@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /** @file Exact weighted soft-decision search over an enumeration-ordered codebook.
  *
  * ecc_soft_search_avx2.c builds this file a second time for AVX2 (mbe_cpu.h);

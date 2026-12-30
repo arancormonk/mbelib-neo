@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /** @file AVX2/FMA build of mbe_tone_fit.c for the run-time dispatch (mbe_cpu.h).
  *
  * CMake compiles this unit with AVX2/FMA code generation and defines

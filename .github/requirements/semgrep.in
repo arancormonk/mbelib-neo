@@ -1,2 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 # Compile with the overrides in .github/semgrep-overrides.txt; see docs/dependencies.md.
 semgrep==1.190.0

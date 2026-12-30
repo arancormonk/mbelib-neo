@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /* Independent implementation of the fixed-size PCM output contract. */
 #include "mbe_pcm_convert.h"
 

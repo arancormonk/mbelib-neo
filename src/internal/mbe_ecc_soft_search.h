@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /** @file Private exact weighted soft-decision codebook search, shared by ecc_soft.c and its search units. */
 #ifndef MBELIB_NEO_INTERNAL_MBE_ECC_SOFT_SEARCH_H
 #define MBELIB_NEO_INTERNAL_MBE_ECC_SOFT_SEARCH_H
