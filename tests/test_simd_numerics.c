@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /* Numerical oracles for private SIMD kernels, linked to the selected library.
  * The kernels that a run-time AVX2 dispatch selects run under every kernel
  * ISA this build and CPU can select. */

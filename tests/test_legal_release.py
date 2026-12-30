@@ -1,15 +1,18 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 """Exercise licensing evidence, exact source delivery and conservative data handling."""
 
 import copy
 import hashlib
 import json
 from pathlib import Path
+import re
 import shutil
 import subprocess
 import sys
 import tempfile
+import textwrap
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -37,10 +40,46 @@ class Evidence(unittest.TestCase):
             inventory.validate(changed, read, [])
         with self.assertRaises((ValueError, KeyError, FileNotFoundError)):
             inventory.validate(data, lambda n: b"" if n == "LICENSE" else {}[n], [])
-        with self.assertRaisesRegex(ValueError, "Unrecorded source license"):
-            inventory.validate(data, lambda n: b"// SPDX-License-Identifier: GPL-3.0-only\n" if n == "src/new.c" else read(n), ["src/new.c"])
-        with self.assertRaisesRegex(ValueError, "Unrecorded source license"):
-            inventory.validate(data, lambda n: b"// SPDX-License-Identifier: GPL-2.0-or-later AND LicenseRef-Unknown\n" if n == "src/new.c" else read(n), ["src/new.c"])
+        # every file with a wrong header is named at once
+        with self.assertRaisesRegex(ValueError, "(?s)src/new.c: .*GPL-3.0-only.*src/other.c: .*GPL-3.0-only"):
+            inventory.validate(data, lambda n: b"// SPDX-License-Identifier: GPL-3.0-only\n" if n.startswith("src/") else read(n),
+                               ["src/new.c", "src/other.c"])
+        for component in ("isc-origins", "dsd-origins"):
+            changed = copy.deepcopy(data)
+            notices = next(c for c in changed["components"] if c["id"] == component)["notices"]
+            notices[:] = [n for n in notices if n == "LICENSES/ISC.txt"]
+            with self.subTest(component=component), self.assertRaisesRegex(ValueError, "attribution document"):
+                inventory.validate(changed, read, [])
+
+    def test_inventory_of_an_older_release(self):
+        """A source archive up to 2.6.16 has an inventory without notices; it keeps the rules it was made under."""
+        old = inventory.load()
+        old["schema_version"] = 1
+        del old["license_files"], old["quotes_notices"]
+        old["components"] = [{k: v for k, v in c.items() if k not in ("header", "contributors", "no_project_line", "whole_text")}
+                             for c in old["components"] if c["id"] != "dsd-origins"]
+
+        def validate(data, license_id):
+            text = f"// SPDX-License-Identifier: {license_id}\nint content;\n".encode()
+            inventory.validate(data, lambda n: text if n == "src/ecc/ecc.c" else (ROOT / n).read_bytes(), ["src/ecc/ecc.c", "CMakePresets.json"])
+
+        validate(old, "GPL-2.0-or-later")
+        with self.assertRaisesRegex(ValueError, "Unrecorded source license: src/ecc/ecc.c"):
+            validate(old, "MIT")
+        with self.assertRaisesRegex(ValueError, "src/ecc/ecc.c: "):
+            validate(inventory.load(), "GPL-2.0-or-later")
+
+    def test_owners(self):
+        data = inventory.load()
+        for name, expected in {
+                "mbelib_Author.pgp": ["isc-origins"], "mbelib_Author.pgp.license": ["isc-origins"],
+                "tools/quality/op25_encode_driver.cc": ["op25-tooling"],
+                "src/ambe/dstar_frame.c": ["first-party", "isc-origins", "dsd-origins"],
+                "CMakePresets.json.license": ["first-party"], "LICENSES/ISC.txt": ["license-texts"], "LICENSES/New.txt": []}.items():
+            with self.subTest(name=name):
+                self.assertEqual([c["id"] for c in inventory.owners(name, data)], expected)
+        dsd = next(c for c in data["components"] if c["id"] == "dsd-origins")
+        self.assertEqual(dsd["distribution"], ["source", "binary"])
 
     def test_declared_and_concluded_licenses_and_relationships(self):
         for kind in ("source", "binary"):
@@ -68,7 +107,8 @@ class Evidence(unittest.TestCase):
         # Git and installation tools may use CRLF on Windows; notice text is retained.
         release_sbom.validate_package(
             {n: content.replace(b"\r\n", b"\n").replace(b"\n", b"\r\n") for n, content in files.items()}, "binary")
-        for n in ("LICENSES/ISC.txt", "LICENSES/LicenseRef-PFFFT.txt", "LICENSES/LicenseRef-ETSI-EN-300-395-2-data.txt"):
+        for n in ("LICENSES/ISC.txt", "LICENSES/LicenseRef-PFFFT.txt", "LICENSES/LicenseRef-ETSI-EN-300-395-2-data.txt",
+                  "docs/upstream-mbelib-attribution.md", "docs/upstream-dsd-attribution.md"):
             changed = dict(files)
             changed.pop("share/doc/mbelib-neo/" + n)
             if n.endswith("LicenseRef-PFFFT.txt"):
@@ -89,6 +129,203 @@ class Evidence(unittest.TestCase):
         self.assertIn("v2.6.0/legal/patents.md", current)
 
 
+class Headers(unittest.TestCase):
+    """The license header of each file, on files in memory: one of every kind, with the header the inventory asks for."""
+
+    PROJECT = "Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>"
+    FILES = ("src/core/mbelib.c", "include/mbelib-neo/mbelib.h", "include/mbelib-neo/version.h.in", "src/ambe/dstar_frame.c",
+             "src/ambe/ambe_encoder.c", "src/tetra/tetra_acelp_codebooks.c", "tests/test_dsp_equations.c", "CMakeLists.txt",
+             "README.md", "tools/legal_inventory.py", "tools/quality/mbe_quality_dvsi.c", "tools/quality/mbe_quality_fs.c",
+             "tools/quality/op25_encode_driver.cc", "tools/quality/op25_mbelib_gain.patch", ".github/workflows/ci.yml",
+             "CMakePresets.json", "mbelib_Author.pgp")
+
+    def setUp(self):
+        self.data = inventory.load()
+        self.files = {n: (ROOT / n).read_bytes() for n in inventory.ISC_DOCUMENTS.values()}
+        self.names = []
+        for name in self.FILES:
+            if inventory.has_license_file(name, self.data):
+                self.put(name, "content")
+                self.put(name + ".license", self.header(name))
+            else:
+                self.put(name, self.header(name) + "\ncontent\n")
+
+    def put(self, name, content):
+        self.files[name] = content if isinstance(content, bytes) else content.encode("utf-8")
+        self.names = sorted({*self.names, name})
+
+    def header(self, name, notices=None, license_id=None):
+        """A header with line breaks in the notices, in the comments of the file's format."""
+        if notices is None:
+            notices = inventory.expected_notices(name, self.data)
+            notices += [inventory.permission_text(c, self.files.__getitem__) for c in inventory.owners(name, self.data)
+                        if name in c.get("whole_text", [])]
+        lines = [f"SPDX-License-Identifier: {license_id or inventory.expected_license(name, self.data)}"]
+        for notice in notices:
+            lines += textwrap.wrap(notice.replace("YYYY", "2026"), 60, break_long_words=False, break_on_hyphens=False)
+        if inventory.has_license_file(name, self.data):
+            return "\n".join(lines) + "\n"
+        if name.endswith(inventory.C_SUFFIXES):
+            return f"// {lines[0]}\n/*\n" + "".join(f" * {line}\n" for line in lines[1:]) + " */\n"
+        if name.endswith(".md"):
+            return "".join(f"<!-- {line} -->\n" for line in lines)
+        return ("#!/usr/bin/env python3\n" if name.endswith((".py", ".sh")) else "") + "".join(f"# {line}\n" for line in lines)
+
+    def errors(self):
+        return "\n".join(inventory.header_errors(self.data, self.files.__getitem__, self.names))
+
+    def errors_with(self, name, content):
+        """The errors with a file added or replaced."""
+        files = {**self.files, name: content if isinstance(content, bytes) else content.encode("utf-8")}
+        names = [n for n in {*self.names, name} if inventory.base_name(n) == inventory.base_name(name)]
+        return "\n".join(inventory.header_errors(self.data, files.__getitem__, names))
+
+    def holder(self, name):
+        """The file that holds the header of a file."""
+        return name + ".license" if inventory.has_license_file(name, self.data) else name
+
+    def test_accepted(self):
+        self.assertEqual(self.errors(), "")
+        for years in ("2027", "2025-2027"):
+            text = self.header("src/core/mbelib.c").replace("(C) 2026 by arancormonk", f"(C) {years} by arancormonk")
+            self.assertEqual(self.errors_with("src/core/mbelib.c", text), "")
+        for name in self.names:
+            self.assertEqual(self.errors_with(name, self.files[name].replace(b"\n", b"\r\n")), "", name)
+
+    def test_files_of_the_checkout(self):
+        for name in self.FILES:
+            for part in {name, self.holder(name)}:
+                self.put(part, (ROOT / part).read_bytes())
+        self.assertEqual(self.errors(), "")
+
+    def test_license_id(self):
+        name, good = "src/core/mbelib.c", "// SPDX-License-Identifier: GPL-2.0-or-later AND ISC\n"
+        rest = self.header(name)[len(good):]
+        self.assertEqual(self.errors_with(name, good + rest), "")
+        for line in ("", good.replace("SPDX-License-Identifier", "License"), good.replace(" AND ISC", ""), good.replace("GPL-2.0-or-later AND ", ""),
+                     good.replace("ISC", "ISC AND ISC"), good.replace("ISC", "LicenseRef-Unknown"), "\n" + good, "// Text\n" + good,
+                     good + "// SPDX-License-Identifier: ISC\n"):
+            with self.subTest(line=line):
+                self.assertIn(f"{name}: ", self.errors_with(name, line + rest))
+        for name in self.FILES:
+            with self.subTest(name=name):
+                self.assertIn(f"{name}: SPDX", self.errors_with(self.holder(name), self.header(name, license_id="MIT")))
+        # a mention without the colon is none
+        text = self.header("src/core/mbelib.c") + "// Reads each SPDX-License-Identifier of the input.\n"
+        self.assertEqual(self.errors_with("src/core/mbelib.c", text), "")
+
+    def test_below_the_header(self):
+        """No license id or notice stands below the header, in a comment or not, but in files listed for quoting them."""
+        guard = "#ifndef GUARD_H\n#define GUARD_H\n"
+        for text in ("// SPDX-License-Identifier: MIT", "/*\nSPDX-License-Identifier: MIT\n*/", 'const char* id = "SPDX-License-Identifier: MIT";',
+                     "/* Copyright (C) 2026 Another Company */", "/* Copyright: (c) somebody */", "// copyright 2013 somebody",
+                     "/* \u00a9 2020 Somebody */", "/* (c)2004 Somebody */", "/* SPDX-FileCopyrightText: Somebody */"):
+            for name in ("src/core/mbelib.c", "tests/test_dsp_equations.c"):
+                with self.subTest(name=name, text=text):
+                    self.assertIn(f"{name}: below the header: ", self.errors_with(name, self.header(name) + guard + text + "\n"))
+        text = "\nThe copyright notice (c) stays.\n"
+        self.assertEqual(self.errors_with("README.md", self.header("README.md") + text), "")
+        # Markdown: the header is whole lines of one comment each
+        for text in ("<!-- One --> text <!-- Copyright (C) 2020 Somebody -->\n", "<!--\nCopyright (C) 2020 Somebody\n-->\n"):
+            with self.subTest(text=text):
+                self.assertIn("README.md: below the header: ", self.errors_with("README.md", self.header("README.md") + text))
+        quoting = '\n"""\n// SPDX-License-Identifier: MIT\n/* Copyright (C) 2026 Somebody */\n"""\n'
+        self.assertIn("quotes_notices", self.errors_with("README.md", self.header("README.md") + quoting))
+        self.assertEqual(self.errors_with("tools/legal_inventory.py", self.header("tools/legal_inventory.py") + quoting), "")
+        self.assertIn("CMakePresets.json: below", self.errors_with("CMakePresets.json", '{"$comment": "Copyright (C) 2020 Somebody"}'))
+
+    def test_every_word_of_every_notice(self):
+        for name in self.FILES:
+            notices = [notice.split() for notice in inventory.expected_notices(name, self.data)]
+            for i, notice in enumerate(notices):
+                for k in range(len(notice)):
+                    for word in ([], [notice[k] + "x"]):
+                        changed = notices[:i] + [notice[:k] + word + notice[k + 1:]] + notices[i + 1:]
+                        texts = [" ".join(n) for n in changed]
+                        texts += [inventory.permission_text(c, self.files.__getitem__) for c in inventory.owners(name, self.data)
+                                  if name in c.get("whole_text", [])]
+                        with self.subTest(name=name, word=notice[k], new=word):
+                            self.assertIn(f"{name}: missing", self.errors_with(self.holder(name), self.header(name, texts)))
+
+    def test_notices_name_the_project_and_the_terms(self):
+        for name, texts in {
+                "src/core/mbelib.c": ["https://github.com/szechyjs/mbelib", "2010 mbelib Author", "0xEA5EFE2C", "upstream-mbelib-attribution.md"],
+                "src/ambe/dstar_frame.c": ["https://github.com/szechyjs/dsd", "2010 DSD Author", "0x3F1D7FD0", "upstream-dsd-attribution.md", "Rhizomatica"],
+                "mbelib_Author.pgp": ["https://github.com/szechyjs/mbelib", "2010 mbelib Author", "ISC license"],
+                "tools/quality/op25_encode_driver.cc": ["https://github.com/boatbod/op25", "Max H. Parke", "GPL-3.0-or-later", "by arancormonk"],
+                "src/tetra/tetra_acelp_codebooks.c": ["EN 300 395-2", "(C) ETSI", "is not covered by the project's GPL grant", "LicenseRef-ETSI"],
+                "src/ambe/ambe_encoder.c": ["Rafael Diniz", "by arancormonk", "mbelib Author"],
+                "tools/quality/mbe_quality_fs.c": ["electro-logic", "by arancormonk"]}.items():
+            for text in texts:
+                with self.subTest(name=name, text=text):
+                    self.assertIn(text, " ".join(inventory.expected_notices(name, self.data)))
+
+    def test_permission_text(self):
+        for name in ("include/mbelib-neo/mbelib.h", "tools/quality/mbe_quality_dvsi.c"):
+            text = self.header(name)
+            for old, new in (("Permission to use, copy", "NoPermission to use, copy"), ("OF THIS SOFTWARE.\n */", "OF THIS SOFTWARE.x\n */"),
+                             ("NO EVENT", "EVENT")):
+                with self.subTest(name=name, old=old):
+                    self.assertEqual(text.count(old), 1)
+                    self.assertIn("permission text", self.errors_with(name, text.replace(old, new)))
+            self.assertIn("permission text", self.errors_with(name, self.header(name, inventory.expected_notices(name, self.data))))
+
+    def test_contributors(self):
+        # a contributor's own file passes once it is listed
+        text = "// SPDX-License-Identifier: GPL-2.0-or-later\n/* Copyright (C) 2027 A Contributor */\n"
+        self.assertIn("does not list", self.errors_with("src/new.c", text))
+        project = next(c for c in self.data["components"] if c["id"] == "first-party")
+        project["contributors"].append({"header": ["Copyright (C) 2027 A Contributor"], "paths": ["src/new.c"]})
+        self.assertIn("missing", self.errors_with("src/new.c", text))
+        project["no_project_line"]["paths"].append("src/new.c")
+        self.assertEqual(self.errors_with("src/new.c", text), "")
+
+    def test_notice_not_listed(self):
+        name = "tests/test_dsp_equations.c"
+        for holder in ("Copyright (c) 2013  Somebody Else", "(c) 2004 Somebody", "Copyright 2013, 2014 Somebody", "\u00a9 2020 Somebody",
+                       "\u00a92023 Somebody", "(c)2023 Somebody", "Copyright Example Ltd.", "Copyright Jane Doe 2026", "COPYRIGHT by Somebody",
+                       "Copyright (c) Example Corp. 2026", "Copyright (c) jane doe", "Copyright by electro-logic", "copyright \u00a9 somebody",
+                       "Copyright: 2026 Example Corp.", "Copyright electro-logic", "All copyright is somebody's",
+                       "(C) ETSI.", "SPDX-FileCopyrightText: Somebody", "Copyright (C) 2010 mbelib Author", self.PROJECT):
+            with self.subTest(holder=holder):
+                self.assertIn("does not list", self.errors_with(name, self.header(name) + f"/* {holder} */\n"))
+        self.assertIn("does not list", self.errors_with("README.md", self.header("README.md") + "<!-- Copyright (C) 2013 Somebody Else -->\n"))
+        # no notice: the third item of a list
+        text = "/* (a) One, (b) two, (c) The end. */\n"
+        self.assertEqual(self.errors_with(name, self.header(name) + text), "")
+
+    def test_new_file(self):
+        good = f"SPDX-License-Identifier: GPL-2.0-or-later\n# {self.PROJECT}\n"
+        self.assertEqual(self.errors_with("tools/new.sh", "#!/usr/bin/env bash\n# " + good), "")
+        for suffix in ("c", "h", "h.in", "cc", "cpp", "cxx", "hh", "hpp", "hxx"):
+            with self.subTest(suffix=suffix):
+                text = f"// SPDX-License-Identifier: GPL-2.0-or-later\n/*\n * {self.PROJECT}\n */\n"
+                self.assertEqual(self.errors_with(f"fuzz/new.{suffix}", text), "")
+        for name, content in (("tools/new.sh", "#!/usr/bin/env bash\n"), ("elsewhere/new", "text\n"), ("elsewhere/empty", ""),
+                              ("tools/new.py", '"""# ' + good + '"""\n'), ("docs/new.md", "# Title\n\n" + good), ("new.json", "{}\n"),
+                              ("docs/new.png", b"\x89PNG\r\n\x1a\n\xff")):
+            with self.subTest(name=name):
+                self.assertIn(f"{name}: ", self.errors_with(name, content))
+
+    def test_license_file(self):
+        good = self.header("CMakePresets.json")
+        self.assertIn("new.json.license: ", self.errors_with("new.json.license", good))
+        self.assertIn("CMakePresets.json: ", self.errors_with("CMakePresets.json.license", ""))
+        # a file that can hold its header has no other: neither a second one nor one it leaves out
+        self.put("src/new.c.license", good)
+        for text in ("// SPDX-License-Identifier: MIT\n", "int no_header;\n", self.header("src/new.c")):
+            with self.subTest(text=text[:30]):
+                self.assertIn("src/new.c.license: ", self.errors_with("src/new.c", text))
+
+    def test_files_that_are_gone(self):
+        # git lists a file until its removal is staged
+        for gone in ("src/core/mbelib.c", "CMakePresets.json", "CMakePresets.json.license"):
+            files = {name: content for name, content in self.files.items() if name != gone}
+            with self.subTest(gone=gone):
+                self.assertEqual(inventory.header_errors(self.data, files.__getitem__, self.names),
+                                 [f"{gone.replace('.license', '')}: no file {gone}"])
+
+
 @unittest.skipUnless(shutil.which("git"), "source builder tests require Git")
 class SourceBundle(unittest.TestCase):
     def setUp(self):
@@ -102,6 +339,7 @@ class SourceBundle(unittest.TestCase):
         required = json.loads((ROOT / "legal/source-inventory.json").read_text())["required"]
         required += ["legal/source-inventory.json", "docs/dependencies.md", "docs/tetra-acelp.md",
                      "tools/quality/build_op25_encoder.sh", "tools/quality/fetch_speech_corpus.py"]
+        required += [name + ".license" for name in required if name.endswith(".json")]
         for name in set(required):
             target = self.repo / name
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -110,7 +348,11 @@ class SourceBundle(unittest.TestCase):
         # A synthetic dependency fixture; no external reference data or network.
         self.dependency.write_bytes(b"synthetic pinned archive")
         self.pins = {"PFFFT_SHA": "1" * 40, "PFFFT_ARCHIVE_SHA256": hashlib.sha256(self.dependency.read_bytes()).hexdigest()}
-        (self.repo / "tools/ci-dependency-pins.env").write_text("\n".join(f"{k}={v}" for k, v in self.pins.items()))
+        pins = self.repo / "tools/ci-dependency-pins.env"
+        text = pins.read_text()
+        for key, value in self.pins.items():
+            text = re.sub(rf"(?m)^{key}=.*$", f"{key}={value}", text)
+        pins.write_text(text)
         self.command("init", "-q")
         # Commits start git's auto-maintenance detached; it could still be
         # writing in .git when the temporary directory is removed.
@@ -150,6 +392,28 @@ class SourceBundle(unittest.TestCase):
         files["README.md"] = b"tampered"
         with self.assertRaisesRegex(ValueError, "hash mismatch"):
             release_sbom.validate_package(files, "source")
+
+    def test_checker_in_the_checkout_of_a_release(self):
+        for name in ("tools/legal_inventory.py", ".gitignore"):
+            shutil.copyfile(ROOT / name, self.repo / name)
+        (self.repo / "legal/component-table.md").write_text("an old table without a header\n")
+        # the release job packs the binaries before it runs the checker
+        (self.repo / "dist").mkdir()
+        (self.repo / "dist/mbelib-neo-linux-x64.tar.gz").write_bytes(b"\x1f\x8b\xff")
+
+        def check(*args):
+            return subprocess.run([sys.executable, str(self.repo / "tools/legal_inventory.py"), *args],
+                                  stdout=subprocess.PIPE, stderr=subprocess.STDOUT, universal_newlines=True)
+
+        self.assertIn("legal/component-table.md: ", check().stdout)
+        written = check("--write-table")
+        self.assertEqual((written.returncode, check().returncode), (0, 0), written.stdout)
+        (self.repo / "new.c").write_text("int added;\n")
+        self.assertIn("new.c: ", check().stdout)
+        # the rules of older releases are for their archives only
+        components = self.repo / "legal/components.json"
+        components.write_text(components.read_text().replace('"schema_version": 2', '"schema_version": 1'))
+        self.assertIn("schema_version", check().stdout)
 
     def test_wrong_dependency_hash_and_commit_fail(self):
         self.dependency.write_bytes(b"wrong")

@@ -145,7 +145,7 @@
   "osps_do_02_01_justification": "https://raw.githubusercontent.com/arancormonk/mbelib-neo/main/docs/issue-reporting.md documents defect reporting through GitHub Issues.",
   "osps_gv_02_01_justification": "GitHub Issues, pull requests, and Discussions are public mechanisms for proposed changes and usage obstacles.",
   "osps_gv_03_01_justification": "https://raw.githubusercontent.com/arancormonk/mbelib-neo/main/CONTRIBUTING.md documents the contribution process.",
-  "osps_le_02_01_justification": "The source code license is GPL-2.0-or-later, an OSI-approved and FSF-free software license.",
+  "osps_le_02_01_justification": "The source code license is GPL-2.0-or-later, an OSI-approved and FSF-free software license; the opt-in OP25 measurement tooling, never part of the library, is GPL-3.0-or-later.",
   "osps_le_02_02_justification": "Released software assets are distributed under GPL-2.0-or-later with retained third-party notices.",
   "osps_le_03_01_justification": "The source license is maintained in LICENSE, with additional license texts under LICENSES/.",
   "osps_le_03_02_justification": "CMake install rules include LICENSE, GPL-2.0-or-later text, ISC text, and upstream attribution in the installed documentation tree.",

@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # Contributing to mbelib-neo
 
 mbelib-neo accepts changes through GitHub issues and pull requests. Keep changes
@@ -41,8 +43,8 @@ pull request explains why an exception is appropriate.
 
 - The change is compatible with GPL-2.0-or-later and does not introduce license
   conflicts.
-- Project-maintained source files include an SPDX license identifier near the
-  top of the file.
+- Every file has a license header, and code from elsewhere names its origin (see
+  [License Headers](#license-headers)).
 - New or changed public API is documented in `include/mbelib-neo/` comments and
   in user-facing documentation when needed.
 - Major functionality changes include focused automated tests.
@@ -57,6 +59,36 @@ pull request explains why an exception is appropriate.
   residual risk in the pull request.
 - Static-analysis suppressions are narrow and explain why the local exception is
   acceptable.
+
+## License Headers
+
+Every tracked file states its license and its copyright holders at its top.
+`tools/legal_inventory.py` compares the headers with `legal/components.json` in CI.
+
+- A new file starts with these two lines as comments (below `#!`, if it has one),
+  with the year it is added:
+
+  ```text
+  SPDX-License-Identifier: GPL-2.0-or-later
+  Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+  ```
+
+- Contributors may add their own copyright line to a file they write or change
+  substantially. List the line and the file under `contributors` in
+  `legal/components.json`. If you alone wrote the file, it needs no line of the
+  project's: list it under `no_project_line` as well.
+- A file whose format has no comments, such as JSON, gets a file of the same name
+  with `.license` added that holds the two lines. `license_files` in
+  `legal/components.json` lists such files; every other file holds its header itself.
+- Below its header a file holds no copyright notice or license id, unless it only
+  quotes them, as a generator does, and `quotes_notices` in
+  `legal/components.json` lists it. In a header, any mention of copyright outside
+  the listed notices is an error.
+- Code, tables and declarations taken or adapted from another project keep its
+  notice, the header names the project, and the file is listed with that project's
+  component in `legal/components.json`. The license must be compatible with
+  GPL-2.0-or-later. Say in the pull request where the material comes from: the
+  check cannot recognize copied code or a wrong year.
 
 ## Coding Standards
 

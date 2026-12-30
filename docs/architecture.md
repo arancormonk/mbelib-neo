@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # Architecture
 
 mbelib-neo is a C library for IMBE/AMBE vocoder primitives and a TETRA ACELP

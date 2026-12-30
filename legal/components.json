@@ -1,9 +1,28 @@
 {
-  "SPDX-License-Identifier": "GPL-2.0-or-later",
-  "schema_version": 1,
+  "schema_version": 2,
   "review_date": "2026-10-17",
   "release": "2.6.16",
   "aggregate_license_concluded": "NOASSERTION",
+  "license_files": [
+    "*.json",
+    "*.pgp",
+    ".github/requirements/*.txt",
+    ".github/ISSUE_TEMPLATE/bug_report.md",
+    ".github/pull_request_template.md"
+  ],
+  "quotes_notices": [
+    "CONTRIBUTING.md",
+    "docs/upstream-dsd-attribution.md",
+    "docs/upstream-mbelib-attribution.md",
+    "legal/components.json",
+    "tests/test_legal_release.py",
+    "tests/test_tetra_tables.py",
+    "tools/gen_ecc_codebooks.py",
+    "tools/legal_inventory.py",
+    "tools/tetra/extract_acelp_tables.py",
+    "tools/tetra/gen_acelp_constants.py",
+    "tools/verify_source_bundle.py"
+  ],
   "components": [
     {
       "id": "first-party",
@@ -31,10 +50,12 @@
         "legal/implementation-provenance.md",
         "legal/patents.md"
       ],
-      "review_date": "2026-10-17",
+      "review_date": "2026-12-30",
       "exclude": [
         "src/tetra/tetra_acelp_codebooks.c",
         "tools/quality/op25_mbelib_gain.patch",
+        "tools/quality/op25_encode_driver.cc",
+        "mbelib_Author.pgp",
         "LICENSES/*",
         "LICENSE",
         "third_party/*"
@@ -42,6 +63,50 @@
       "notice_sha256": {
         "LICENSE": "640d90f6ee401241ff62834d0d1b33f83049e99b8bfdfa04ed1b0a1635dde3e7",
         "LICENSES/GPL-2.0-or-later.txt": "ef9b99873dc3ddf8e5bebf5710b2f3852aa3cae578c6e061f041ce4f58aee0c1"
+      },
+      "header": [
+        "Copyright (C) YYYY by arancormonk <180709949+arancormonk@users.noreply.github.com>"
+      ],
+      "contributors": [
+        {
+          "header": [
+            "Copyright (C) 2026 Rhizomatica Author: Rafael Diniz <rafael@rhizomatica.org>"
+          ],
+          "paths": [
+            "src/ambe/ambe3600x2400_enc.c",
+            "src/ambe/ambe3600x2450_enc.c",
+            "src/ambe/ambe_encoder.c",
+            "src/ambe/dstar_frame.c",
+            "src/imbe/imbe7200x4400_enc.c",
+            "src/ecc/ecc.c",
+            "src/internal/ambe_encoder.h",
+            "src/internal/mbe_ecc.h",
+            "src/internal/mbe_encoder.h",
+            "include/mbelib-neo/mbelib.h",
+            "examples/dstar_decode.c",
+            "examples/dstar_encode.c",
+            "tests/test_ambe2450_encoder.c",
+            "tests/test_imbe7200_encoder.c",
+            "tools/quality/mbe_quality_encode.c",
+            "CMakeLists.txt"
+          ]
+        },
+        {
+          "header": [
+            "Copyright (C) 2026 electro-logic <electro-logic@users.noreply.github.com>"
+          ],
+          "paths": [
+            "tools/quality/mbe_quality_fs.c",
+            "CMakeLists.txt"
+          ]
+        }
+      ],
+      "no_project_line": {
+        "paths": [
+          "tests/test_dsp_equations.c",
+          "tests/dsp_equation_helpers.h"
+        ],
+        "reason": "Unchanged since the independent implementation recorded in legal/implementation-provenance.md delivered them; the project states their license and claims no authorship."
       }
     },
     {
@@ -62,7 +127,35 @@
         "src/ambe/dstar_frame.c",
         "src/internal/mbelib_const.h",
         "src/internal/ecc_const.h",
-        "src/internal/imbe7200x4400_const.h"
+        "src/internal/imbe7200x4400_const.h",
+        "include/mbelib-neo/mbelib.h",
+        "src/ambe/ambe_common.c",
+        "src/ambe/ambe_encoder.c",
+        "tests/test_ambe2400_encoder.c",
+        "tests/test_dstar_gain_table.c",
+        "tests/test_dvsi_scoreboard.py",
+        "tests/test_ecc.c",
+        "tests/test_p25_quiet_frames.c",
+        "tests/test_subframe_synthesis.c",
+        "tests/test_tones.c",
+        "tools/gen_ecc_codebooks.py",
+        "tools/quality/dvsi_scoreboard.py",
+        "tools/quality/mbe_quality_frames.c",
+        "src/internal/mbe_tone.h",
+        "tests/golden_sequences.h",
+        "tests/test_ambe2400_frame_types.c",
+        "tests/test_ambe2400_tone_exit.c",
+        "tests/test_ambe2400_tone_train.c",
+        "tests/test_ambe_block_lengths.c",
+        "tests/test_ambe_soft_decisions.c",
+        "tests/test_frame_paths.c",
+        "tests/test_output_clip.c",
+        "tests/test_prediction_edge.c",
+        "tests/test_r33_highpass.c",
+        "tests/test_params.c",
+        "CMakeLists.txt",
+        "cmake_uninstall.cmake.in",
+        "mbelib_Author.pgp"
       ],
       "distribution": [
         "source",
@@ -84,11 +177,56 @@
         "docs/upstream-mbelib-attribution.md",
         "https://github.com/lwvmobile/mbelib"
       ],
-      "review_date": "2026-10-17",
+      "review_date": "2026-12-30",
       "notice_sha256": {
         "LICENSES/ISC.txt": "632cba6a8358807859d62b042fe74e0c31b98ff94915220360f7aafe3ed841c2",
-        "docs/upstream-mbelib-attribution.md": "356f6ac5fa35b22182c2a92115bc8286e49b404816537beeeca8a7b1e4eae0bb"
-      }
+        "docs/upstream-mbelib-attribution.md": "c1779a03152ecf7158ddcfc6bfbb129206ddca59da956cbd637da04a7a619e55"
+      },
+      "header": [
+        "mbelib (https://github.com/szechyjs/mbelib), ISC license: Copyright (C) 2010 mbelib Author GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B D772 4F98 E863 EA5E FE2C) Permission notice and disclaimer: docs/upstream-mbelib-attribution.md"
+      ],
+      "whole_text": [
+        "include/mbelib-neo/mbelib.h"
+      ]
+    },
+    {
+      "id": "dsd-origins",
+      "name": "DSD interleave tables",
+      "paths": [
+        "src/ambe/dstar_frame.c",
+        "tools/quality/mbe_quality_dvsi.c"
+      ],
+      "distribution": [
+        "source",
+        "binary"
+      ],
+      "origin": "https://github.com/szechyjs/dsd",
+      "revision": "dstar_const.h, p25p1_const.h and dmr_const.h; retained 2010 DSD Author notice",
+      "license_declared": "ISC",
+      "license_concluded": "ISC",
+      "notices": [
+        "LICENSES/ISC.txt",
+        "docs/upstream-dsd-attribution.md"
+      ],
+      "copyright_permission": "notice-retained",
+      "gpl_compatibility": "compatible",
+      "patent_status": "not-assessed",
+      "assessment": "Interleave tables equal to DSD's: D-STAR's in the library, P25's and DMR's in a measurement tool. Not an ISC grant for the rest of these files.",
+      "sources": [
+        "docs/upstream-dsd-attribution.md",
+        "https://github.com/szechyjs/dsd"
+      ],
+      "review_date": "2026-12-30",
+      "notice_sha256": {
+        "LICENSES/ISC.txt": "632cba6a8358807859d62b042fe74e0c31b98ff94915220360f7aafe3ed841c2",
+        "docs/upstream-dsd-attribution.md": "91719006b8ff0a2c6f706ed3ee528f12232ea25ee80ced8440d6038573aed644"
+      },
+      "header": [
+        "DSD (https://github.com/szechyjs/dsd), ISC license: Copyright (C) 2010 DSD Author GPG Key ID: 0x3F1D7FD0 (74EF 430D F7F2 0A48 FCE6 F630 FAA2 635D 3F1D 7FD0) Permission notice and disclaimer: docs/upstream-dsd-attribution.md"
+      ],
+      "whole_text": [
+        "tools/quality/mbe_quality_dvsi.c"
+      ]
     },
     {
       "id": "pffft-neo",
@@ -153,13 +291,17 @@
       "exception": "ETSI-RETAIN-1",
       "notice_sha256": {
         "LICENSES/LicenseRef-ETSI-EN-300-395-2-data.txt": "32ffd03db4e25f1d86d9a7b9490b0a1d1301b46a94530f3507344060584c9a76"
-      }
+      },
+      "header": [
+        "TETRA speech codec codebooks: numeric data from the C code archive attached to ETSI EN 300 395-2 (TETRA; Speech codec for full-rate traffic channel; Part 2: TETRA codec), (C) ETSI. Only the values are copied; no ETSI code is used. This file is not covered by the project's GPL grant; the terms it is carried under are in LICENSES/LicenseRef-ETSI-EN-300-395-2-data.txt."
+      ]
     },
     {
       "id": "op25-tooling",
-      "name": "OP25 quality encoder patch",
+      "name": "OP25 quality encoder patch and driver",
       "paths": [
-        "tools/quality/op25_mbelib_gain.patch"
+        "tools/quality/op25_mbelib_gain.patch",
+        "tools/quality/op25_encode_driver.cc"
       ],
       "distribution": [
         "source"
@@ -175,22 +317,30 @@
       "copyright_permission": "notice-retained",
       "gpl_compatibility": "separate-tool-only",
       "patent_status": "unresolved",
-      "assessment": "Derivative of Max H. Parke's encoder files; separate opt-in developer tooling, never linked into libmbe-neo. No GPLv2 grant is claimed for this patch.",
+      "assessment": "A patch of Max H. Parke's encoder files, and a driver that holds an interleave table of p25p2_vf.cc; separate opt-in developer tooling, never linked into libmbe-neo. No GPLv2 grant is claimed for these files.",
       "sources": [
         "tools/quality/build_op25_encoder.sh"
       ],
-      "review_date": "2026-10-17",
+      "review_date": "2026-12-30",
       "notice_sha256": {
         "LICENSES/GPL-3.0-or-later.txt": "fb981668c18a279e285fc4d83fba1e836cc84dd4daa73c9697d3cfd2d8aca6e0",
-        "tools/quality/op25_mbelib_gain.patch": "0f4f9fa0aa65f959bae70606f5fa8abdf7ae2d53b6471c722c49c9bcf4e12e40"
-      }
+        "tools/quality/op25_mbelib_gain.patch": "bae9f21e3721467a78aead90ac56be718688351ec5d29e2f219ad0c6f7c06d04"
+      },
+      "header": [
+        "Copyright (C) YYYY by arancormonk <180709949+arancormonk@users.noreply.github.com>",
+        "OP25 (https://github.com/boatbod/op25), GPL-3.0-or-later: Copyright 2013, 2014, 2016 Max H. Parke KA1RBI"
+      ]
     },
     {
       "id": "license-texts",
       "name": "License and attribution documents",
       "paths": [
         "LICENSE",
-        "LICENSES/*"
+        "LICENSES/GPL-2.0-or-later.txt",
+        "LICENSES/GPL-3.0-or-later.txt",
+        "LICENSES/ISC.txt",
+        "LICENSES/LicenseRef-ETSI-EN-300-395-2-data.txt",
+        "LICENSES/LicenseRef-PFFFT.txt"
       ],
       "distribution": [
         "source"
@@ -209,7 +359,7 @@
       "sources": [
         "legal/status.md"
       ],
-      "review_date": "2026-10-17",
+      "review_date": "2026-12-30",
       "notice_sha256": {
         "LICENSE": "640d90f6ee401241ff62834d0d1b33f83049e99b8bfdfa04ed1b0a1635dde3e7"
       }

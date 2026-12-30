@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /* Private compile-target vector operations. Each translation unit gets the
  * width of the ISA it is compiled for; the AVX2 copies of the dispatched
  * kernels (mbe_cpu.h) are compiled for AVX2 and run only on CPUs that have it. */

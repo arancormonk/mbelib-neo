@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 set -euo pipefail
 
 # Run clang-tidy locally in a way that mirrors CI:

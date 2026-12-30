@@ -1,12 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-or-later AND ISC
 /*
  * Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
  *
+ * Portions from mbelib (https://github.com/szechyjs/mbelib), ISC license:
  * Copyright (C) 2010 mbelib Author
  * GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B  D772 4F98 E863 EA5E FE2C)
- *
- * Portions were originally under the ISC license; this mbelib-neo
- * distribution is provided under GPL-2.0-or-later. See LICENSE for details.
+ * Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
  */
 
 /**
@@ -138,26 +137,6 @@ ambe2450_get_dct_cache(void) {
 
     ambe2450_cache.inited = 1;
     return &ambe2450_cache;
-}
-
-static int
-ambe2450_read_tone_id(const char ambe_d[49]) {
-    int id1 = 0;
-    /* AMBE tone ID1 is U1[0..7] (bits 12..19 in ambe_d), not the full 12-bit U1 field. */
-    for (int i = 12; i < 20; i++) {
-        id1 = (id1 << 1) | (int)ambe_d[i];
-    }
-    return id1;
-}
-
-/* The tone amplitude field AD: the low six bits of U0, then bit 4 of U3. */
-static int
-ambe2450_read_tone_ad(const char ambe_d[49]) {
-    int ad = 0;
-    for (int i = 6; i < 12; i++) {
-        ad = (ad << 1) | (int)ambe_d[i];
-    }
-    return (ad << 1) | (int)ambe_d[44];
 }
 
 /**
@@ -554,7 +533,7 @@ ambe2450_tone_verified(const char* ambe_d) {
  */
 static int
 ambe2450_tone_id_usable(const char* ambe_d) {
-    return mbe_tone_id_is_valid(ambe2450_read_tone_id(ambe_d));
+    return mbe_tone_id_is_valid(mbe_ambe2450_read_tone_id(ambe_d));
 }
 
 /*
@@ -1707,7 +1686,7 @@ ambe2450_process_tone(const struct ambe2450_output* out, mbe_process_result* res
     }
     if (in->held) {
         memset(out->speech, 0, 160 * sizeof(*out->speech));
-        mbe_renderToneAmbe2450f(out->tone, cur_mp, ambe2450_read_tone_id(ambe_d), ambe2450_read_tone_ad(ambe_d),
+        mbe_renderToneAmbe2450f(out->tone, cur_mp, mbe_ambe2450_read_tone_id(ambe_d), mbe_ambe2450_read_tone_ad(ambe_d),
                                 MBE_OUTPUT_UNLIMITED);
     } else {
         /* A tone's first frame fades in over the repeat (or silence). It
@@ -1715,14 +1694,14 @@ ambe2450_process_tone(const struct ambe2450_output* out, mbe_process_result* res
          * DVSI's decoder starts a tone after a frame with no voiced band; after
          * a voiced frame DVSI's decoder continues that frame's train into the
          * tone, which is not modelled. */
-        mbe_startToneAmbe2450(cur_mp, ambe2450_read_tone_id(ambe_d));
-        mbe_renderToneAmbe2450f(out->tone, cur_mp, ambe2450_read_tone_id(ambe_d), ambe2450_read_tone_ad(ambe_d),
+        mbe_startToneAmbe2450(cur_mp, mbe_ambe2450_read_tone_id(ambe_d));
+        mbe_renderToneAmbe2450f(out->tone, cur_mp, mbe_ambe2450_read_tone_id(ambe_d), mbe_ambe2450_read_tone_ad(ambe_d),
                                 MBE_OUTPUT_UNLIMITED);
         ambe2450_fade_in_over(out, speech);
     }
     ambe2450_clear_overlap(cur_mp, prev_mp_enhanced);
-    return AMBE2450_TONE_HELD | AMBE2450_STARTS_AFRESH | (ambe2450_read_tone_ad(ambe_d) << 8)
-           | ambe2450_read_tone_id(ambe_d);
+    return AMBE2450_TONE_HELD | AMBE2450_STARTS_AFRESH | (mbe_ambe2450_read_tone_ad(ambe_d) << 8)
+           | mbe_ambe2450_read_tone_id(ambe_d);
 }
 
 /* A frame the repeat criteria reject before it is classified (5.6). */

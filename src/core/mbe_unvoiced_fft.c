@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /* Independently implemented from TIA-102.BABA equations 117--126 and the policies in legal/implementation-provenance.md. */
 #include "mbe_unvoiced_fft.h"
 #include "mbe_adaptive.h"

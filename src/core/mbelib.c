@@ -1,12 +1,11 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-or-later AND ISC
 /*
  * Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
  *
+ * Portions from mbelib (https://github.com/szechyjs/mbelib), ISC license:
  * Copyright (C) 2010 mbelib Author
  * GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B  D772 4F98 E863 EA5E FE2C)
- *
- * Portions were originally under the ISC license; this mbelib-neo
- * distribution is provided under GPL-2.0-or-later. See LICENSE for details.
+ * Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
  */
 
 /**
@@ -40,6 +39,7 @@
 #endif
 #endif
 
+#include "ambe3600x2450_internal.h"
 #include "mbe_adaptive.h"
 #include "mbe_low_band.h"
 #include "mbe_math.h"
@@ -1286,58 +1286,22 @@ mbe_synthesizeTonef(float* aout_buf, const char* ambe_d, mbe_parms* cur_mp) {
     mbe_synthesizeSilencef(aout_buf);
     return;
 #else
-    int i;
-
     if (!cur_mp || mbe_validate_bits(ambe_d, 49u) < 0) {
         mbe_synthesizeSilencef(aout_buf);
         return;
     }
 
-    int u0, u1, u2, u3;
-    u0 = u1 = u2 = u3 = 0;
-
-    for (i = 0; i < 12; i++) {
-        u0 = u0 << 1;
-        u0 = u0 | (int)ambe_d[i];
-    }
-
-    for (i = 12; i < 24; i++) {
-        u1 = u1 << 1;
-        u1 = u1 | (int)ambe_d[i];
-    }
-
-    for (i = 24; i < 35; i++) {
-        u2 = u2 << 1;
-        u2 = u2 | (int)ambe_d[i];
-    }
-
-    for (i = 35; i < 49; i++) {
-        u3 = u3 << 1;
-        u3 = u3 | (int)ambe_d[i];
-    }
-
-    int AD, ID0, ID1, ID2, ID3, ID4;
-    AD = ((u0 & 0x3f) << 1) + ((u3 >> 4) & 0x1);
-    ID0 = 0;
-    ID1 = ((u1 & 0xfff) >> 4);
-    ID2 = ((u1 & 0xf) << 4) + ((u2 >> 7) & 0xf);
-    ID3 = ((u2 & 0x7f) << 1) + ((u3 >> 13) & 0x1);
-    ID4 = ((u3 & 0x1fe0) >> 5);
-
     uint32_t step1, step2;
-    (void)ID0;
-    (void)ID2;
-    (void)ID3; /* parsed for potential validation */
-    (void)ID4;
 
     /* The frequencies DVSI's decoders play for the ID (mbe_tone_played_steps()),
      * continuing the phases cur_mp carries: this call has no frame history. */
-    if (!mbe_tone_steps_ambe2450(ID1, &step1, &step2)) {
+    if (!mbe_tone_steps_ambe2450(mbe_ambe2450_read_tone_id(ambe_d), &step1, &step2)) {
         mbe_synthesizeSilencef(aout_buf);
         return;
     }
 
-    mbe_renderTonef(aout_buf, cur_mp, step1, step2, mbe_toneAmplitude(mbe_tone_ambe2450_level_db(AD)),
+    mbe_renderTonef(aout_buf, cur_mp, step1, step2,
+                    mbe_toneAmplitude(mbe_tone_ambe2450_level_db(mbe_ambe2450_read_tone_ad(ambe_d))),
                     MBE_OUTPUT_LIMITED);
 #endif
 }

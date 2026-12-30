@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # Supply-Chain Guardrails
 
 mbelib-neo keeps CI dependencies explicit so analyzer results and release artifacts are reproducible.

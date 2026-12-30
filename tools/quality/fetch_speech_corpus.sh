@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 # Run from the repository root. Python 3 plus git (legacy) or ffmpeg (heldout).
 set -euo pipefail
 

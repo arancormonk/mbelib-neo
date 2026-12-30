@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 """Check that only jobs that must not overlap wait for each other.
 
 GitHub schedules the account's runners. A job-level concurrency group makes its

@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # TETRA ACELP speech decoder
 
 `src/tetra/` decodes TETRA full-rate speech: the ACELP codec of ETSI EN 300 395-2 clause 4,

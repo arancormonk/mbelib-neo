@@ -1,13 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-or-later AND ISC
 /*
  * Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
  *
+ * Portions from mbelib (https://github.com/szechyjs/mbelib), ISC license:
  * Copyright (C) 2010 mbelib Author
  * GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B  D772 4F98 E863 EA5E FE2C)
- *
- * Portions were originally under the ISC license; this mbelib-neo
- * distribution is provided under GPL-2.0-or-later. See LICENSE for details.
+ * Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
  */
+
 /**
  * @file
  * @brief IMBE 7200x4400 parameter decode, ECC, and synthesis hooks.

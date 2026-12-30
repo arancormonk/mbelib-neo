@@ -1,4 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ */
+
 /** @file Double-precision, bounded SIMD tone projection kernels.
  *
  * mbe_tone_fit_avx2.c builds this file a second time for AVX2/FMA (mbe_cpu.h). */

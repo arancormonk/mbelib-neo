@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 # Resolve paths relative to this .pc file's directory (pcfiledir)
 # This makes the package relocatable and respects custom install prefixes
 # used at install time (e.g., `cmake --install --prefix ...`).

@@ -1,4 +1,13 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-or-later AND ISC
+/*
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ *
+ * ProVoice bit conversion from mbelib (https://github.com/szechyjs/mbelib), ISC license:
+ * Copyright (C) 2010 mbelib Author
+ * GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B  D772 4F98 E863 EA5E FE2C)
+ * Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
+ */
+
 /**
  * @file
  * @brief Developer-only ECC/framing fixtures from canonical parameter bits.

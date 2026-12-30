@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # Implementation provenance review
 
 The 2.6.0 review began from commit
@@ -25,7 +26,7 @@ was supplied. The integrating agent reviewed the new implementations separately.
 | Frame repetition | TIA-102.BABA §7.7 equations 97–104 and BABA-1 §§5.6–5.7; new default-model reset. Existing per-frame accounting and generator continuity remain. |
 | Spectral enhancement and voiced synthesis | Retained specification-supported equations 105–110 and 134–138, compatible ISC-origin code and subsequent project optimizations. |
 | Regenerated phase and calibration | Retained project implementation using US 5,701,390 equations 7–9 (on the codec paths over each frame's decoded log2 magnitudes, in the public `mbe_synthesizeSpeechf()` over the enhanced ones), with independently measured low-band, shelf and output gains. Patent status is separate. |
-| Tone frequencies and parameter decoding | Retained specification tables, ISC-origin code and project measurements; no public signature or structure changes. Since 2.6.13 the rate-33 and D-STAR decoders play each dual tone at TIA-102.BABA-1 Annex J's harmonics l1 and l2 of a fundamental on DVSI's grid of 2^-19 cycle per sample (`src/internal/mbe_tone.h`): 34 of the 36 dual-tone fundamentals are Annex J's printed f0 rounded to that grid, and the two that differ (indices 145 and 147) were measured on DVSI's rate-33 decodes of its tone vectors (D-STAR's 20 dual tones give the same values). Single tones follow a rule of their own (harmonic ID / 16 + 1, not Annex J's harmonic number), measured on the same decodes. Table 9's nominal frequencies stay for the encoders, tone detection and index validity. |
+| Tone frequencies and parameter decoding | Retained specification tables, ISC-origin code and project measurements; no public signature or structure changes. After 2.6.16 the nominal frequencies of the half-rate tone indices (`mbe_tone_lookup_freqs()`) are a new implementation of TIA-102.BABA-1 Table 9, and `mbe_synthesizeTonef()` reads the tone fields with the project's own functions after Table 10; both replace code that lwvmobile/mbelib had adapted from OP25 (see [Origins of the code](#origins-of-the-code)). Since 2.6.13 the rate-33 and D-STAR decoders play each dual tone at TIA-102.BABA-1 Annex J's harmonics l1 and l2 of a fundamental on DVSI's grid of 2^-19 cycle per sample (`src/internal/mbe_tone.h`): 34 of the 36 dual-tone fundamentals are Annex J's printed f0 rounded to that grid, and the two that differ (indices 145 and 147) were measured on DVSI's rate-33 decodes of its tone vectors (D-STAR's 20 dual tones give the same values). Single tones follow a rule of their own (harmonic ID / 16 + 1, not Annex J's harmonic number), measured on the same decodes. Table 9's nominal frequencies stay for the encoders, tone detection and index validity. |
 | P25 tones sent as voice frames | Since 2.6.13 (`src/imbe/imbe7200x4400.c`): the tone table's harmonic numbers are Annex J's; its pitch codes are `floor(4 pi / w0 - 39)` of the fundamental Annex J gives, taken for a dual tone as the printed f0 (with the two fundamentals measured on DVSI's decodes for indices 145 and 147) and for a single tone as 31.25 ID / l, l Annex J's harmonic number (for two ranges Annex J prints a multiplier instead, `10.417 ID` for IDs 26..38 and `5.2803 ID` for 65..76; built from the printed values, nine codes would differ: IDs 32, 65, 66, 68, 69, 71, 73, 74 and 76); so built they equal the codes in DVSI's bit streams of its tone vectors for all 154 tones; its voicing words were read from those bit streams; the two dominance limits, the level constant and the 2^-19 pitch grid were measured on DVSI's decodes of its tone and speech vectors. The test follows the description of US 7,970,606 ([patents.md](patents.md)). |
 | P25's tone path | `src/imbe/imbe7200x4400.c`, `src/core/mbe_subframe.c`, `src/internal/mbe_p25_tone_model.h`, `src/internal/imbe4400_internal.h`: since P25's tone path change set, the frame after a P25 tone model takes its own model at mid-frame; the four call-progress tones (160..163) are rows of the tone table, their pitch codes and voicing words read from DVSI's bit streams of its call-progress and `alltone` vectors, each passing at any pitch code of its row's group of four codes of one harmonic and band count; a call-progress tone model's two levels are the magnitudes the spectral enhancement leaves, a harmonic in a band the word leaves unvoiced across TIA-102.BABA-1's unvoiced factor 0.2046 / sqrt(w0), times the tone level and the droop, under P25's quiet-frame gain; the dominance limit of 0.33 was measured. All of it measured on DVSI's decodes of its speech and tone vectors, by the scoreboard's measures and by forcing single frames in a scratch build. The decoder-side tone test is of the kind the watchlist row of the expired US 7,970,606 already on record describes ([patents.md](patents.md)); nothing new was read. |
 | Mid-frame voicing | Since 2.6.13, with the mid-frame voicing change (`src/core/mbe_subframe.c`, `src/imbe/imbe7200x4400.c`, `src/ambe/ambe3600x2450.c`), two rules decide which bands the model at a frame's middle voices; neither is in TIA-102.BABA or BABA-1, which define no such model, and neither is taken from a document. P25 onsets: after a frame with no voiced band, a voiced harmonic sounds at mid-frame only in, or within 250 Hz below, a 500 Hz column the frame's voicing covers (columns from 0 to 505 Hz and then 500 Hz wide up to 3505 Hz); the rule was fitted to DVSI's P25 decodes of its development and validation test vectors, by comparing with two local test decodes, which start every onset late and none, the selected onsets (voiced frames after a frame with no voiced band whose two following frames are loud in DVSI's decode) and, in the onsets labelled early, the voiced harmonics whose band in the frame's first half the two test decodes' residual energies against DVSI's decode differ in by more than a threshold; its 505, 500 and 250 Hz and the 3505 Hz limit are the library's choices within what those measurements allow (the onset labels bracket the first edge at 502.8 to 508.1 Hz, and nearby values score alike or a little better). Rate 33: V/UV rows 13, 15 and 17 voice the first half of the frame as columns 0 and 1, no column and column 0, measured on DVSI's rate-33 decodes by comparing local test decodes with a mid-frame column mask per row, on each row's loud frames; each row's own voicing is TIA-102.BABA-1 Annex B's, row 17 included. Of two local test decodes, one dropping and one carrying the pulse train into the frame after a row-17 frame, the one that carries it is nearer DVSI's rate-33 decodes (in 6 of the 12 cases selected on the development vectors, farther in none), and the library carries it (the row-17 train change); what DVSI's decoder holds there is not known. Patent records read for this change are in [patents.md](patents.md). |
@@ -66,6 +67,42 @@ to seven; failure injection covers every remaining site and verifies cleanup,
 retry and allocation-free frame processing. Synthetic equation tests compare
 the transform with a direct DFT, autocorrelation with a direct sum, smoothing
 with double-precision equations, and noise with its documented recurrences.
+
+## Origins of the code
+
+On 2026-12-30 the tracked text files were compared with the histories of mbelib
+([szechyjs/mbelib](https://github.com/szechyjs/mbelib) and
+[lwvmobile/mbelib](https://github.com/lwvmobile/mbelib)) and DSD
+([szechyjs/dsd](https://github.com/szechyjs/dsd)) and with the current OP25, JMBE, Codec 2, DSD-FME, mbevocoder,
+PFFFT, MMDVM-Host, trunk-recorder and sdrtrunk: runs of equal tokens, tables of equal numbers, copies with renamed
+variables, and code that runs an upstream function backwards. Every credit to someone else that a source line of
+this repository ever held was looked up too. License texts were left out. Three large files,
+`docs/dvsi-parity.md`, `docs/testing.md` and `tools/quality/dvsi_gates.json`, were compared by runs of tokens
+only, with mbelib's history and the current DSD, OP25, JMBE, Codec 2, mbevocoder, PFFFT and MMDVM-Host. TETRA code
+of other projects was left out; the record of the decoder here is [tetra-acelp.md](../docs/tetra-acelp.md).
+
+Found, and since then named in the files and in [components.json](components.json):
+
+- mbelib's code, tables or declarations in 27 files that did not name it, the public header among them (twelve of
+  them for the positions of D-STAR's parameter bits, which mbelib published);
+- the D-STAR interleave tables of `src/ambe/dstar_frame.c`, in the library since 2.2.0, which equal DSD's;
+- the D-STAR interleave table of `tools/quality/op25_encode_driver.cc`, which is OP25's;
+- work of the contributors Rafael Diniz (Rhizomatica) and electro-logic in files that did not name them.
+
+Found and replaced: the table of nominal tone frequencies, and the lines of `mbe_synthesizeTonef()` that took the
+tone fields apart. lwvmobile/mbelib had adapted them from OP25, as its comment and that of this project's first
+commit said; they were in every release up to 2.6.16. In OP25 the table is in `software_imbe_decoder.cc`, which is
+GPL-3.0-or-later. The lines are in its copy of mbelib, `ambe.c`, whose only notice is mbelib's ISC one; whether that
+covers what OP25 added is not stated, so they were replaced as well. The table is now an independent
+implementation: its author had the text of TIA-102.BABA-1 and the function's contract, and no earlier
+implementation. The fields are read by functions that the project had already written after Table 10. The lookup
+is equal for every index, and the tones are equal bit for bit for every index, amplitude and tone phase tried, in
+debug, scalar and vector fast-math builds. The oscillator had been replaced in 2.6.0.
+
+The first version of the AMBE+2 and IMBE encoders offered in #109 ported LGPL-3.0-or-later code and was
+replaced before the merge (#110). None of that port's signal processing was found here.
+
+Such a comparison can miss a thorough rewrite. It is engineering evidence, not a legal finding.
 
 ## Regression evidence
 

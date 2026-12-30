@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
-# Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 set -euo pipefail
 
 # Run from the repository root. OP25 is GPL-3.0-or-later; its bundled mbelib

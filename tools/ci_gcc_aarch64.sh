@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
+# Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
 #
 # Release builds and tests with a distribution's GCC on AArch64, run by CI in
 # the distribution's container on an Arm runner.
