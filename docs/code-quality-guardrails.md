@@ -41,6 +41,22 @@ Run the smallest useful set before opening a PR, then broaden it when the change
 - Release hardening changes: run `tools/check_release_hardening.sh build/dev-release/libmbe-neo.so build/dev-release` on Linux and let CI verify macOS Mach-O and Windows PE release artifacts.
 - Dependency input changes: `tools/osv_scan.sh`.
 
+The analyzers of the pre-push check and of CI, each also usable alone. CI runs all but `clang_tidy.sh` with `--strict`,
+which turns on their full set of checks. Without it `iwyu.sh`, `scan_build.sh`, `semgrep.sh` and `lizard.sh` only report
+what they find, and do not fail. The pre-push check leaves out `scan_build.sh` unless `MBE_HOOK_RUN_SCAN_BUILD=1` is set.
+
+| Script | Check |
+|---|---|
+| `tools/clang_tidy.sh` | clang-tidy, for all or for named files |
+| `tools/cppcheck.sh` | Cppcheck; `--strict` adds exhaustive value flow and inconclusive findings |
+| `tools/iwyu.sh` | includes, with include-what-you-use; `--strict` makes its suggestions errors |
+| `tools/gcc_fanalyzer.sh` | GCC's `-fanalyzer`; `--strict` adds more GCC warnings and fails on them |
+| `tools/scan_build.sh` | Clang's static analyzer; `--strict` adds headers and more checkers |
+| `tools/semgrep.sh` | Semgrep; `--strict` adds the project's rules and the C and security packs |
+| `tools/lizard.sh` | limits for complexity, function length and parameters; `--strict` sets the project's 15, 100 lines and 10 |
+
+`tools/format.sh` formats the C and C++ files with clang-format. `tools/install-git-hooks.sh` installs hooks that format on commit and run the checks before a push.
+
 ## Required PR Status Checks
 
 Branch protection must require the repository guardrail job for pull requests.

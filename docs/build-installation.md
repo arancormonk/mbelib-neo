@@ -50,9 +50,112 @@ project's `CMAKE_C_STANDARD` and `CMAKE_C_EXTENSIONS`. It does not cover:
 - the `INTERFACE_COMPILE_OPTIONS` of a library these targets are made to link,
   which follow their own options.
 
+## Presets and Manual Builds
+
+The presets need CMake 3.21. Each builds into `build/<preset>/`:
+
+| Preset | Build |
+|---|---|
+| `dev-debug` | Debug with tests and examples |
+| `dev-release` | Release with SIMD, fast-math and LTO, tuned for the build host |
+| `asan-ubsan-debug` | Debug with AddressSanitizer and UndefinedBehaviorSanitizer (GCC and Clang) |
+| `notones-debug` | Debug without AMBE tone synthesis (`NOTONES`) |
+
+```sh
+cmake --preset dev-debug
+cmake --build --preset dev-debug -j
+ctest --preset dev-debug --output-on-failure
+```
+
+Without a preset, from any directory (CMake 3.20 or later):
+
+```sh
+cmake -S <repo-path> -B <build-dir> -DCMAKE_BUILD_TYPE=Debug
+cmake --build <build-dir> -j
+ctest --test-dir <build-dir> --output-on-failure
+```
+
+A generator with several configurations (Visual Studio, Xcode, Ninja Multi-Config) ignores `CMAKE_BUILD_TYPE`. Add
+`--config Debug` to the build command and `-C Debug` to `ctest` there.
+
+## Build Options
+
+| Option | Default | Effect |
+|---|---|---|
+| `MBELIB_ENABLE_NATIVE` | ON | Tune optimized builds for the build host's CPU ([host tuning](#host-tuning-mbelib_enable_native)). **OFF for binaries that others will run** |
+| `MBELIB_ENABLE_SIMD` | ON for 64-bit targets in optimized builds and with generators of several configurations, and in the `dev-release` preset | SSE2, AVX2 or NEON routines ([SIMD target selection](#simd-target-selection)) |
+| `MBELIB_ENABLE_FAST_MATH` | OFF | `-ffast-math` or `/fp:fast` for the library. PCM conversion and the SIMD voiced oscillators keep IEEE semantics |
+| `MBELIB_ENABLE_LTO` | OFF | Link-time optimization in Release and RelWithDebInfo, where the compiler supports it |
+| `MBELIB_ENABLE_HARDENING` | ON | Hardening flags of compiler and linker in optimized builds, where supported |
+| `NOTONES` | OFF | The decoders play no AMBE and AMBE+2 tones (defines `DISABLE_AMBE_TONES`). The encoders still send them |
+| `MBELIB_BUILD_TESTS` | ON | Tests for CTest, and `gen_golden` |
+| `MBELIB_BUILD_EXAMPLES` | ON | The programs in `examples/` |
+| `MBELIB_BUILD_BENCHMARKS` | OFF | The programs in `bench/` ([benchmarks](testing.md#simd-and-replay-benchmarks)) |
+| `MBELIB_BUILD_TOOLS` | OFF | `mbe_quality_eval`, `mbe_quality_encode`, `mbe_quality_reframe` ([speech quality evaluation](testing.md#speech-quality-evaluation)) and `mbe_tetra_decode` ([TETRA conformance](testing.md#tetra-conformance)) |
+| `MBELIB_BUILD_DOCS` | OFF | The target `docs` ([API reference](#api-reference)) |
+| `MBELIB_ENABLE_WARNINGS`, `MBELIB_WARNINGS_AS_ERRORS` | ON | Common compiler warnings; stop at a warning |
+| `MBELIB_ENABLE_ASAN`, `MBELIB_ENABLE_UBSAN` | OFF | Sanitizers in Debug builds (GCC and Clang) |
+| `MBE_ENABLE_DEBUG_LOGS` | OFF | Debug messages from the codecs |
+| `MBELIB_TEST_REQUIRE_AVX2` | OFF | `test_golden_pcm_avx2` fails instead of being skipped where the build or the CPU has no AVX2 kernels |
+
 The example binaries are built locally and are not installed. They accept no path arguments and support pipes: `dstar_encode < input.wav > output.dstar`
 and `dstar_decode < output.dstar > output.wav`. Diagnostics go to stderr. The decoder buffers
 PCM in memory before writing the WAV header and data to stdout.
+
+For builds without network access, see [dependency management](dependencies.md#compiled-dependencies).
+
+## Library Files
+
+| System | Shared | Static |
+|---|---|---|
+| Linux | `libmbe-neo.so` | `libmbe-neo.a` |
+| macOS | `libmbe-neo.dylib` | `libmbe-neo.a` |
+| Windows, MSVC | `mbe-neo.dll` with the import library `mbe-neo.lib` | `mbe-neo-static.lib` |
+| Windows, MinGW | `libmbe-neo.dll` with the import library `libmbe-neo.dll.a` | `libmbe-neo-static.a` |
+
+Except on Windows, a program that links the static library needs the math library too, `-lm`. The CMake target adds it,
+and so does `pkg-config --static --libs libmbe-neo`.
+
+## Windows
+
+### MSVC
+
+In the "x64 Native Tools Command Prompt for VS", from the repository root:
+
+```bat
+cmake --preset dev-release
+cmake --build --preset dev-release --config Release -j
+ctest --preset dev-release -C Release
+cmake --install build/dev-release --config Release
+```
+
+A program that links the static library needs no DLL beside it:
+
+```cmake
+cmake_minimum_required(VERSION 3.20)
+project(consumer C)
+find_package(mbe-neo CONFIG REQUIRED)
+add_executable(consumer consumer.c)
+target_link_libraries(consumer PRIVATE mbe_neo::mbe_static) # or mbe_neo::mbe_shared
+```
+
+A static build without this CMake target must define `MBE_STATIC`.
+
+### MSYS2 and MinGW
+
+In the MINGW64 shell of MSYS2. The other environments, such as UCRT64, have packages and prefixes of their own.
+
+```sh
+pacman -S --needed mingw-w64-x86_64-toolchain mingw-w64-x86_64-cmake mingw-w64-x86_64-pkg-config
+cmake -G "MinGW Makefiles" -S . -B build -DCMAKE_BUILD_TYPE=Release
+cmake --build build -j
+cmake --install build --prefix /mingw64
+cc examples/print_version.c $(pkg-config --cflags --libs libmbe-neo) -o consumer.exe
+```
+
+- With another prefix, set `PKG_CONFIG_PATH="<prefix>/lib/pkgconfig:$PKG_CONFIG_PATH"`.
+- The program finds the DLL if `<prefix>/bin` is on `PATH` or the DLL lies beside the `.exe`.
+- pkg-config names the shared library only. For the static one use the CMake target `mbe_neo::mbe_static`.
 
 ## SIMD Target Selection
 
@@ -221,6 +324,8 @@ Install with CMake:
 cmake --install build/dev-release --prefix /usr/local
 ```
 
+A generator with several configurations (Visual Studio, Xcode, Ninja Multi-Config) needs `--config Release` too.
+
 On POSIX systems, staged packaging can use `DESTDIR`:
 
 ```sh
@@ -233,17 +338,19 @@ Uninstall from the same build directory:
 cmake --build build/dev-release --target uninstall
 ```
 
-## Developer Setup
+## API Reference
 
-For local development:
+With [Doxygen](https://www.doxygen.nl) installed, this writes the reference of the public API and the examples to
+`build/docs/html`:
 
 ```sh
-cmake --preset dev-debug
-cmake --build --preset dev-debug -j
-ctest --preset dev-debug --output-on-failure
+cmake --preset dev-debug -DMBELIB_BUILD_DOCS=ON
+cmake --build --preset dev-debug --target docs
 ```
 
-Optional local hooks:
+## Developer Setup
+
+Optional local hooks, which format on commit and run the CI-style checks before a push:
 
 ```sh
 tools/install-git-hooks.sh

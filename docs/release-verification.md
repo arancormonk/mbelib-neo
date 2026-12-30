@@ -13,6 +13,17 @@ declared by CMake, must be an annotated tag signed by a trusted mbelib-neo
 release key, and must point at a commit already contained in `origin/main`, or
 the release workflow fails before packaging.
 
+To make a release, the maintainer sets `project(mbelib-neo VERSION X.Y.Z ...)`, merges that to `main`, and pushes
+the tag:
+
+```sh
+git tag -s vX.Y.Z -m "mbelib-neo X.Y.Z"
+git push origin vX.Y.Z
+```
+
+The workflow then builds the `dev-release` preset with `MBELIB_ENABLE_NATIVE=OFF`, runs its tests, and packages the
+installed tree for Linux, macOS and Windows and the corresponding source.
+
 ## Release Signing
 
 Release tags are signed with one of the trusted mbelib-neo release keys checked
