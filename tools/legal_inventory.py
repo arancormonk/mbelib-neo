@@ -19,7 +19,8 @@ FIELDS = {"id", "name", "paths", "distribution", "origin", "revision", "license_
           "patent_status", "assessment", "sources", "review_date", "notice_sha256"}
 ISC_DOCUMENTS = {"isc-origins": "docs/upstream-mbelib-attribution.md", "dsd-origins": "docs/upstream-dsd-attribution.md"}
 SCHEMA = 2  # 1: source archives up to 2.6.16, whose inventories list no notices
-SPDX_LINE = re.compile(r"(?:(?://|#|/\*|<!--)\s*)?SPDX-License-Identifier:\s*(.*?)\s*(?:\*/|-->)?")
+SPDX_TAG = "SPDX-License-Identifier:"
+COMMENT_MARKS = ("/*", "*/", "<!--", "-->")
 # In a header each of these belongs to a notice of the inventory; below it none stands but where quotes_notices says so.
 IN_HEADER = re.compile(r"(?i:copyright)|\u00a9|\(C\)|\(c\)\s*\d")
 BELOW_HEADER = re.compile(r"SPDX-(?:License-Identifier|FileCopyrightText):|\u00a9\s*\d|\([Cc]\)\s*\d{4}"
@@ -62,8 +63,15 @@ def top_comment(name, text):
 
 def words(comment):
     """A comment's words without its marks, so that line breaks and indentation do not matter."""
-    comment = re.sub(r"/\*|\*/|<!--|-->", " ", comment)
+    for mark in COMMENT_MARKS:
+        comment = comment.replace(mark, " ")
     return " ".join(re.sub(r"(?m)^\s*(?:#|\*|//)", " ", comment).split())
+
+
+def declared_license(line):
+    """The license id of a line that declares one and nothing else, or None."""
+    text = words(line)
+    return text[len(SPDX_TAG):].strip() if text.startswith(SPDX_TAG) else None
 
 
 def notice_pattern(notice):
@@ -87,12 +95,12 @@ def expected_notices(name, inventory):
 def file_errors(name, header, text, inventory, read):
     text = text.replace("\r\n", "\n")
     comment = top_comment(header, text)
-    match = SPDX_LINE.fullmatch((text + "\n\n").split("\n")[text.startswith("#!")].strip())
+    declared = declared_license((text + "\n\n").split("\n")[text.startswith("#!")])
     expected = expected_license(name, inventory)
-    if not match or comment.count("SPDX-License-Identifier:") != 1:
+    if declared is None or comment.count(SPDX_TAG) != 1:
         yield f"SPDX-License-Identifier: not in line 1 (or below #!), or more than one; expected {expected}"
-    elif match[1] != expected:
-        yield f"SPDX-License-Identifier is {match[1]}, expected {expected}"
+    elif declared != expected:
+        yield f"SPDX-License-Identifier is {declared}, expected {expected}"
     rest = words(comment)
     notices = {notice: notice for notice in expected_notices(name, inventory)}
     notices.update({permission_text(component, read): f"the permission text of {ISC_DOCUMENTS[component['id']]}"
@@ -144,8 +152,8 @@ def check_older_sources(inventory, read, names):
     """The check that the releases up to 2.6.16 were made under."""
     for name in names:
         if name.endswith((".c", ".h", ".cc", ".patch")):
-            match = SPDX_LINE.fullmatch(read(name).decode("utf-8").splitlines()[0])
-            if not match or match[1] not in {component["license_declared"] for component in owners(name, inventory)}:
+            declared = declared_license(read(name).decode("utf-8").splitlines()[0])
+            if declared not in {component["license_declared"] for component in owners(name, inventory)}:
                 raise ValueError(f"Unrecorded source license: {name}")
 
 
