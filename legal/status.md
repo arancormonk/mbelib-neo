@@ -1,4 +1,5 @@
 <!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # Licensing status
 
 Planned release **2.6.16**, retaining `SOVERSION 2`. The original licensing review
@@ -12,11 +13,16 @@ and patent status are separate fields. Aggregate conclusions remain
 Notice hashes use UTF-8 text with LF line endings, including on Windows;
 archive and SBOM checksums always cover the actual delivered bytes.
 
-Original mbelib contributions retain their ISC notice. pffft-neo licenses its contributions under
-GPL-2.0-or-later and retains inherited notices under `LicenseRef-PFFFT`. Both sets
-of notices accompany installations. The OP25 patch is GPL-3.0-or-later and
-retains Max H. Parke's attribution and the complete GPLv3 text. It is separate
+Code, tables and declarations of mbelib and interleave tables equal to DSD's retain their ISC notices; the
+files that hold them are `GPL-2.0-or-later AND ISC`. pffft-neo licenses its contributions under
+GPL-2.0-or-later and retains inherited notices under `LicenseRef-PFFFT`. These
+notices accompany installations. The OP25 patch and the driver built with it are GPL-3.0-or-later and
+retain Max H. Parke's attribution and the complete GPLv3 text. They are separate
 developer tooling in the source archive, never part of the installed library.
+
+Every tracked file states its license and copyright holders at its top or in the `.license` file next to
+it. `tools/legal_inventory.py` compares these headers with the inventory, which lists the files of each
+component and contributor.
 
 ## ETSI-RETAIN-1
 

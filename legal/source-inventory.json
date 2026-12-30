@@ -1,8 +1,8 @@
 {
-  "SPDX-License-Identifier": "GPL-2.0-or-later",
   "schema_version": 1,
   "tracked_roots": [
     ".bestpractices.json",
+    ".bestpractices.json.license",
     ".clang-format",
     ".clang-tidy",
     ".clusterfuzzlite",
@@ -15,6 +15,7 @@
     ".vscode",
     "CMakeLists.txt",
     "CMakePresets.json",
+    "CMakePresets.json.license",
     "CONTRIBUTING.md",
     "Doxyfile",
     "LICENSE",
@@ -31,6 +32,7 @@
     "legal",
     "libmbe-neo.pc.in",
     "mbelib_Author.pgp",
+    "mbelib_Author.pgp.license",
     "release-keys",
     "semgrep",
     "src",
@@ -98,6 +100,7 @@
     "LICENSES/LicenseRef-PFFFT.txt",
     "LICENSES/LicenseRef-ETSI-EN-300-395-2-data.txt",
     "docs/upstream-mbelib-attribution.md",
+    "docs/upstream-dsd-attribution.md",
     "src/tetra/tetra_acelp_codebooks.c",
     "tools/quality/op25_mbelib_gain.patch",
     "README.md"
