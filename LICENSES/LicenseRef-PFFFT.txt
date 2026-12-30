@@ -1,9 +1,15 @@
 Retained PFFFT and FFTPACK notices
 
+PFFFT: https://github.com/marton78/pffft
 The FFT routines derive from FFTPACKv4 by Dr Paul Swarztrauber of NCAR.
 The PFFFT source headers also credit the following contributor for 2020.
 
 Copyright (c) 2020  Hayati Ayguen ( h_ayguen@web.de )
+
+PFFFT's LICENSE.txt also names the following contributor since 2026-12-29
+(commit c46825a on its branch cpp-internals), whose work pffft-neo holds too.
+
+Copyright (c) 2026  Marton Danoczy ( marton78@gmail.com )
 
 PFFFT and FFTPACK (upstream LICENSE.txt)
 

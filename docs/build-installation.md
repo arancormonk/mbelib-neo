@@ -83,7 +83,9 @@ and OS support for the YMM state. A build whose compiler target already has
 AVX2 (`-march=native` on an AVX2 host, `-march=x86-64-v3`, `/arch:AVX2`) calls
 its kernels directly with no check. The rest of the library, including the
 encoders' codebook searches and PCM conversion, keeps the target's
-instructions. pffft-neo separately dispatches real FFTs by CPU and transform size. 32-bit x86 builds, universal macOS builds (several
+instructions. pffft-neo separately dispatches real FFTs by CPU and transform size, so the
+last bits of the output can differ between two CPUs with AVX2 (the 256-point
+transform runs with 8 lanes on Zen 3 since 2.6.17, and with 4 elsewhere). 32-bit x86 builds, universal macOS builds (several
 `CMAKE_OSX_ARCHITECTURES`) and non-x86 targets do not dispatch; MinGW GCC
 dispatches only when its assembler accepts `-muse-unaligned-vector-move`
 (binutils 2.38 or later), since GCC does not align the Windows x64 stack for

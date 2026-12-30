@@ -18,6 +18,7 @@
 
 #include "golden_sequences.h"
 #include "mbe_cpu.h"
+#include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
 
 static const char*
@@ -53,6 +54,13 @@ main(int argc, char** argv) {
         return 1;
     }
     printf("ISA=%s\n", isa_name(mbe_cpu_isa()));
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    if (plan == NULL) {
+        fprintf(stderr, "no memory for the FFT plan\n");
+        return 1;
+    }
+    printf("FFT_LANES=%d\n", mbe_fft_plan_lanes(plan));
+    mbe_fft_plan_free(plan);
 
     float out_f[160];
     short out_s[160];

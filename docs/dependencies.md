@@ -208,6 +208,55 @@ and disconnected mode, and both release/VCS recipes generated the expected
 `.SRCINFO` with makepkg. Windows, macOS and ARM execution remains covered by
 the existing CI matrix and was not run on this Linux x86 host.
 
+### pffft-neo update to 65827a8
+
+The update from `e8596da` to `65827a8` changes the last bits of the output on
+some CPUs with AVX2. The fork now runs the 256-point real transform, which the
+decoders' unvoiced synthesis and the encoders use, with 8 lanes on the two kinds
+of Zen 3 CPU it measured (desktop, and EPYC 7003 servers). Every other CPU keeps
+4 lanes, and scalar builds keep 1. The 512-point transform of the encoders ran
+with 8 lanes before on Zen 3 and Zen 4; its code was reordered, which moves its
+last bits in GCC's fast-math builds. A setup now evaluates each root of unity
+once, in a table that it frees before `pffft_new_setup()` returns. The fork's
+other library changes concern complex transforms, keep the results at the sizes
+used here, or lie in translation units this project does not compile (among them
+the new `src/pffft_short_tu.c`). The compiled files are still `src/pffft.c` and
+`src/pffft_common.c` (and `src/pffft_wide_tu.c` under MSVC x64), so the source
+lists stay as they are. The retained PFFFT notice names one more contributor;
+`LICENSES/LicenseRef-PFFFT.txt` and its hash in `legal/components.json` follow.
+Both pins were regenerated from the immutable archive.
+
+The forward and backward 256- and 512-point real transforms were compared under
+both pins in 24 builds on a Zen 3 desktop CPU (2,000 inputs per size, with and
+without a work buffer; GCC and Clang, scalar, SSE2, x86-64-v3 and native, with
+and without fast-math and LTO, 32-bit x87 and SSE2). With 1 or 4 lanes both keep
+their bits in every build; the 4-lane code was run on this CPU by leaving out the
+8-lane one (`PFFFT_DISABLE_WIDE`). With 8 lanes the error of the 256-point
+transform against a long double DFT is 9.2e-8 to 9.7e-8, and 8.7e-8 to 9.6e-8
+with 4. The 512-point one keeps its bits with 8 lanes too, except in GCC's
+fast-math builds.
+
+On that CPU, with Debug SIMD builds of both pins:
+
+- **Decoders:** all 321 of DVSI's D-STAR, rate-33 and P25 bit vectors decode to
+  the same 16-bit samples but for 815 of 55 million, which move by one step.
+- **Encoders:** of 97 inputs, the D-STAR encoder's bits change on one, the
+  AMBE+2 encoder's on two (4 frames) and the IMBE encoder's on three (34
+  frames). On the D-STAR one a quantizer choice on a boundary falls the other
+  way at frame 1498 and the prediction carries it on, over 931 frames of 3,113;
+  decoded, both encodings lie as close to the input (log-spectral distance
+  5.581 dB before, 5.578 dB after).
+- **Speed:** `bench_unvoiced` takes 3 to 7% less time in a `dev-release` build.
+
+The golden PCM hashes are unchanged with 4 lanes. `test_golden_pcm` asks the FFT
+for its lanes and has a second set for 8, checked with GCC 16.2 and in CI's
+Ubuntu 26.04 image (GCC 15.2, glibc 2.43). The encoders' allocation failure test
+covers the two new tables: without one, the encoder is still made and sends the
+same frames. The suite passed in 14 configurations: Debug (scalar, SIMD with 8
+and with 4 lanes, x86-64-v3), Release (native, portable and the consumers' plain
+configure), ASan/UBSan, NOTONES (scalar and SIMD), Clang Release with fast-math
+and LTO (native and x86-64-v3), and 32-bit x87 Debug and Release.
+
 ### pffft-neo update to e8596da
 
 The update from `fd97fd6` to `e8596da` changes no output. The fork's commits in
