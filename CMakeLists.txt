@@ -1,4 +1,14 @@
-# SPDX-License-Identifier: GPL-2.0-or-later
+# SPDX-License-Identifier: GPL-2.0-or-later AND ISC
+# Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+#
+# Copyright (C) 2026 Rhizomatica
+# Author: Rafael Diniz <rafael@rhizomatica.org>
+# Copyright (C) 2026 electro-logic <electro-logic@users.noreply.github.com>
+#
+# Portions from mbelib (https://github.com/szechyjs/mbelib), ISC license:
+# Copyright (C) 2010 mbelib Author
+# GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B  D772 4F98 E863 EA5E FE2C)
+# Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
 cmake_minimum_required(VERSION 3.20)
 
 project(mbelib-neo VERSION 2.6.16 LANGUAGES C)
@@ -1192,6 +1202,7 @@ install(
         "${PROJECT_SOURCE_DIR}/LICENSES/LicenseRef-PFFFT.txt"
         "${PROJECT_SOURCE_DIR}/LICENSES/LicenseRef-ETSI-EN-300-395-2-data.txt"
         "${PROJECT_SOURCE_DIR}/docs/upstream-mbelib-attribution.md"
+        "${PROJECT_SOURCE_DIR}/docs/upstream-dsd-attribution.md"
     DESTINATION ${CMAKE_INSTALL_DOCDIR}
 )
 
@@ -1214,6 +1225,7 @@ install(
     FILES_MATCHING
     PATTERN "*.md"
     PATTERN "*.json"
+    PATTERN "*.json.license"
 )
 
 # Exported targets and CMake package config
@@ -1934,6 +1946,19 @@ if(MBELIB_BUILD_TESTS)
     endif()
     add_test(NAME test_tones COMMAND test_tones)
 
+    add_executable(test_tone_table tests/test_tone_table.c)
+    target_include_directories(
+        test_tone_table
+        PRIVATE "${PROJECT_SOURCE_DIR}/src/internal"
+    )
+    if(_SAN_CFLAGS)
+        target_compile_options(test_tone_table PRIVATE ${_SAN_CFLAGS})
+    endif()
+    if(_SAN_LDFLAGS)
+        target_link_options(test_tone_table BEFORE PRIVATE ${_SAN_LDFLAGS})
+    endif()
+    add_test(NAME test_tone_table COMMAND test_tone_table)
+
     add_executable(test_golden_pcm tests/test_golden_pcm.c)
     # The hashes follow the library's kernel ISA, which the private mbe_cpu
     # interface reports and selects; link the static library for it.
@@ -2482,6 +2507,7 @@ if(MBELIB_BUILD_TESTS)
         test_p25_tones
         test_p25_quiet_frames
         test_p25_rendering_copies
+        test_tone_table
         test_tones
         test_golden_pcm
         test_simd_arch_detection_x64

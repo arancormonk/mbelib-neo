@@ -1,3 +1,5 @@
+<!-- SPDX-License-Identifier: GPL-2.0-or-later -->
+<!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # OpenSSF OSPS Baseline Evidence
 
 This document records mbelib-neo's evidence for OpenSSF OSPS Baseline Level 1.
@@ -45,10 +47,13 @@ This document records mbelib-neo's evidence for OpenSSF OSPS Baseline Level 1.
 
 ## Licensing and Repository Contents
 
-- Source code is licensed under GPL-2.0-or-later, except
+- Source code is licensed under GPL-2.0-or-later, with parts from mbelib and DSD
+  under the ISC license, except
   `src/tetra/tetra_acelp_codebooks.c`: numeric codebook data from ETSI
   EN 300 395-2, identified as `LicenseRef-ETSI-EN-300-395-2-data` and not
-  covered by the GPL grant (see `docs/tetra-acelp.md`). Third-party license
+  covered by the GPL grant (see `docs/tetra-acelp.md`), and the opt-in OP25
+  measurement tooling in `tools/quality/`, which is GPL-3.0-or-later and never
+  part of the library. Third-party license
   notices are retained under `LICENSES/` and in the pinned pffft-neo archive.
 - Release install trees include the project license, GPL text, ISC text, the
   ETSI data notice, and upstream attribution.

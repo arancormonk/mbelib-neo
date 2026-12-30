@@ -1,6 +1,10 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-3.0-or-later
 /*
- * Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ *
+ * D-STAR interleave table from p25p2_vf.cc of OP25 (https://github.com/boatbod/op25),
+ * GPL-3.0-or-later:
+ * Copyright 2013, 2014, 2016 Max H. Parke KA1RBI
  */
 
 /**

@@ -2,6 +2,8 @@
 /*
  * Copyright (C) 2026 Rhizomatica
  * Author: Rafael Diniz <rafael@rhizomatica.org>
+ *
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
  */
 
 /**

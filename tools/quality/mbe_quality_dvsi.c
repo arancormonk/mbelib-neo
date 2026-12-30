@@ -1,10 +1,12 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-or-later AND ISC
 /*
- * Interleave schedules below are from DSD (include/p25p1_const.h and
- * include/dmr_const.h):
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
  *
+ * Interleave schedules from include/p25p1_const.h and include/dmr_const.h of DSD
+ * (https://github.com/szechyjs/dsd), ISC license:
  * Copyright (C) 2010 DSD Author
  * GPG Key ID: 0x3F1D7FD0 (74EF 430D F7F2 0A48 FCE6  F630 FAA2 635D 3F1D 7FD0)
+ * Permission notice and disclaimer: docs/upstream-dsd-attribution.md
  *
  * Permission to use, copy, modify, and/or distribute this software for any
  * purpose with or without fee is hereby granted, provided that the above
@@ -20,6 +22,7 @@
  *
  * The rest of this file is distributed under GPL-2.0-or-later.
  */
+
 /**
  * @file
  * @brief Import DVSI hard- and soft-decision test-vector frames as rectangular frames.

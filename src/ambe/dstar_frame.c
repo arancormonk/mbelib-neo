@@ -1,13 +1,19 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-or-later AND ISC
 /*
  * Copyright (C) 2026 Rhizomatica
  * Author: Rafael Diniz <rafael@rhizomatica.org>
  *
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ *
+ * Interleave tables as in DSD (https://github.com/szechyjs/dsd), ISC license:
+ * Copyright (C) 2010 DSD Author
+ * GPG Key ID: 0x3F1D7FD0 (74EF 430D F7F2 0A48 FCE6  F630 FAA2 635D 3F1D 7FD0)
+ * Permission notice and disclaimer: docs/upstream-dsd-attribution.md
+ *
+ * Written for the frame layout of mbelib (https://github.com/szechyjs/mbelib), ISC license:
  * Copyright (C) 2010 mbelib Author
  * GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B  D772 4F98 E863 EA5E FE2C)
- *
- * Portions were originally under the ISC license; this mbelib-neo
- * distribution is provided under GPL-2.0-or-later. See LICENSE for details.
+ * Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
  */
 
 /** @file D-STAR DV air-interface mapping for the 72-bit AMBE frame. */
@@ -18,8 +24,9 @@
 #include "mbelib-neo/mbelib.h"
 
 /*
- * D-STAR DV frame interleave tables (air bit -> plane/index), from the
- * D-STAR specification. Air bit i (0..71, after the 24-bit sync word)
+ * D-STAR DV frame interleave tables (air bit -> plane/index): the interleave
+ * of the D-STAR specification, with the numbers of DSD's dW and dX
+ * (include/dstar_const.h). Air bit i (0..71, after the 24-bit sync word)
  * carries ambe_fr[dW[i]][dX[i]].
  */
 static const int dstar_dW[72] = {

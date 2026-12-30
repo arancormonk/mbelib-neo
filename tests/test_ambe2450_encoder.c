@@ -1,6 +1,9 @@
 // SPDX-License-Identifier: GPL-2.0-or-later
 /*
  * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ *
+ * Copyright (C) 2026 Rhizomatica
+ * Author: Rafael Diniz <rafael@rhizomatica.org>
  */
 
 /* AMBE+2 3600x2450 encoder: frame FEC, the quantizers against the decoder,

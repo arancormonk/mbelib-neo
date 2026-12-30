@@ -1,54 +1,52 @@
-// SPDX-License-Identifier: GPL-2.0-or-later
+// SPDX-License-Identifier: GPL-2.0-or-later AND ISC
 /*
- * Copyright (C) 2025 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ * Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com>
+ *
+ * D-STAR tone volume bits from mbelib (https://github.com/szechyjs/mbelib), ISC license:
+ * Copyright (C) 2010 mbelib Author
+ * GPG Key ID: 0xEA5EFE2C (9E7A 5527 9CDC EBF7 BF1B  D772 4F98 E863 EA5E FE2C)
+ * Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
  */
 
 #ifndef MBELIB_NEO_INTERNAL_MBE_TONE_H
 #define MBELIB_NEO_INTERNAL_MBE_TONE_H
 
-struct mbe_tone_frequency {
-    float freq1;
-    float freq2;
-};
-
+/*
+ * Nominal tone frequencies from TIA-102.BABA-1, clause 7.2, Table 9 ("Half-Rate Vocoder: Supported Tone Signals").
+ *
+ * Indices 5 to 122 are single frequencies of 31.25 Hz times the index, so they are computed. Indices 128 to 163 are the
+ * tones of two frequencies: dual_hz holds one {Frequency 1, Frequency 2} pair in Hz for each, in index order from 128,
+ * four to a line. Frequency 1 is the higher of the two in every row of the table.
+ *
+ * Returns 1 for a tone with a frequency. For any other index, the zero-amplitude index 255 included, both outputs are 0
+ * and the return value is 0.
+ */
 static inline int
 mbe_tone_lookup_freqs(int tone_id, float* freq1, float* freq2) {
-    static const struct mbe_tone_frequency dual_tones[36] = {
-        {1336.0f, 941.0f}, {1209.0f, 697.0f}, {1336.0f, 697.0f}, {1477.0f, 697.0f}, {1209.0f, 770.0f},
-        {1336.0f, 770.0f}, {1477.0f, 770.0f}, {1209.0f, 852.0f}, {1336.0f, 852.0f}, {1477.0f, 852.0f},
-        {1633.0f, 697.0f}, {1633.0f, 770.0f}, {1633.0f, 852.0f}, {1633.0f, 941.0f}, {1209.0f, 941.0f},
-        {1477.0f, 941.0f}, {1162.0f, 820.0f}, {1052.0f, 606.0f}, {1162.0f, 606.0f}, {1279.0f, 606.0f},
-        {1052.0f, 672.0f}, {1162.0f, 672.0f}, {1279.0f, 672.0f}, {1052.0f, 743.0f}, {1162.0f, 743.0f},
-        {1279.0f, 743.0f}, {1430.0f, 606.0f}, {1430.0f, 672.0f}, {1430.0f, 743.0f}, {1430.0f, 820.0f},
-        {1052.0f, 820.0f}, {1279.0f, 820.0f}, {440.0f, 350.0f},  {480.0f, 440.0f},  {620.0f, 480.0f},
-        {490.0f, 350.0f},
+    static const short dual_hz[36][2] = {
+        {1336, 941}, {1209, 697}, {1336, 697}, {1477, 697}, /* 128-131: DTMF 0 1 2 3 */
+        {1209, 770}, {1336, 770}, {1477, 770}, {1209, 852}, /* 132-135: DTMF 4 5 6 7 */
+        {1336, 852}, {1477, 852}, {1633, 697}, {1633, 770}, /* 136-139: DTMF 8 9 A B */
+        {1633, 852}, {1633, 941}, {1209, 941}, {1477, 941}, /* 140-143: DTMF C D * # */
+        {1162, 820}, {1052, 606}, {1162, 606}, {1279, 606}, /* 144-147: KNOX 0 1 2 3 */
+        {1052, 672}, {1162, 672}, {1279, 672}, {1052, 743}, /* 148-151: KNOX 4 5 6 7 */
+        {1162, 743}, {1279, 743}, {1430, 606}, {1430, 672}, /* 152-155: KNOX 8 9 A B */
+        {1430, 743}, {1430, 820}, {1052, 820}, {1279, 820}, /* 156-159: KNOX C D * # */
+        {440, 350},  {480, 440},  {620, 480},  {490, 350},  /* 160-163: call progress */
     };
 
-    *freq1 = 0.0f;
-    *freq2 = 0.0f;
-
-    if (tone_id == 5) {
-        *freq1 = 156.25f;
-        *freq2 = *freq1;
-        return 1;
-    }
-    if (tone_id == 6) {
-        *freq1 = 187.5f;
-        *freq2 = *freq1;
-        return 1;
-    }
-    if ((tone_id >= 7) && (tone_id <= 122)) {
+    if (tone_id >= 5 && tone_id <= 122) {
         *freq1 = 31.25f * (float)tone_id;
         *freq2 = *freq1;
         return 1;
     }
-    if ((tone_id >= 128) && (tone_id <= 163)) {
-        const struct mbe_tone_frequency tone = dual_tones[tone_id - 128];
-        *freq1 = tone.freq1;
-        *freq2 = tone.freq2;
+    if (tone_id >= 128 && tone_id <= 163) {
+        *freq1 = (float)dual_hz[tone_id - 128][0];
+        *freq2 = (float)dual_hz[tone_id - 128][1];
         return 1;
     }
-
+    *freq1 = 0.0f;
+    *freq2 = 0.0f;
     return 0;
 }
 

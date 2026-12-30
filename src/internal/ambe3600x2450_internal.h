@@ -88,6 +88,28 @@ void mbe_ambe2450_code_pitch(int b0, float* f0, float* w0);
  */
 void mbe_ambe2450_unpack(const char ambe_d[49], int b[9]);
 
+/* The tone index of a tone frame's parameter bits: the upper eight bits of u1,
+ * the first of the index's four copies (TIA-102.BABA-1 Table 10). */
+static inline int
+mbe_ambe2450_read_tone_id(const char ambe_d[49]) {
+    int id = 0;
+    for (int i = 12; i < 20; i++) {
+        id = (id << 1) | (int)ambe_d[i];
+    }
+    return id;
+}
+
+/* The amplitude AD of a tone frame's parameter bits: the lower six bits of u0,
+ * then bit 4 of u3 (TIA-102.BABA-1 Table 10). */
+static inline int
+mbe_ambe2450_read_tone_ad(const char ambe_d[49]) {
+    int ad = 0;
+    for (int i = 6; i < 12; i++) {
+        ad = (ad << 1) | (int)ambe_d[i];
+    }
+    return (ad << 1) | (int)ambe_d[44];
+}
+
 /* The gain the rate-33 decoder stores and plays for the recursion's sum
  * Dg[b2] + 0.5 gamma(-1): the sum rounded to float, a positive value above
  * 13.0f (+infinity included) becoming 13.0f, a NaN and every value at or under
