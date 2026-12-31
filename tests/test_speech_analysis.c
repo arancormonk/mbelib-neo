@@ -336,10 +336,11 @@ test_loud_low_voice(mbe_fft_plan* fft, mbe_acf_plan* acf) {
     }
 }
 
-/* Steady white noise is learned, its estimate within a few dB of its power,
- * and the magnitudes are left as they are; a voice starting abruptly out of it
- * never raises the estimate and is voiced from the frame that fills the
- * analysis window. */
+/* Steady white noise is learned and the magnitudes are left as they are. The
+ * estimate lies 3 dB under the noise's power (-3.0 dB +- 0.12 over 400 draws of
+ * the noise), so the voicing rules' margin of 4 times the estimate is twice the
+ * noise. A voice starting abruptly out of the noise never raises the estimate
+ * and is voiced from the frame that fills the analysis window. */
 static void
 test_noise_estimate(mbe_fft_plan* fft, mbe_acf_plan* acf) {
     struct mbe_analysis_state state;
@@ -360,7 +361,7 @@ test_noise_estimate(mbe_fft_plan* fft, mbe_acf_plan* acf) {
             count++;
         }
     }
-    assert(fabs(10.0 * log10(noise / energy)) < 3.0);    /* estimate within 3 dB */
+    assert(fabs(10.0 * log10(noise / energy) + 3.0) < 0.7);
     assert(fabs(10.0 * log10(magnitude / count)) < 1.5); /* magnitudes untouched */
 
     const double settled = noise_total(&state);
