@@ -352,6 +352,7 @@ ambe2450_enc_voice(mbe_ambe2450_encoder* enc, struct mbe_analysis_result* res, c
         return MBE_STATUS_INVALID_ARGUMENT;
     }
     memcpy(enc->bands_prev, bands, sizeof(enc->bands_prev));
+    mbe_analysis_commit_voiced(&enc->fe.analysis, bands, MBE_ANALYSIS_BANDS);
     return MBE_AMBE2450_FRAME_VOICE;
 }
 

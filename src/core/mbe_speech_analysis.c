@@ -35,11 +35,12 @@
  *  - The pitch range is extended from 21-122 to 20-128 to cover D-STAR's.
  *  - Magnitudes use the voicing-independent estimate of US 5,701,390
  *    (eqs 3-4, expired), which the AMBE decoders' unvoiced scaling expects.
- *  - The periodicity gate of eq (37) is 0.4 and covers every column and band;
- *    see mbe_analysis_column_threshold() and mbe_analysis_band_voicing().
- *  - Background noise is tracked, and at low pitches a 500 Hz column that
- *    holds little more than it is not voiced; see "Background noise" below.
- *    The standard's analysis has no such step.
+ *  - The periodicity gate of eq (37) covers every column and band and depends
+ *    on the frame before: 0.4 to start voicing, below 68 Hz only after a
+ *    periodic frame, and 0.6 to go on; see periodicity_gate().
+ *  - Background noise is tracked, and a 500 Hz column that holds little more
+ *    than it is voiced only where it fits better than noise would; see
+ *    "Background noise" below. The standard's analysis has no such step.
  */
 #include "mbe_speech_analysis.h"
 
@@ -63,7 +64,10 @@
 #define REFINE_CANDIDATES  10
 #define XI_MAX_FLOOR       20000.0f
 #define PERIODIC_ERROR_MAX 0.5f /* periodic enough to trust the pitch track */
-#define VOICING_ERROR_MAX  0.4f /* see mbe_analysis_column_threshold() */
+#define VOICING_ERROR_MAX  0.4f /* starts voicing; see periodicity_gate() */
+#define VOICING_ERROR_STAY 0.6f /* keeps it going */
+#define VOICING_LOW_F0     (68.0f / 8000.0f)
+#define VOICING_SAME_PITCH 0.1f /* change of the period, as a share of it */
 #define SAMPLE_CENTRE      (MBE_ANALYSIS_HISTORY - 1)
 
 /* Modified Bessel function of the first kind, order 0 (power series). */
@@ -722,10 +726,11 @@ energy_factor(const struct mbe_analysis_tables* t, struct mbe_analysis_state* s,
 /*
  * At the lowest pitches a harmonic band spans about two bins, and the voicing
  * test passes noise as voiced (#149: 60 Hz mains hum read as a voice at
- * 65 Hz, every band voiced). The analysis therefore estimates the background
- * noise per bin, and the voicing decisions treat a 500 Hz column at such a
- * pitch as unvoiced when it holds little more than that estimate
- * (mbe_analysis_noise_dominated()). The magnitudes are not changed. DVSI's
+ * 65 Hz, every band voiced). Up to about 170 Hz it still passes a part of it
+ * (#277: the noise over a low voice voiced with it). The analysis therefore
+ * estimates the background noise per bin, and the voicing decisions limit the
+ * fit error of a band that holds little more than that estimate
+ * (mbe_analysis_noise_limit()). The magnitudes are not changed. DVSI's
  * AMBE-3000 encoders suppress background noise by default
  * (docs/dvsi-parity.md, "Encoder voicing over background noise"); this only
  * borrows an estimate of it to keep it from being voiced.
@@ -734,8 +739,8 @@ energy_factor(const struct mbe_analysis_tables* t, struct mbe_analysis_state* s,
  * noise-like frames, doubled (after minimum statistics, R. Martin, IEEE Trans.
  * Speech Audio Process. 9(5), 2001), and at most their mean. A frame is
  * noise-like when it does not repeat in the voice band (E at the tracked pitch,
- * on the input high-passed at 100 Hz, above the periodicity gate; mains hum
- * without its fundamental repeats at no pitch the search sends), its total
+ * on the input high-passed at 100 Hz, above the 0.4 that starts voicing; mains
+ * hum without its fundamental repeats at no pitch the search sends), its total
  * power is within 6 dB of the previous frame's, which keeps most of a speech
  * onset out, and it is quiet (under -30 dBFS) or 15 dB under the loudest
  * sound tracked so far. A quiet voice whose harmonics are weak beside its
@@ -944,6 +949,12 @@ mbe_analysis_frame(const struct mbe_analysis_tables* tables, struct mbe_analysis
     noise_track(tables, state, &sp, band_error > VOICING_ERROR_MAX);
     noise_bands(state, result);
     result->energy_factor = energy_factor(tables, state, &sp);
+    /* Below 68 Hz, where it counts, this is 0 in the first frame after a reset:
+     * the look-back values of 5.1.3 are E 0 at 80 Hz. */
+    result->after_periodic = state->error_prev[0] <= VOICING_ERROR_MAX
+                             && fabsf(state->pitch_prev[0] - initial_pitch) <= VOICING_SAME_PITCH * initial_pitch;
+    result->after_voiced = state->voiced_prev;
+    state->voiced_prev = 0; /* until mbe_analysis_commit_voiced() */
 
     state->pitch_prev[1] = state->pitch_prev[0];
     state->pitch_prev[0] = initial_pitch;
@@ -981,17 +992,38 @@ voicing_threshold(int prev_voiced, int k, float w0, float factor) {
     return base * (1.0f - (0.3096f * (float)(k - 1) * w0)) * factor;
 }
 
+/*
+ * Whether the frame is periodic enough to voice any band of it. The standard
+ * unvoices bands above the first when E(P_I) > 0.5, whatever came before. Here
+ * the whole frame is unvoiced:
+ *
+ * - above 0.4 when the frame before had no voiced band, or was a tone. Noise
+ *   passes the standard's 0.5, and DVSI seldom starts voicing there.
+ * - above 0.6 when it had one: DVSI goes on in most such frames, and a gate at
+ *   0.4 lost them.
+ * - below 68 Hz, near the lowest pitch the encoders send, also when the frame
+ *   before was not periodic at about this pitch, unless it was voiced. The
+ *   analysis window holds few periods there, so noise that passes 0.4 at all
+ *   does so mostly at these pitches, and seldom in two frames running. (E(P)
+ *   alone says little of the frame before: the DC filter's decay in digital
+ *   silence has 0.2 at the highest pitch.)
+ *
+ * docs/dvsi-parity.md, "Encoder voicing over background noise", has the counts.
+ */
+static int
+periodicity_gate(const struct mbe_analysis_result* result) {
+    if (result->after_voiced) {
+        return result->pitch_error <= VOICING_ERROR_STAY;
+    }
+    return result->pitch_error <= VOICING_ERROR_MAX && (result->after_periodic || result->f0 >= VOICING_LOW_F0);
+}
+
 float
 mbe_analysis_column_threshold(const struct mbe_analysis_state* state, const struct mbe_analysis_result* result,
                               int column) {
     /* eq (37) at omega0 = 0.1309, where three harmonics span one 500 Hz
-     * column (US 8,595,002). The standard unvoices bands above the first when
-     * E(P_I) > 0.5. Here a frame with E(P_I) > 0.4 is unvoiced in every
-     * column: on DVSI's D-STAR test vectors this raises agreement with DVSI's
-     * voicing on clean speech (0.83 to 0.85 in the lowest 1 kHz band) and
-     * brings voicing in noisy speech down to DVSI's, where the standard's
-     * gate voiced 0.1-0.15 more of each band. */
-    if (result->pitch_error > VOICING_ERROR_MAX) {
+     * column (US 8,595,002). */
+    if (!periodicity_gate(result)) {
         return 0.0f;
     }
     return voicing_threshold(state->columns_prev[column - 1], column, 0.1309f, result->energy_factor);
@@ -1009,6 +1041,7 @@ mbe_analysis_band_voicing(const struct mbe_analysis_result* result, int L, const
                           unsigned char bands[MBE_ANALYSIS_BANDS]) {
     float error[MBE_ANALYSIS_BANDS + 1] = {0};
     float energy[MBE_ANALYSIS_BANDS + 1] = {0};
+    float noise[MBE_ANALYSIS_BANDS + 1] = {0};
     float column_energy[MBE_ANALYSIS_COLUMNS] = {0};
     float column_noise[MBE_ANALYSIS_COLUMNS] = {0};
     float column_noise_error[MBE_ANALYSIS_COLUMNS] = {0};
@@ -1023,25 +1056,30 @@ mbe_analysis_band_voicing(const struct mbe_analysis_result* result, int L, const
         int k = mbe_analysis_band_of(l);
         energy[k] += result->fit_energy[l];
         error[k] += result->fit_error[l] * result->fit_energy[l];
+        noise[k] += result->noise_energy[l];
         int column = analysis_column(result, l);
         column_energy[column] += result->fit_energy[l];
         column_noise[column] += result->noise_energy[l];
         column_noise_error[column] += result->noise_fit_error[l] * result->fit_energy[l];
     }
     const float w0 = 2.0f * (float)M_PI * result->f0;
+    const int open = periodicity_gate(result);
     for (int k = 1; k <= MBE_ANALYSIS_BANDS; k++) {
         float theta = 0.0f;
-        /* The gate of mbe_analysis_column_threshold(); see the header. */
-        if (k <= K && result->pitch_error <= VOICING_ERROR_MAX) {
+        if (k <= K && open) {
             theta = voicing_threshold(prev[k - 1], k, w0, result->energy_factor);
         }
-        /* A band in a column of mostly noise is unvoiced: the column of its
-         * middle harmonic (band K runs from harmonic 3K - 2 to L). */
+        /* The noise in the column of the band's middle harmonic (band K runs
+         * from harmonic 3K - 2 to L) limits the threshold. Bands do not line
+         * up with columns: one that itself stands over the noise is only
+         * held back where noise would fit (a limit of 0). */
         const int first = (3 * k) - 2;
         const int last = (k < K) ? 3 * k : L;
-        int column = analysis_column(result, (first + last) / 2);
-        if (mbe_analysis_noise_dominated(column_energy[column], column_noise[column], column_noise_error[column])) {
-            theta = 0.0f;
+        const int column = analysis_column(result, (first + last) / 2);
+        const float limit =
+            mbe_analysis_noise_limit(column_energy[column], column_noise[column], column_noise_error[column]);
+        if (limit <= 0.0f || energy[k] < MBE_ANALYSIS_NOISE_MARGIN * noise[k]) {
+            theta = fminf(theta, limit);
         }
         /* eqs (35)-(36); an empty band is unvoiced. */
         bands[k - 1] = (unsigned char)(energy[k] > 0.0f && error[k] < theta * energy[k]);
@@ -1050,8 +1088,19 @@ mbe_analysis_band_voicing(const struct mbe_analysis_result* result, int L, const
 }
 
 void
+mbe_analysis_commit_voiced(struct mbe_analysis_state* state, const unsigned char* bands, int count) {
+    state->voiced_prev = 0;
+    for (int k = 0; k < count; k++) {
+        if (bands[k]) {
+            state->voiced_prev = 1;
+        }
+    }
+}
+
+void
 mbe_analysis_commit(struct mbe_analysis_state* state, const unsigned char columns[MBE_ANALYSIS_COLUMNS]) {
     if (columns != NULL) {
         memcpy(state->columns_prev, columns, sizeof(state->columns_prev));
+        mbe_analysis_commit_voiced(state, columns, MBE_ANALYSIS_COLUMNS);
     }
 }

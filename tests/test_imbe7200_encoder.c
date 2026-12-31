@@ -650,6 +650,48 @@ test_tone_trailing(void* enc) {
     return fails != 0;
 }
 
+/*
+ * The trailing frame is a tone's, though it is sent when the tone is over: it ends a voice as the tone frames do. A
+ * vowel, a dial tone (350 and 440 Hz) from inside the vowel's last frame, and then a vowel with a 650 Hz tone between
+ * its harmonics, E(P) 0.5, which goes on with a voice and does not start one: none of it is voiced after the trailing
+ * frame.
+ */
+static int
+test_voice_after_trailing(void* enc) {
+    enum { FRAMES = 44, TONE_FROM = 1510, TONE_TO = 3860 };
+
+    static float pcm[FRAMES * 160];
+    static struct tone_run r;
+    static const double dial[2] = {350.0, 440.0}, between[1] = {650.0};
+    int b0 = 0, b1 = 0;
+    (void)mbe_imbe4400_tone_row_of_id(160, &b0, &b1, NULL, NULL, NULL);
+    struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = 100.0, .level = 0.05};
+    for (int f = 0; f < FRAMES; f++) {
+        enc_fixture_frame(&fx, f, pcm + (size_t)160 * (size_t)f);
+    }
+    for (int n = TONE_FROM; n < TONE_TO; n++) {
+        pcm[n] = 0.0f;
+    }
+    add_tone(pcm, TONE_FROM, TONE_TO, dial, 2, 0.1 * 32768.0);
+    add_tone(pcm, TONE_TO, FRAMES * 160, between, 1, 0.0629 * 32768.0);
+    if (tone_run(enc, pcm, FRAMES, &r) != 0) {
+        return 1;
+    }
+    int last = -1, voiced_before = 0, voiced_after = 0;
+    for (int f = 0; f < FRAMES; f++) {
+        last = (r.b0[f] == b0 && r.bands[f] == b1) ? f : last;
+    }
+    const int trailing = last > 0 && r.mean[last] < -2.7; /* the gain table's floor, as in test_tone_trailing() */
+    for (int f = 0; f < FRAMES; f++) {
+        voiced_before += f < TONE_FROM / 160 && r.bands[f] != 0;
+        voiced_after += f > last && r.bands[f] != 0;
+    }
+    printf("IMBE voice after a trailing frame: frame %d is %s, %d vowel frames voiced before the tone, %d of %d half "
+           "periodic frames after it\n",
+           last, trailing ? "the trailing one" : "no trailing frame", voiced_before, voiced_after, FRAMES - 1 - last);
+    return !trailing || last < TONE_TO / 160 || last > FRAMES - 12 || voiced_before < 8 || voiced_after != 0;
+}
+
 /* One pass of test_tone_inside_speech(): the stream's bits into out, with a rejected call before each frame whose
  * inject[] entry is set (1..6 the bad-history test's classes, 7 a history whose model overflows, log2 magnitudes
  * +1000 over the lower half and -1000 over the rest, which passes the history's own check and fails the returned
@@ -1076,6 +1118,7 @@ main(void) {
     fails += test_progress_over_the_knee_on_own_histories(enc);
     fails += test_tone_kinds(enc);
     fails += test_tone_trailing(enc);
+    fails += test_voice_after_trailing(enc);
     fails += test_tone_without_row(enc);
     fails += test_tone_nearest_trial(enc);
     fails += test_tone_overflowing_history(enc);

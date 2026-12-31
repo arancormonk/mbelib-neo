@@ -1552,6 +1552,472 @@ enc_test_unvoiced_code(const struct enc_codec* c, void* enc, const struct enc_un
            + enc_test_unvoiced_rollback(c, enc, u) + enc_test_unvoiced_band(c, enc, u);
 }
 
+/* The voiced harmonics of a voice frame's model whose frequency lies in [low, high) Hz, and their count. */
+static inline void
+enc_count_voiced(const mbe_parms* mp, double low, double high, int* voiced, int* count) {
+    for (int l = 1; l <= mp->L && l <= 56; l++) {
+        const double hz = l * enc_f0_hz(mp);
+        if (hz >= low && hz < high) {
+            *voiced += mp->Vl[l] != 0;
+            (*count)++;
+        }
+    }
+}
+
+/* Harmonics voiced and harmonics by 500 Hz column, summed over frames. */
+struct enc_columns {
+    int voiced[8];
+    int count[8];
+};
+
+static inline void
+enc_count_columns(const mbe_parms* mp, struct enc_columns* columns) {
+    for (int k = 0; k < 8; k++) {
+        enc_count_voiced(mp, 500.0 * k, 500.0 * (k + 1), &columns->voiced[k], &columns->count[k]);
+    }
+}
+
+/* The smallest share voiced of a column that has harmonics. */
+static inline double
+enc_least_voiced(const struct enc_columns* columns) {
+    double least = 1.0;
+    for (int k = 0; k < 8; k++) {
+        if (columns->count[k] > 0) {
+            least = running_min(least, (double)columns->voiced[k] / columns->count[k]);
+        }
+    }
+    return least;
+}
+
+/* A voice in phrases of 40 frames, each after a pause of 25, over steady white noise: harmonics of f0 up to `top` Hz
+ * falling by e every 1500 Hz, at an RMS of 0.05, and noise snr_db under it. */
+struct enc_phrases {
+    double f0, top, snr_db;
+    double phase[64];
+};
+
+enum { ENC_PHRASE_PAUSE = 25, ENC_PHRASE_FRAMES = 65 };
+
+static inline void
+enc_phrase_frame(struct enc_phrases* s, int frame, float pcm[160]) {
+    double power = 0.0;
+    const int harmonics = (int)(s->top / s->f0);
+    for (int h = 1; h <= harmonics; h++) {
+        power += 0.5 * exp(-2.0 * h * s->f0 / 1500.0);
+    }
+    const double gain = (frame % ENC_PHRASE_FRAMES >= ENC_PHRASE_PAUSE) ? 0.05 / sqrt(power) : 0.0;
+    const double noise = 0.05 * pow(10.0, -s->snr_db / 20.0);
+    for (int i = 0; i < 160; i++) {
+        double v = 0.0;
+        for (int h = 1; h <= harmonics; h++) {
+            s->phase[h] += 2.0 * M_PI * h * s->f0 / 8000.0;
+            v += exp(-h * s->f0 / 1500.0) * sin(s->phase[h] + (0.7 * h * h));
+        }
+        pcm[i] = (float)((gain * v) + (noise * enc_gauss()));
+    }
+}
+
+/*
+ * A low voice whose harmonics end below 2 kHz, over white noise 20 and 30 dB under it (#277): at pitches where noise
+ * passes the voicing test, the noise above the voice is not voiced with it. Judged by the decoder's model from five
+ * frames into each phrase on, once the noise has been learned: over the eight voices at most one harmonic in ten above
+ * 2.5 kHz is voiced (35 to 46% were, by codec) and at most one in five in any, and at least 19 in 20 below 1.5 kHz. A
+ * voice that reaches 3.8 kHz, 25 dB over the noise, keeps at least 19 in 20 in every 500 Hz column.
+ */
+static inline int
+enc_test_voice_over_noise(const struct enc_codec* c, void* enc) {
+    const double f0s[] = {95.0, 110.0, 125.0, 150.0};
+
+    const struct {
+        double top, snr_db;
+    } voices[] = {{1950.0, 20.0}, {1950.0, 30.0}, {3800.0, 25.0}};
+
+    int fails = 0, voices_over_noise = 0;
+    double sum = 0.0, most = 0.0, least = 1.0;
+    for (size_t k = 0; k < sizeof(f0s) / sizeof(f0s[0]); k++) {
+        for (size_t v = 0; v < sizeof(voices) / sizeof(voices[0]); v++) {
+            struct enc_phrases s = {.f0 = f0s[k], .top = voices[v].top, .snr_db = voices[v].snr_db};
+            const int full = voices[v].top > 2500.0;
+            mbe_parms cur, prev, enhanced;
+            int high[2] = {0, 0}, low[2] = {0, 0};
+            struct enc_columns columns = {{0}, {0}};
+            enc_rng = 0x277u + (uint32_t)(16 * k + v);
+            c->reset(enc);
+            mbe_initMbeParms(&cur, &prev, &enhanced);
+            for (int f = 0; f < 5 * ENC_PHRASE_FRAMES; f++) {
+                float pcm[160];
+                char bits[88];
+                enc_phrase_frame(&s, f, pcm);
+                if (c->encode(enc, pcm, bits, &cur, &prev) != 0) {
+                    return 1;
+                }
+                if (f >= ENC_PHRASE_FRAMES && f % ENC_PHRASE_FRAMES >= ENC_PHRASE_PAUSE + 5) {
+                    enc_count_voiced(&cur, 2500.0, 4000.0, &high[0], &high[1]);
+                    enc_count_voiced(&cur, 0.0, 1500.0, &low[0], &low[1]);
+                    enc_count_columns(&cur, &columns);
+                }
+                mbe_moveMbeParms(&cur, &prev);
+            }
+            const double above = (double)high[0] / high[1];
+            const double below = full ? enc_least_voiced(&columns) : (double)low[0] / low[1];
+            const int bad = below < 0.95 || (!full && above > 0.2);
+            if (bad) {
+                printf("%s: a %.0f Hz voice up to %.0f Hz, %.0f dB over noise: %.3f voiced above 2.5 kHz, %.3f %s\n",
+                       c->name, s.f0, s.top, s.snr_db, above, below, full ? "in a 500 Hz column" : "below 1.5 kHz");
+            }
+            fails += bad;
+            least = running_min(least, below);
+            if (!full) {
+                most = running_max(most, above);
+                sum += above;
+                voices_over_noise++;
+            }
+        }
+    }
+    const double mean = sum / voices_over_noise;
+    printf("%s: the noise over a low voice %.1f%% voiced on average, at most %.1f%%, the voice at least %.1f%%\n",
+           c->name, 100.0 * mean, 100.0 * most, 100.0 * least);
+    return fails != 0 || mean > 0.1;
+}
+
+/*
+ * The other side of the noise limit: what holds no more than the noise but fits is voiced. White noise is learned for
+ * 60 frames and stops where a voice of even harmonics as loud as it begins. The estimate, which lies 3 dB under the
+ * noise, stands for another second, so every 500 Hz column of the voice holds twice it: under the margin of 4, where
+ * the limit applies. The clean voice fits, and from its third frame on at least 19 in 20 harmonics of every column are
+ * voiced; a rule that unvoiced such columns outright would leave none.
+ */
+static inline int
+enc_test_voice_at_noise_level(const struct enc_codec* c, void* enc) {
+    const double f0s[] = {130.0, 200.0, 280.0};
+    const double noise = 0.02;
+
+    double least = 1.0;
+    for (size_t k = 0; k < sizeof(f0s) / sizeof(f0s[0]); k++) {
+        const double f0 = f0s[k];
+        const double amplitude = noise * sqrt(2.0 * f0 / 4000.0);
+        double phase[64] = {0};
+        mbe_parms cur, prev, enhanced;
+        struct enc_columns columns = {{0}, {0}};
+        enc_rng = 0x5eedu + (uint32_t)k;
+        c->reset(enc);
+        mbe_initMbeParms(&cur, &prev, &enhanced);
+        for (int f = 0; f < 90; f++) {
+            float pcm[160];
+            char bits[88];
+            for (int i = 0; i < 160; i++) {
+                double v = 0.0;
+                for (int h = 1; f >= 60 && h * f0 < 3900.0; h++) {
+                    phase[h] += 2.0 * M_PI * h * f0 / 8000.0;
+                    v += amplitude * sin(phase[h] + (0.7 * h * h));
+                }
+                pcm[i] = (float)((f < 60) ? noise * enc_gauss() : v);
+            }
+            if (c->encode(enc, pcm, bits, &cur, &prev) != 0) {
+                return 1;
+            }
+            if (f >= 62) {
+                enc_count_columns(&cur, &columns);
+            }
+            mbe_moveMbeParms(&cur, &prev);
+        }
+        least = running_min(least, enc_least_voiced(&columns));
+    }
+    printf("%s: a clean voice at the level of the noise before it at least %.1f%% voiced\n", c->name, 100.0 * least);
+    return least < 0.95;
+}
+
+/*
+ * The voicing of a voice over noise does not depend on its level up to the largest input the encoders take: at 1, 2^10
+ * and 2^20 times the same signal every frame is voiced alike. The noise limit compares energies, whose products would
+ * leave the float range at the highest level. (Four louder frames first, 24 dB over the noise: at any level the noise
+ * after them then counts as background, which at the highest two it does not by its level alone.)
+ */
+static inline int
+enc_test_loud_voicing(const struct enc_codec* c, void* enc) {
+    enum { FRAMES = 2 * ENC_PHRASE_FRAMES, SCALES = 3 };
+
+    static const float scales[SCALES] = {1.0f, 1024.0f, 1048576.0f};
+    static unsigned char voicing[SCALES][FRAMES][57];
+    int differ[SCALES] = {0, 0, 0}, voiced = 0;
+    memset(voicing, 0, sizeof(voicing));
+    for (int k = 0; k < SCALES; k++) {
+        struct enc_phrases s = {.f0 = 110.0, .top = 1950.0, .snr_db = 20.0};
+        mbe_parms cur, prev, enhanced;
+        enc_rng = 0x10adu;
+        c->reset(enc);
+        mbe_initMbeParms(&cur, &prev, &enhanced);
+        for (int f = 0; f < FRAMES; f++) {
+            float pcm[160];
+            char bits[88];
+            enc_phrase_frame(&s, f, pcm);
+            for (int i = 0; i < 160; i++) {
+                pcm[i] *= ((f < 4) ? 16.0f : 1.0f) * scales[k];
+            }
+            if (c->encode(enc, pcm, bits, &cur, &prev) != 0) {
+                printf("%s: frame %d of a voice at %.0f times full scale was not coded\n", c->name, f, scales[k]);
+                return 1;
+            }
+            voicing[k][f][0] = (unsigned char)cur.L;
+            for (int l = 1; l <= cur.L && l <= 56; l++) {
+                voicing[k][f][l] = cur.Vl[l] != 0;
+            }
+            voiced += k == 0 && !enc_no_voiced_band(&cur);
+            differ[k] += memcmp(voicing[0][f], voicing[k][f], sizeof(voicing[0][f])) != 0;
+            mbe_moveMbeParms(&cur, &prev);
+        }
+    }
+    printf("%s: of %d frames, %d voiced, %d and %d are voiced otherwise at 2^10 and 2^20 times the level\n", c->name,
+           FRAMES, voiced, differ[1], differ[2]);
+    return differ[1] != 0 || differ[2] != 0 || voiced < 70;
+}
+
+enum { ENC_VOICED = 95 }; /* percent of the harmonics from which on a frame is voiced throughout */
+
+/* Encode `frames` frames of pcm from a reset; voiced[f] is the percentage of frame f's harmonics that are voiced, 0
+ * only where none is, or -1 for a tone frame, told by the bits where the codec has tone frames (P25 sends its tones as
+ * voice frames). */
+static inline int
+enc_voiced_shares(const struct enc_codec* c, void* enc, float (*pcm)[160], int frames, int voiced[]) {
+    mbe_parms cur, prev, enhanced;
+    c->reset(enc);
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    for (int f = 0; f < frames; f++) {
+        char bits[88];
+        const int kind = c->encode(enc, pcm[f], bits, &cur, &prev);
+        if (kind < 0) {
+            return 1;
+        }
+        const int tone = c->tone_id != NULL && c->tone_id(bits) >= 0;
+        int some = 0, count = 0;
+        enc_count_voiced(&cur, 0.0, 4000.0, &some, &count);
+        voiced[f] = tone ? -1 : ((count > 0) ? (100 * some) / count : 0);
+        mbe_moveMbeParms(&cur, &prev);
+    }
+    return 0;
+}
+
+/*
+ * A frame below 68 Hz starts a voice only after a frame that was periodic at about its pitch. A click repeats at no
+ * pitch, but fits the longest period in the one frame it falls in, and was sent with every band voiced: it is not
+ * voiced now, in the first frame after a reset (which has no frame before it) nor later. Nor are clicks voiced that
+ * follow digital silence, in which the DC filter's decay is all the window holds and passes for periodic at the highest
+ * pitch: after a single small sample, and after a 150 Hz vowel. A 66 Hz vowel goes out one frame later, a 100 Hz one in
+ * its first periodic frame, the second, as before; both are voiced in all their harmonics from there to their end, and
+ * in none after it.
+ */
+static inline int
+enc_test_low_start(const struct enc_codec* c, void* enc) {
+    enum { FRAMES = 16, LENGTH = 10 };
+
+    static float pcm[FRAMES][160];
+    int voiced[FRAMES];
+    int fails = 0;
+    for (int at = 0; at <= 4; at += 2) {
+        memset(pcm, 0, sizeof(pcm));
+        pcm[at][20] = 0.6f;
+        if (enc_voiced_shares(c, enc, pcm, FRAMES, voiced) != 0) {
+            return 1;
+        }
+        for (int f = 0; f < FRAMES; f++) {
+            if (voiced[f] != 0) {
+                printf("%s: a click in frame %d voices %d%% of frame %d\n", c->name, at, voiced[f], f);
+                fails++;
+            }
+        }
+        for (int low = 0; low <= 1; low++) {
+            struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = low ? 66.0 : 100.0, .level = 0.05};
+            memset(pcm, 0, sizeof(pcm));
+            for (int f = at; f < at + LENGTH; f++) {
+                enc_fixture_frame(&fx, f, pcm[f]);
+            }
+            if (enc_voiced_shares(c, enc, pcm, FRAMES, voiced) != 0) {
+                return 1;
+            }
+            for (int f = 0; f < FRAMES; f++) {
+                /* the frame after the last holds the vowel's end */
+                const int vowel = f > at && f < at + LENGTH;
+                if (f != at + LENGTH && (vowel ? voiced[f] < ENC_VOICED : voiced[f] != 0)) {
+                    printf("%s: a %.0f Hz vowel from frame %d is %d%% voiced in frame %d\n", c->name, fx.f0, at,
+                           voiced[f], f);
+                    fails++;
+                }
+            }
+        }
+    }
+    for (int vowel = 0; vowel <= 1; vowel++) {
+        enum { CLICK = 8 }; /* and one 169 samples later, in the next frame */
+
+        struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = 150.0, .level = 0.05};
+        memset(pcm, 0, sizeof(pcm));
+        for (int f = 0; vowel && f < 4; f++) {
+            enc_fixture_frame(&fx, f, pcm[f]);
+        }
+        pcm[4][80] = vowel ? 0.0f : 0.0005f;
+        pcm[CLICK][20] = 0.6f;
+        pcm[CLICK + 1][29] = 0.6f;
+        if (enc_voiced_shares(c, enc, pcm, FRAMES, voiced) != 0) {
+            return 1;
+        }
+        for (int f = CLICK - 2; f < FRAMES; f++) {
+            if (voiced[f] != 0) {
+                printf("%s: clicks after %s and digital silence voice %d%% of frame %d\n", c->name,
+                       vowel ? "a vowel" : "a small sample", voiced[f], f);
+                fails++;
+            }
+        }
+    }
+    if (fails == 0) {
+        printf("%s: clicks are not voiced, a 66 Hz vowel from its second frame on\n", c->name);
+    }
+    return fails != 0;
+}
+
+/*
+ * A frame refused after its analysis (a prediction history from which the model would overflow) leaves the voicing of
+ * the frames after it as if it had never been offered: noise offered so before each frame of a 66 Hz vowel, whose start
+ * needs a periodic frame before it, and before each half periodic frame (enc_test_going_on()) after a vowel, which goes
+ * on only directly after a voiced one.
+ */
+static inline int
+enc_test_voicing_rollback(const struct enc_codec* c, void* enc) {
+    enum { FRAMES = 16, FROM = 4 };
+
+    static float pcm[FRAMES][160];
+    static char bits[2][FRAMES][88];
+    for (int going_on = 0; going_on <= 1; going_on++) {
+        struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = going_on ? 100.0 : 66.0, .level = 0.05};
+        memset(pcm, 0, sizeof(pcm));
+        for (int f = going_on ? 0 : FROM; f < FRAMES; f++) {
+            enc_fixture_frame(&fx, f, pcm[f]);
+            for (int i = 0; going_on && f >= FROM && i < 160; i++) {
+                pcm[f][i] += (float)(0.0629 * sin(2.0 * M_PI * 650.0 * ((f * 160) + i) / 8000.0));
+            }
+        }
+        for (int at = FROM; at < FRAMES; at++) {
+            for (int pass = 0; pass < 2; pass++) {
+                mbe_parms cur, prev, enhanced;
+                enc_rng = 0x66u;
+                c->reset(enc);
+                mbe_initMbeParms(&cur, &prev, &enhanced);
+                for (int f = 0; f < FRAMES; f++) {
+                    if (pass == 1 && f == at) {
+                        mbe_parms bad = prev;
+                        float noise[160];
+                        char unused[88];
+                        for (int i = 0; i < 160; i++) {
+                            noise[i] = (float)(0.1 * enc_gauss());
+                        }
+                        for (int l = 0; l <= 56; l++) {
+                            bad.log2Ml[l] = (2 * l <= bad.L) ? 1000.0f : -1000.0f;
+                        }
+                        if (c->encode(enc, noise, unused, &cur, &bad) != MBE_STATUS_INVALID_ARGUMENT) {
+                            printf("%s: the frame offered at %d was not refused\n", c->name, at);
+                            return 1;
+                        }
+                    }
+                    if (c->encode(enc, pcm[f], bits[pass][f], &cur, &prev) != 0) {
+                        return 1;
+                    }
+                    if (f > FROM && enc_no_voiced_band(&cur)) {
+                        printf("%s: frame %d of a voice from %d is not voiced (pass %d)\n", c->name, f, FROM, pass);
+                        return 1;
+                    }
+                    mbe_moveMbeParms(&cur, &prev);
+                }
+            }
+            for (int f = 0; f < FRAMES; f++) {
+                if (memcmp(bits[0][f], bits[1][f], (size_t)c->bits) != 0) {
+                    printf("%s: frame %d changed after a frame refused at %d\n", c->name, f, at);
+                    return 1;
+                }
+            }
+        }
+    }
+    printf("%s: refused frames leave a low vowel's start and a half periodic voice as they are\n", c->name);
+    return 0;
+}
+
+/* What comes before the mixture in enc_test_going_on(). */
+enum enc_lead { ENC_LEAD_NONE, ENC_LEAD_VOWEL, ENC_LEAD_SILENCE, ENC_LEAD_TONE };
+
+/*
+ * A 100 Hz vowel with a 650 Hz tone between its harmonics is periodic to the same degree in every frame, E(P) 0.50: too
+ * little to start voicing, enough to keep it going. It is voiced in all its harmonics after the vowel alone, and in
+ * none from a reset, after the vowel and silence, or after a tone. A tone between the vowel and it ends the voice as
+ * well, also where it starts and ends inside frames so that the vowel is voiced up to it and the tone fills the frame
+ * before the mixture.
+ */
+static inline int
+enc_test_going_on(const struct enc_codec* c, void* enc) {
+    enum { LEAD = 3840, FRAMES = 44, SETTLED = (LEAD / 160) + 3 };
+
+    const struct {
+        enum enc_lead lead;
+        int vowel_to;  /* the vowel before the mixture ends here (samples) */
+        int tone_from; /* and a tone runs from here */
+        int tone_to;
+        int goes_on;
+        const char* name;
+    } cases[] = {{ENC_LEAD_VOWEL, LEAD, 0, 0, 1, "a vowel"},
+                 {ENC_LEAD_NONE, 0, 0, 0, 0, "a reset"},
+                 {ENC_LEAD_SILENCE, 1600, 0, 0, 0, "a vowel and silence"},
+                 {ENC_LEAD_TONE, 1600, 1600, LEAD, 0, "a vowel and a tone"},
+                 {ENC_LEAD_TONE, 1510, 1510, LEAD + 20, 0, "a vowel and a tone inside frames"},
+                 {ENC_LEAD_TONE, 0, 1600, LEAD, 0, "a tone"}};
+
+    static float pcm[FRAMES][160];
+    int voiced[FRAMES];
+    int fails = 0;
+    for (size_t k = 0; k < sizeof(cases) / sizeof(cases[0]); k++) {
+        const int mixture_from =
+            (cases[k].lead == ENC_LEAD_NONE) ? 0 : ((cases[k].tone_to > LEAD) ? cases[k].tone_to : LEAD);
+        struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = 100.0, .level = 0.05};
+        for (int f = 0; f < FRAMES; f++) {
+            enc_fixture_frame(&fx, f, pcm[f]);
+            for (int i = 0; i < 160; i++) {
+                const int n = (f * 160) + i;
+                const double t = n / 8000.0;
+                double v = (n < cases[k].vowel_to || n >= mixture_from) ? (double)pcm[f][i] : 0.0;
+                v += (n >= mixture_from) ? 0.0629 * sin(2.0 * M_PI * 650.0 * t) : 0.0;
+                v += (n >= cases[k].tone_from && n < cases[k].tone_to) ? 0.1 * sin(2.0 * M_PI * 1000.0 * t) : 0.0;
+                pcm[f][i] = (float)v;
+            }
+        }
+        if (enc_voiced_shares(c, enc, pcm, FRAMES, voiced) != 0) {
+            return 1;
+        }
+        int frames = 0, tones = 0;
+        for (int f = 0; f < FRAMES; f++) {
+            tones += voiced[f] < 0;
+            frames += f >= SETTLED && voiced[f] >= (cases[k].goes_on ? ENC_VOICED : 1);
+        }
+        const int want = cases[k].goes_on ? FRAMES - SETTLED : 0;
+        if (frames != want || (c->tone_id != NULL && (cases[k].lead == ENC_LEAD_TONE) != (tones >= 10))) {
+            printf("%s: half periodic after %s: %d of %d frames voiced, %d tone frames before\n", c->name,
+                   cases[k].name, frames, FRAMES - SETTLED, tones);
+            fails++;
+        }
+    }
+    if (fails == 0) {
+        printf("%s: a half periodic frame goes on with a voice and does not start one\n", c->name);
+    }
+    return fails != 0;
+}
+
+/* The encoders' voicing over noise (#277): the noise limit, the start and the going on. */
+static inline int
+enc_test_noise_voicing(const struct enc_codec* c, void* enc) {
+    int fails = 0;
+    fails += enc_test_voice_over_noise(c, enc);
+    fails += enc_test_voice_at_noise_level(c, enc);
+    fails += enc_test_loud_voicing(c, enc);
+    fails += enc_test_low_start(c, enc);
+    fails += enc_test_voicing_rollback(c, enc);
+    fails += enc_test_going_on(c, enc);
+    return fails;
+}
+
 static inline int
 enc_run_common(const struct enc_codec* c, void* enc) {
     int fails = 0;
@@ -1572,7 +2038,7 @@ enc_run_common(const struct enc_codec* c, void* enc) {
     fails += enc_test_reachable_history(c, enc);
     fails += enc_test_quiet_input(c, enc);
     fails += enc_test_flush(c, enc);
-    return fails;
+    return fails + enc_test_noise_voicing(c, enc);
 }
 
 #endif /* MBELIB_TESTS_ENCODER_TEST_SUPPORT_H */

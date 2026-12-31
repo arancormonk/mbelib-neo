@@ -209,6 +209,27 @@ voiced_bands(const struct mbe_analysis_result* r, int* bands_out) {
     return voiced;
 }
 
+/* Finite, judged by the bit pattern read from memory, which fast-math keeps. */
+static int
+finite_float(const float* x) {
+    uint32_t bits;
+    memcpy(&bits, x, sizeof(bits));
+    return (bits & 0x7FFFFFFFu) <= 0x7F000000u;
+}
+
+/* The bands voiced after the bands `prev`, and their count K in *bands_out. */
+static int
+bands_voiced_after(const struct mbe_analysis_result* r, const unsigned char prev[MBE_ANALYSIS_BANDS],
+                   unsigned char bands[MBE_ANALYSIS_BANDS], int* bands_out) {
+    const int K = mbe_analysis_band_voicing(r, (int)(0.9254 * 0.5 / r->f0), prev, bands);
+    int voiced = 0;
+    for (int k = 0; k < K; k++) {
+        voiced += bands[k];
+    }
+    *bands_out = K;
+    return voiced;
+}
+
 static double
 noise_total(const struct mbe_analysis_state* state) {
     double total = 0.0;
@@ -432,12 +453,81 @@ test_noise_recovery(mbe_fft_plan* fft, mbe_acf_plan* acf) {
     }
 }
 
-/* Finite, judged by the bit pattern read from memory, which fast-math keeps. */
-static int
-finite_float(const float* x) {
-    uint32_t bits;
-    memcpy(&bits, x, sizeof(bits));
-    return (bits & 0x7FFFFFFFu) <= 0x7F000000u;
+/* The estimate limits a low voice only while it stands. A quiet vowel starts as
+ * louder noise stops: until the estimate is forgotten, 50 frames after the last
+ * noise-like one, a 95 Hz vowel keeps at least 4 in 10 of its bands (measured:
+ * half) and a 110 Hz one 9 in 10 (98%); from then on every band is voiced. */
+static void
+test_low_voice_after_noise(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    const struct {
+        double f0;
+        int least; /* tenths of the bands, while the estimate stands */
+    } voices[] = {{95.0, 4}, {110.0, 9}};
+
+    for (size_t k = 0; k < sizeof(voices) / sizeof(voices[0]); k++) {
+        struct mbe_analysis_state state;
+        struct mbe_analysis_result r;
+        struct harmonic_signal s = {.f0 = voices[k].f0, .amp = 400.0, .count = (int)(3420.0 / voices[k].f0)};
+        unsigned char prev[MBE_ANALYSIS_BANDS] = {0};
+        int standing[3] = {0, 0, 0}, after[3] = {0, 0, 0}; /* voiced bands, bands, frames */
+        mbe_analysis_reset(&state);
+        feed_noise(fft, acf, &state, 700.0, 100, &r);
+        for (int f = 0; f < 80; f++) {
+            float in[MBE_ANALYSIS_FRAME];
+            unsigned char bands[MBE_ANALYSIS_BANDS];
+            int count;
+            synthesize(&s, in);
+            analyse(fft, acf, &state, in, &r);
+            const int voiced = bands_voiced_after(&r, prev, bands, &count);
+            memcpy(prev, bands, sizeof(prev));
+            mbe_analysis_commit_voiced(&state, bands, MBE_ANALYSIS_BANDS);
+            if (f >= 3) { /* the onset has filled the analysis window */
+                int* sums = (noise_total(&state) > 0.0) ? standing : after;
+                sums[0] += voiced;
+                sums[1] += count;
+                sums[2]++;
+            }
+        }
+        assert(standing[2] >= 40 && standing[2] <= 50 && after[2] >= 27);
+        assert(standing[0] * 10 >= standing[1] * voices[k].least);
+        assert(after[0] == after[1]);
+    }
+}
+
+/* Noise alone is seldom voiced, coloured noise with most of its power at the
+ * lowest harmonics too: 1.2 to 2.4% of the frames have a voiced band over 24
+ * draws of the noise, and 4.6 to 6.2% where a frame below 68 Hz can start
+ * voicing by itself. */
+static void
+test_noise_seldom_voiced(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    enum { FRAMES = 4000 };
+
+    struct mbe_analysis_state state;
+    unsigned char prev[MBE_ANALYSIS_BANDS] = {0};
+    double lowpass = 0.0;
+    int voiced = 0;
+    rng = 0x277u;
+    mbe_analysis_reset(&state);
+    for (int f = 0; f < FRAMES; f++) {
+        float in[MBE_ANALYSIS_FRAME];
+        struct mbe_analysis_result r;
+        unsigned char bands[MBE_ANALYSIS_BANDS] = {0};
+        for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+            lowpass = (0.8 * lowpass) + (3500.0 * gauss()); /* about -15 dBFS, -6 dB/oct above 300 Hz */
+            in[i] = (float)lowpass;
+        }
+        analyse(fft, acf, &state, in, &r);
+        const int K = mbe_analysis_band_voicing(&r, (int)(0.9254 * 0.5 / r.f0), prev, bands);
+        int any = 0;
+        for (int k = 0; k < K; k++) {
+            any |= bands[k];
+        }
+        voiced += any;
+        memcpy(prev, bands, sizeof(prev));
+        mbe_analysis_commit_voiced(&state, bands, MBE_ANALYSIS_BANDS);
+    }
+    printf("coloured noise: %d of %d frames with a voiced band\n", voiced, FRAMES);
+    assert(voiced * 1000 < FRAMES * 35);
 }
 
 #define MEASURE_TONES 5
@@ -581,6 +671,7 @@ test_thresholds(void) {
     struct mbe_analysis_result r;
     mbe_analysis_reset(&state);
     memset(&r, 0, sizeof(r));
+    r.f0 = (float)(150.0 / 8000.0);
     r.pitch_error = 0.2f;
     r.energy_factor = 1.0f;
     assert(near(mbe_analysis_column_threshold(&state, &r, 1), 0.45, 1e-6));
@@ -593,6 +684,324 @@ test_thresholds(void) {
     r.pitch_error = 0.45f;
     for (int k = 1; k <= MBE_ANALYSIS_COLUMNS; k++) {
         assert(mbe_analysis_column_threshold(&state, &r, k) == 0.0f);
+    }
+}
+
+/* A frame at `hz` whose harmonics are all alike: the energy, the estimated
+ * noise, the fit error noise would leave and the fit error of each. */
+static void
+flat_result(struct mbe_analysis_result* r, double hz, float energy, float noise, float noise_error, float error) {
+    memset(r, 0, sizeof(*r));
+    r->f0 = (float)(hz / 8000.0);
+    r->pitch_error = 0.1f;
+    r->energy_factor = 1.0f;
+    r->harmonics = (int)(3999.0 / hz);
+    if (r->harmonics > MBE_ANALYSIS_HARMONICS) {
+        r->harmonics = MBE_ANALYSIS_HARMONICS;
+    }
+    for (int l = 1; l <= r->harmonics; l++) {
+        r->fit_energy[l] = energy;
+        r->noise_energy[l] = noise;
+        r->noise_fit_error[l] = noise_error;
+        r->fit_error[l] = error;
+    }
+}
+
+/*
+ * The periodicity gate, in the 500 Hz columns and in the three-harmonic bands
+ * alike: E(P) at most 0.4 to start voicing and at most 0.6 to go on, where the
+ * frame before was sent with a voiced band. Under 68 Hz a frame starts only
+ * after a frame that was periodic too, and going on asks nothing of that frame.
+ * A closed gate unvoices every band, an open one leaves each to its own
+ * threshold, whatever the decisions kept from an earlier frame say.
+ */
+static void
+test_periodicity_gate(void) {
+    const struct {
+        double hz;
+        float error;
+        int after_periodic;
+        int after_voiced;
+        int open;
+    } cases[] = {
+        {150.0, 0.399f, 0, 0, 1},
+        {150.0, 0.401f, 0, 0, 0},
+        {150.0, 0.401f, 1, 0, 0},
+        {150.0, 0.401f, 0, 1, 1},
+        {150.0, 0.599f, 0, 1, 1},
+        {150.0, 0.601f, 1, 1, 0},
+        {67.9, 0.200f, 0, 0, 0},
+        {67.9, 0.200f, 1, 0, 1},
+        {67.9, 0.399f, 1, 0, 1},
+        {67.9, 0.401f, 1, 0, 0},
+        {68.1, 0.200f, 0, 0, 1},
+        {62.5, 0.200f, 0, 0, 0},
+        {62.5, 0.599f, 0, 1, 1},
+        /* the limits themselves are inside */
+        {150.0, 0.4f, 0, 0, 1},
+        {150.0, 0.6f, 0, 1, 1},
+        {68.0, 0.200f, 0, 0, 1},
+    };
+
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        struct mbe_analysis_result r;
+        flat_result(&r, cases[c].hz, 1.0f, 0.0f, 0.5f, 0.01f);
+        r.pitch_error = cases[c].error;
+        r.after_periodic = cases[c].after_periodic;
+        r.after_voiced = cases[c].after_voiced;
+        for (int kept = 0; kept <= 1; kept++) {
+            struct mbe_analysis_state state;
+            mbe_analysis_reset(&state);
+            state.columns_prev[3] = (unsigned char)kept;
+            for (int k = 1; k <= MBE_ANALYSIS_COLUMNS; k++) {
+                const int open = mbe_analysis_column_threshold(&state, &r, k) > 0.0f;
+                assert(open == cases[c].open);
+                (void)open;
+            }
+            unsigned char prev[MBE_ANALYSIS_BANDS] = {0};
+            unsigned char bands[MBE_ANALYSIS_BANDS];
+            int count;
+            prev[3] = (unsigned char)kept;
+            const int voiced = bands_voiced_after(&r, prev, bands, &count);
+            assert(voiced == (cases[c].open ? count : 0));
+            (void)voiced;
+        }
+    }
+}
+
+/*
+ * Near the noise floor, where a 500 Hz column holds under 4 times the noise
+ * estimate, a band is voiced only if it fits better than noise would: its fit
+ * error under 0.4 of the one white noise is expected to leave, and never where
+ * that is under 0.3. Over the floor and without an estimate the threshold of eq
+ * (37) decides alone. At 125 Hz every band of an even spectrum lies in columns
+ * of the same measures. The decisions do not depend on the scale of the
+ * energies: a product of two of them would leave the float range at both ends.
+ */
+static void
+test_noise_floor(void) {
+    const struct {
+        float noise; /* per unit of energy: 0.25 is the margin of 4 */
+        float noise_error;
+        float error;
+        int voiced;
+    } cases[] = {
+        {0.0f, 0.5f, 0.25f, 1},   {0.24f, 0.5f, 0.25f, 1},  {0.26f, 0.5f, 0.25f, 0},  {0.26f, 0.5f, 0.21f, 0},
+        {0.26f, 0.5f, 0.19f, 1},  {0.26f, 0.31f, 0.13f, 0}, {0.26f, 0.31f, 0.12f, 1}, {0.26f, 0.29f, 0.01f, 0},
+        {0.24f, 0.29f, 0.01f, 1}, {4.0f, 0.5f, 0.25f, 0},   {4.0f, 0.5f, 0.19f, 1},
+    };
+
+    const float scales[] = {1.0f, 1e25f, 1e-25f};
+    const unsigned char prev[MBE_ANALYSIS_BANDS] = {0};
+    for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
+        for (size_t s = 0; s < sizeof(scales) / sizeof(scales[0]); s++) {
+            struct mbe_analysis_result r;
+            unsigned char bands[MBE_ANALYSIS_BANDS];
+            int count;
+            flat_result(&r, 125.0, scales[s], cases[c].noise * scales[s], cases[c].noise_error, cases[c].error);
+            const int voiced = bands_voiced_after(&r, prev, bands, &count);
+            assert(count == 10);
+            assert(voiced == (cases[c].voiced ? count : 0));
+            (void)voiced;
+        }
+    }
+
+    /* The limit itself: none over the margin (which is over it) and without an estimate, 0 where nothing or only what
+     * noise would fit is there, 0.4 of the noise's error otherwise. */
+    const struct {
+        float energy, noise, noise_error, limit;
+    } limits[] = {{4.0f, 1.0f, 2.0f, 1.0f},  {1.0f, 0.0f, 0.5f, 1.0f}, {0.0f, 1.0f, 0.0f, 0.0f},
+                  {0.0f, 0.0f, 0.0f, 1.0f},  {2.0f, 1.0f, 0.5f, 0.0f}, {2.0f, 1.0f, 1.0f, 0.2f},
+                  {2.0f, 1.0f, 0.7f, 0.14f}, {2.0f, 1.0f, 0.6f, 0.12f} /* at 0.3 itself noise does not fit */};
+
+    for (size_t c = 0; c < sizeof(limits) / sizeof(limits[0]); c++) {
+        const float limit = mbe_analysis_noise_limit(limits[c].energy, limits[c].noise, limits[c].noise_error);
+        assert(finite_float(&limit));
+        assert(near(limit, limits[c].limit, 1e-6));
+        (void)limit;
+    }
+    /* Digital silence under a live estimate holds nothing to voice. */
+    struct mbe_analysis_result r;
+    unsigned char bands[MBE_ANALYSIS_BANDS];
+    int count;
+    flat_result(&r, 125.0, 0.0f, 1.0f, 1.0f, 1.0f);
+    int voiced = bands_voiced_after(&r, prev, bands, &count);
+    assert(voiced == 0);
+    /* The limit only lowers a threshold: eq (37)'s at a quarter of its height is under it, and decides. */
+    flat_result(&r, 125.0, 1.0f, 0.26f, 0.5f, 0.19f);
+    r.energy_factor = 0.25f;
+    voiced = bands_voiced_after(&r, prev, bands, &count);
+    assert(voiced == 0);
+    /* A fit error of 0.4 of the noise's is not under the limit (one harmonic, so that the band's error is exact). */
+    for (int over = 0; over <= 1; over++) {
+        flat_result(&r, 125.0, 0.0f, 0.0f, 0.5f, over ? 0.2f : 0.199f);
+        r.fit_energy[5] = 1.0f;
+        r.noise_energy[5] = 0.26f;
+        voiced = bands_voiced_after(&r, prev, bands, &count);
+        assert(voiced == !over);
+    }
+    (void)voiced;
+}
+
+/*
+ * Three-harmonic bands do not line up with the 500 Hz columns, and a band is
+ * judged by the column of its middle harmonic. At 125 Hz band 3 is harmonics 7
+ * to 9 with only 7 below 1 kHz: a strong 7th harmonic lifts band 3 over the
+ * noise while its column (8 to 11) stays at the floor. Such a band is not near
+ * the floor and keeps the threshold of eq (37); band 2 lies in the column
+ * the 7th harmonic lifts. Where noise itself would fit (#149), the column
+ * decides alone, as before. Next, a 7th harmonic that brings band 3 to exactly 4
+ * times its noise, and its own column to 3.5 times: band 3 alone is over. Last,
+ * each band in turn at 95 Hz, where every one shares the column of its middle
+ * harmonic with another band, whose noise keeps the column at the floor.
+ */
+static void
+test_noise_floor_band_over_column(void) {
+    const unsigned char prev[MBE_ANALYSIS_BANDS] = {0};
+    for (int hum = 0; hum <= 1; hum++) {
+        struct mbe_analysis_result r;
+        unsigned char bands[MBE_ANALYSIS_BANDS];
+        int count;
+        flat_result(&r, 125.0, 1.0f, 0.26f, hum ? 0.29f : 0.5f, 0.25f);
+        r.fit_energy[7] = 100.0f;
+        bands_voiced_after(&r, prev, bands, &count);
+        assert(count == 10);
+        for (int k = 1; k <= count; k++) {
+            assert(bands[k - 1] == (k == 2 || (k == 3 && !hum)));
+        }
+    }
+    struct mbe_analysis_result r;
+    unsigned char bands[MBE_ANALYSIS_BANDS];
+    int count;
+    flat_result(&r, 125.0, 1.0f, 0.5f, 0.5f, 0.25f);
+    r.fit_energy[7] = 4.0f;
+    bands_voiced_after(&r, prev, bands, &count);
+    for (int k = 1; k <= count; k++) {
+        assert(bands[k - 1] == (k == 3));
+    }
+    for (int over = 1; over <= MBE_ANALYSIS_BANDS; over++) {
+        for (int hum = 0; hum <= 1; hum++) {
+            flat_result(&r, 95.0, 1.0f, 10.0f, hum ? 0.29f : 0.5f, 0.25f);
+            for (int l = 1; l <= r.harmonics; l++) {
+                if (mbe_analysis_band_of(l) == over) {
+                    r.noise_energy[l] = 0.2f;
+                }
+            }
+            bands_voiced_after(&r, prev, bands, &count);
+            assert(count == MBE_ANALYSIS_BANDS);
+            for (int k = 1; k <= count; k++) {
+                assert(bands[k - 1] == (k == over && !hum));
+            }
+        }
+    }
+}
+
+/*
+ * after_periodic tells whether the frame before passed the gate that starts
+ * voicing at about the same pitch, its period within 10% of this frame's. After
+ * a reset the look-back stands at 5.1.3's initial values, E 0 at 80 Hz, which is
+ * no pitch below 68 Hz.
+ */
+static void
+test_after_periodic(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    struct mbe_analysis_state state;
+    int seen[2] = {0, 0};
+    for (int start = 0; start < 2; start++) { /* a voice from the first frame on, or noise */
+        struct harmonic_signal s = {.f0 = 180.0, .amp = 4000.0, .count = 19};
+        double error = 0.0, period = 100.0; /* of the frame before */
+        mbe_analysis_reset(&state);
+        for (int f = 0; f < 60; f++) {
+            float in[MBE_ANALYSIS_FRAME];
+            struct mbe_analysis_result r;
+            synthesize(&s, in);
+            for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+                in[i] = (((f / 10) % 2) == start) ? in[i] : (float)(500.0 * gauss());
+            }
+            analyse(fft, acf, &state, in, &r);
+            const double change = fabs((period * r.f0) - 1.0);
+            if (fabs(error - 0.4) > 1e-3 && fabs(change - 0.1) > 0.02) { /* the periods here are the refined ones */
+                const int want = error < 0.4 && change < 0.1;
+                assert(r.after_periodic == want);
+                seen[want]++;
+            }
+            error = (double)r.pitch_error;
+            period = 1.0 / r.f0;
+        }
+    }
+    assert(seen[0] >= 40 && seen[1] >= 40);
+
+    /* The limits of both are inside: E 0.4 as stored, though not the next float up, and a period 12 samples from this
+     * frame's 120, though not one half a sample, the step of the pitch grid, further. */
+    const struct {
+        double error_ulps, period;
+        int after;
+    } edges[] = {{0.0, 120.0, 1}, {1.0, 120.0, 0}, {0.0, 108.0, 1}, {0.0, 107.5, 0}, {0.0, 132.0, 1}, {0.0, 132.5, 0}};
+
+    for (size_t e = 0; e < sizeof(edges) / sizeof(edges[0]); e++) {
+        struct harmonic_signal s = {.f0 = 8000.0 / 120.0, .amp = 4000.0, .count = 53};
+        struct mbe_analysis_result r;
+        mbe_analysis_reset(&state);
+        for (int f = 0; f < 6; f++) {
+            float in[MBE_ANALYSIS_FRAME];
+            synthesize(&s, in);
+            if (f == 5) {
+                state.error_prev[0] = (edges[e].error_ulps > 0.0) ? nextafterf(0.4f, 1.0f) : 0.4f;
+                state.pitch_prev[0] = (float)edges[e].period;
+                state.trusted = 0; /* the look-back would follow the period set here */
+            }
+            analyse(fft, acf, &state, in, &r);
+        }
+        assert(near(state.pitch_prev[0], 120.0, 0.0));
+        assert(r.after_periodic == edges[e].after);
+    }
+}
+
+/*
+ * after_voiced tells whether the frame before was sent as speech with a voiced
+ * band. An encoder commits the voicing of a speech frame after it is coded; a
+ * tone frame commits nothing, so a voice from before a tone does not go on
+ * after it, though the decisions kept for eq (37)'s hysteresis do. Any one band
+ * is enough, and any one of D-STAR's columns.
+ */
+static void
+test_after_voiced(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    enum { NOTHING, UNVOICED, VOICED_COLUMN, VOICED_BAND };
+
+    const int committed[] = {NOTHING, VOICED_COLUMN, NOTHING, NOTHING, VOICED_BAND, VOICED_BAND, UNVOICED, VOICED_BAND};
+    const unsigned char none[MBE_ANALYSIS_BANDS] = {0};
+    const unsigned char one[MBE_ANALYSIS_BANDS] = {0, 0, 0, 0, 0, 1};
+    struct mbe_analysis_state state;
+    int before = NOTHING; /* a reset has no frame before */
+    mbe_analysis_reset(&state);
+    for (size_t f = 0; f < sizeof(committed) / sizeof(committed[0]); f++) {
+        struct mbe_analysis_result r;
+        const float in[MBE_ANALYSIS_FRAME] = {0};
+        analyse(fft, acf, &state, in, &r);
+        assert((r.after_voiced != 0) == (before == VOICED_COLUMN || before == VOICED_BAND));
+        before = committed[f];
+        if (before == VOICED_COLUMN) {
+            mbe_analysis_commit(&state, one);
+        } else if (before != NOTHING) {
+            mbe_analysis_commit_voiced(&state, (before == VOICED_BAND) ? one : none, MBE_ANALYSIS_BANDS);
+        }
+    }
+    assert(state.columns_prev[5] == 1); /* kept over every frame since */
+
+    for (int k = 0; k < MBE_ANALYSIS_BANDS + MBE_ANALYSIS_COLUMNS; k++) {
+        unsigned char single[MBE_ANALYSIS_BANDS] = {0};
+        struct mbe_analysis_result r;
+        const float in[MBE_ANALYSIS_FRAME] = {0};
+        mbe_analysis_reset(&state);
+        analyse(fft, acf, &state, in, &r);
+        if (k < MBE_ANALYSIS_BANDS) {
+            single[k] = 1;
+            mbe_analysis_commit_voiced(&state, single, MBE_ANALYSIS_BANDS);
+        } else {
+            single[k - MBE_ANALYSIS_BANDS] = 1;
+            mbe_analysis_commit(&state, single);
+        }
+        analyse(fft, acf, &state, in, &r);
+        assert(r.after_voiced != 0);
     }
 }
 
@@ -715,8 +1124,15 @@ main(void) {
     test_noise_estimate(fft, acf);
     test_loud_low_voice(fft, acf);
     test_noise_recovery(fft, acf);
+    test_low_voice_after_noise(fft, acf);
+    test_noise_seldom_voiced(fft, acf);
     test_measure_at(fft, acf);
     test_thresholds();
+    test_periodicity_gate();
+    test_noise_floor();
+    test_noise_floor_band_over_column();
+    test_after_periodic(fft, acf);
+    test_after_voiced(fft, acf);
     test_reset_and_commit();
     mbe_acf_plan_free(acf);
     mbe_fft_plan_free(fft);

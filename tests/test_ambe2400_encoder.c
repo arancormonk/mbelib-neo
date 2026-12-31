@@ -377,6 +377,12 @@ b0_of(const char d[49]) {
     return b0;
 }
 
+/* The voicing row, a bit for each kilohertz from the lowest (8) to the highest (1). */
+static int
+b1_of(const char d[49]) {
+    return (d[38] << 3) | (d[39] << 2) | (d[40] << 1) | d[41];
+}
+
 static uint32_t rng = 0xC0FFEE;
 
 static uint32_t
@@ -1334,7 +1340,7 @@ run_fixture(mbe_ambe2400_encoder* enc, struct fixture* fx, int frames, int settl
             for (int i = 0; i < 6; i++) {
                 b0 |= (int)(unsigned char)d[i] << (6 - i);
             }
-            int b1 = (d[38] << 3) | (d[39] << 2) | (d[40] << 1) | d[41];
+            int b1 = b1_of(d);
             int want = ideal_b0(fixture_f0(fx, f));
             st->frames++;
             for (int l = 1; l <= cur.L; l++) {
@@ -1417,6 +1423,173 @@ test_mixed_bands(mbe_ambe2400_encoder* enc) {
     }
     printf("harmonics below 2 kHz, noise above: b1 = 0x0c in %d/%d frames\n", st.mixed_rows, st.frames);
     return st.mixed_rows * 10 < st.frames * 9;
+}
+
+/*
+ * A voice goes on by the bits that were sent. A quiet 100 Hz vowel under a 650 Hz tone and two strong tones near 2.6
+ * kHz fits in its lowest 500 Hz, but the tone outweighs that half of the first kilohertz, and no bit is set. Then the
+ * vowel and the tone alone grow to a half periodic voice, E(P) 0.50: it does not start there. Without the two strong
+ * tones the quiet part is sent voiced, and the same voice goes on from it.
+ */
+static int
+test_going_on_by_bits(mbe_ambe2400_encoder* enc) {
+    enum { FRAMES = 33, GROWS_AT = (20 * 160) + 130 };
+
+    int fails = 0;
+    for (int over = 0; over <= 1; over++) {
+        struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = 100.0, .level = 0.05};
+        mbe_parms cur, prev, enhanced;
+        int quiet = 0, grown = 0;
+        mbe_ambe2400EncoderReset(enc);
+        mbe_initMbeParms(&cur, &prev, &enhanced);
+        for (int f = 0; f < FRAMES; f++) {
+            float pcm[160];
+            char d[49];
+            enc_fixture_frame(&fx, f, pcm);
+            for (int i = 0; i < 160; i++) {
+                const int n = (f * 160) + i;
+                const double t = 2.0 * M_PI * n / 8000.0;
+                double v = pcm[i];
+                if (n >= GROWS_AT) {
+                    v += 0.0629 * sin(650.0 * t);
+                } else {
+                    v = (0.15 * v) + (0.007 * sin(650.0 * t));
+                    v += over ? (0.05 * sin(2650.0 * t)) + (0.03 * sin(2550.0 * t)) : 0.0;
+                }
+                pcm[i] = (float)v;
+            }
+            if (mbe_encodeAmbe2400Parms(enc, pcm, d, &cur, &prev) != 0) {
+                return 1;
+            }
+            quiet += f >= 2 && f < 20 && b1_of(d) != 0;
+            grown += f > 20 && b1_of(d) != 0;
+            mbe_moveMbeParms(&cur, &prev);
+        }
+        printf("a half periodic voice after a quiet one %s: %d of 18 quiet frames voiced, then %d of 12\n",
+               over ? "under strong tones" : "alone", quiet, grown);
+        fails += quiet != (over ? 0 : 18) || grown != (over ? 0 : 12);
+    }
+    return fails != 0;
+}
+
+/*
+ * The noise limit only lowers eq (37)'s threshold. Noise from 3 to 4 kHz stops where a 200 Hz voice begins that is as
+ * loud there and faint below. For such a voice eq (37) allows a fit error of 0.1, a third of what it does for most, and
+ * the limit alone would allow 0.25. With a tenth of the voice's high part between its harmonics the error there is 0.15
+ * and the last bit is not set; with none it is. The others always are.
+ */
+static int
+test_noise_limit_only_lowers(mbe_ambe2400_encoder* enc) {
+    enum { FRAMES = 90, VOICE_FROM = 60 };
+
+    static float noise[FRAMES * 160];
+    int fails = 0;
+    enc_rng = 0x5eedu;
+    enc_band_noise(noise, FRAMES * 160, 3000.0, 3950.0, 0.02);
+    for (int between = 0; between <= 1; between++) {
+        const double high = 0.02 * sqrt(2.0 / 5.0); /* five harmonics from 3 kHz on */
+        mbe_parms cur, prev, enhanced;
+        int last = 0, others = 0;
+        mbe_ambe2400EncoderReset(enc);
+        mbe_initMbeParms(&cur, &prev, &enhanced);
+        for (int f = 0; f < FRAMES; f++) {
+            float pcm[160];
+            char d[49];
+            for (int i = 0; i < 160; i++) {
+                const double t = 2.0 * M_PI * ((f * 160) + i) / 8000.0;
+                double v = 0.0;
+                for (int h = 1; h <= 19; h++) {
+                    v += ((h < 15) ? 0.007 : high) * sin((200.0 * h * t) + (0.7 * h * h));
+                    v += (between && h >= 15) ? sqrt(0.1) * high * sin((((200.0 * h) + 100.0) * t) + (0.4 * h * h))
+                                              : 0.0;
+                }
+                pcm[i] = (f < VOICE_FROM) ? noise[(f * 160) + i] : (float)v;
+            }
+            if (mbe_encodeAmbe2400Parms(enc, pcm, d, &cur, &prev) != 0) {
+                return 1;
+            }
+            last += f >= VOICE_FROM + 3 && (b1_of(d) & 1) != 0;
+            others += f >= VOICE_FROM + 3 && (b1_of(d) >> 1) == 7;
+            mbe_moveMbeParms(&cur, &prev);
+        }
+        printf("a voice at the level of the noise before it, %s between its harmonics: above 3 kHz %d of 27 frames "
+               "voiced, below %d\n",
+               between ? "a tenth" : "nothing", last, others);
+        fails += last != (between ? 0 : 27) || others != 27;
+    }
+    return fails != 0;
+}
+
+/* Frame f of a 100 Hz voice with four harmonics in each 500 Hz column, none on an edge, at 8 times `level` below 2 kHz
+ * and 3 times above. `column` holds only the power of harmonics at `level`, the share `between` of it half way between
+ * them, with alternating signs, so that no harmonic takes any of it up; the other column of its kilohertz is empty. */
+static void
+column_voice_frame(int f, int column, double level, double between, float pcm[160]) {
+    for (int i = 0; i < 160; i++) {
+        const double t = 2.0 * M_PI * ((f * 160) + i) / 8000.0;
+        double v = 0.0;
+        for (int h = 1; h < 40; h++) {
+            const int k = h / 5;
+            const double harmonic = sin((100.0 * h * t) + (0.7 * h * h));
+            if (h % 5 == 0 || (k != column && k / 2 == column / 2)) {
+                continue;
+            }
+            if (k == column) {
+                v += sqrt(1.0 - between) * harmonic;
+                v += sqrt(between) * ((h % 2) ? -1.0 : 1.0) * sin(((100.0 * h) + 50.0) * t);
+            } else {
+                v += ((k < 4) ? 8.0 : 3.0) * harmonic;
+            }
+        }
+        pcm[i] = (float)(level * v);
+    }
+}
+
+/*
+ * The noise limit holds in each 500 Hz column. White noise is learned, and a 100 Hz voice starts 10 to 18 dB over it
+ * but for one column, which is as loud as the noise was and a part of which lies between the harmonics. The fit error
+ * there, 0.20 to 0.27, passes eq (37), which allows 0.32 to 0.38, and not the limit of 0.13 to 0.16: the bit of that
+ * kilohertz is not set, as it is where silence came before. The other three always are.
+ */
+static int
+test_noise_limit_each_column(mbe_ambe2400_encoder* enc) {
+    enum { FRAMES = 84, VOICE_FROM = 60 };
+
+    static const double between[8] = {0.22, 0.22, 0.22, 0.22, 0.22, 0.22, 0.28, 0.35}; /* for errors about alike */
+    const double level = 0.01 * sqrt(2.0 / 8.0 / 4.0); /* four harmonics for an eighth of noise at 0.01 */
+    int fails = 0;
+    for (int column = 0; column < 8; column++) {
+        for (int noise = 0; noise <= 1; noise++) {
+            const int want = noise ? 15 & ~(8 >> (column / 2)) : 15;
+            mbe_parms cur, prev, enhanced;
+            int wrong = 0;
+            enc_rng = 0x5eedu;
+            mbe_ambe2400EncoderReset(enc);
+            mbe_initMbeParms(&cur, &prev, &enhanced);
+            for (int f = 0; f < FRAMES; f++) {
+                float pcm[160] = {0};
+                char d[49];
+                if (f >= VOICE_FROM) {
+                    column_voice_frame(f, column, level, between[column], pcm);
+                }
+                for (int i = 0; noise && f < VOICE_FROM && i < 160; i++) {
+                    pcm[i] = (float)(0.01 * enc_gauss());
+                }
+                if (mbe_encodeAmbe2400Parms(enc, pcm, d, &cur, &prev) != 0) {
+                    return 1;
+                }
+                wrong += f >= VOICE_FROM + 3 && b1_of(d) != want;
+                mbe_moveMbeParms(&cur, &prev);
+            }
+            if (wrong != 0) {
+                printf("noise limit in column %d after %s: %d frames not sent as b1 %d\n", column,
+                       noise ? "noise" : "silence", wrong, want);
+                fails++;
+            }
+        }
+    }
+    printf("the noise limit in each 500 Hz column: %d of 16 voices wrong\n", fails);
+    return fails != 0;
 }
 
 /* Pitch cases that trip simple trackers: no octave errors once settled. */
@@ -2003,6 +2176,10 @@ main(void) {
     fails += enc_test_hum_unvoiced(&dstar_codec, enc);
     fails += test_vowels_voiced(enc);
     fails += test_mixed_bands(enc);
+    fails += enc_test_noise_voicing(&dstar_codec, enc);
+    fails += test_going_on_by_bits(enc);
+    fails += test_noise_limit_only_lowers(enc);
+    fails += test_noise_limit_each_column(enc);
     fails += test_pitch_cases(enc);
     fails += test_contexts(enc);
     fails += test_level_follows_input(enc);

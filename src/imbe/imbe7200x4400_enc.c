@@ -382,6 +382,7 @@ imbe_enc_speech(mbe_imbe4400_encoder* enc, struct mbe_analysis_result* res, char
         return status;
     }
     memcpy(enc->bands_prev, bands, sizeof(enc->bands_prev));
+    mbe_analysis_commit_voiced(&enc->fe.analysis, bands, MBE_ANALYSIS_BANDS);
     return 0;
 }
 

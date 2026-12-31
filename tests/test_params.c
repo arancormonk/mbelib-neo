@@ -1548,7 +1548,10 @@ pinned_frame(struct pinned_input* in, int f, float x[160]) {
  * block lengths at 20 harmonics, which change the encoders' bits from
  * e345239's 0x47B8E63951440F30 and 0xD399149D6354E93B, and D-STAR's gain
  * levels at odd indices, which change D-STAR's from 7c6a506's
- * 0x5B8ACE73AFA58A9D) gives the same two hashes. */
+ * 0x5B8ACE73AFA58A9D) gives the same two hashes. The encoders' voicing over
+ * noise (#277) decides differently in frames of this input and moves both,
+ * from 0xC11CD1AF0DDCCD79 and 0xE49947694B92E9A0; the offset above still shows,
+ * from frame 9,960 on. */
 static uint64_t
 pinned_bits_hash(int (*encode)(void*, const float*, char*, mbe_parms*, mbe_parms*), void* enc) {
     mbe_parms cur, prev, enhanced;
@@ -1595,7 +1598,7 @@ test_encoder_bits_pinned(void) {
     assert(dstar != NULL && r33 != NULL);
     const uint64_t a = pinned_bits_hash(encode_ambe2400, dstar);
     const uint64_t b = pinned_bits_hash(encode_ambe2450, r33);
-    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0xC11CD1AF0DDCCD79) && b == UINT64_C(0xE49947694B92E9A0)));
+    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0xA5824618BE25B400) && b == UINT64_C(0xB533F1E1FC233796)));
     (void)a;
     (void)b;
     mbe_ambe2400EncoderFree(dstar);

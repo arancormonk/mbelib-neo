@@ -207,8 +207,9 @@ ambe2400_enc_soft_voicing(float energy, float error, float threshold) {
  * (each covers two columns) by the energy-weighted squared error of
  * US 8,595,002. Columns follow the decoder's floor(16 l f0) assignment, so a
  * decision lands on the harmonics it was measured from; ties and empty bands
- * are unvoiced. A column of mostly background noise counts as unvoiced in the
- * cost, so a 1 kHz bit voices it only when the other column outweighs it.
+ * are unvoiced. A column near the background noise is scored against the
+ * limit the noise leaves it, 0 where noise itself would fit; a 1 kHz bit still
+ * voices such a column when the other one outweighs it.
  */
 static void
 ambe2400_enc_voicing(struct ambe_enc_frame* q, const struct mbe_analysis_state* state,
@@ -229,10 +230,9 @@ ambe2400_enc_voicing(struct ambe_enc_frame* q, const struct mbe_analysis_state* 
         noise_error[column] += res->noise_fit_error[l] * res->fit_energy[l];
     }
     for (int k = 0; k < MBE_ANALYSIS_COLUMNS; k++) {
-        const float threshold = mbe_analysis_column_threshold(state, res, k + 1);
-        lv[k] = mbe_analysis_noise_dominated(band_energy[k], noise[k], noise_error[k])
-                    ? 0.0f
-                    : ambe2400_enc_soft_voicing(energy[k], error[k], threshold);
+        const float threshold = fminf(mbe_analysis_column_threshold(state, res, k + 1),
+                                      mbe_analysis_noise_limit(band_energy[k], noise[k], noise_error[k]));
+        lv[k] = ambe2400_enc_soft_voicing(energy[k], error[k], threshold);
     }
     q->b[1] = 0;
     for (int bit = 0; bit < 4; bit++) {

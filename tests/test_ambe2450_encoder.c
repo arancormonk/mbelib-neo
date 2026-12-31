@@ -341,6 +341,53 @@ test_silence_row(void* enc) {
     return wrong != 0 || silent != (2 * SEGMENT) - 2 || voiced[0] < SEGMENT - 1 || voiced[1] != voiced[0];
 }
 
+/*
+ * What keeps a voice going is the encoder's own decision on the frame before, not the V/UV vector sent for it. In the
+ * ten frames after a vowel only one weak band is voiced (the 7th to 9th harmonic of the 312 Hz the analysis tracks),
+ * among louder partials that fit no harmonic, and eq 4 sends row 16. The half periodic mixture of enc_test_going_on(),
+ * E(P) 0.5, goes on after them; by the vectors sent it could not start.
+ */
+static int
+test_going_on_after_row_16(void* enc) {
+    enum { VOWEL = 10, STRETCH = 20, FRAMES = 34 };
+
+    static const double partial[11][2] = {{650.0, 0.0710}, {341.0, 0.0300}, {2192.0, 0.0288}, {100.0, 0.0149},
+                                          {200.0, 0.0043}, {300.0, 0.0020}, {400.0, 0.0186},  {500.0, 0.0114},
+                                          {600.0, 0.0002}, {700.0, 0.0321}, {800.0, 0.0009}};
+    struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = 100.0, .level = 0.05};
+    mbe_parms cur, prev, enhanced;
+    int row_16 = 0, voiced = 0;
+    codec_reset(enc);
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    for (int f = 0; f < FRAMES; f++) {
+        float pcm[160];
+        char d[49];
+        int b[9];
+        enc_fixture_frame(&fx, f, pcm);
+        for (int i = 0; i < 160 && f >= VOWEL; i++) {
+            const double t = ((f * 160) + i) / 8000.0;
+            double v = (f >= STRETCH) ? (double)pcm[i] + (0.0629 * sin(2.0 * M_PI * 650.0 * t)) : 0.0;
+            for (int p = 0; f < STRETCH && p < 11; p++) {
+                const double h = (p < 3) ? 0.0 : p - 3; /* the vowel-like partials' phases */
+                v += partial[p][1] * sin((2.0 * M_PI * partial[p][0] * t) + (0.7 * h * h));
+            }
+            pcm[i] = (float)v;
+        }
+        if (codec_encode(enc, pcm, d, &cur, &prev) != 0) {
+            return 1;
+        }
+        mbe_ambe2450_unpack(d, b);
+        int some = 0, count = 0;
+        enc_count_voiced(&cur, 0.0, 4000.0, &some, &count);
+        row_16 += f >= VOWEL && f < STRETCH && b[1] == 16;
+        voiced += f > STRETCH && 100 * some >= ENC_VOICED * count;
+        mbe_moveMbeParms(&cur, &prev);
+    }
+    printf("AMBE+2 going on after row 16: %d of %d frames sent as row 16, %d of %d half periodic ones voiced\n", row_16,
+           STRETCH - VOWEL, voiced, FRAMES - STRETCH - 1);
+    return row_16 != STRETCH - VOWEL || voiced != FRAMES - STRETCH - 1;
+}
+
 struct tone_case {
     double f1, f2;
     int id;
@@ -1032,6 +1079,7 @@ main(void) {
     fails += test_vuv_quantizer();
     fails += test_vuv_ties();
     fails += test_silence_row(enc);
+    fails += test_going_on_after_row_16(enc);
     fails += enc_run_common(&ambe2450_codec, enc);
     fails += test_tones(enc);
     fails += test_tone_limits(enc);
