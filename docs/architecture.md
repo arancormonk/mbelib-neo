@@ -79,8 +79,28 @@ reentrant when each stream has its own state.
 2. Codec-specific decode logic validates frame layout, applies error correction
    where applicable, and produces parameter bits or process status.
 3. Synthesis logic updates caller-owned stream state and emits float or int16
-   PCM samples.
+   PCM samples ([Synthesis](#synthesis)).
 4. Optional status helpers format process results for diagnostics.
+
+## Synthesis
+
+There are two renderings of an IMBE or AMBE model:
+
+- **The `mbe_process*` functions** render as DVSI's decoders do: each frame as two subframes of 10 ms, voiced bands as a
+  train of pitch pulses, unvoiced bands from DVSI's 16-bit noise generator
+  ([synthesis in subframes](dvsi-parity.md#synthesis-in-subframes),
+  [unvoiced synthesis](dvsi-parity.md#unvoiced-synthesis)).
+- **The public `mbe_synthesizeSpeechf()`** renders as TIA-102.BABA describes: one frame at a time. Its
+  trapezoidal window joins the unvoiced sound and most voiced harmonics to the previous frame; harmonics 1 to 7 at a
+  steady pitch are interpolated instead. The noise comes from the generator of section 11.2, with 96 samples of overlap.
+
+Both shape the unvoiced sound with a 256-point FFT, where mbelib used a bank of oscillators. Both derive the phases of
+the voiced harmonics from the log magnitudes of the frame (US 5,701,390, equations 7 to 9): the first from the decoded
+magnitudes, the second from those it renders, after smoothing ([phase
+regeneration](dvsi-parity.md#phase-regeneration)). Under bit errors, both use adaptive smoothing (TIA-102.BABA equations
+111 to 116). In IMBE and in `mbe_synthesizeSpeechf()` it can voice bands; the AMBE and AMBE+2 functions keep the decoded
+voicing ([why](dvsi-parity.md#rate-33-and-d-star-adaptive-smoothing-voices-no-band)). The [amplitude
+limit](dvsi-parity.md#amplitude-limit) of equations 115 and 116 is left out for IMBE and AMBE+2.
 
 ## Trust Boundaries
 

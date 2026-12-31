@@ -8,7 +8,7 @@ as described in [release-verification.md](release-verification.md), then extract
 the archive. `SOURCE-IDENTITY.json` identifies the validated tag, commit,
 dependency pin and file hashes. Git metadata is unnecessary.
 
-With a C99 compiler, CMake >=3.20, a build tool and Python 3 available locally:
+With a C99 compiler, CMake >=3.21 (3.20 without the presets), a build tool and Python 3 available locally:
 
 ```sh
 cmake --preset dev-debug

@@ -1355,6 +1355,11 @@ The CTest suite includes:
   table generators and the committed tables' shape and provenance (`test_tetra_tables`); the
   TETRA comparison tool, and with tools enabled `mbe_tetra_decode` (`test_tetra_conformance_tools`,
   `test_tetra_decode_tool`). `fuzz_tetra_decode` fuzzes the decoder through the public API.
+- the public header, the version and the result helpers (`test_api`); noise and frame state repeating from the same
+  seed and state (`test_noise_determinism`); `mbe_floattoshort()` sample by sample against its rule
+  (`test_floattoshort_parity`)
+- with Python 3.7 or newer and no cross-compilation, the D-STAR example programs through pipes: malformed WAV files,
+  silence that decodes to near silence, and the final frame of zeros (`test_dstar_examples`)
 
 PCM conversion is always compiled with IEEE semantics, including fast-math builds, so NaN/Inf handling is preserved.
 
@@ -1490,6 +1495,9 @@ Build the opt-in benchmarks with the library configuration being measured:
 ```sh
 cmake --preset dev-release -DMBELIB_BUILD_BENCHMARKS=ON
 cmake --build --preset dev-release -j
+build/dev-release/bench_encode
+build/dev-release/bench_convert
+build/dev-release/bench_unvoiced
 build/dev-release/bench_synth
 build/dev-release/bench_synth steady mixed
 build/dev-release/bench_synth gradual voiced
