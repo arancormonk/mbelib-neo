@@ -2,7 +2,7 @@
 <!-- Copyright (C) 2026 by arancormonk <180709949+arancormonk@users.noreply.github.com> -->
 # Licensing status
 
-Planned release **2.6.16**, retaining `SOVERSION 2`. The original licensing review
+Planned release **2.6.17**, retaining `SOVERSION 2`. The original licensing review
 was recorded on 2026-10-17 for release **2.6.0**.
 The project licenses its contributions under GPL-2.0-or-later. This objective
 does not establish permission for every component in the combined library.

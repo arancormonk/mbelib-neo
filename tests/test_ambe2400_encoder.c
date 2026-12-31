@@ -20,11 +20,18 @@
 #ifdef MBE_ENCODER_TEST_OOM
 #include <string.h>
 
-/* GNU link wrapping covers seven allocation points: the context, both
- * plans, one workspace per plan, and each PFFFT setup's twiddle allocation.
- * The fork's separate allocator translation unit makes both twiddles visible.
- * Setup struct malloc failures are tested by the fork itself. */
-#define ENCODER_ALLOCATIONS 7
+/* GNU link wrapping covers nine allocation points. Seven last as long as the
+ * encoder, and it cannot do without them: the context, both plans, one
+ * workspace per plan, and each PFFFT setup's twiddle allocation. The fork's
+ * separate allocator translation unit makes both twiddles visible. The other
+ * two are tables that PFFFT frees before pffft_new_setup() returns, one per
+ * setup: they save time only, so without one the encoder is made all the same
+ * and sends the same bits. Setup struct malloc failures are tested by the fork
+ * itself. */
+#define ENCODER_LASTING_ALLOCATIONS 7
+#define ENCODER_ALLOCATIONS         (ENCODER_LASTING_ALLOCATIONS + 2)
+#define ENCODER_LIVE_CALLOCS        4 /* the context, both plans and one table */
+#define OOM_FRAMES                  12
 void* encoder_real_alloc(size_t size) __asm__("__real_pffft_aligned_malloc");
 void encoder_real_free(void* ptr) __asm__("__real_pffft_aligned_free");
 void* encoder_real_calloc(size_t count, size_t size) __asm__("__real_calloc");
@@ -39,7 +46,9 @@ static int allocation_count;
 static int fail_at;
 static int live_allocations;
 static int heap_allocation_count;
-static void* live_callocs[3];
+static void* live_callocs[ENCODER_LIVE_CALLOCS];
+static int live_calloc_numbers[ENCODER_LIVE_CALLOCS];
+static int calloc_released[ENCODER_ALLOCATIONS + 1]; /* by the number of the allocation, from 1 */
 
 extern void*
 encoder_track_malloc(size_t size) {
@@ -57,6 +66,7 @@ encoder_fault_calloc(size_t count, size_t size) {
     for (size_t i = 0; ptr != NULL && i < sizeof(live_callocs) / sizeof(live_callocs[0]); i++) {
         if (live_callocs[i] == NULL) {
             live_callocs[i] = ptr;
+            live_calloc_numbers[i] = allocation_count;
             break;
         }
     }
@@ -77,6 +87,9 @@ encoder_track_heap_free(void* ptr) {
     for (size_t i = 0; ptr != NULL && i < sizeof(live_callocs) / sizeof(live_callocs[0]); i++) {
         if (live_callocs[i] == ptr) {
             live_callocs[i] = NULL;
+            if (live_calloc_numbers[i] <= ENCODER_ALLOCATIONS) {
+                calloc_released[live_calloc_numbers[i]] = 1;
+            }
         }
     }
     encoder_real_heap_free(ptr);
@@ -195,20 +208,21 @@ static const struct oom_codec oom_codecs[] = {
 };
 
 static int
-check_no_encode_allocations(const struct oom_codec* codec, void* enc) {
+check_no_encode_allocations(const struct oom_codec* codec, void* enc, char sent[OOM_FRAMES][88]) {
     mbe_parms cur, prev, enhanced;
     float pcm[160];
     char bits[88];
+    memset(sent, 0, sizeof(char[OOM_FRAMES][88]));
     mbe_initMbeParms(&cur, &prev, &enhanced);
     int before = allocation_count;
     int heap_before = heap_allocation_count;
     fail_at = before + 1;
-    for (int frame = 0; frame < 12; frame++) {
+    for (int frame = 0; frame < OOM_FRAMES; frame++) {
         for (int i = 0; i < 160; i++) {
             pcm[i] = frame < 6 ? 0.01f * sinf(0.1f * (float)i) : 0.0f;
             pcm[i] += (frame >= 8 && frame < 10) ? 0.1f * sinf(0.55f * (float)i) : 0.0f; /* a tone frame */
         }
-        if (codec->encode(enc, pcm, bits, &cur, &prev) < 0 || allocation_count != before
+        if (codec->encode(enc, pcm, sent[frame], &cur, &prev) < 0 || allocation_count != before
             || heap_allocation_count != heap_before) {
             return 1;
         }
@@ -220,10 +234,59 @@ check_no_encode_allocations(const struct oom_codec* codec, void* enc) {
            || heap_allocation_count != heap_before;
 }
 
+/* An encoder made with no failing allocation: its allocation count, the frames
+ * it sends, and no allocation while it encodes. */
+static int
+check_whole_encoder(const struct oom_codec* codec, char sent[OOM_FRAMES][88], int* table_fails) {
+    int target = fail_at;
+    fail_at = 0;
+    allocation_count = 0;
+    memset(calloc_released, 0, sizeof(calloc_released));
+    void* enc = codec->alloc();
+    int lasting = live_allocations + live_calloc_count();
+    if (enc == NULL || allocation_count != ENCODER_ALLOCATIONS || lasting != ENCODER_LASTING_ALLOCATIONS) {
+        (void)fprintf(stderr, "%s: encoder allocation points: %d, want %d; lasting: %d, want %d\n", codec->name,
+                      allocation_count, ENCODER_ALLOCATIONS, lasting, ENCODER_LASTING_ALLOCATIONS);
+        codec->release(enc);
+        return 1;
+    }
+    *table_fails = calloc_released[target];
+    int failed = check_no_encode_allocations(codec, enc, sent);
+    codec->release(enc);
+    fail_at = target;
+    return failed || live_allocations != 0 || live_calloc_count() != 0;
+}
+
+/* The encoder made while allocation fail_at fails: none where that one lasts,
+ * and one that sends the same frames where it is a table. The count shows that
+ * the table was not asked for again. */
+static int
+check_failed_allocation(const struct oom_codec* codec, char want[OOM_FRAMES][88], int table_fails) {
+    char sent[OOM_FRAMES][88];
+    int target = fail_at;
+    allocation_count = 0;
+    void* enc = codec->alloc();
+    int made = enc != NULL;
+    int failed = made != table_fails || allocation_count < target || (made && allocation_count != ENCODER_ALLOCATIONS);
+    if (made && !failed) {
+        failed = check_no_encode_allocations(codec, enc, sent) || memcmp(sent, want, sizeof(sent)) != 0;
+    }
+    codec->release(enc);
+    if (failed || live_allocations != 0 || live_calloc_count() != 0) {
+        (void)fprintf(stderr, "%s: failed allocation %d (table: %d): encoder=%d calls=%d live=%d callocs=%d\n",
+                      codec->name, target, table_fails, made, allocation_count, live_allocations, live_calloc_count());
+        return 1;
+    }
+    return 0;
+}
+
 /* Usage: test_ambe2400_encoder_oom ALLOCATION [ambe2400|ambe2450|imbe4400] */
 int
 main(int argc, char** argv) {
     const struct oom_codec* codec = &oom_codecs[0];
+    char sent[OOM_FRAMES][88];
+    char retried[OOM_FRAMES][88];
+    int table_fails = 0;
     fail_at = 0;
     for (const char* p = argc >= 2 ? argv[1] : ""; *p != '\0' && fail_at <= ENCODER_ALLOCATIONS; p++) {
         fail_at = *p >= '0' && *p <= '9' ? (fail_at * 10) + (*p - '0') : ENCODER_ALLOCATIONS + 1;
@@ -234,28 +297,16 @@ main(int argc, char** argv) {
     if (fail_at < 1 || fail_at > ENCODER_ALLOCATIONS || argc > 3 || (argc == 3 && strcmp(argv[2], codec->name) != 0)) {
         return 1;
     }
-    void* enc = codec->alloc();
-    if (enc != NULL || allocation_count < fail_at || live_allocations != 0 || live_calloc_count() != 0) {
-        (void)fprintf(stderr, "%s: failed allocation %d: calls=%d live=%d callocs=%d\n", codec->name, fail_at,
-                      allocation_count, live_allocations, live_calloc_count());
-        codec->release(enc);
+    int target = fail_at;
+    if (check_whole_encoder(codec, sent, &table_fails) || check_failed_allocation(codec, sent, table_fails)) {
         return 1;
     }
-    fail_at = 0;
-    allocation_count = 0;
-    enc = codec->alloc();
-    if (enc == NULL || allocation_count != ENCODER_ALLOCATIONS) {
-        (void)fprintf(stderr, "%s: encoder allocation points: %d, want %d\n", codec->name, allocation_count,
-                      ENCODER_ALLOCATIONS);
-        codec->release(enc);
+    fail_at = target;
+    if (check_whole_encoder(codec, retried, &table_fails) || memcmp(sent, retried, sizeof(sent)) != 0) {
         return 1;
     }
-    int failed = check_no_encode_allocations(codec, enc);
-    codec->release(enc);
-    if (failed || live_allocations != 0 || live_calloc_count() != 0) {
-        return 1;
-    }
-    (void)printf("%s allocation failure: NULL, no leaks; retry, reset and encoding: no allocations\n", codec->name);
+    (void)printf("%s allocation failure: %s, no leaks; retry, reset and encoding: no allocations\n", codec->name,
+                 table_fails ? "same frames without the table" : "NULL");
     return 0;
 }
 #else

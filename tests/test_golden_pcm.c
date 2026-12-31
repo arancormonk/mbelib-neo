@@ -23,6 +23,7 @@
 #include "golden_sequences.h"
 #include "mbe_compiler.h"
 #include "mbe_cpu.h"
+#include "mbe_unvoiced_fft.h"
 #include "mbelib-neo/mbelib.h"
 
 /*
@@ -43,7 +44,7 @@
  * The float hashes depend on the kernel ISA the library runs (mbe_cpu_isa():
  * scalar, SSE2 or AVX2 vector width), whether the library was compiled for it
  * or picked it at run time; so can the int16 hashes (AMBE+2's differ between
- * SSE2 and AVX2).
+ * SSE2 and AVX2), and on the lanes of the FFT (last paragraph).
  * Regenerate with gen_golden (scalar: dev-debug; SIMD: Debug with
  * -DMBELIB_ENABLE_SIMD=ON, `gen_golden sse2` and `gen_golden avx2`).
  * PFFFT 0ac3d39 uses more accurate twiddle factors. These float hashes were
@@ -166,6 +167,15 @@
  * exact where the P25 sequences are, their hashes ae52647's (the rules act in
  * D-STAR's rendering alone), the int16 hashes the same for every kernel ISA,
  * and under x87 (method 2) their own, as the loud sequence's.
+ * pffft-neo 65827a8 runs the 256-point real FFT with 8 lanes on Zen 3 CPUs,
+ * and with 4 on every other one, whatever kernels this library runs (a scalar
+ * build has 1 on all). With 1 and 4 lanes no hash moved. With 8 every codec sequence has float hashes of its own
+ * (golden_expect_eight_lanes()), except the D-STAR voice after a tone. Three
+ * int16 hashes moved too: the D-STAR tone after unvoiced speech, the D-STAR
+ * late pulses, and P25's first late-pulse sequence, the last two to those of
+ * the scalar and the x87 build. The test asks the FFT for its lanes. To check
+ * the 4-lane hashes on a Zen 3 CPU, build with
+ * CMAKE_C_FLAGS=-DPFFFT_DISABLE_WIDE=1.
  */
 #if defined(MBE_ARCH_X86_64) && defined(GOLDEN_FLOAT_EXACT) && defined(MBELIB_TEST_STRICT_INT16) && defined(__GLIBC__)
 #define GOLDEN_AMBE_STRICT 1
@@ -224,8 +234,32 @@ struct golden_ambe_expect {
     uint32_t dstar_late_f32, dstar_late_s16, imbe_late_f32[2], imbe_late_s16[2];
 };
 
+/* The float hashes, and the int16 hashes that differ, where the 256-point FFT
+ * runs with 8 lanes. */
+static void
+golden_expect_eight_lanes(struct golden_ambe_expect* e) {
+    e->ambe2450_f32 = 0x46317D35u;
+    e->ambe2400_f32 = 0xE148BBFDu;
+    e->imbe_loud_f32 = 0xBBDB0DD0u;
+    e->imbe_quiet_f32 = 0xE92CBC36u;
+    e->provoice_quiet_f32 = 0x018DC63Fu;
+    e->imbe_tone_f32 = 0xD1C5F9D2u;
+#ifdef MBELIB_TEST_NOTONES
+    e->dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x94BED882u;
+#else
+    e->dstar_f32[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x950C582Eu;
+    e->dstar_s16[GOLDEN_DSTAR_TONE_AFTER_UNVOICED] = 0x15DFC14Du;
+#endif
+    e->dstar_f32[GOLDEN_DSTAR_NULL_AFTER_SPEECH] = 0x77722953u;
+    e->dstar_late_f32 = 0x4C99C7C0u;
+    e->dstar_late_s16 = 0xA661DCCCu;
+    e->imbe_late_f32[0] = 0xDD073930u;
+    e->imbe_late_f32[1] = 0xC17B2E5Du;
+    e->imbe_late_s16[0] = 0xC1EC7194u;
+}
+
 static struct golden_ambe_expect
-golden_ambe_expected(int isa, int method) {
+golden_ambe_expected(int isa, int method, int fft_lanes) {
     struct golden_ambe_expect e;
     memset(&e, 0, sizeof(e));
     /* The codec paths use no kernel that differs between SSE2 and AVX2. */
@@ -301,7 +335,19 @@ golden_ambe_expected(int isa, int method) {
     e.imbe_quiet_s16 = 0x6D04AF5Du;
     e.provoice_quiet_s16 = 0xDBC888BCu;
     e.imbe_tone_s16 = 0x50C5D400u;
+    if (fft_lanes == 8) {
+        golden_expect_eight_lanes(&e);
+    }
     return e;
+}
+
+/** @return The lanes of the 256-point FFT on this CPU, or 0 without memory for its plan. */
+static int
+measured_fft_lanes(void) {
+    mbe_fft_plan* plan = mbe_fft_plan_alloc();
+    const int lanes = plan != NULL ? mbe_fft_plan_lanes(plan) : 0;
+    mbe_fft_plan_free(plan);
+    return lanes;
 }
 
 static int
@@ -592,7 +638,13 @@ main(int argc, char** argv) {
     printf("kernel ISA %d (dispatch %s)\n", isa, mbe_cpu_dispatch_enabled() ? "on" : "off");
     const int method = measured_eval_method();
     printf("evaluation method %d (measured)\n", method);
-    const struct golden_ambe_expect ambe = golden_ambe_expected(isa, method);
+    const int fft_lanes = measured_fft_lanes();
+    printf("FFT lanes %d\n", fft_lanes);
+    if (fft_lanes == 0) {
+        fprintf(stderr, "no memory for the FFT plan\n");
+        return 1;
+    }
+    const struct golden_ambe_expect ambe = golden_ambe_expected(isa, method, fft_lanes);
     const struct golden_imbe_strict imbe_strict = {GOLDEN_AMBE_STRICT, GOLDEN_IMBE_STRICT_INT16, GOLDEN_P25_LIBM_KNOWN,
                                                    GOLDEN_P25_LIBM_KNOWN && (method == 0 || method == 2)};
     if (check_ambe_sequence("ambe2450", &golden_ambe2450_codec, GOLDEN_AMBE2450_SEED, ambe.ambe2450_f32,

@@ -61,6 +61,17 @@ mbe_fft_plan* mbe_fft_plan_alloc(void);
 void mbe_fft_plan_free(mbe_fft_plan* plan);
 
 /**
+ * @brief Vector lanes of the plan's transform: 1, 4 or 8.
+ *
+ * pffft-neo chooses them by CPU and transform size, and the last bits of a
+ * transform depend on them. For tests that compare samples by bits.
+ *
+ * @param plan Allocated plan.
+ * @return Number of lanes.
+ */
+int mbe_fft_plan_lanes(const mbe_fft_plan* plan);
+
+/**
  * @brief Forward 256-point real FFT using the plan's aligned scratch buffers.
  *
  * Input and output may be unaligned. Output contains DC at [0], Nyquist at

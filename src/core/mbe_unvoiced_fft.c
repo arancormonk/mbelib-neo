@@ -154,6 +154,11 @@ mbe_acf_plan_free(mbe_acf_plan* plan) {
 }
 
 int
+mbe_fft_plan_lanes(const mbe_fft_plan* plan) {
+    return pffft_setup_simd_size(plan->fft.setup);
+}
+
+int
 mbe_fft_forward_real(mbe_fft_plan* plan, const float input[MBE_FFT_SIZE], float output[MBE_FFT_SIZE]) {
     if (plan == NULL || input == NULL || output == NULL) {
         return MBE_STATUS_INVALID_ARGUMENT;

@@ -11,7 +11,7 @@
 # Permission notice and disclaimer: docs/upstream-mbelib-attribution.md
 cmake_minimum_required(VERSION 3.20)
 
-project(mbelib-neo VERSION 2.6.16 LANGUAGES C)
+project(mbelib-neo VERSION 2.6.17 LANGUAGES C)
 if(POLICY CMP0083)
     cmake_policy(SET CMP0083 NEW)
 endif()
@@ -1599,7 +1599,7 @@ if(MBELIB_BUILD_TESTS)
                 PRIVATE ${_SAN_LDFLAGS}
             )
         endif()
-        foreach(allocation RANGE 1 7)
+        foreach(allocation RANGE 1 9)
             add_test(
                 NAME test_ambe2400_encoder_oom_${allocation}
                 COMMAND test_ambe2400_encoder_oom ${allocation}

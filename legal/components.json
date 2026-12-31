@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "review_date": "2026-10-17",
-  "release": "2.6.16",
+  "release": "2.6.17",
   "aggregate_license_concluded": "NOASSERTION",
   "license_files": [
     "*.json",
@@ -255,10 +255,10 @@
         "tools/ci-dependency-pins.env",
         "docs/dependencies.md"
       ],
-      "review_date": "2026-11-23",
+      "review_date": "2026-12-30",
       "notice_sha256": {
         "LICENSE": "640d90f6ee401241ff62834d0d1b33f83049e99b8bfdfa04ed1b0a1635dde3e7",
-        "LICENSES/LicenseRef-PFFFT.txt": "c2bc1b84e8eb267b46fc25cc62bab7db5ba6b0ad538ed50e802cfd6b139fb2b0"
+        "LICENSES/LicenseRef-PFFFT.txt": "41d7038945074b5106f46f10dd058ee85299ac4bf41bb4840d4dfaaaced77108"
       }
     },
     {
