@@ -56,6 +56,7 @@
 #include "mbelib-neo/mbelib.h"
 
 #define AMBE2450_VUV_CODES     17 /* 4.2: only the first 17 vectors are searched */
+#define AMBE2450_VUV_UNVOICED  16 /* the last of them, the one without a voiced band */
 
 /*
  * Level: AMBE2450_ENC_MAG_SCALE scales the analysis amplitudes so the decoded
@@ -145,9 +146,19 @@ mbe_ambe2450_pitch_code(float f0) {
 int
 mbe_ambe2450_quantize_vuv(int b0, const float m[57], const unsigned char bands[MBE_ANALYSIS_BANDS]) {
     /* 4.2 eq 4: the vector minimizing the squared-amplitude weighted
-     * disagreement with the band decisions; ties keep the lower index. */
+     * disagreement with the band decisions. The clause names no rule for ties,
+     * which keep the lower index, except that a frame without a voiced band
+     * takes the vector without one: in digital silence every amplitude is 0 and
+     * all vectors weigh the same, and row 0 would voice every harmonic. */
     const float f0q = mbe_ambe2450_f0(b0);
     const int L = mbe_ambe2450_harmonic_count(b0);
+    int any_voiced = 0;
+    for (int l = 1; l <= L; l++) {
+        any_voiced |= bands[mbe_analysis_band_of(l) - 1];
+    }
+    if (!any_voiced) {
+        return AMBE2450_VUV_UNVOICED;
+    }
     int best = 0;
     float best_distance = 0.0f;
     for (int n = 0; n < AMBE2450_VUV_CODES; n++) {
@@ -297,8 +308,7 @@ mbe_ambe2450_quantize_amplitudes(int b0, int b1, const float a[57], const mbe_pa
  * DVSI's encoder sends most on row-16 frames (docs/dvsi-parity.md, "Encoder
  * pitch code of unvoiced frames").
  */
-#define AMBE2450_ENC_UNVOICED_VUV 16
-#define AMBE2450_ENC_UNVOICED_B0  (MBE_AMBE2450_PITCH_CODES - 1)
+#define AMBE2450_ENC_UNVOICED_B0 (MBE_AMBE2450_PITCH_CODES - 1)
 
 static int
 ambe2450_enc_unvoiced_grid(const struct mbe_encoder_frontend* fe, struct mbe_analysis_result* res, float m[57]) {
@@ -326,7 +336,7 @@ ambe2450_enc_voice(mbe_ambe2450_encoder* enc, struct mbe_analysis_result* res, c
         m[l] = AMBE2450_ENC_MAG_SCALE * (voiced ? res->voiced_magnitude[l] : res->noise_magnitude[l]);
     }
     const int b1 = mbe_ambe2450_quantize_vuv(b0, m, bands);
-    if (b1 == AMBE2450_ENC_UNVOICED_VUV) {
+    if (b1 == AMBE2450_VUV_UNVOICED) {
         b0 = ambe2450_enc_unvoiced_grid(&enc->fe, res, m);
     }
     ambe2450_enc_log_amplitudes(b0, b1, m, a);
