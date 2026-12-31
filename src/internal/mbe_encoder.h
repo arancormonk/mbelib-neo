@@ -26,6 +26,7 @@
 
 struct mbe_encoder_frontend {
     struct mbe_analysis_state analysis;
+    struct mbe_analysis_state saved; /* analysis before the frame being encoded, for one that is refused */
     mbe_fft_plan* fft;
     mbe_acf_plan* acf;
     struct mbe_analysis_tables tables;

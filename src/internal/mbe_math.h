@@ -91,6 +91,18 @@ mbe_separate_product(float a, float b) {
 }
 
 /**
+ * @brief a / b rounded to float by itself, in every build.
+ *
+ * As mbe_separate_product(): under fast-math a compiler may turn `c * (a / b)`
+ * into `(c * a) / b`, whose last place differs.
+ */
+static inline float
+mbe_separate_quotient(float a, float b) {
+    volatile float quotient = a / b;
+    return quotient;
+}
+
+/**
  * @brief x rounded to double.
  *
  * As mbe_round_to_float() for a double: under x87 excess precision a double

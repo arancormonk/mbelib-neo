@@ -652,13 +652,13 @@ test_tone_trailing(void* enc) {
 
 /*
  * The trailing frame is a tone's, though it is sent when the tone is over: it ends a voice as the tone frames do. A
- * vowel, a dial tone (350 and 440 Hz) from inside the vowel's last frame, and then a vowel with a 650 Hz tone between
- * its harmonics, E(P) 0.5, which goes on with a voice and does not start one: none of it is voiced after the trailing
- * frame.
+ * vowel, a dial tone (350 and 440 Hz) from inside the vowel's last frame, the vowel alone for two frames, so that E(P)
+ * is 0.21 in the trailing frame, and then the half periodic mixture of enc_half_periodic_tone(). Its first frame would
+ * go on with a voice, and does not start one: nothing is voiced after the trailing frame.
  */
 static int
 test_voice_after_trailing(void* enc) {
-    enum { FRAMES = 44, TONE_FROM = 1510, TONE_TO = 3860 };
+    enum { FRAMES = 44, TONE_FROM = 1510, TONE_TO = 3860, MIXTURE_FROM = TONE_TO + 320 };
 
     static float pcm[FRAMES * 160];
     static struct tone_run r;
@@ -673,7 +673,7 @@ test_voice_after_trailing(void* enc) {
         pcm[n] = 0.0f;
     }
     add_tone(pcm, TONE_FROM, TONE_TO, dial, 2, 0.1 * 32768.0);
-    add_tone(pcm, TONE_TO, FRAMES * 160, between, 1, 0.0629 * 32768.0);
+    add_tone(pcm, MIXTURE_FROM, FRAMES * 160, between, 1, 0.0629 * 32768.0);
     if (tone_run(enc, pcm, FRAMES, &r) != 0) {
         return 1;
     }

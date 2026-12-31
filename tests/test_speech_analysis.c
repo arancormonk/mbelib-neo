@@ -28,12 +28,18 @@
 static struct mbe_analysis_tables tables;
 static uint32_t rng = 0x5EEDu;
 
+/* 24 random bits. */
+static uint32_t
+next_random(void) {
+    rng = (rng * 1664525u) + 1013904223u;
+    return rng >> 8;
+}
+
 static double
 gauss(void) {
     double sum = 0.0;
     for (int i = 0; i < 12; i++) {
-        rng = (rng * 1664525u) + 1013904223u;
-        sum += (double)(rng >> 8) / 16777216.0;
+        sum += (double)next_random() / 16777216.0;
     }
     return sum - 6.0;
 }
@@ -153,7 +159,7 @@ test_noise(mbe_fft_plan* fft, mbe_acf_plan* acf) {
     int fit_count = 0;
     int frames = 0;
     mbe_analysis_reset(&state);
-    for (int f = 0; f < 300; f++) {
+    for (int f = 0; f < 900; f++) {
         float in[MBE_ANALYSIS_FRAME];
         struct mbe_analysis_result r;
         for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
@@ -230,46 +236,103 @@ bands_voiced_after(const struct mbe_analysis_result* r, const unsigned char prev
     return voiced;
 }
 
+/* The same in a stream: after the decisions of the frame before, which `prev` holds, and stored for the next, as an
+ * encoder does. */
+static int
+bands_voiced_in_stream(struct mbe_analysis_state* state, const struct mbe_analysis_result* r,
+                       unsigned char prev[MBE_ANALYSIS_BANDS], int* bands_out) {
+    unsigned char bands[MBE_ANALYSIS_BANDS] = {0};
+    const int voiced = bands_voiced_after(r, prev, bands, bands_out);
+    memcpy(prev, bands, sizeof(bands));
+    mbe_analysis_commit_voiced(state, bands, MBE_ANALYSIS_BANDS);
+    return voiced;
+}
+
+/* The lasting noise, summed over the bins. */
 static double
-noise_total(const struct mbe_analysis_state* state) {
+lasting_total(const struct mbe_analysis_state* state) {
     double total = 0.0;
     for (int m = 0; m < MBE_ANALYSIS_BINS; m++) {
-        total += state->noise[m];
+        total += state->noise_quiet.lasting[m];
     }
     return total;
 }
 
+/* The recent noise, summed over the bins. */
+static double
+recent_total(const struct mbe_analysis_state* state) {
+    const float* recent = mbe_analysis_recent_noise(state);
+    double total = 0.0;
+    for (int m = 0; m < MBE_ANALYSIS_BINS; m++) {
+        total += recent[m];
+    }
+    return total;
+}
+
+/* The frames of one kind of noise that are remembered: finished sub-windows of 6,
+ * and the open one. */
+static int
+noise_frames_in(const struct mbe_analysis_noise* n) {
+    return (6 * n->windows) + n->count;
+}
+
 /* Mains hum at the level of #149's quiet stretches (about 75 LSB, with weak
  * 2nd and 3rd harmonics) over its noise floor (13 LSB RMS), and over a nearly
- * silent one: after a second it is learned as noise, and at most one band in
- * twenty is voiced (all of them used to be). */
+ * silent one, also at 16 times the level, -32 dBFS, just quiet enough to be lasting
+ * noise: after a second at most one band in twenty is voiced (all of them used to
+ * be), from the start of a stream and after a loud voice, and one in a hundred of
+ * all twelve cases. It is seldom voiced before that either: in at most 9 of the
+ * first 50 frames of a case and 16 of all twelve. Each is the mean of four draws of
+ * the noise. (400 times four draws: up to 3.0% and 0.7%, 6.5 and 12.2 frames.) */
 static void
 test_hum_unvoiced(mbe_fft_plan* fft, mbe_acf_plan* acf) {
-    const double mains[] = {60.0, 50.0, 60.0};
-    const double floor_rms[] = {13.0, 13.0, 1.0};
-    for (size_t c = 0; c < sizeof(mains) / sizeof(mains[0]); c++) {
-        struct mbe_analysis_state state;
-        double phase = 0.0;
+    enum { DRAWS = 4, KINDS = 3, CASES = 4 * KINDS };
+
+    const double mains[KINDS] = {60.0, 50.0, 60.0};
+    const double floor_rms[KINDS] = {13.0, 13.0, 1.0};
+    int all_early = 0;
+    int all_voiced = 0;
+    int all_bands = 0;
+    for (int c = 0; c < CASES; c++) {
+        const int voice = ((c / KINDS) % 2) ? 40 : 0; /* frames of a voice over the hum first */
+        const double level = (c >= 2 * KINDS) ? 16.0 : 1.0;
+        int early = 0;
         int voiced = 0;
         int bands = 0;
-        mbe_analysis_reset(&state);
-        for (int f = 0; f < 150; f++) {
-            float in[MBE_ANALYSIS_FRAME];
-            struct mbe_analysis_result r;
-            for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
-                phase += 2.0 * M_PI * mains[c] / 8000.0;
-                in[i] = (float)((75.0 * sin(phase)) + (7.0 * sin((2.0 * phase) + 1.0))
-                                + (7.0 * sin((3.0 * phase) + 2.0)) + (floor_rms[c] * gauss()));
-            }
-            analyse(fft, acf, &state, in, &r);
-            if (f >= 50) {
+        for (int draw = 0; draw < DRAWS; draw++) {
+            struct harmonic_signal s = {.f0 = 150.0, .amp = 4000.0, .count = 25};
+            struct mbe_analysis_state state;
+            unsigned char prev[MBE_ANALYSIS_BANDS] = {0};
+            double phase = 0.0;
+            mbe_analysis_reset(&state);
+            for (int f = 0; f < voice + 150; f++) {
+                float in[MBE_ANALYSIS_FRAME] = {0};
+                struct mbe_analysis_result r;
                 int count;
-                voiced += voiced_bands(&r, &count);
-                bands += count;
+                if (f < voice) {
+                    synthesize(&s, in);
+                }
+                for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+                    phase += 2.0 * M_PI * mains[c % KINDS] / 8000.0;
+                    const double hum =
+                        (75.0 * sin(phase)) + (7.0 * sin((2.0 * phase) + 1.0)) + (7.0 * sin((3.0 * phase) + 2.0));
+                    in[i] += (float)(level * (hum + (floor_rms[c % KINDS] * gauss())));
+                }
+                analyse(fft, acf, &state, in, &r);
+                const int some = bands_voiced_in_stream(&state, &r, prev, &count);
+                early += f > voice && f < voice + 50 && some > 0; /* the first frame holds the voice's end */
+                voiced += (f >= voice + 50) ? some : 0;
+                bands += (f >= voice + 50) ? count : 0;
             }
         }
+        assert(early <= 9 * DRAWS);
         assert(voiced * 20 <= bands);
+        all_early += early;
+        all_voiced += voiced;
+        all_bands += bands;
     }
+    assert(all_early <= 16 * DRAWS);
+    assert(all_voiced * 100 <= all_bands);
 }
 
 /* Steady voices at the bottom of the pitch range, the lowest the codecs send
@@ -293,9 +356,9 @@ test_low_voices(mbe_fft_plan* fft, mbe_acf_plan* acf) {
         }
         assert(near(1.0 / r.f0, 8000.0 / s.f0, 0.5));
         assert(r.pitch_error < 0.25f);
-        assert(noise_total(&state) == 0.0);
+        assert(lasting_total(&state) == 0.0 && recent_total(&state) == 0.0);
         for (int l = 1; l <= r.harmonics; l++) {
-            assert(r.noise_energy[l] == 0.0f);
+            assert(r.lasting_noise[l] == 0.0f && r.recent_noise[l] == 0.0f);
         }
     }
 }
@@ -315,9 +378,9 @@ feed_noise(mbe_fft_plan* fft, mbe_acf_plan* acf, struct mbe_analysis_state* stat
 
 /* A loud sustained low voice whose harmonics are weak beside its fundamental
  * (1/h^2), in noise 10 dB down, is periodic in the voice band only faintly,
- * as hum is. Above -30 dBFS and within 15 dB of the loudest sound so far, on
- * its own or after a vowel 13 dB louder, it is never taken for noise, and
- * stays voiced. */
+ * as hum is, but repeats as a whole. Above -30 dBFS and within 15 dB of the
+ * loudest sound so far, on its own or after a vowel 13 dB louder, it is never
+ * taken for noise, and stays voiced. */
 static void
 test_loud_low_voice(mbe_fft_plan* fft, mbe_acf_plan* acf) {
     for (int history = 0; history <= 1; history++) {
@@ -346,46 +409,402 @@ test_loud_low_voice(mbe_fft_plan* fft, mbe_acf_plan* acf) {
                 in[i] = (float)(v + (900.0 * gauss()));
             }
             analyse(fft, acf, &state, in, &r);
+            assert(r.pitch_error > 0.4f || noise_frames_in(&state.noise_loud) == 0);
             if (f >= 50) {
                 int bands;
                 voiced += voiced_bands(&r, &bands) > 0;
                 frames++;
             }
         }
-        assert(noise_total(&state) == 0.0);
+        assert(lasting_total(&state) == 0.0 && recent_total(&state) == 0.0);
         assert(voiced * 20 >= frames * 19);
     }
 }
 
-/* Steady white noise is learned and the magnitudes are left as they are. The
- * estimate lies 3 dB under the noise's power (-3.0 dB +- 0.12 over 400 draws of
- * the noise), so the voicing rules' margin of 4 times the estimate is twice the
- * noise. A voice starting abruptly out of the noise never raises the estimate
- * and is voiced from the frame that fills the analysis window. */
+/* Where one voiced sound changes to another, a frame or two repeat at no pitch, as
+ * noise does. In a loud voice they are no lasting noise, and too few to be recent
+ * noise: a voice that goes from 100 Hz to 145 or 87 Hz, from 110 to 80 or from 120
+ * to 75, at 16 places in a frame, at -19 dBFS, has every band voiced from the
+ * second frame after it on. */
 static void
-test_noise_estimate(mbe_fft_plan* fft, mbe_acf_plan* acf) {
-    struct mbe_analysis_state state;
-    struct mbe_analysis_result r;
-    mbe_analysis_reset(&state);
-    feed_noise(fft, acf, &state, 300.0, 100, &r);
-    double noise = 0.0;
-    double energy = 0.0;
-    double magnitude = 0.0;
-    int count = 0;
-    for (int f = 0; f < 50; f++) {
-        feed_noise(fft, acf, &state, 300.0, 1, &r);
-        for (int l = 2; l < r.harmonics; l++) {
-            noise += r.noise_energy[l];
-            energy += r.fit_energy[l];
-            /* M_l^2 = sigma^2 f0_bins / 256 for flat noise, as in test_noise() */
-            magnitude += r.magnitude[l] * r.magnitude[l] / (300.0 * 300.0 * r.f0);
-            count++;
+test_change_of_voice(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    enum { CHANGE = 20, PAIRS = 4, PLACES = 16 };
+
+    const double pitches[PAIRS][2] = {{100.0, 145.0}, {100.0, 87.0}, {110.0, 80.0}, {120.0, 75.0}};
+    int weak = 0;
+    for (int c = 0; c < PAIRS * PLACES; c++) {
+        const double* hz = pitches[c % PAIRS];
+        const int at = (CHANGE * MBE_ANALYSIS_FRAME) + (10 * (c / PAIRS));
+        struct mbe_analysis_state state;
+        struct mbe_analysis_result r;
+        double phase = 0.0;
+        mbe_analysis_reset(&state);
+        for (int f = 0; f < CHANGE + 20; f++) {
+            float in[MBE_ANALYSIS_FRAME];
+            for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+                const double f0 = hz[(f * MBE_ANALYSIS_FRAME) + i >= at];
+                double v = 0.0;
+                phase += 2.0 * M_PI * f0 / 8000.0;
+                for (int h = 1; h * f0 < 3920.0; h++) {
+                    v += (4000.0 / h) * sin((h * phase) + (0.7 * h * h));
+                }
+                in[i] = (float)v;
+            }
+            analyse(fft, acf, &state, in, &r);
+            weak += f >= CHANGE && r.pitch_error > 0.4f;
+            assert(lasting_total(&state) == 0.0 && recent_total(&state) == 0.0);
+            if (f >= CHANGE + 2) {
+                int bands;
+                const int voiced = voiced_bands(&r, &bands);
+                assert(voiced == bands);
+            }
         }
     }
-    assert(fabs(10.0 * log10(noise / energy) + 3.0) < 0.7);
-    assert(fabs(10.0 * log10(magnitude / count)) < 1.5); /* magnitudes untouched */
+    assert(weak >= 10);
+}
 
-    const double settled = noise_total(&state);
+/* What repeats in the voice band is never noise, whatever it does as a whole: a
+ * 100 Hz voice with a 50 Hz tone under it, which repeats at no pitch the search
+ * reaches and leaves E at 0.47. */
+static void
+test_voice_over_rumble(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    struct mbe_analysis_state state;
+    struct harmonic_signal s = {.f0 = 100.0, .amp = 4000.0, .count = 35};
+    double phase = 0.0;
+    int whole = 0;
+    mbe_analysis_reset(&state);
+    for (int f = 0; f < 40; f++) {
+        float in[MBE_ANALYSIS_FRAME];
+        struct mbe_analysis_result r;
+        synthesize(&s, in);
+        for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+            phase += 2.0 * M_PI * 50.0 / 8000.0;
+            in[i] += (float)(3000.0 * sin(phase));
+        }
+        analyse(fft, acf, &state, in, &r);
+        whole += r.pitch_error > 0.4f;
+        assert(lasting_total(&state) == 0.0 && recent_total(&state) == 0.0);
+    }
+    assert(whole >= 30);
+}
+
+/* Loud sound is noise only if it does not repeat as a whole either. Two voices at once, at 90 and 141.3 Hz, the second
+ * 0.6 times as strong, have an E(P) about 0.4. The same 36 dB lower, where a frame that does not repeat in the voice band
+ * is noise whatever E(P) it has, tells which frames do not: of those a loud one is remembered if E(P) is over 0.4 and only
+ * then, in every frame. At least 50 lie within 0.05 of it on either side. */
+static void
+test_loud_noise_repeats_nowhere(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    struct harmonic_signal first = {.f0 = 90.0, .amp = 4000.0, .count = 25};
+    struct harmonic_signal second = {.f0 = 141.3, .amp = 2400.0, .count = 18};
+    struct mbe_analysis_state loud, quiet;
+    int under = 0;
+    int over = 0;
+    mbe_analysis_reset(&loud);
+    mbe_analysis_reset(&quiet);
+    for (int f = 0; f < 300; f++) {
+        float in[MBE_ANALYSIS_FRAME], more[MBE_ANALYSIS_FRAME], low[MBE_ANALYSIS_FRAME];
+        struct mbe_analysis_result r, low_r;
+        synthesize(&first, in);
+        synthesize(&second, more);
+        for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+            in[i] += more[i];
+            low[i] = in[i] / 64.0f;
+        }
+        analyse(fft, acf, &loud, in, &r);
+        analyse(fft, acf, &quiet, low, &low_r);
+        const int aperiodic = quiet.noise_quiet.idle == 0 && noise_frames_in(&quiet.noise_quiet) > 0;
+        const int taken = loud.noise_loud.idle == 0 && noise_frames_in(&loud.noise_loud) > 0;
+        if (f >= 3) { /* once the voices fill the analysis window */
+            assert(taken == (aperiodic && r.pitch_error > 0.4f));
+            assert(noise_frames_in(&loud.noise_quiet) == 0);
+            under += aperiodic && r.pitch_error > 0.35f && !taken;
+            over += taken && r.pitch_error < 0.45f;
+        }
+    }
+    assert(under >= 50 && over >= 50);
+}
+
+/* `frames` frames of the voice s, taken up where it stopped. */
+static void
+feed_voice(mbe_fft_plan* fft, mbe_acf_plan* acf, struct mbe_analysis_state* state, struct harmonic_signal* s,
+           int frames, struct mbe_analysis_result* r) {
+    for (int f = 0; f < frames; f++) {
+        float in[MBE_ANALYSIS_FRAME];
+        synthesize(s, in);
+        analyse(fft, acf, state, in, r);
+    }
+}
+
+/* Each harmonic of a frame has the noise of both estimates in force over its own bins, from (l - 1/2) f0 up to (l + 1/2)
+ * f0, and none lies past the last harmonic. */
+static void
+check_noise_bands(const struct mbe_analysis_state* state, const struct mbe_analysis_result* r) {
+    const float* recent = mbe_analysis_recent_noise(state);
+    const float f0_bins = r->f0 * 256.0f;
+    for (int l = 1; l <= MBE_ANALYSIS_HARMONICS; l++) {
+        const int from = (int)ceilf(((float)l - 0.5f) * f0_bins);
+        const int to = (int)ceilf(((float)l + 0.5f) * f0_bins);
+        double lasting = 0.0;
+        double now = 0.0;
+        for (int m = from; l <= r->harmonics && m < to && m < MBE_ANALYSIS_BINS; m++) {
+            lasting += state->noise_quiet.lasting[m];
+            now += recent[m];
+        }
+        assert(near(r->lasting_noise[l], lasting, (1e-4 * lasting) + 1e-28));
+        assert(near(r->recent_noise[l], now, (1e-4 * now) + 1e-28));
+    }
+}
+
+/* A memory of noise worked out anew: the spectrum power of the frames it took since it was last empty, the newest at
+ * (taken - 1) % KEPT, and the frames since that one. */
+enum { KEPT = 64 };
+
+struct noise_model {
+    float power[KEPT][MBE_ANALYSIS_BINS];
+    int taken;
+    int idle;
+};
+
+/* Follow the memory `n` through a frame; 1 if it took the frame. It is empty again 50 frames after the last it took. */
+static int
+model_frame(struct noise_model* model, const struct mbe_analysis_noise* n, const float power[MBE_ANALYSIS_BINS]) {
+    const int took = noise_frames_in(n) > 0 && n->idle == 0;
+    if (took) {
+        memcpy(model->power[model->taken % KEPT], power, sizeof(model->power[0]));
+        model->taken++;
+        model->idle = 0;
+    } else if (++model->idle >= 50) {
+        model->taken = 0;
+    }
+    return took;
+}
+
+/* The estimate it makes of a bin: `bias` times the lowest power, at most the mean, over the frames of the open
+ * sub-window and of up to `windows` finished ones, six frames each. */
+static double
+model_estimate(const struct noise_model* model, int windows, double bias, int m) {
+    const int finished = model->taken / 6;
+    const int frames = (model->taken % 6) + (6 * ((finished < windows) ? finished : windows));
+    double low = 1e30;
+    double sum = 0.0;
+    for (int f = 1; f <= frames; f++) {
+        const double p = model->power[(model->taken - f) % KEPT][m];
+        low = (p < low) ? p : low;
+        sum += p;
+    }
+    if (frames == 0) {
+        return 0.0;
+    }
+    return (bias * low < sum / frames) ? bias * low : sum / frames;
+}
+
+/*
+ * The two memories and the estimates made of them, frame by frame over a stream of 400 stretches of noise at six levels,
+ * a loud and a quiet voice, and digital silence, of 1 to 70 frames each. Noise of 1040 LSB lies at -30 dBFS, and noise
+ * of 2150 LSB 15 dB under one of 12000:
+ *
+ * - a frame of noise is remembered if it is within 6 dB of the one before, and only then; the first of a stream never.
+ *   (Now and then one repeats in the voice band by chance, and is not.) The voices, once they have settled, never are.
+ * - it goes to the quiet noise when it lies under -30 dBFS or 15 dB under the loudest sound, else to the loud noise,
+ *   unless it repeats as a whole.
+ * - the lasting noise is twice the minimum of the newest eight sub-windows of quiet noise and the open one.
+ * - the recent noise is 1.5 times that of the newest four, or twice that of the newest four of loud noise up to the
+ *   ninth frame after the last of it. Neither counts before ten frames of it are remembered.
+ * - no estimate lies over the mean of its frames, and the harmonics have the two in force.
+ */
+static void
+test_noise_memories(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    static struct noise_model quiet, loud;
+    struct mbe_analysis_state state;
+    int frames = 0, missed = 0, seen[2] = {0, 0}, steps = 0;
+    memset(&quiet, 0, sizeof(quiet));
+    memset(&loud, 0, sizeof(loud));
+    mbe_analysis_reset(&state);
+    struct mbe_analysis_result silence;
+    feed_noise(fft, acf, &state, 0.0, 1, &silence);
+    assert(noise_frames_in(&state.noise_quiet) == 0); /* the first frame of a stream, though as silent as the reset */
+    feed_noise(fft, acf, &state, 0.0, 1, &silence);
+    assert(noise_frames_in(&state.noise_quiet) == 1);
+    mbe_analysis_reset(&state);
+    for (int stretch = 0; stretch < 400; stretch++) {
+        static const double noise[] = {30.0, 700.0, 1040.0, 2150.0, 3280.0, 12000.0, 0.0, 0.0, 0.0};
+        static const double voice[] = {0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 4000.0, 300.0, 0.0};
+        const uint32_t kind = next_random() % 9u;
+        const int length = 1 + (int)(next_random() % 70u);
+        struct harmonic_signal s = {.f0 = 150.0, .amp = voice[kind], .count = 25};
+        for (int f = 0; f < length; f++) {
+            struct mbe_analysis_result r;
+            float in[MBE_ANALYSIS_FRAME];
+            const double last = state.noise_prev_total;
+            const double loudest = state.xi_max;
+            synthesize(&s, in);
+            for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+                in[i] += (float)(noise[kind] * gauss());
+            }
+            analyse(fft, acf, &state, in, &r);
+            double level = 0.0;
+            for (int m = 0; m < MBE_ANALYSIS_BINS; m++) {
+                level += ((double)r.spectrum.re[m] * r.spectrum.re[m]) + ((double)r.spectrum.im[m] * r.spectrum.im[m]);
+            }
+            const int in_quiet = model_frame(&quiet, &state.noise_quiet, state.noise_power);
+            const int in_loud = model_frame(&loud, &state.noise_loud, state.noise_power);
+            assert(!in_loud || r.pitch_error > 0.4f);
+            const double xi0 = level / ((double)tables.w_r_sum * tables.w_r_sum);
+            const double ceiling = (0.0316 * loudest > 9.1e5) ? 0.0316 * loudest : 9.1e5;
+            if (level > 1.0 && fabs(level - (3.98107 * last)) > 0.001 * level
+                && fabs(last - (3.98107 * level)) > 0.001 * last) {
+                const int steady = level < 3.98107 * last && last < 3.98107 * level && frames > 0;
+                assert(steady || (!in_quiet && !in_loud));
+                missed += steady && noise[kind] > 0.0 && f >= 2 && !in_quiet && !in_loud;
+                steps += !steady;
+                assert(voice[kind] <= 0.0 || f < 3 || (!in_quiet && !in_loud));
+            }
+            if (fabs((xi0 / ceiling) - 1.0) > 0.001) {
+                assert(!in_quiet || xi0 < ceiling);
+                assert(!in_loud || xi0 > ceiling);
+            }
+            check_noise_bands(&state, &r);
+            const int counts = loud.taken >= 10 && loud.idle < 10;
+            const float* recent = mbe_analysis_recent_noise(&state);
+            assert(recent == (counts ? state.noise_loud.recent : state.noise_quiet.recent));
+            seen[counts]++;
+            for (int m = 0; m < MBE_ANALYSIS_BINS; m++) {
+                const double lasting = model_estimate(&quiet, 8, 2.0, m);
+                const double now = counts              ? model_estimate(&loud, 4, 2.0, m)
+                                   : quiet.taken >= 10 ? model_estimate(&quiet, 4, 1.5, m)
+                                                       : 0.0;
+                assert(near(state.noise_quiet.lasting[m], lasting, (1e-4 * lasting) + 1e-30)); /* silence decays */
+                assert(near(recent[m], now, (1e-4 * now) + 1e-30));
+            }
+            frames++;
+        }
+    }
+    printf("noise memories: %d frames, loud noise counts in %d of them, %d steps, %d of the noise repeat by chance\n",
+           frames, seen[1], steps, missed);
+    assert(seen[0] > 2000 && seen[1] > 2000 && steps > 200 && missed * 20 < frames);
+}
+
+/* Noise is remembered while its power changes by less than 6 dB from frame to frame. Of noise that grows or falls
+ * steadily, for ten frames in each of 40 runs, more than half of the frames are at 5.5 dB a frame and less than half at
+ * 6.5 dB: the power of a single frame of noise strays by about 1 dB. (400 noise draws: 272 to 316 of 400 frames, and 86
+ * to 127.) */
+static void
+test_noise_steps(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    enum { RUNS = 40, FRAMES = 12, SETTLED = 2 };
+
+    const double steps[] = {5.5, -5.5, 6.5, -6.5};
+    for (size_t k = 0; k < sizeof(steps) / sizeof(steps[0]); k++) {
+        int taken = 0;
+        for (int run = 0; run < RUNS; run++) {
+            struct mbe_analysis_state state;
+            double level = (steps[k] > 0.0) ? 5.0 : 12000.0;
+            mbe_analysis_reset(&state);
+            for (int f = 0; f < FRAMES; f++) {
+                struct mbe_analysis_result r;
+                float in[MBE_ANALYSIS_FRAME];
+                for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+                    level *= pow(10.0, steps[k] / (20.0 * MBE_ANALYSIS_FRAME));
+                    in[i] = (float)(level * gauss());
+                }
+                const int before = noise_frames_in(&state.noise_quiet) + noise_frames_in(&state.noise_loud);
+                analyse(fft, acf, &state, in, &r);
+                taken +=
+                    f >= SETTLED && noise_frames_in(&state.noise_quiet) + noise_frames_in(&state.noise_loud) != before;
+            }
+        }
+        const int half = RUNS * (FRAMES - SETTLED) / 2;
+        printf("noise that changes by %+.1f dB a frame: %d of %d frames remembered\n", steps[k], taken, 2 * half);
+        assert((fabs(steps[k]) < 6.0) ? taken > half : taken < half);
+    }
+}
+
+/* Loud noise that stops costs a low voice that repeats clearly nothing: after white
+ * noise at -20 dBFS an 85 Hz voice, at which pitch noise would fit, has every band
+ * voiced from its third frame on, whether it is 9 dB weaker than the noise, as loud
+ * or 6 dB stronger. */
+static void
+test_voice_after_loud_noise(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    const double amps[] = {1250.0, 3600.0, 7200.0};
+    for (size_t k = 0; k < sizeof(amps) / sizeof(amps[0]); k++) {
+        struct mbe_analysis_state state;
+        struct mbe_analysis_result r;
+        struct harmonic_signal low = {.f0 = 85.0, .amp = amps[k], .count = 45};
+        mbe_analysis_reset(&state);
+        feed_noise(fft, acf, &state, 3280.0, 40, &r);
+        assert(mbe_analysis_recent_noise(&state) == state.noise_loud.recent && recent_total(&state) > 0.0);
+        for (int f = 0; f < 25; f++) {
+            feed_voice(fft, acf, &state, &low, 1, &r);
+            int bands;
+            const int voiced = voiced_bands(&r, &bands);
+            assert(f < 2 || voiced == bands);
+        }
+    }
+}
+
+/* The estimate of quiet noise lasts longer, since what is under it may be hum:
+ * mains hum alone after noise 20 dB over it, at -34 dBFS, has no voiced band but in
+ * the frame in which the noise stops (400 noise draws: at most 1 other). */
+static void
+test_hum_after_noise(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    struct mbe_analysis_state state;
+    struct mbe_analysis_result r;
+    unsigned char prev[MBE_ANALYSIS_BANDS] = {0};
+    double phase = 0.0;
+    int voiced = 0;
+    mbe_analysis_reset(&state);
+    for (int f = 0; f < 110; f++) {
+        float in[MBE_ANALYSIS_FRAME];
+        for (int i = 0; i < MBE_ANALYSIS_FRAME; i++) {
+            phase += 2.0 * M_PI * 60.0 / 8000.0;
+            in[i] = (float)((75.0 * sin(phase)) + (7.0 * sin((2.0 * phase) + 1.0)) + (3.0 * sin((3.0 * phase) + 2.0)));
+            in[i] += (float)((f < 60) ? 655.0 * gauss() : 0.0);
+        }
+        analyse(fft, acf, &state, in, &r);
+        int bands;
+        const int some = bands_voiced_in_stream(&state, &r, prev, &bands);
+        voiced += some > 0 && f > 60;
+    }
+    assert(voiced <= 3);
+}
+
+/* Steady white noise is learned and the magnitudes are left as they are. The
+ * lasting noise lies 3.0 dB under the noise's power, the recent noise 3.4 dB, or 2.2
+ * dB where the noise is loud (each +- 0.1 over 400 draws of the noise), so the
+ * voicing rules' margin of 4 times an estimate is about twice the noise. Noise that is neither quiet nor
+ * under a louder sound, at -20 and -8 dBFS, is recent noise and not lasting noise.
+ * A voice starting abruptly out of the noise never raises the lasting noise, leaves
+ * it standing, and is voiced from the frame that fills the analysis window. */
+static void
+test_noise_estimate(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    const double levels[] = {13000.0, 3280.0, 300.0};
+    struct mbe_analysis_state state;
+    struct mbe_analysis_result r;
+    for (size_t k = 0; k < sizeof(levels) / sizeof(levels[0]); k++) {
+        mbe_analysis_reset(&state);
+        feed_noise(fft, acf, &state, levels[k], 100, &r);
+        double lasting = 0.0;
+        double recent = 0.0;
+        double energy = 0.0;
+        double magnitude = 0.0;
+        int count = 0;
+        for (int f = 0; f < 50; f++) {
+            feed_noise(fft, acf, &state, levels[k], 1, &r);
+            for (int l = 2; l < r.harmonics; l++) {
+                lasting += r.lasting_noise[l];
+                recent += r.recent_noise[l];
+                energy += r.fit_energy[l];
+                /* M_l^2 = sigma^2 f0_bins / 256 for flat noise, as in test_noise() */
+                magnitude += r.magnitude[l] * r.magnitude[l] / (levels[k] * levels[k] * r.f0);
+                count++;
+            }
+        }
+        const int loud = levels[k] > 1036.0; /* -30 dBFS */
+        assert(loud ? lasting <= 0.0 : fabs(10.0 * log10(lasting / energy) + 3.0) < 0.7);
+        assert(fabs(10.0 * log10(recent / energy) + (loud ? 2.15 : 3.4)) < 0.5);
+        assert(fabs(10.0 * log10(magnitude / count)) < 1.5); /* magnitudes untouched */
+    }
+
+    const double settled = lasting_total(&state);
     struct harmonic_signal s = {.f0 = 150.0, .amp = 4000.0, .count = 23};
     for (int f = 0; f < 10; f++) {
         float in[MBE_ANALYSIS_FRAME];
@@ -394,8 +813,8 @@ test_noise_estimate(mbe_fft_plan* fft, mbe_acf_plan* acf) {
             in[i] += (float)(300.0 * gauss());
         }
         analyse(fft, acf, &state, in, &r);
-        assert(noise_total(&state) <= settled); /* the voice never raises it */
-        if (f >= 1) {                           /* once the onset fills the analysis window */
+        assert(lasting_total(&state) <= settled && lasting_total(&state) > 0.0); /* the voice never raises it */
+        if (f >= 1) { /* once the onset fills the analysis window */
             int bands;
             const int voiced = voiced_bands(&r, &bands);
             assert(voiced * 2 >= bands);
@@ -406,10 +825,53 @@ test_noise_estimate(mbe_fft_plan* fft, mbe_acf_plan* acf) {
     }
 }
 
-/* A noise estimate that no longer applies is forgotten 50 frames after the last
- * noise-like frame: after
- * noise that stops under a quieter sustained vowel, or under digital silence.
- * At 150 Hz, where the voicing test needs no help from it, the vowel is voiced
+/* Noise until `frames` more frames of it are remembered as quiet noise. Now and then one repeats in the voice band by
+ * chance, and is not. */
+static void
+feed_quiet_noise_taken(mbe_fft_plan* fft, mbe_acf_plan* acf, struct mbe_analysis_state* state, double sigma,
+                       int frames) {
+    struct mbe_analysis_result r;
+    for (int f = 0; f < 200 && frames > 0; f++) {
+        feed_noise(fft, acf, state, sigma, 1, &r);
+        frames -= state->noise_quiet.idle == 0;
+    }
+    assert(frames == 0);
+}
+
+/* The recent noise follows noise that grows, as a relay's does after a pause. It is
+ * the minimum of four finished sub-windows of 6 noise-like frames and the open one:
+ * after quiet noise has grown by 27 dB it is that of the fainter noise until the
+ * sub-window that holds the last of it is no longer among them, and from that frame
+ * on that of the louder one, 24 to 29 frames after the change by where in a
+ * sub-window it falls. The lasting noise, over eight, takes twice as long. */
+static void
+test_noise_grows(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    struct mbe_analysis_state state;
+    struct mbe_analysis_result r;
+    mbe_analysis_reset(&state);
+    feed_noise(fft, acf, &state, 700.0, 100, &r);
+    const double loud = recent_total(&state);
+    for (int taken = 0; taken < 6; taken++) { /* of the open sub-window */
+        const int frames = 24 + ((6 - taken) % 6);
+        mbe_analysis_reset(&state);
+        feed_noise(fft, acf, &state, 31.0, 60, &r);
+        for (int f = 0; f < 60 && state.noise_quiet.count != taken; f++) {
+            feed_noise(fft, acf, &state, 31.0, 1, &r);
+        }
+        assert(state.noise_quiet.count == taken);
+        const double faint = recent_total(&state);
+        feed_quiet_noise_taken(fft, acf, &state, 700.0, frames - 1);
+        assert(faint > 0.0 && recent_total(&state) < 20.0 * faint);
+        feed_quiet_noise_taken(fft, acf, &state, 700.0, 1);
+        assert(fabs(10.0 * log10(recent_total(&state) / loud)) < 3.0);
+        assert(lasting_total(&state) < 20.0 * faint);
+    }
+}
+
+/* Noise that is no longer there is forgotten 50 frames after the last
+ * noise-like frame: after noise that stops under a sustained vowel 4 dB quieter,
+ * which holds more than half of the estimate, or under digital silence. At 150
+ * Hz, where the voicing test needs no help from it, the vowel is voiced
  * throughout. */
 static void
 test_noise_recovery(mbe_fft_plan* fft, mbe_acf_plan* acf) {
@@ -418,22 +880,25 @@ test_noise_recovery(mbe_fft_plan* fft, mbe_acf_plan* acf) {
         struct mbe_analysis_result r;
         mbe_analysis_reset(&state);
         feed_noise(fft, acf, &state, 700.0, 100, &r); /* -33 dBFS */
-        assert(noise_total(&state) > 0.0);
+        assert(lasting_total(&state) > 0.0);
         if (silence) {
             feed_noise(fft, acf, &state, 0.0, 10, &r);
         }
-        struct harmonic_signal s = {.f0 = 150.0, .amp = 400.0, .count = 23}; /* under the noise */
+        struct harmonic_signal s = {.f0 = 150.0, .amp = 500.0, .count = 23}; /* under the noise */
         /* Held until 50 frames after the last noise-like one (the vowel's
          * first frame may still be one), and forgotten at the 50th. */
         int idle_seen = 0;
+        int last = 0;
         for (int f = 0; f < 60; f++) {
             float in[MBE_ANALYSIS_FRAME];
             synthesize(&s, in);
             analyse(fft, acf, &state, in, &r);
-            if (state.noise_idle < 50) {
-                assert(noise_total(&state) > 0.0 || silence); /* silence drops it to 0 at once */
+            if (noise_frames_in(&state.noise_quiet) > 0) {
+                assert(!idle_seen && state.noise_quiet.idle < 50);
+                assert(lasting_total(&state) > 0.0 || silence); /* silence drops it to 0 at once */
+                last = state.noise_quiet.idle;
             } else {
-                assert(noise_total(&state) == 0.0);
+                assert(lasting_total(&state) == 0.0 && (idle_seen || last == 49));
                 idle_seen = 1;
             }
             if (f >= 3) {
@@ -443,7 +908,7 @@ test_noise_recovery(mbe_fft_plan* fft, mbe_acf_plan* acf) {
             }
         }
         assert(idle_seen);
-        assert(noise_total(&state) == 0.0);
+        assert(lasting_total(&state) == 0.0);
         int bands;
         const int voiced = voiced_bands(&r, &bands);
         assert(voiced * 2 >= bands); /* most bands voiced */
@@ -474,15 +939,12 @@ test_low_voice_after_noise(mbe_fft_plan* fft, mbe_acf_plan* acf) {
         feed_noise(fft, acf, &state, 700.0, 100, &r);
         for (int f = 0; f < 80; f++) {
             float in[MBE_ANALYSIS_FRAME];
-            unsigned char bands[MBE_ANALYSIS_BANDS];
             int count;
             synthesize(&s, in);
             analyse(fft, acf, &state, in, &r);
-            const int voiced = bands_voiced_after(&r, prev, bands, &count);
-            memcpy(prev, bands, sizeof(prev));
-            mbe_analysis_commit_voiced(&state, bands, MBE_ANALYSIS_BANDS);
+            const int voiced = bands_voiced_in_stream(&state, &r, prev, &count);
             if (f >= 3) { /* the onset has filled the analysis window */
-                int* sums = (noise_total(&state) > 0.0) ? standing : after;
+                int* sums = (lasting_total(&state) > 0.0) ? standing : after;
                 sums[0] += voiced;
                 sums[1] += count;
                 sums[2]++;
@@ -495,8 +957,8 @@ test_low_voice_after_noise(mbe_fft_plan* fft, mbe_acf_plan* acf) {
 }
 
 /* Noise alone is seldom voiced, coloured noise with most of its power at the
- * lowest harmonics too: 1.2 to 2.4% of the frames have a voiced band over 24
- * draws of the noise, and 4.6 to 6.2% where a frame below 68 Hz can start
+ * lowest harmonics too: 0.9 to 1.6% of the frames have a voiced band over 24
+ * draws of the noise, and 3.0 to 4.5% where a frame below 68 Hz can start
  * voicing by itself. */
 static void
 test_noise_seldom_voiced(mbe_fft_plan* fft, mbe_acf_plan* acf) {
@@ -527,7 +989,7 @@ test_noise_seldom_voiced(mbe_fft_plan* fft, mbe_acf_plan* acf) {
         mbe_analysis_commit_voiced(&state, bands, MBE_ANALYSIS_BANDS);
     }
     printf("coloured noise: %d of %d frames with a voiced band\n", voiced, FRAMES);
-    assert(voiced * 1000 < FRAMES * 35);
+    assert(voiced * 1000 < FRAMES * 23);
 }
 
 #define MEASURE_TONES 5
@@ -663,6 +1125,29 @@ test_measure_at(mbe_fft_plan* fft, mbe_acf_plan* acf) {
            worst_error, worst_side, worst_rest);
 }
 
+/* Measured anew at another pitch, a frame has the noise of that pitch's bands: that
+ * of every bin from the first band to the last, and none past the last. At its own
+ * pitch again it has what it had before. */
+static void
+test_measure_noise_at(mbe_fft_plan* fft, mbe_acf_plan* acf) {
+    const double pitches[] = {62.5, 150.0, 390.0};
+    struct mbe_analysis_state state;
+    struct mbe_analysis_result r;
+    mbe_analysis_reset(&state);
+    feed_noise(fft, acf, &state, 300.0, 60, &r);
+    const struct mbe_analysis_result first = r;
+    assert(lasting_total(&state) > 0.0 && recent_total(&state) > 0.0);
+    for (size_t k = 0; k < sizeof(pitches) / sizeof(pitches[0]); k++) {
+        mbe_analysis_measure_at(&tables, &state, (float)(pitches[k] / 8000.0), &r);
+        check_noise_bands(&state, &r);
+    }
+    mbe_analysis_measure_at(&tables, &state, first.f0, &r);
+    for (int l = 1; l <= MBE_ANALYSIS_HARMONICS; l++) {
+        assert(near(r.lasting_noise[l], first.lasting_noise[l], 1e-6 * first.lasting_noise[l]));
+        assert(near(r.recent_noise[l], first.recent_noise[l], 1e-6 * first.recent_noise[l]));
+    }
+}
+
 /* eq (37) at omega0 0.1309 with the hysteresis, the frequency taper and the
  * periodicity gate. */
 static void
@@ -687,10 +1172,11 @@ test_thresholds(void) {
     }
 }
 
-/* A frame at `hz` whose harmonics are all alike: the energy, the estimated
- * noise, the fit error noise would leave and the fit error of each. */
+/* A frame at `hz` whose harmonics are all alike: the energy, the two noise
+ * estimates, the fit error noise would leave and the fit error of each. */
 static void
-flat_result(struct mbe_analysis_result* r, double hz, float energy, float noise, float noise_error, float error) {
+flat_result(struct mbe_analysis_result* r, double hz, float energy, float lasting, float recent, float noise_error,
+            float error) {
     memset(r, 0, sizeof(*r));
     r->f0 = (float)(hz / 8000.0);
     r->pitch_error = 0.1f;
@@ -701,7 +1187,8 @@ flat_result(struct mbe_analysis_result* r, double hz, float energy, float noise,
     }
     for (int l = 1; l <= r->harmonics; l++) {
         r->fit_energy[l] = energy;
-        r->noise_energy[l] = noise;
+        r->lasting_noise[l] = lasting;
+        r->recent_noise[l] = recent;
         r->noise_fit_error[l] = noise_error;
         r->fit_error[l] = error;
     }
@@ -709,9 +1196,10 @@ flat_result(struct mbe_analysis_result* r, double hz, float energy, float noise,
 
 /*
  * The periodicity gate, in the 500 Hz columns and in the three-harmonic bands
- * alike: E(P) at most 0.4 to start voicing and at most 0.6 to go on, where the
- * frame before was sent with a voiced band. Under 68 Hz a frame starts only
- * after a frame that was periodic too, and going on asks nothing of that frame.
+ * alike: E(P) at most 0.4 starts voicing. Where the frame before was sent with a
+ * voiced band, a frame up to 0.4 goes on whatever that frame's E was, and one up
+ * to 0.6 if the two average 0.4 or less. Under 68 Hz a frame starts only after a
+ * frame that was periodic too, and going on asks no such thing of that frame.
  * A closed gate unvoices every band, an open one leaves each to its own
  * threshold, whatever the decisions kept from an earlier frame say.
  */
@@ -719,34 +1207,49 @@ static void
 test_periodicity_gate(void) {
     const struct {
         double hz;
+        float before; /* E of the frame before */
         float error;
         int after_periodic;
         int after_voiced;
         int open;
     } cases[] = {
-        {150.0, 0.399f, 0, 0, 1},
-        {150.0, 0.401f, 0, 0, 0},
-        {150.0, 0.401f, 1, 0, 0},
-        {150.0, 0.401f, 0, 1, 1},
-        {150.0, 0.599f, 0, 1, 1},
-        {150.0, 0.601f, 1, 1, 0},
-        {67.9, 0.200f, 0, 0, 0},
-        {67.9, 0.200f, 1, 0, 1},
-        {67.9, 0.399f, 1, 0, 1},
-        {67.9, 0.401f, 1, 0, 0},
-        {68.1, 0.200f, 0, 0, 1},
-        {62.5, 0.200f, 0, 0, 0},
-        {62.5, 0.599f, 0, 1, 1},
-        /* the limits themselves are inside */
-        {150.0, 0.4f, 0, 0, 1},
-        {150.0, 0.6f, 0, 1, 1},
-        {68.0, 0.200f, 0, 0, 1},
+        {150.0, 0.900f, 0.399f, 0, 0, 1},
+        {150.0, 0.100f, 0.401f, 0, 0, 0},
+        {150.0, 0.100f, 0.401f, 1, 0, 0},
+        {150.0, 0.600f, 0.399f, 0, 1, 1},
+        {150.0, 0.398f, 0.401f, 0, 1, 1},
+        {150.0, 0.400f, 0.401f, 1, 1, 0},
+        {150.0, 0.299f, 0.500f, 0, 1, 1},
+        {150.0, 0.301f, 0.500f, 1, 1, 0},
+        {150.0, 0.500f, 0.500f, 1, 1, 0},
+        {150.0, 0.199f, 0.599f, 0, 1, 1},
+        {150.0, 0.299f, 0.599f, 1, 1, 0},
+        {150.0, 0.100f, 0.601f, 1, 1, 0},
+        {150.0, 0.000f, 0.601f, 1, 1, 0},
+        {150.0, -0.050f, 0.601f, 1, 1, 0}, /* a perfect fit can leave E a little under 0 */
+        {150.0, 0.600f, -0.050f, 0, 1, 1},
+        {67.9, 0.900f, 0.200f, 0, 0, 0},
+        {67.9, 0.100f, 0.200f, 1, 0, 1},
+        {67.9, 0.100f, 0.399f, 1, 0, 1},
+        {67.9, 0.100f, 0.401f, 1, 0, 0},
+        {68.1, 0.900f, 0.200f, 0, 0, 1},
+        {62.5, 0.900f, 0.200f, 0, 0, 0},
+        {62.5, 0.600f, 0.399f, 0, 1, 1},
+        {62.5, 0.199f, 0.599f, 0, 1, 1},
+        {62.5, 0.299f, 0.599f, 1, 1, 0},
+        /* the limits themselves are inside; 0.6f + 0.2f is 0.8f once it is rounded to float */
+        {150.0, 0.900f, 0.4f, 0, 0, 1},
+        {150.0, 0.600f, 0.4f, 0, 1, 1},
+        {150.0, 0.3f, 0.5f, 0, 1, 1},
+        {150.0, 0.2f, 0.6f, 0, 1, 1},
+        {68.0, 0.900f, 0.200f, 0, 0, 1},
     };
 
     for (size_t c = 0; c < sizeof(cases) / sizeof(cases[0]); c++) {
         struct mbe_analysis_result r;
-        flat_result(&r, cases[c].hz, 1.0f, 0.0f, 0.5f, 0.01f);
+        flat_result(&r, cases[c].hz, 1.0f, 0.0f, 0.0f, 0.5f, 0.01f);
         r.pitch_error = cases[c].error;
+        r.error_before = cases[c].before;
         r.after_periodic = cases[c].after_periodic;
         r.after_voiced = cases[c].after_voiced;
         for (int kept = 0; kept <= 1; kept++) {
@@ -770,10 +1273,11 @@ test_periodicity_gate(void) {
 }
 
 /*
- * Near the noise floor, where a 500 Hz column holds under 4 times the noise
- * estimate, a band is voiced only if it fits better than noise would: its fit
- * error under 0.4 of the one white noise is expected to leave, and never where
- * that is under 0.3. Over the floor and without an estimate the threshold of eq
+ * Near the noise floor, where a 500 Hz column holds under 4 times a noise
+ * estimate. Near the recent noise a band is voiced only if it fits better than
+ * noise would: its fit error under 0.4 of the one white noise is expected to
+ * leave, where that is 0.25 or more. Near the lasting noise nothing is voiced
+ * where noise is expected to leave under 0.3, and elsewhere that one has no say. Over the floor and without an estimate the threshold of eq
  * (37) decides alone. At 125 Hz every band of an even spectrum lies in columns
  * of the same measures. The decisions do not depend on the scale of the
  * energies: a product of two of them would leave the float range at both ends.
@@ -781,14 +1285,19 @@ test_periodicity_gate(void) {
 static void
 test_noise_floor(void) {
     const struct {
-        float noise; /* per unit of energy: 0.25 is the margin of 4 */
+        float lasting, recent; /* per unit of energy: 0.25 is the margin of 4 */
         float noise_error;
         float error;
         int voiced;
     } cases[] = {
-        {0.0f, 0.5f, 0.25f, 1},   {0.24f, 0.5f, 0.25f, 1},  {0.26f, 0.5f, 0.25f, 0},  {0.26f, 0.5f, 0.21f, 0},
-        {0.26f, 0.5f, 0.19f, 1},  {0.26f, 0.31f, 0.13f, 0}, {0.26f, 0.31f, 0.12f, 1}, {0.26f, 0.29f, 0.01f, 0},
-        {0.24f, 0.29f, 0.01f, 1}, {4.0f, 0.5f, 0.25f, 0},   {4.0f, 0.5f, 0.19f, 1},
+        {0.0f, 0.0f, 0.5f, 0.25f, 1},    {0.0f, 0.24f, 0.5f, 0.25f, 1},   {0.0f, 0.26f, 0.5f, 0.25f, 0},
+        {0.0f, 0.26f, 0.5f, 0.21f, 0},   {0.0f, 0.26f, 0.5f, 0.19f, 1},   {0.0f, 0.26f, 0.31f, 0.13f, 0},
+        {0.0f, 0.26f, 0.31f, 0.12f, 1},  {0.0f, 0.26f, 0.26f, 0.11f, 0},  {0.0f, 0.26f, 0.26f, 0.10f, 1},
+        {0.0f, 0.26f, 0.24f, 0.11f, 1},  {0.0f, 0.26f, 0.05f, 0.25f, 1},  {0.0f, 4.0f, 0.5f, 0.25f, 0},
+        {0.0f, 4.0f, 0.5f, 0.19f, 1},    {0.24f, 0.0f, 0.29f, 0.01f, 1},  {0.26f, 0.0f, 0.29f, 0.01f, 0},
+        {0.26f, 0.0f, 0.31f, 0.25f, 1},  {4.0f, 0.0f, 0.29f, 0.01f, 0},   {4.0f, 0.0f, 0.5f, 0.25f, 1},
+        {0.26f, 0.26f, 0.24f, 0.01f, 0}, {0.26f, 0.26f, 0.29f, 0.01f, 0}, {0.26f, 0.26f, 0.5f, 0.21f, 0},
+        {0.26f, 0.26f, 0.5f, 0.19f, 1},
     };
 
     const float scales[] = {1.0f, 1e25f, 1e-25f};
@@ -798,7 +1307,8 @@ test_noise_floor(void) {
             struct mbe_analysis_result r;
             unsigned char bands[MBE_ANALYSIS_BANDS];
             int count;
-            flat_result(&r, 125.0, scales[s], cases[c].noise * scales[s], cases[c].noise_error, cases[c].error);
+            flat_result(&r, 125.0, scales[s], cases[c].lasting * scales[s], cases[c].recent * scales[s],
+                        cases[c].noise_error, cases[c].error);
             const int voiced = bands_voiced_after(&r, prev, bands, &count);
             assert(count == 10);
             assert(voiced == (cases[c].voiced ? count : 0));
@@ -806,16 +1316,21 @@ test_noise_floor(void) {
         }
     }
 
-    /* The limit itself: none over the margin (which is over it) and without an estimate, 0 where nothing or only what
-     * noise would fit is there, 0.4 of the noise's error otherwise. */
+    /* The limit itself: none over the margin (which is over it), without an estimate and where there is nothing to judge
+     * by; 0 near the lasting noise where noise would fit; and 0.4 of the noise's error near the recent noise, unless that
+     * is under 0.25. At 0.3 itself noise does not fit, also where 0.3f times the energy lies over the error before it is
+     * rounded (the last), and at 0.25 itself the recent noise has its say. */
     const struct {
-        float energy, noise, noise_error, limit;
-    } limits[] = {{4.0f, 1.0f, 2.0f, 1.0f},  {1.0f, 0.0f, 0.5f, 1.0f}, {0.0f, 1.0f, 0.0f, 0.0f},
-                  {0.0f, 0.0f, 0.0f, 1.0f},  {2.0f, 1.0f, 0.5f, 0.0f}, {2.0f, 1.0f, 1.0f, 0.2f},
-                  {2.0f, 1.0f, 0.7f, 0.14f}, {2.0f, 1.0f, 0.6f, 0.12f} /* at 0.3 itself noise does not fit */};
+        float energy, noise_error, lasting, recent, limit;
+    } limits[] = {{4.0f, 1.0f, 1.0f, 1.0f, 1.0f},  {1.0f, 0.1f, 0.0f, 0.0f, 1.0f},   {0.0f, 0.0f, 1.0f, 1.0f, 1.0f},
+                  {2.0f, 0.55f, 1.0f, 0.0f, 0.0f}, {2.0f, 0.55f, 0.0f, 1.0f, 0.11f}, {2.0f, 0.55f, 1.0f, 1.0f, 0.0f},
+                  {2.0f, 0.49f, 0.0f, 1.0f, 1.0f}, {2.0f, 0.49f, 1.0f, 1.0f, 0.0f},  {2.0f, 0.5f, 0.0f, 1.0f, 0.1f},
+                  {2.0f, 1.0f, 1.0f, 0.0f, 1.0f},  {2.0f, 1.0f, 0.0f, 1.0f, 0.2f},   {2.0f, 0.7f, 1.0f, 1.0f, 0.14f},
+                  {2.0f, 0.6f, 1.0f, 1.0f, 0.12f}, {5.0f, 1.5f, 2.0f, 2.0f, 0.12f}};
 
     for (size_t c = 0; c < sizeof(limits) / sizeof(limits[0]); c++) {
-        const float limit = mbe_analysis_noise_limit(limits[c].energy, limits[c].noise, limits[c].noise_error);
+        const float limit =
+            mbe_analysis_noise_limit(limits[c].energy, limits[c].noise_error, limits[c].lasting, limits[c].recent);
         assert(finite_float(&limit));
         assert(near(limit, limits[c].limit, 1e-6));
         (void)limit;
@@ -824,21 +1339,41 @@ test_noise_floor(void) {
     struct mbe_analysis_result r;
     unsigned char bands[MBE_ANALYSIS_BANDS];
     int count;
-    flat_result(&r, 125.0, 0.0f, 1.0f, 1.0f, 1.0f);
+    flat_result(&r, 125.0, 0.0f, 1.0f, 1.0f, 1.0f, 1.0f);
     int voiced = bands_voiced_after(&r, prev, bands, &count);
     assert(voiced == 0);
     /* The limit only lowers a threshold: eq (37)'s at a quarter of its height is under it, and decides. */
-    flat_result(&r, 125.0, 1.0f, 0.26f, 0.5f, 0.19f);
+    flat_result(&r, 125.0, 1.0f, 0.0f, 0.26f, 0.5f, 0.19f);
     r.energy_factor = 0.25f;
     voiced = bands_voiced_after(&r, prev, bands, &count);
     assert(voiced == 0);
-    /* A fit error of 0.4 of the noise's is not under the limit (one harmonic, so that the band's error is exact). */
-    for (int over = 0; over <= 1; over++) {
-        flat_result(&r, 125.0, 0.0f, 0.0f, 0.5f, over ? 0.2f : 0.199f);
-        r.fit_energy[5] = 1.0f;
-        r.noise_energy[5] = 0.26f;
+
+    /* The limit in the last place, alike in every build (one harmonic, so that the sums are exact): 0.4 of the noise's
+     * error is not under it, though at 5 times the energy the product of the two lies over the voice's error before it is
+     * rounded; and where a division by 3 is rounded before 0.4 of it is taken, and not after, the other decision falls. */
+    const struct {
+        float energy, noise_error, error;
+        int voiced;
+    } edges[] = {{1.0f, 0.5f, 0.199f, 1},
+                 {1.0f, 0.5f, 0.2f, 0},
+                 {5.0f, 0.5f, 0.199f, 1},
+                 {5.0f, 0.5f, 0.2f, 0},
+                 {3.0f, 0.275390625f, 0x1.c33332p-4f, 1},
+                 {3.0f, 0.27734375f, 0x1.c66664p-4f, 0}};
+
+    for (size_t c = 0; c < sizeof(edges) / sizeof(edges[0]); c++) {
+        flat_result(&r, 125.0, 0.0f, 0.0f, 0.0f, edges[c].noise_error, edges[c].error);
+        r.fit_energy[5] = edges[c].energy;
+        r.recent_noise[5] = 0.26f * edges[c].energy;
         voiced = bands_voiced_after(&r, prev, bands, &count);
-        assert(voiced == !over);
+        assert(voiced == edges[c].voiced);
+    }
+    /* A band whose middle harmonic lies in a column without energy has no limit: band 3, harmonics 7 to 9, by the 7th. */
+    for (int known = 0; known <= 1; known++) {
+        flat_result(&r, 125.0, 0.0f, known ? 0.1f : 0.0f, known ? 0.1f : 0.0f, 0.2f, 0.01f);
+        r.fit_energy[7] = 1.0f;
+        voiced = bands_voiced_after(&r, prev, bands, &count);
+        assert(voiced == 1 && bands[2] == 1);
     }
     (void)voiced;
 }
@@ -849,8 +1384,8 @@ test_noise_floor(void) {
  * to 9 with only 7 below 1 kHz: a strong 7th harmonic lifts band 3 over the
  * noise while its column (8 to 11) stays at the floor. Such a band is not near
  * the floor and keeps the threshold of eq (37); band 2 lies in the column
- * the 7th harmonic lifts. Where noise itself would fit (#149), the column
- * decides alone, as before. Next, a 7th harmonic that brings band 3 to exactly 4
+ * the 7th harmonic lifts. Where noise itself would fit (#149), the column's
+ * lasting noise decides alone, as before. Next, a 7th harmonic that brings band 3 to exactly 4
  * times its noise, and its own column to 3.5 times: band 3 alone is over. Last,
  * each band in turn at 95 Hz, where every one shares the column of its middle
  * harmonic with another band, whose noise keeps the column at the floor.
@@ -862,7 +1397,7 @@ test_noise_floor_band_over_column(void) {
         struct mbe_analysis_result r;
         unsigned char bands[MBE_ANALYSIS_BANDS];
         int count;
-        flat_result(&r, 125.0, 1.0f, 0.26f, hum ? 0.29f : 0.5f, 0.25f);
+        flat_result(&r, 125.0, 1.0f, 0.26f, 0.26f, hum ? 0.29f : 0.5f, 0.25f);
         r.fit_energy[7] = 100.0f;
         bands_voiced_after(&r, prev, bands, &count);
         assert(count == 10);
@@ -873,7 +1408,7 @@ test_noise_floor_band_over_column(void) {
     struct mbe_analysis_result r;
     unsigned char bands[MBE_ANALYSIS_BANDS];
     int count;
-    flat_result(&r, 125.0, 1.0f, 0.5f, 0.5f, 0.25f);
+    flat_result(&r, 125.0, 1.0f, 0.5f, 0.5f, 0.5f, 0.25f);
     r.fit_energy[7] = 4.0f;
     bands_voiced_after(&r, prev, bands, &count);
     for (int k = 1; k <= count; k++) {
@@ -881,10 +1416,11 @@ test_noise_floor_band_over_column(void) {
     }
     for (int over = 1; over <= MBE_ANALYSIS_BANDS; over++) {
         for (int hum = 0; hum <= 1; hum++) {
-            flat_result(&r, 95.0, 1.0f, 10.0f, hum ? 0.29f : 0.5f, 0.25f);
+            flat_result(&r, 95.0, 1.0f, 10.0f, 10.0f, hum ? 0.29f : 0.5f, 0.25f);
             for (int l = 1; l <= r.harmonics; l++) {
                 if (mbe_analysis_band_of(l) == over) {
-                    r.noise_energy[l] = 0.2f;
+                    r.lasting_noise[l] = 0.2f;
+                    r.recent_noise[l] = 0.2f;
                 }
             }
             bands_voiced_after(&r, prev, bands, &count);
@@ -898,9 +1434,9 @@ test_noise_floor_band_over_column(void) {
 
 /*
  * after_periodic tells whether the frame before passed the gate that starts
- * voicing at about the same pitch, its period within 10% of this frame's. After
- * a reset the look-back stands at 5.1.3's initial values, E 0 at 80 Hz, which is
- * no pitch below 68 Hz.
+ * voicing at about the same pitch, its period within 10% of this frame's, and
+ * error_before is that frame's E. After a reset the look-back stands at 5.1.3's
+ * initial values, E 0 at 80 Hz, which is no pitch below 68 Hz.
  */
 static void
 test_after_periodic(mbe_fft_plan* fft, mbe_acf_plan* acf) {
@@ -918,6 +1454,7 @@ test_after_periodic(mbe_fft_plan* fft, mbe_acf_plan* acf) {
                 in[i] = (((f / 10) % 2) == start) ? in[i] : (float)(500.0 * gauss());
             }
             analyse(fft, acf, &state, in, &r);
+            assert(near(r.error_before, error, 0.0));
             const double change = fabs((period * r.f0) - 1.0);
             if (fabs(error - 0.4) > 1e-3 && fabs(change - 0.1) > 0.02) { /* the periods here are the refined ones */
                 const int want = error < 0.4 && change < 0.1;
@@ -1125,8 +1662,17 @@ main(void) {
     test_loud_low_voice(fft, acf);
     test_noise_recovery(fft, acf);
     test_low_voice_after_noise(fft, acf);
+    test_noise_grows(fft, acf);
+    test_change_of_voice(fft, acf);
+    test_voice_over_rumble(fft, acf);
+    test_loud_noise_repeats_nowhere(fft, acf);
+    test_noise_memories(fft, acf);
+    test_noise_steps(fft, acf);
+    test_voice_after_loud_noise(fft, acf);
+    test_hum_after_noise(fft, acf);
     test_noise_seldom_voiced(fft, acf);
     test_measure_at(fft, acf);
+    test_measure_noise_at(fft, acf);
     test_thresholds();
     test_periodicity_gate();
     test_noise_floor();

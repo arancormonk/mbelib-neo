@@ -208,7 +208,7 @@ ambe2400_enc_soft_voicing(float energy, float error, float threshold) {
  * US 8,595,002. Columns follow the decoder's floor(16 l f0) assignment, so a
  * decision lands on the harmonics it was measured from; ties and empty bands
  * are unvoiced. A column near the background noise is scored against the
- * limit the noise leaves it, 0 where noise itself would fit; a 1 kHz bit still
+ * limit the noise leaves it (mbe_analysis_noise_limit()); a 1 kHz bit still
  * voices such a column when the other one outweighs it.
  */
 static void
@@ -217,7 +217,8 @@ ambe2400_enc_voicing(struct ambe_enc_frame* q, const struct mbe_analysis_state* 
     float energy[MBE_ANALYSIS_COLUMNS] = {0};
     float error[MBE_ANALYSIS_COLUMNS] = {0};
     float band_energy[MBE_ANALYSIS_COLUMNS] = {0};
-    float noise[MBE_ANALYSIS_COLUMNS] = {0};
+    float lasting[MBE_ANALYSIS_COLUMNS] = {0};
+    float recent[MBE_ANALYSIS_COLUMNS] = {0};
     float noise_error[MBE_ANALYSIS_COLUMNS] = {0};
     float lv[MBE_ANALYSIS_COLUMNS];
     for (int l = 1; l <= q->L && l <= res->harmonics; l++) {
@@ -226,12 +227,13 @@ ambe2400_enc_voicing(struct ambe_enc_frame* q, const struct mbe_analysis_state* 
         energy[column] += e;
         error[column] += res->fit_error[l] * e;
         band_energy[column] += res->fit_energy[l];
-        noise[column] += res->noise_energy[l];
+        lasting[column] += res->lasting_noise[l];
+        recent[column] += res->recent_noise[l];
         noise_error[column] += res->noise_fit_error[l] * res->fit_energy[l];
     }
     for (int k = 0; k < MBE_ANALYSIS_COLUMNS; k++) {
         const float threshold = fminf(mbe_analysis_column_threshold(state, res, k + 1),
-                                      mbe_analysis_noise_limit(band_energy[k], noise[k], noise_error[k]));
+                                      mbe_analysis_noise_limit(band_energy[k], noise_error[k], lasting[k], recent[k]));
         lv[k] = ambe2400_enc_soft_voicing(energy[k], error[k], threshold);
     }
     q->b[1] = 0;
@@ -599,12 +601,12 @@ mbe_encodeAmbe2400Parms(mbe_ambe2400_encoder* enc, const float* samples, char am
         return MBE_STATUS_INVALID_ARGUMENT;
     }
     /* A frame that fails (a history whose model would overflow) leaves no trace. */
-    const struct mbe_analysis_state saved = enc->fe.analysis;
+    enc->fe.saved = enc->fe.analysis;
     const struct mbe_tone_tracker saved_tones = enc->tones;
     mbe_parms out = *cur_mp;
     int status = ambe2400_encode(enc, samples, ambe_d, &out, prev_mp);
     if (status < 0) {
-        enc->fe.analysis = saved;
+        enc->fe.analysis = enc->fe.saved;
         enc->tones = saved_tones;
         return status;
     }

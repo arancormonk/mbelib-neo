@@ -418,12 +418,12 @@ mbe_encodeAmbe2450Parms(mbe_ambe2450_encoder* enc, const float* samples, char am
         return MBE_STATUS_INVALID_ARGUMENT;
     }
     /* A frame that fails (a history whose model would overflow) leaves no trace. */
-    const struct mbe_analysis_state saved = enc->fe.analysis;
+    enc->fe.saved = enc->fe.analysis;
     const struct mbe_tone_tracker saved_tones = enc->tones;
     mbe_parms out = *cur_mp;
     int status = ambe2450_encode(enc, samples, ambe_d, &out, prev_mp);
     if (status < 0) {
-        enc->fe.analysis = saved;
+        enc->fe.analysis = enc->fe.saved;
         enc->tones = saved_tones;
         return status;
     }

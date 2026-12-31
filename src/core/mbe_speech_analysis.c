@@ -37,7 +37,8 @@
  *    (eqs 3-4, expired), which the AMBE decoders' unvoiced scaling expects.
  *  - The periodicity gate of eq (37) covers every column and band and depends
  *    on the frame before: 0.4 to start voicing, below 68 Hz only after a
- *    periodic frame, and 0.6 to go on; see periodicity_gate().
+ *    periodic frame, and up to 0.6 to go on after a frame periodic enough that
+ *    the two average 0.4; see periodicity_gate().
  *  - Background noise is tracked, and a 500 Hz column that holds little more
  *    than it is voiced only where it fits better than noise would; see
  *    "Background noise" below. The standard's analysis has no such step.
@@ -47,6 +48,7 @@
 #include <math.h>
 #include <string.h>
 
+#include "mbe_math.h"
 #include "mbe_simd.h" // IWYU pragma: keep (MBE_VF_WIDTH selects the SIMD pitch filter)
 #include "mbelib-neo/mbelib.h"
 
@@ -65,7 +67,7 @@
 #define XI_MAX_FLOOR       20000.0f
 #define PERIODIC_ERROR_MAX 0.5f /* periodic enough to trust the pitch track */
 #define VOICING_ERROR_MAX  0.4f /* starts voicing; see periodicity_gate() */
-#define VOICING_ERROR_STAY 0.6f /* keeps it going */
+#define VOICING_ERROR_STAY 0.6f /* keeps it going after a strongly periodic frame */
 #define VOICING_LOW_F0     (68.0f / 8000.0f)
 #define VOICING_SAME_PITCH 0.1f /* change of the period, as a share of it */
 #define SAMPLE_CENTRE      (MBE_ANALYSIS_HISTORY - 1)
@@ -180,9 +182,6 @@ mbe_analysis_reset(struct mbe_analysis_state* state) {
         return;
     }
     memset(state, 0, sizeof(*state));
-    for (int m = 0; m < MBE_ANALYSIS_BINS; ++m) {
-        state->noise_cur[m] = -1.0f; /* no noise-like frame taken */
-    }
     state->pitch_prev[0] = 100.0f; /* 5.1.3 initial values */
     state->pitch_prev[1] = 100.0f;
     state->xi_max = XI_MAX_FLOOR;
@@ -494,10 +493,17 @@ fit_band(const struct mbe_analysis_tables* t, const struct mbe_analysis_spectrum
     fit->error = (error > 0.0f) ? error : 0.0f; /* guard rounding */
 }
 
+/* The first bin at or over (l + 1/2) f0, the upper edge of harmonic l's band and
+ * the lower one of the next. */
+static int
+band_edge(float f0_bins, int l) {
+    return (int)ceilf(((float)l + 0.5f) * f0_bins);
+}
+
 static void
 band_edges(float f0_bins, int l, int* lo, int* hi) {
-    *lo = (int)ceilf(((float)l - 0.5f) * f0_bins);
-    *hi = (int)ceilf(((float)l + 0.5f) * f0_bins);
+    *lo = band_edge(f0_bins, l - 1);
+    *hi = band_edge(f0_bins, l);
     if (*lo < 0) {
         *lo = 0;
     }
@@ -735,108 +741,151 @@ energy_factor(const struct mbe_analysis_tables* t, struct mbe_analysis_state* s,
  * (docs/dvsi-parity.md, "Encoder voicing over background noise"); this only
  * borrows an estimate of it to keep it from being voiced.
  *
- * The estimate per bin is the lowest smoothed power of the last 48 or so
- * noise-like frames, doubled (after minimum statistics, R. Martin, IEEE Trans.
- * Speech Audio Process. 9(5), 2001), and at most their mean. A frame is
- * noise-like when it does not repeat in the voice band (E at the tracked pitch,
- * on the input high-passed at 100 Hz, above the 0.4 that starts voicing; mains
- * hum without its fundamental repeats at no pitch the search sends), its total
- * power is within 6 dB of the previous frame's, which keeps most of a speech
- * onset out, and it is quiet (under -30 dBFS) or 15 dB under the loudest
- * sound tracked so far. A quiet voice whose harmonics are weak beside its
- * fundamental is periodic in the voice band only faintly and can be taken for
- * noise as hum is; a loud one only right after a sound 15 dB louder.
+ * An estimate per bin is the lowest smoothed power of the last noise-like frames,
+ * raised by a factor (after minimum statistics, R. Martin, IEEE Trans. Speech
+ * Audio Process. 9(5), 2001), and at most their mean. A frame is noise-like when
+ * it does not repeat in the voice band (E at the tracked pitch, on the input
+ * high-passed at 100 Hz, above the 0.4 that starts voicing; mains hum without its
+ * fundamental repeats at no pitch the search sends) and its total power is within
+ * 6 dB of the previous frame's, which keeps most of a speech onset out. There are
+ * two estimates, for two uses:
+ *
+ * - The lasting noise is twice the minimum of the last 48 or so frames of quiet
+ *   noise: under -30 dBFS, or 15 dB under the loudest sound tracked so far. Where
+ *   it would itself fit as a voice, what is near it is unvoiced however well it
+ *   repeats (#149), so it changes slowly, and loud noise has no part in it. A
+ *   quiet voice whose harmonics are weak beside its fundamental is periodic in the
+ *   voice band only faintly and can be taken for noise as hum is; a loud one only
+ *   right after a sound 15 dB louder.
+ * - The recent noise follows a relay, where noise is loud and comes and goes with
+ *   the transmissions (#277). It asks a band near it to fit better than noise
+ *   would, no more, and nothing at the lowest pitches, so a wrong estimate costs
+ *   no voice that repeats clearly. It is 1.5 times the minimum of the newest 24 or
+ *   so of the same quiet frames. Loud noise is remembered apart, by the same
+ *   rules, since quiet and loud frames in one minimum would leave only the quiet
+ *   ones; twice its minimum is the recent noise until ten frames (0.2 s) have
+ *   passed without one. A loud frame that repeats as a whole (E of the input
+ *   itself up to 0.4), as those of a rough or a deep voice do, is no noise.
+ *   Neither kind counts before its tenth frame: a voice has a few such frames too,
+ *   where it changes, and a recording that begins inside speech would be held to
+ *   them.
+ *
+ * The lasting noise lies 3 dB under the power of steady white noise, the recent
+ * noise 3.4 dB or, where it is loud, 2.2 dB.
  */
-#define NOISE_SMOOTH        0.5f     /* first-order smoothing of the spectrum power */
-#define NOISE_WINDOW_FRAMES 6        /* noise-like frames per sub-window; 8 sub-windows */
-#define NOISE_IDLE_FRAMES   50       /* frames without a noise-like one before the estimate is forgotten */
-#define NOISE_BIAS          2.0f     /* noise estimate over the minimum */
-#define NOISE_STEADY        3.98107f /* 6 dB, as a power ratio */
-#define NOISE_BELOW_PEAK    0.0316f  /* 15 dB under the tracked peak energy, eq (41) */
-#define NOISE_CEILING       9.1e5f   /* xi_0 of white noise at -30 dBFS */
+#define NOISE_SMOOTH         0.5f     /* first-order smoothing of the spectrum power */
+#define NOISE_WINDOW_FRAMES  6        /* noise-like frames per sub-window; 8 sub-windows */
+#define NOISE_RECENT_WINDOWS 4        /* the newest of them, for the recent noise */
+#define NOISE_IDLE_FRAMES    50       /* frames without a noise-like one before the noise is forgotten */
+#define NOISE_LEARNED_FRAMES 10       /* noise-like frames of a kind before they are recent noise */
+#define NOISE_LOUD_LASTS     10       /* frames without a loud one before loud noise no longer is */
+#define NOISE_BIAS           2.0f     /* noise estimate over the minimum */
+#define NOISE_BIAS_RECENT    1.5f     /* the same for recent quiet noise: a minimum of fewer frames is higher */
+#define NOISE_STEADY         3.98107f /* 6 dB, as a power ratio */
+#define NOISE_BELOW_PEAK     0.0316f  /* 15 dB under the tracked peak energy, eq (41) */
+#define NOISE_CEILING        9.1e5f   /* xi_0 of white noise at -30 dBFS */
 
-/* The estimate from the sub-windows' minima: NOISE_BIAS times the lowest,
- * but no more than the mean of the noise-like frames they took. With few such
- * frames their minimum is close to their mean, and doubling it would put
- * speech under the estimate. */
+/* The frames that are remembered. */
+static int
+noise_frames(const struct mbe_analysis_noise* n) {
+    return (n->windows * NOISE_WINDOW_FRAMES) + n->count;
+}
+
+/* An estimate from the lowest power of `frames` frames and its sum over them: bias
+ * times the lowest, but no more than the mean. With few frames their minimum is
+ * close to their mean, and raising it would put speech under the estimate. */
 static void
-noise_estimate(struct mbe_analysis_state* s) {
-    int taken = 0;
-    for (int u = 0; u <= s->noise_windows && u <= MBE_ANALYSIS_NOISE_WINDOWS; ++u) {
-        taken += s->noise_taken[u];
-    }
+noise_raise(const float low[MBE_ANALYSIS_BINS], const float sum[MBE_ANALYSIS_BINS], int frames, float bias,
+            float estimate[MBE_ANALYSIS_BINS]) {
     for (int m = 0; m < MBE_ANALYSIS_BINS; ++m) {
-        float low = s->noise_cur[m];
-        float sum = 0.0f;
-        for (int u = 0; u <= s->noise_windows && u <= MBE_ANALYSIS_NOISE_WINDOWS; ++u) {
-            sum += s->noise_sum[u][m];
-        }
-        for (int u = 0; u < s->noise_windows; ++u) {
-            float v = s->noise_min[u][m];
-            if (v >= 0.0f && (low < 0.0f || v < low)) {
-                low = v;
-            }
-        }
-        s->noise[m] = (low > 0.0f && taken > 0) ? fminf(NOISE_BIAS * low, sum / (float)taken) : 0.0f;
+        const float raised = bias * low[m];
+        const float mean = sum[m] / (float)frames;
+        estimate[m] = (raised < mean) ? raised : mean;
     }
 }
 
-/* Forget the noise estimate. */
+/* Go on with the lowest power and the sum through the sub-windows `from` to `to`. */
 static void
-noise_clear(struct mbe_analysis_state* s) {
-    memset(s->noise_sum, 0, sizeof(s->noise_sum));
-    memset(s->noise_taken, 0, sizeof(s->noise_taken));
-    memset(s->noise, 0, sizeof(s->noise));
-    for (int m = 0; m < MBE_ANALYSIS_BINS; ++m) {
-        s->noise_cur[m] = -1.0f;
+noise_gather(const struct mbe_analysis_noise* n, int from, int to, float low[MBE_ANALYSIS_BINS],
+             float sum[MBE_ANALYSIS_BINS]) {
+    for (int w = from; w <= to; ++w) {
+        for (int m = 0; m < MBE_ANALYSIS_BINS; ++m) {
+            low[m] = (n->min[w][m] < low[m]) ? n->min[w][m] : low[m];
+            sum[m] += n->sum[w][m];
+        }
     }
-    s->noise_count = 0;
-    s->noise_windows = 0;
 }
 
-/* Take the frame's smoothed power into the open sub-window, and close it
- * after NOISE_WINDOW_FRAMES noise-like frames. */
+/* Make the estimates from what is remembered, at least one frame: `recent`, by
+ * recent_bias, from the open sub-window and the newest finished ones once there are
+ * enough frames, and for quiet noise `lasting` from all of them. */
 static void
-noise_take(struct mbe_analysis_state* s) {
-    for (int m = 0; m < MBE_ANALYSIS_BINS; ++m) {
-        if (s->noise_cur[m] < 0.0f || s->noise_power[m] < s->noise_cur[m]) {
-            s->noise_cur[m] = s->noise_power[m];
-        }
-        s->noise_sum[0][m] += s->noise_power[m];
+noise_estimate(struct mbe_analysis_noise* n, float recent_bias, int quiet) {
+    const int first = (n->count > 0) ? 0 : 1;
+    const int recent = (n->windows < NOISE_RECENT_WINDOWS) ? n->windows : NOISE_RECENT_WINDOWS;
+    float low[MBE_ANALYSIS_BINS];
+    float sum[MBE_ANALYSIS_BINS];
+    memcpy(low, n->min[first], sizeof(low));
+    memcpy(sum, n->sum[first], sizeof(sum));
+    noise_gather(n, first + 1, recent, low, sum);
+    if (noise_frames(n) >= NOISE_LEARNED_FRAMES) {
+        noise_raise(low, sum, (recent * NOISE_WINDOW_FRAMES) + n->count, recent_bias, n->recent);
     }
-    s->noise_taken[0]++;
-    if (++s->noise_count < NOISE_WINDOW_FRAMES) {
+    if (quiet) {
+        noise_gather(n, recent + 1, n->windows, low, sum);
+        noise_raise(low, sum, noise_frames(n), NOISE_BIAS, n->lasting);
+    }
+}
+
+/* Take a noise-like frame's smoothed power into the open sub-window, and close it
+ * after NOISE_WINDOW_FRAMES of them. */
+static void
+noise_take(struct mbe_analysis_noise* n, const float power[MBE_ANALYSIS_BINS]) {
+    if (n->count == 0) {
+        memcpy(n->min[0], power, sizeof(n->min[0]));
+        memcpy(n->sum[0], power, sizeof(n->sum[0]));
+    } else {
+        for (int m = 0; m < MBE_ANALYSIS_BINS; ++m) {
+            n->min[0][m] = (power[m] < n->min[0][m]) ? power[m] : n->min[0][m];
+            n->sum[0][m] += power[m];
+        }
+    }
+    n->idle = 0;
+    n->count++;
+    if (n->count < NOISE_WINDOW_FRAMES) {
         return;
     }
     /* Shift the rows one at a time, last first. One memmove across several rows reads as an overflow of the first
      * row to a fortified memmove (Alpine's fortify-headers), which fails the -Werror build. */
-    for (int w = MBE_ANALYSIS_NOISE_WINDOWS - 1; w > 0; --w) {
-        memcpy(s->noise_min[w], s->noise_min[w - 1], sizeof(s->noise_min[w]));
-    }
-    memcpy(s->noise_min[0], s->noise_cur, sizeof(s->noise_cur));
-    s->noise_windows += (s->noise_windows < MBE_ANALYSIS_NOISE_WINDOWS);
-    s->noise_count = 0;
     for (int w = MBE_ANALYSIS_NOISE_WINDOWS; w > 0; --w) {
-        memcpy(s->noise_sum[w], s->noise_sum[w - 1], sizeof(s->noise_sum[w]));
+        memcpy(n->min[w], n->min[w - 1], sizeof(n->min[w]));
+        memcpy(n->sum[w], n->sum[w - 1], sizeof(n->sum[w]));
     }
-    memmove(s->noise_taken + 1, s->noise_taken, MBE_ANALYSIS_NOISE_WINDOWS * sizeof(s->noise_taken[0]));
-    memset(s->noise_sum[0], 0, sizeof(s->noise_sum[0]));
-    s->noise_taken[0] = 0;
-    for (int m = 0; m < MBE_ANALYSIS_BINS; ++m) {
-        s->noise_cur[m] = -1.0f; /* nothing taken yet */
+    n->windows += (n->windows < MBE_ANALYSIS_NOISE_WINDOWS);
+    n->count = 0;
+}
+
+/* Count a frame that is not noise of this kind. After NOISE_IDLE_FRAMES of them
+ * in a row (sustained voiced sound, or noise that stopped under a vowel) the noise
+ * is forgotten, so a stale estimate suppresses at most that long. */
+static void
+noise_idle(struct mbe_analysis_noise* n) {
+    if (n->idle < NOISE_IDLE_FRAMES) {
+        n->idle++;
+    }
+    if (n->idle == NOISE_IDLE_FRAMES && noise_frames(n) > 0) {
+        memset(n, 0, sizeof(*n));
     }
 }
 
 /* Smooth the frame's spectrum power into the state and, when the frame is
- * noise-like, take it into the open sub-window and refresh the estimate.
- * Sub-windows close every NOISE_WINDOW_FRAMES noise-like frames, so the
- * minimum spans the last 50 or so of them however much speech lies between.
- * Once NOISE_IDLE_FRAMES pass without one (sustained voiced sound, or loud
- * noise that stopped under a vowel) the estimate is forgotten, so a stale one
- * suppresses at most that long. */
+ * noise-like, take it into the memory of its kind and refresh the estimates:
+ * band_repeats tells whether it repeats in the voice band, repeats whether it does
+ * as a whole. Sub-windows close every NOISE_WINDOW_FRAMES noise-like frames, so a
+ * minimum spans as many of them however much speech lies between. */
 static void
 noise_track(const struct mbe_analysis_tables* t, struct mbe_analysis_state* s, const struct mbe_analysis_spectrum* sp,
-            int aperiodic) {
+            int band_repeats, int repeats) {
     float total = 0.0f;
     for (int m = 0; m < MBE_ANALYSIS_BINS; ++m) {
         float p = (sp->re[m] * sp->re[m]) + (sp->im[m] * sp->im[m]);
@@ -847,47 +896,63 @@ noise_track(const struct mbe_analysis_tables* t, struct mbe_analysis_state* s, c
     /* Within 6 dB of the previous frame, digital silence after silence included. */
     const int steady = (total <= NOISE_STEADY * s->noise_prev_total && s->noise_prev_total <= NOISE_STEADY * total);
     s->noise_prev_total = total;
-    /* Background is quiet, or lies under the signal around it: the frame's
+    /* Quiet noise lies low, or under the signal around it: the frame's
      * energy, as xi_0 of eq (40), under that of white noise at -30 dBFS (DVSI's
      * encoder takes noise at -34 dBFS for noise from the start of a stream),
      * or 15 dB under xi_max of eq (41) (its value before this frame), as
      * background lies under speech (18 dB and more in DVSI's noisy vectors).
-     * A loud sustained sound does not become its own noise, unless a sound
-     * 15 dB louder came shortly before (xi_max falls about 0.04 dB a frame).
-     * The first frame sees mostly the zeroed history. */
+     * A loud sustained sound does not become its own lasting noise, unless a
+     * sound 15 dB louder came shortly before (xi_max falls about 0.04 dB a
+     * frame). The first frame sees mostly the zeroed history. */
     const float xi0 = total / (t->w_r_sum * t->w_r_sum);
     const int quiet = xi0 < fmaxf(NOISE_CEILING, NOISE_BELOW_PEAK * s->xi_max);
-    const int take = aperiodic && steady && quiet && s->noise_frames > 0;
+    const int take = !band_repeats && steady && s->noise_frames > 0;
     if (s->noise_frames < NOISE_IDLE_FRAMES) {
         s->noise_frames++;
     }
-    if (!take) {
-        if (s->noise_idle < NOISE_IDLE_FRAMES) {
-            s->noise_idle++;
-            if (s->noise_idle == NOISE_IDLE_FRAMES) {
-                noise_clear(s);
-            }
-        }
-        return;
+    if (take && quiet) {
+        noise_take(&s->noise_quiet, s->noise_power);
+        noise_estimate(&s->noise_quiet, NOISE_BIAS_RECENT, 1);
+    } else {
+        noise_idle(&s->noise_quiet);
     }
-    s->noise_idle = 0;
-    noise_take(s);
-    noise_estimate(s);
+    if (take && !quiet && !repeats) {
+        noise_take(&s->noise_loud, s->noise_power);
+        noise_estimate(&s->noise_loud, NOISE_BIAS, 0);
+    } else {
+        noise_idle(&s->noise_loud);
+    }
 }
 
-/* The noise estimate summed over each analysed harmonic's band. */
+const float*
+mbe_analysis_recent_noise(const struct mbe_analysis_state* s) {
+    const int loud = noise_frames(&s->noise_loud) >= NOISE_LEARNED_FRAMES && s->noise_loud.idle < NOISE_LOUD_LASTS;
+    return loud ? s->noise_loud.recent : s->noise_quiet.recent;
+}
+
+/* The noise estimates summed over each analysed harmonic's band; the sums stay 0
+ * where no noise is known. */
 static void
 noise_bands(const struct mbe_analysis_state* s, struct mbe_analysis_result* r) {
+    if (noise_frames(&s->noise_quiet) == 0 && noise_frames(&s->noise_loud) == 0) {
+        return;
+    }
     const float f0_bins = r->f0 * (float)ANALYSIS_FFT;
+    const float* recent = mbe_analysis_recent_noise(s);
+    int lo = band_edge(f0_bins, 0);
     for (int l = 1; l <= r->harmonics; ++l) {
-        int lo;
-        int hi;
-        band_edges(f0_bins, l, &lo, &hi);
-        float noise = 0.0f;
-        for (int m = lo; m < hi && m < lo + BAND_BINS_MAX && m < MBE_ANALYSIS_BINS; ++m) {
-            noise += s->noise[m];
+        const int hi = band_edge(f0_bins, l);
+        const int bins = (hi - lo < BAND_BINS_MAX) ? hi - lo : BAND_BINS_MAX;
+        const int end = (lo + bins < MBE_ANALYSIS_BINS) ? lo + bins : MBE_ANALYSIS_BINS;
+        float lasting_sum = 0.0f;
+        float recent_sum = 0.0f;
+        for (int m = lo; m < end; ++m) {
+            lasting_sum += s->noise_quiet.lasting[m];
+            recent_sum += recent[m];
         }
-        r->noise_energy[l] = noise;
+        r->lasting_noise[l] = lasting_sum;
+        r->recent_noise[l] = recent_sum;
+        lo = hi;
     }
 }
 
@@ -946,13 +1011,14 @@ mbe_analysis_frame(const struct mbe_analysis_tables* tables, struct mbe_analysis
     result->pitch_error = tracked_error;
     result->spectrum = sp;
     harmonic_measures(tables, &sp, result);
-    noise_track(tables, state, &sp, band_error > VOICING_ERROR_MAX);
+    noise_track(tables, state, &sp, band_error <= VOICING_ERROR_MAX, tracked_error <= VOICING_ERROR_MAX);
     noise_bands(state, result);
     result->energy_factor = energy_factor(tables, state, &sp);
     /* Below 68 Hz, where it counts, this is 0 in the first frame after a reset:
      * the look-back values of 5.1.3 are E 0 at 80 Hz. */
     result->after_periodic = state->error_prev[0] <= VOICING_ERROR_MAX
                              && fabsf(state->pitch_prev[0] - initial_pitch) <= VOICING_SAME_PITCH * initial_pitch;
+    result->error_before = state->error_prev[0];
     result->after_voiced = state->voiced_prev;
     state->voiced_prev = 0; /* until mbe_analysis_commit_voiced() */
 
@@ -977,7 +1043,8 @@ mbe_analysis_measure_at(const struct mbe_analysis_tables* tables, const struct m
     memset(result->noise_magnitude, 0, sizeof(result->noise_magnitude));
     memset(result->fit_error, 0, sizeof(result->fit_error));
     memset(result->fit_energy, 0, sizeof(result->fit_energy));
-    memset(result->noise_energy, 0, sizeof(result->noise_energy));
+    memset(result->lasting_noise, 0, sizeof(result->lasting_noise));
+    memset(result->recent_noise, 0, sizeof(result->recent_noise));
     memset(result->noise_fit_error, 0, sizeof(result->noise_fit_error));
     result->f0 = f0;
     harmonic_measures(tables, &result->spectrum, result);
@@ -999,8 +1066,12 @@ voicing_threshold(int prev_voiced, int k, float w0, float factor) {
  *
  * - above 0.4 when the frame before had no voiced band, or was a tone. Noise
  *   passes the standard's 0.5, and DVSI seldom starts voicing there.
- * - above 0.6 when it had one: DVSI goes on in most such frames, and a gate at
- *   0.4 lost them.
+ * - above 0.4 when it had one, unless E is at most 0.6 and averages 0.4 or less
+ *   with that frame's. On its vectors DVSI goes on over four in five or more of
+ *   the frames that average so, which a gate at 0.4 lost, and over about half of
+ *   the others, among which noise after the voice's end goes on with it (#277).
+ *   The 0.6 keeps the first frame of noise after a vowel that is cut off from
+ *   going on with it in most cases.
  * - below 68 Hz, near the lowest pitch the encoders send, also when the frame
  *   before was not periodic at about this pitch, unless it was voiced. The
  *   analysis window holds few periods there, so noise that passes 0.4 at all
@@ -1012,10 +1083,12 @@ voicing_threshold(int prev_voiced, int k, float w0, float factor) {
  */
 static int
 periodicity_gate(const struct mbe_analysis_result* result) {
-    if (result->after_voiced) {
-        return result->pitch_error <= VOICING_ERROR_STAY;
+    if (result->pitch_error <= VOICING_ERROR_MAX) {
+        return result->after_voiced || result->after_periodic || result->f0 >= VOICING_LOW_F0;
     }
-    return result->pitch_error <= VOICING_ERROR_MAX && (result->after_periodic || result->f0 >= VOICING_LOW_F0);
+    /* Rounded to float, so that the same two errors decide alike in every build. */
+    return result->after_voiced && result->pitch_error <= VOICING_ERROR_STAY
+           && mbe_round_to_float(result->pitch_error + result->error_before) <= 2.0f * VOICING_ERROR_MAX;
 }
 
 float
@@ -1043,7 +1116,8 @@ mbe_analysis_band_voicing(const struct mbe_analysis_result* result, int L, const
     float energy[MBE_ANALYSIS_BANDS + 1] = {0};
     float noise[MBE_ANALYSIS_BANDS + 1] = {0};
     float column_energy[MBE_ANALYSIS_COLUMNS] = {0};
-    float column_noise[MBE_ANALYSIS_COLUMNS] = {0};
+    float column_lasting[MBE_ANALYSIS_COLUMNS] = {0};
+    float column_recent[MBE_ANALYSIS_COLUMNS] = {0};
     float column_noise_error[MBE_ANALYSIS_COLUMNS] = {0};
     if (L < 1) {
         L = 1;
@@ -1056,10 +1130,11 @@ mbe_analysis_band_voicing(const struct mbe_analysis_result* result, int L, const
         int k = mbe_analysis_band_of(l);
         energy[k] += result->fit_energy[l];
         error[k] += result->fit_error[l] * result->fit_energy[l];
-        noise[k] += result->noise_energy[l];
+        noise[k] += result->recent_noise[l];
         int column = analysis_column(result, l);
         column_energy[column] += result->fit_energy[l];
-        column_noise[column] += result->noise_energy[l];
+        column_lasting[column] += result->lasting_noise[l];
+        column_recent[column] += result->recent_noise[l];
         column_noise_error[column] += result->noise_fit_error[l] * result->fit_energy[l];
     }
     const float w0 = 2.0f * (float)M_PI * result->f0;
@@ -1071,18 +1146,19 @@ mbe_analysis_band_voicing(const struct mbe_analysis_result* result, int L, const
         }
         /* The noise in the column of the band's middle harmonic (band K runs
          * from harmonic 3K - 2 to L) limits the threshold. Bands do not line
-         * up with columns: one that itself stands over the noise is only
-         * held back where noise would fit (a limit of 0). */
+         * up with columns: one that itself stands over the recent noise is only
+         * held back near the lasting noise, where noise would fit (a limit of
+         * 0). */
         const int first = (3 * k) - 2;
         const int last = (k < K) ? 3 * k : L;
         const int column = analysis_column(result, (first + last) / 2);
-        const float limit =
-            mbe_analysis_noise_limit(column_energy[column], column_noise[column], column_noise_error[column]);
+        const float limit = mbe_analysis_noise_limit(column_energy[column], column_noise_error[column],
+                                                     column_lasting[column], column_recent[column]);
         if (limit <= 0.0f || energy[k] < MBE_ANALYSIS_NOISE_MARGIN * noise[k]) {
             theta = fminf(theta, limit);
         }
         /* eqs (35)-(36); an empty band is unvoiced. */
-        bands[k - 1] = (unsigned char)(energy[k] > 0.0f && error[k] < theta * energy[k]);
+        bands[k - 1] = (unsigned char)(energy[k] > 0.0f && error[k] < mbe_separate_product(theta, energy[k]));
     }
     return K;
 }

@@ -1598,7 +1598,7 @@ test_encoder_bits_pinned(void) {
     assert(dstar != NULL && r33 != NULL);
     const uint64_t a = pinned_bits_hash(encode_ambe2400, dstar);
     const uint64_t b = pinned_bits_hash(encode_ambe2450, r33);
-    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0xA5824618BE25B400) && b == UINT64_C(0xB533F1E1FC233796)));
+    assert(!ENCODER_BITS_EXACT || (a == UINT64_C(0x5E712D418F8DB3EE) && b == UINT64_C(0xA9845A6398EC784E)));
     (void)a;
     (void)b;
     mbe_ambe2400EncoderFree(dstar);

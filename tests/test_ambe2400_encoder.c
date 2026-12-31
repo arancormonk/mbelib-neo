@@ -1428,18 +1428,20 @@ test_mixed_bands(mbe_ambe2400_encoder* enc) {
 /*
  * A voice goes on by the bits that were sent. A quiet 100 Hz vowel under a 650 Hz tone and two strong tones near 2.6
  * kHz fits in its lowest 500 Hz, but the tone outweighs that half of the first kilohertz, and no bit is set. Then the
- * vowel and the tone alone grow to a half periodic voice, E(P) 0.50: it does not start there. Without the two strong
- * tones the quiet part is sent voiced, and the same voice goes on from it.
+ * vowel and the tone alone grow, and the next frame, the first that holds more of them than of what was before, is
+ * tracked below 68 Hz: strongly periodic, but at no pitch near the one before, it may go on with a voice and not start
+ * one. It is not voiced. Without the two strong tones the quiet part is sent voiced, and that frame goes on from it.
+ * Every frame after the growth is half periodic, E(P) 0.50, and unvoiced.
  */
 static int
 test_going_on_by_bits(mbe_ambe2400_encoder* enc) {
-    enum { FRAMES = 33, GROWS_AT = (20 * 160) + 130 };
+    enum { FRAMES = 33, GROWN = 21, GROWS_AT = ((GROWN - 1) * 160) + 120, SETTLED = GROWN + 2 };
 
     int fails = 0;
     for (int over = 0; over <= 1; over++) {
         struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = 100.0, .level = 0.05};
         mbe_parms cur, prev, enhanced;
-        int quiet = 0, grown = 0;
+        int quiet = 0, grown = 0, later = 0;
         mbe_ambe2400EncoderReset(enc);
         mbe_initMbeParms(&cur, &prev, &enhanced);
         for (int f = 0; f < FRAMES; f++) {
@@ -1453,21 +1455,23 @@ test_going_on_by_bits(mbe_ambe2400_encoder* enc) {
                 if (n >= GROWS_AT) {
                     v += 0.0629 * sin(650.0 * t);
                 } else {
-                    v = (0.15 * v) + (0.007 * sin(650.0 * t));
-                    v += over ? (0.05 * sin(2650.0 * t)) + (0.03 * sin(2550.0 * t)) : 0.0;
+                    v = (0.2 * v) + (0.0065 * sin(650.0 * t));
+                    v += over ? (0.08 * sin(2650.0 * t)) + (0.048 * sin(2550.0 * t)) : 0.0;
                 }
                 pcm[i] = (float)v;
             }
             if (mbe_encodeAmbe2400Parms(enc, pcm, d, &cur, &prev) != 0) {
                 return 1;
             }
-            quiet += f >= 2 && f < 20 && b1_of(d) != 0;
-            grown += f > 20 && b1_of(d) != 0;
+            quiet += f >= 2 && f < GROWN && b1_of(d) != 0;
+            grown += f == GROWN && b1_of(d) != 0;
+            later += f >= SETTLED && b1_of(d) != 0;
             mbe_moveMbeParms(&cur, &prev);
         }
-        printf("a half periodic voice after a quiet one %s: %d of 18 quiet frames voiced, then %d of 12\n",
-               over ? "under strong tones" : "alone", quiet, grown);
-        fails += quiet != (over ? 0 : 18) || grown != (over ? 0 : 12);
+        printf("a voice that grows after a quiet one %s: %d of 19 quiet frames voiced, the grown one after them %s, %d "
+               "later\n",
+               over ? "under strong tones" : "alone", quiet, grown ? "voiced" : "not", later);
+        fails += quiet != (over ? 0 : 19) || grown != (over ? 0 : 1) || later != 0;
     }
     return fails != 0;
 }
