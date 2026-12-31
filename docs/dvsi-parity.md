@@ -281,6 +281,15 @@ appear here.
   the three loud-frame rows at the values of the earlier scoring; nothing was changed after it. The
   two changes together, as merged, were measured on the development recordings and the four other
   partitions, and never on the pair.
+  The encoders' voicing over channel noise ([Encoder voicing over background
+  noise](#encoder-voicing-over-background-noise)) holds it out: the study and the reviews read the
+  development and validation vectors, DVSI's tone and channel vectors, the recordings of #149 and
+  #220 and ten speakers of the CMU ARCTIC corpus, never `irstia` or `mark`; a prototype had been
+  scored on the four other partitions before the gate sets were declared, so none of them is out of
+  sample for it. The final partition was scored once for it, on 2026-12-30, after the reviews:
+  `encoder-noise-voicing-final` missed five of its 48 checks, stated with nothing changed after it,
+  and four further speakers, held out as well, passed all 27 limits ([December 2026: the encoders'
+  voicing over channel noise](#december-2026-the-encoders-voicing-over-channel-noise)).
 - **A level error no parameter explains.** Before fitting a law to a level error that none of the
   frame's or the harmonic's parameters explains (no correlation with the level, the frequency, the
   enhancement weight or the frame-to-frame step), split it by every discrete parameter of the frame,
@@ -8779,13 +8788,15 @@ only; magnitudes are unchanged (`src/core/mbe_speech_analysis.c`, "Background no
   frames, doubled and at most their mean (after minimum statistics, R. Martin, IEEE Trans. Speech
   Audio Process. 9(5), 2001). A frame is noise-like when all of these hold:
   - it does not repeat in the voice band: E at the tracked pitch, on the input high-passed at
-    100 Hz by a 6th-order Butterworth, is above the periodicity gate;
+    100 Hz by a 6th-order Butterworth, is above 0.4;
   - its power is within 6 dB of the previous frame's;
   - it is quiet (under -30 dBFS, where DVSI's encoder treats noise as noise from the start of a
     stream) or 15 dB under the loudest sound tracked so far (`xi_max` of eq 41); background lies 18 dB
     and more under the speech in DVSI's noisy vectors.
 
-  The estimate is forgotten 50 frames (one second) after the last noise-like frame.
+  The estimate is forgotten 50 frames (one second) after the last noise-like frame. It lies 3 dB under
+  the noise (white noise, 400 draws: -3.0 dB, standard deviation 0.12), so four times the estimate,
+  the margin of the voicing rules, is twice the noise.
 - **Voicing.** A 500 Hz column is treated as unvoiced before the codec quantizes its voicing when
   its energy is under four times the noise estimate and white noise's expected fit error there is
   under 0.3. That is mostly at pitches below about 90 Hz, where noise passes the voicing test;
@@ -8866,7 +8877,46 @@ Still different:
   until that sound's level has decayed in the tracker or the estimate expires.
 - After noise that stops under an unbroken vowel, the estimate takes 50 frames (one second) to
   go. Until then a column of that vowel whose noise-expected fit error is under 0.3 (mostly
-  below about 90 Hz, in places up to about 115 Hz) can lose voicing.
+  below about 90 Hz, in places up to about 115 Hz) can lose voicing, and since #277 a band above
+  that which does not fit clearly better than noise would. A synthetic 95 Hz voice at -45 dBFS that
+  starts in the frame in which white noise falls from -34 to -55 dBFS: of its 179 columns 6 dB and
+  more over the noise in 44 frames from the fourth on, 72 (D-STAR), 69 (rate 33) and 82 (P25) are
+  voiced, 81, 81 and 84 before #277, and all 76 in 18 frames from the 52nd on, when the estimate has
+  gone, before and after. With 0.2 s between the two 169, 146 and 145 of 182 are, 169, 146 and 146
+  before.
+
+**Noise over low voices, and starting and keeping a voice
+([#277](https://github.com/arancormonk/mbelib-neo/issues/277)).** The rule above ends at about 90
+Hz. Above it noise still passed the voicing test in the upper bands of a low voice: the lower bands
+make the frame periodic, and over them white noise leaves a fit error of 0.28 at 90 Hz, 0.37 at 110
+Hz, 0.45 at 130 Hz and 0.58 at 170 Hz on average, against thresholds of up to 0.56. The analysis
+that the three encoders share now has three more rules. The tracked pitch, the magnitudes and the
+noise estimate are as they were; what the rules change is measured in [December 2026: the encoders'
+voicing over channel noise](#december-2026-the-encoders-voicing-over-channel-noise).
+
+- **Near the noise a band has to fit better than noise would.** Where a 500 Hz column holds under
+  four times the noise estimate and the rule above has not unvoiced it, the fit error of a band must
+  also be under 0.4 of the error white noise is expected to leave in the column
+  (`mbe_analysis_noise_limit()`). D-STAR scores such a column against this limit where it is lower
+  than eq (37)'s threshold. The three-harmonic bands of P25 and rate 33 do not line up with the
+  columns, so there a band that itself holds four times its noise is left to eq (37). Judged by the
+  column of its middle harmonic alone, P25's recall of the 1 kHz bands DVSI voices in `dam10` fell by
+  3.7 points; it falls by 1.8.
+- **The periodicity gate depends on the frame before.** Eq (37) unvoices every band above the first
+  where E(P) is over 0.5. The encoders unvoiced the whole frame over 0.4, which held noise down and
+  lost speech with it. 0.4 is now the gate that starts voicing. Directly after a speech frame with a
+  voiced band (as sent in D-STAR, as decided before the V/UV codebook in the others) the gate is 0.6.
+  A tone frame ends the voice before it: speech after a tone has to start again.
+- **Below 68 Hz a voice starts in its second periodic frame**: the frame before has to have passed
+  0.4 too, at about the same pitch (its period within 10%). E(P) alone would not do: in digital
+  silence the DC filter's decay, all the window then holds, has an E(P) of 0.2 at the highest pitch,
+  and with any pitch allowed a click after it was voiced.
+
+Rate 33 also sends a frame without a voiced band as V/UV row 16 now, whatever its amplitudes. Eq (4)
+of TIA-102.BABA-1 weighs each vector's disagreement by squared amplitude and names no rule for
+ties; the encoder kept the lowest index, and in digital silence, where every vector weighs the same,
+that was row 0 with every band voiced. Of the 374 frames of `clean` whose input and the two frames
+before it are zeros, 175 were sent so. DVSI sends row 16 on all 374.
 
 ### Encoder pitch code of unvoiced frames
 
@@ -9679,7 +9729,8 @@ where an error of a few float steps would pass.
 | Rate-33 V/UV rows 18-31 | Annex B: every band unvoiced, as row 16; 4.1 (Annex A): the fundamental of the frame's pitch code | on DVSI's encodings and an AMBE-3003, 56 bands spanning 3.58 kHz, `w0 = 2.81 / 56`, whatever the pitch code (the magnitudes decoded, predicted and played on them); the row names pulsed 500 Hz channels of one subframe (rows 24 and 25: both), whose bands play one pulse each at a time the pitch code gives | the band grid and the pulsed rows as measured on DVSI's decodes ([Rate 33: V/UV vectors](#rate-33-vuv-vectors), [Rate 33: the pulsed rows](#rate-33-the-pulsed-rows)) |
 | Encoder pitch code of a frame with no voiced band | TIA-102.BABA-1 4.1 and TIA-102.BABA 6.1 (eq 45): the code of the frame's own estimated fundamental, for every voice frame | D-STAR and P25: never the tracked pitch (a default code or one of 56 codes kept for such frames); rate 33: b0 119 on 20.7% of its row-16 frames | one fixed code per codec: D-STAR b0 123, rate 33 b0 119, P25 b0 127, amplitudes measured on its grid ([Encoder pitch code of unvoiced frames](#encoder-pitch-code-of-unvoiced-frames)) |
 | Encoder spectral vectors (D-STAR, rate 33) | TIA-102.BABA-1 4.3.1 and 4.3.2: each of b3..b8 the row closest to its own target (minimum mean-squared error) | appears to follow the text (its re-quantizations pick this library's nearest PRBA rows on 84-91% of frames) | the nearest rows, then the six refined together to lower the amplitude-weighted error of the residual the decoder reconstructs ([Joint choice of the AMBE spectral vectors](#joint-choice-of-the-ambe-spectral-vectors)) |
-| Encoder voicing over background noise | eq (37) decides voicing from the fit error and E(P) alone | suppresses background noise by default (documented); voices far less of it at low pitches | at pitches below about 90 Hz a 500 Hz column holding little more than the learned background noise is unvoiced ([Encoder voicing over background noise](#encoder-voicing-over-background-noise)) |
+| Encoder voicing over background noise | eq (37) decides voicing from the fit error and E(P) alone | suppresses background noise by default (documented); voices far less of it at low pitches | at pitches below about 90 Hz a 500 Hz column holding little more than the learned background noise is unvoiced; above that the threshold there is at most 0.4 of the fit error white noise would leave, unless, in P25 and rate 33, the band itself stands over the noise ([Encoder voicing over background noise](#encoder-voicing-over-background-noise)) |
+| Encoder periodicity gate | eq (37): where E(P) is over 0.5 no band above the first is voiced, whatever came before | of the frames with E(P) from 0.4 to 0.6 (this library's, on the 20 development vectors, frames over -55 dBFS) its bits voice 78% (D-STAR), 80% (rate 33) and 78% (P25) after a frame they voice, and 7% after another | for every band, 0.4 to start voicing (below 68 Hz only after a frame that passed it at about the same pitch) and 0.6 directly after a speech frame with a voiced band ([Encoder voicing over background noise](#encoder-voicing-over-background-noise)) |
 
 Under channel errors DVSI's P25 output falls in level and moves away from the input. No rule of eq
 112-116's kind explained that when it was first measured (eq 112-116 as printed, and instantaneous,
@@ -10106,6 +10157,24 @@ than in DVSI's at every rate measured.
   suppressor off, where its suppressor takes 13.0 to 18.2 dB (medians, all decoded by this library
   and read in the same whole rows), so on these frames near the floor of three recordings the
   suppressor explains most of the difference in the pauses.
+- Encoder: less speech is voiced than by DVSI's encoders. Of the 51,449 frames of 22 development and
+  validation vectors DVSI voices 3,578 (D-STAR), 4,585 (rate 33) and 3,683 (P25) that the library
+  leaves unvoiced, about a fifth fewer than before
+  [#277](https://github.com/arancormonk/mbelib-neo/issues/277). On the 13 clean ones (`clean`,
+  `dam`, `fambf22c`, `fambm22a`, `p01mirs`, `t01`, `t02`, `t04`, `tambf22a`, `tambf22b`, `tambf32b`,
+  `tambf32e` and `tia11`), over the 23,034 of their 33,544 frames whose 160 input samples have an
+  rms over -55 dBFS, DVSI voices more columns in every 1 kHz band, in P25's top one hardly (15,826
+  of 46,068 against our 15,771; over all the frames ours are more there, 15,880 against 15,850). The
+  counts are in [December 2026: the encoders' voicing over channel
+  noise](#december-2026-the-encoders-voicing-over-channel-noise). Voicing those bands too was tried
+  by force: on the same 13 the 500 Hz columns that only DVSI's own bits voice were voiced on top of
+  ours. The decoded speech came out lower in PESQ, by a mean of 0.08 (D-STAR), 0.05 (rate 33) and
+  0.08 (P25), on 12, 11 and 13 of the 13, and higher in ESTOI by 0.001 to 0.003 (each vector counts
+  as one: as it is and with three dithers, as in that section). The experiment is limited. Both
+  sides of it are forced, the one with our own decisions and the other with DVSI's columns added to
+  them, the plain input's decisions on its dithered copies too; at rate 33 and in P25 that is not
+  the shipped encoder bit for bit; and a decision forced on a frame is not a better rule. So the
+  difference stays open: what DVSI voices is not followed where it was not shown to help.
 - The encoders' noise suppression and quiet levels. DVSI's P25 chain (its encoder, then its
   decoder: the vector's `p25/<name>.pcm` against its input) plays the pauses of ordinary recordings
   far under the input, and noise as well, which the library's chain does not: the median, over an
@@ -17965,6 +18034,233 @@ gain +0.158 of PESQ in the median and up to +0.555, loud wrong frames fall in 21
 - Whether a run of lost frames would be better held on the last trusted frame than on the last one
   played: not measured.
 
+### December 2026: the encoders' voicing over channel noise
+
+[#277](https://github.com/arancormonk/mbelib-neo/issues/277): the owner of an AMBE-3000R and an
+AMBE-3003 found that on speech from FM relays the D-STAR and AMBE+2 encoders voice 1.5 to 2 times as
+many bands above 2 kHz as DVSI's, that a listener calls the D-STAR result metallic, and that in clean
+speech they voice less than the chip. The rules that came of it are in [Encoder voicing over
+background noise](#encoder-voicing-over-background-noise). Only the encoders change.
+
+**Whose difference it is.** Voicing the noise is a defect of this library's, and P25, which the report
+had not measured, has it too. `dam10` is `dam` with noise added, so its speech and its noise are known
+apart: of the 500 Hz columns above 2 kHz that the three encoders voiced in it, the noise was the
+stronger in 73 to 75%; in DVSI's encodings in 25 to 40%. The share voiced of the columns above 2 kHz
+in which the noise is the stronger, in the frames of `dam10` with E(P) up to 0.4, by the pitch the
+analysis tracks (D-STAR, rate 33, P25):
+
+| Pitch | Before | After |
+|---|---|---|
+| 60-90 Hz | 14, 3, 3% | 3, 2, 2% |
+| 90-110 Hz | 61, 61, 51% | 7, 18, 15% |
+| 110-130 Hz | 74, 76, 66% | 24, 31, 23% |
+| 130-170 Hz | 29, 39, 27% | 7, 14, 8% |
+| 170-250 Hz | 10, 16, 13% | 7, 11, 9% |
+
+Voicing less of clean speech than DVSI is another matter, a difference between two encoders: a part of
+it was speech this library lost to its own gate and has back, and the rest is not followed ([Known
+differences](#known-differences)).
+
+**Material.** DVSI's 20 development and 5 validation vectors with DVSI's bits, and simulated FM
+relay speech: ten speakers of the CMU ARCTIC corpus, 45 s each with half-second pauses, through
+pre-emphasis, a limiter, FM at 3 kHz deviation, white noise 10, 14 and 18 dB under the carrier in an
+11 kHz filter, a discriminator, de-emphasis and a 300 to 2500 Hz band-pass. The same channel without
+noise is the reference, so here too speech and noise are known apart; one gain for both puts the
+reference's samples of over a twentieth of its peak at -20 dBFS rms. The three recordings of
+[#220](https://github.com/arancormonk/mbelib-neo/issues/220) bring the bits of an AMBE-3000R. All of
+it was read while the rules and their constants were chosen; DVSI's `irstia` and `mark` and four
+more speakers of the corpus were kept for the end ("Held out", below). A private off-air FM
+recording was looked at too: the rule for starts below 68 Hz came of low-pitched frames found in it,
+which the simulated channel had hardly shown. No figure here rests on it.
+
+**Noise.** Over the 30 noisy FM files, the share of columns voiced by the column's speech-to-noise
+ratio (D-STAR, rate 33, P25; frames over -55 dBFS):
+
+| Speech over noise | Before | After |
+|---|---|---|
+| under 0 dB | 10.8, 12.7, 9.5% | 4.6, 6.9, 3.8% |
+| 0 to 3 dB | 40.8, 42.4, 37.4% | 32.3, 36.7, 29.1% |
+| 3 to 6 dB | 49.9, 50.6, 47.1% | 45.3, 48.2, 43.3% |
+| 6 to 9 dB | 57.4, 58.0, 55.4% | 56.5, 57.8, 54.7% |
+| 9 to 12 dB | 64.3, 64.3, 62.2% | 65.7, 66.0, 63.7% |
+| over 12 dB | 83.3, 83.4, 82.8% | 85.5, 85.6, 84.9% |
+
+What is lost lies near 0 dB, most of it above 2 kHz: of all columns there in which speech is the
+stronger, 50.0, 52.2 and 48.5% were voiced and 43.5, 48.7 and 44.1% are. Of noise alone, 20 s each
+at -50, -35, -25 and -15 dBFS less the first five frames, 0.3 to 0.6% of the frames of the FM
+channel without speech, its carrier 12 dB over the noise, have a voiced band (0.7 to 2.2% before),
+0.2 to 0.5% of white noise (0.3 to 0.8%) and 0.5 to 3.2% of pink noise (2.2 to 6.8%). Of the 304
+frames of #149's recording that lie over 25 dB under the 95th percentile of its frame levels, 43, 26
+and 44 have a voiced band, 44, 23 and 44 before.
+
+**Against DVSI's bits.** Over the 22 development and validation vectors at ordinary levels (all but
+`dam20`, `dam40` and `dam80`), 51,449 frames, each beside DVSI's frame one later in its file. A frame
+counts as voiced when any of its columns is: D-STAR's by its four bits, rate 33's by its V/UV row,
+P25's where at least half of the column's harmonics are voiced. The scoreboard, below, counts by the
+decoded harmonics instead.
+
+| | D-STAR | Rate 33 | P25 |
+|---|---|---|---|
+| Voiced where DVSI is not | 1,914 → 1,425 | 1,838 → 1,005 | 1,866 → 1,437 |
+| Not voiced where DVSI is | 4,447 → 3,578 | 5,598 → 4,585 | 4,597 → 3,683 |
+| The same, DVSI's pitch under 72 Hz | 207 → 167 | 251 → 207 | 229 → 188 |
+
+A third of rate 33's gain in the first row is its silent frames, sent unvoiced now. On the scoreboard,
+at joint lags, means as in the table of #149's change:
+
+| Codec | Partition | Voicing agreement | False voicing | Recall | Band recall | LSD vs DVSI's encoding (dB) |
+|---|---|---|---|---|---|---|
+| D-STAR | development | 0.881 → 0.897 | 6.0% → 4.0% | 0.825 → 0.860 | 0.792 → 0.807 | 5.451 → 5.400 |
+| D-STAR | validation | 0.853 → 0.866 | 11.4% → 8.9% | 0.822 → 0.852 | 0.795 → 0.810 | 4.214 → 4.178 |
+| P25 | development | 0.879 → 0.893 | 7.0% → 4.6% | 0.820 → 0.856 | 0.790 → 0.802 | 5.323 → 5.272 |
+| P25 | validation | 0.855 → 0.866 | 13.1% → 10.1% | 0.823 → 0.853 | 0.801 → 0.814 | 4.130 → 4.089 |
+| Rate 33 | development | 0.862 → 0.899 | 8.5% → 2.7% | 0.790 → 0.829 | 0.792 → 0.811 | 5.475 → 5.408 |
+| Rate 33 | validation | 0.861 → 0.877 | 9.4% → 7.0% | 0.789 → 0.821 | 0.796 → 0.815 | 4.167 → 4.124 |
+
+The AMBE-3000R's rate-33 bits, one frame later than ours, agree with them on 90.3% of 78,768 columns
+(9,846 frames of the three recordings) before and on 91.4% after. Its suppressor has no part in this:
+with it on and off the unit sent the same pitch and the same voicing in every one of the recordings'
+9,849 frames.
+
+**Quality.** PESQ (narrow-band, the mean over 8-second windows, a last one of over 4 seconds
+included, windows whose reference lies under an rms of 30 left out) and extended STOI against the
+clean reference (the input itself for a recording without one), each file as it is and with three
+dithers of up to one 16-bit step, since PESQ alone moves by up to 0.08 between such copies of a
+vector, and both encodings at the delay found for the earlier one. The mean change ± its standard
+error, where the files of one speaker or recording count as one (7 and 3 speakers; 8 recordings
+behind the 17 vectors, 4 behind the 5, one behind #220's), and the files that gain in PESQ:
+
+| PESQ | D-STAR | Rate 33 | P25 |
+|---|---|---|---|
+| FM with noise, 7 speakers | +0.016 ± 0.004 (21 of 21) | +0.020 ± 0.002 (21 of 21) | +0.013 ± 0.002 (21 of 21) |
+| FM without noise, the same 7 | +0.027 ± 0.005 (7 of 7) | +0.068 ± 0.010 (7 of 7) | +0.025 ± 0.006 (7 of 7) |
+| 17 development vectors | +0.043 ± 0.008 (17 of 17) | +0.090 ± 0.014 (17 of 17) | +0.049 ± 0.006 (16 of 17) |
+| FM with noise, 3 more speakers | +0.019 ± 0.002 (9 of 9) | +0.015 ± 0.008 (8 of 9) | +0.018 ± 0.005 (9 of 9) |
+| FM without noise, the same 3 | +0.028 ± 0.018 (2 of 3) | +0.078 ± 0.034 (3 of 3) | +0.036 ± 0.004 (3 of 3) |
+| 5 validation vectors | +0.034 ± 0.009 (5 of 5) | +0.067 ± 0.021 (5 of 5) | +0.042 ± 0.018 (5 of 5) |
+| #220's 3 recordings | +0.026 (3 of 3) | +0.043 (3 of 3) | +0.024 (3 of 3) |
+
+Extended STOI rises in all 21 cells, by 0.001 to 0.007.
+
+**The constants.** On the same 22 vectors, with the start at 68 Hz, frames voiced where DVSI is not /
+not voiced where it is (builds of the study: rate 33's silent frames as they were, the noise limit of
+P25 and rate 33 by the column alone, and a start after a periodic frame of any pitch, so the row at
+0.6 is not the table above):
+
+| E(P) that keeps a voice going | D-STAR | Rate 33 | P25 |
+|---|---|---|---|
+| 0.45 | 1,140 / 4,245 | 1,125 / 5,369 | 1,130 / 4,394 |
+| 0.5 | 1,230 / 3,975 | 1,169 / 5,064 | 1,213 / 4,111 |
+| 0.55 | 1,322 / 3,767 | 1,219 / 4,819 | 1,324 / 3,895 |
+| 0.6 | 1,441 / 3,578 | 1,292 / 4,590 | 1,446 / 3,687 |
+| 0.7 | 1,691 / 3,327 | 1,458 / 4,258 | 1,763 / 3,396 |
+
+0.6 is a balance. Against 0.5 PESQ is higher by up to 0.031 in all twelve comparisons made (in each
+codec the 17 vectors, the 5, the ten speakers' FM without noise and their FM at 14 dB), and at 0.7
+the frames voiced against DVSI climb back towards what they were (1,914, 1,838 and 1,866) while
+mainly rate 33 gains more. A start limit of 72 Hz in place of 68 takes off 4 to 5% more of the first
+number. Of the runs that DVSI voices for four or more frames it starts another 24, 22 and 25 late
+and loses another one in D-STAR and in rate 33; of the shorter ones it loses another 5, 2 and 8 and
+starts another 2, 1 and 0 late. Its PESQ lies between 0.005 lower and 0.012 higher in the same
+twelve. Asking for about the same pitch in the frame before a start takes 12 to 16 more frames off
+the first number and leaves the second and every start as they are.
+
+**Costs.**
+
+- *Low voices start late.* Of the 1,876, 1,862 and 1,870 runs of four or more frames that DVSI voices
+  (D-STAR, rate 33, P25), 67, 62 and 69 start 20 ms later than before and 13, 10 and 14 start 40 or
+  60 ms later; 17 to 19 start earlier. The late ones are all starts tracked below 68 Hz, of which 90
+  to 92% are late, more than a quarter of them starts tracked an octave below DVSI's pitch. P25 loses
+  one run of 80 ms and gains another. Of the 430, 330 and 499 shorter runs 16, 10 and 14 are lost and
+  7, 2 and 7 gained. A steady 66 Hz voice in bursts (synthetic, with 60 to 100 ms of digital silence
+  between them) loses about a frame of each: bursts of 40, 60 and 100 ms have 0.5, 1.6 and 3.6 voiced
+  frames, 1.5, 2.5 and 4.5 before, in each codec, on average over eight places in a frame for them to
+  begin. One of 40 ms that begins with a frame has none.
+- *Speech near the noise* loses voicing, as the table above shows. In `dam10`, P25 now voices 661 of
+  the 817 1 kHz bands DVSI voices, 676 before: 23 lost, 9 of them with more noise than speech, and 8
+  gained.
+- *Overloaded input.* `lvl` at rate 33 decodes with 11,032 samples at 31,128 and over, 10,820 before
+  (9,809 and 9,632 of them at full scale).
+- *P25's tone frames* follow the speech frames before them through the prediction. On the 52 tone
+  vectors, each with two frames of zeros after it to bring out its end, the encoder sends the same
+  15,122 tone frames and 1,021 trailing frames with the same codes and words. By the rms of the
+  tone's harmonics, 212 of the tone frames decode at another level, by -1.9 to +2.8 dB, and 93 of
+  the trailing ones, by -1.9 to +1.5 dB (differences over 0.001 dB); by the mean log2 amplitude,
+  which is what the encoder sets in a trailing frame, 29 of these do, by at most 0.2 dB. The
+  distance from the encoder's target stays as it was for every kind of tone: on average 1.71 and
+  1.70 dB in the first two frames of a pair and 0.37 dB after them, 1.88 and 0.30 dB for a single
+  tone, 0.48 and 0.45, then 0.47 and 0.44 dB for call progress.
+
+**Gates.** The five `encoder-noise-voicing` sets carry the limits of #149's and were declared in the
+branch's first commit, with a prototype already scored on all partitions but the final one. On the
+development, validation, tone and channel partitions, at joint lags, 102 of 109 checks pass, the tone
+and channel sets whole: no decode changes, and the D-STAR and rate-33 encoders' tone frames agree
+with DVSI's as before. Seven miss, and no limit was moved for them:
+
+- Six lines count samples at 31,128 and over in the decoded encoding, three of them all and three
+  those beyond the number in DVSI's own; on no vector may either rise. `lvl` at rate 33 has 212 more
+  by both counts (above), `t04` 3 more in D-STAR and 2 at rate 33, also by both, and `t03` at rate
+  33 one more, within DVSI's number.
+- P25's pitch error on `dam10` has nothing to compare: one frame qualified before and none does.
+
+**Held out.** Two materials were read once, on 2026-12-30, after the reviews, on the library as
+reviewed and with limits fixed before; nothing was changed after it.
+
+*Four more speakers* of the CMU ARCTIC corpus (`aup`, `fem`, `gka` and `slp`), 40 s each through the
+same channel, speakers and noise levels weighing alike, frames over -55 dBFS. All 27 limits hold.
+They allowed, in each codec: of the columns with more noise than speech, 0.65 of the share voiced
+before, over all and above 2 kHz; of those 3 to 12 dB over the noise, 5 points less, above 2 kHz 8;
+of those over 12 dB, 1 point less; 0.01 less PESQ and 0.004 less extended STOI, with noise and
+without.
+
+| Four unseen speakers | D-STAR | Rate 33 | P25 |
+|---|---|---|---|
+| Voiced under 0 dB | 10.9 → 5.3% | 12.9 → 7.8% | 9.5 → 4.1% |
+| The same, above 2 kHz | 10.7 → 3.7% | 14.0 → 8.0% | 9.7 → 4.0% |
+| Voiced at 3 to 12 dB | 54.9 → 54.3% | 55.6 → 56.6% | 52.6 → 53.1% |
+| The same, above 2 kHz | 54.7 → 50.0% | 56.9 → 55.1% | 52.8 → 51.0% |
+| Voiced over 12 dB | 81.9 → 84.8% | 81.9 → 84.9% | 81.4 → 84.3% |
+| PESQ, FM with noise | +0.015 ± 0.003 (11 of 12) | +0.020 ± 0.004 (12 of 12) | +0.012 ± 0.002 (12 of 12) |
+| PESQ, FM without noise | +0.057 ± 0.016 (4 of 4) | +0.094 ± 0.017 (4 of 4) | +0.039 ± 0.014 (4 of 4) |
+
+Extended STOI rises by 0.002 to 0.008.
+
+*DVSI's `irstia` and `mark`*, against `encoder-noise-voicing-final`: 43 of its 48 checks pass and
+five miss. The change does in `irstia` what it does in the vectors it was made on. In `mark`, 18 s
+long, it voices more frames against DVSI than before, though it also misses fewer. In frames,
+counted as above:
+
+| DVSI's held-out vectors | D-STAR | Rate 33 | P25 |
+|---|---|---|---|
+| Voiced where DVSI is not, `irstia` (3,071 frames) | 87 → 45 | 81 → 34 | 85 → 46 |
+| The same, `mark` (921 frames) | 35 → 44 | 28 → 29 | 36 → 48 |
+| Not voiced where DVSI is, `irstia` | 281 → 231 | 364 → 306 | 295 → 241 |
+| The same, `mark` | 135 → 102 | 159 → 120 | 122 → 91 |
+
+- Three misses are the scoreboard's false voicing rate, one in each codec. It is to fall with its
+  95% interval below 0, which over two recordings takes a fall in both: it falls by 2.5, 3.0 and 2.9
+  points in `irstia` (D-STAR, rate 33, P25) and rises by 2.5, 0.3 and 2.7 in `mark`. The 17, 9 and
+  20 frames of `mark` that are newly voiced against DVSI all lie within three frames after one that
+  DVSI voices, and 16, 8 and 19 of them run straight on from a frame that both voice: the voice is
+  held longer into DVSI's pauses, which there last ten frames at most.
+- P25's voicing agreement is to rise in the same way: up 1.5 points in `irstia`, down 0.5 in `mark`.
+- D-STAR's median pitch error is to rise by 0.5 cents at the most and rises by 0.9, all of it in
+  `mark`: 39.6 cents over 10 frames before, 41.4 over 12 after. On the nine frames in both sets it
+  is the same, and no pitch code moved on a frame voiced before and after.
+
+PESQ, not declared for these two, rises by 0.042, 0.059 and 0.032 in `irstia` and by 0.021, 0.007
+and 0.029 in `mark`, each as the mean over the vector and three dithers of it; in `mark` two of the
+four copies are lower in D-STAR and at rate 33, by up to 0.025.
+
+**The report's own proposal** was a decision fitted to DVSI's bits: a logistic score of 48 weights for
+each of D-STAR's four bits and of AMBE+2's eight columns. Three rules were preferred to it: each says
+what it does, can be tested by itself and is measured here on material others can get. The report does
+not give the weights, so this is no measurement against them.
+
+**Not established.** Everything above is computed: nobody has listened to the result for this page, and
+the report found PESQ blind to what its listener called metallic. The FM channel is simulated, with
+white noise at the detector's input and no fading. No creaky voice was measured as such.
+
 ### Untrusted magnitudes
 
 Not a parity change: a hardening of a caller's state. What it claims, and nothing wider:
@@ -18450,3 +18746,16 @@ with the conditions that fell beside those that rose. After that scoring the tie
 under the change (`0279393`), and the four other sets were scored again against it, the change
 rebased: 33 of 33 checks pass; the final partition was not scored again ([December 2026: cells
 without confidence in the soft verdict](#december-2026-cells-without-confidence-in-the-soft-verdict)).
+
+The encoders' voicing over channel noise (December 2026) was scored on the development, validation,
+tone and channel partitions at gate sets declared in the branch's first commit, before the rules':
+portable Release builds of `80f2fb0` and of the change, one combined run, both aligning freely first
+and then at their joint lags. The tone and channel sets pass; the development and validation sets
+miss seven of their checks, 102 of 109 passing in all, and were kept as declared ([December 2026:
+the encoders' voicing over channel noise](#december-2026-the-encoders-voicing-over-channel-noise)).
+A prototype of the change had been scored on the same partitions before the declaration, so for them
+the sets record the outcome and do not test a prediction. The final partition was scored once for
+it, on 2026-12-30, after the reviews, the same build of main against the build of the library as
+reviewed: `encoder-noise-voicing-final` failed five of its 48 checks (the false voicing rate in the
+three modes and P25's agreement, better on `irstia` and worse on `mark`, and D-STAR's pitch error on
+`mark`), given as measured, with nothing changed after it.
