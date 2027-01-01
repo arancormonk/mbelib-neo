@@ -322,6 +322,27 @@ each frame in which they are detected, which takes at least 45% of the span. Whe
 single tone directly and the whole span shows neither, the frame sends the new one if it is a DTMF or KNOX tone that
 fills the newest half, else the old one if it fills the oldest half.
 
+**Background noise.** The encoders have no noise suppressor: background noise keeps its level. (DVSI's chips have one
+that can be switched on.) For a microphone in steady noise, an application can run a suppressor over the samples before
+it encodes them. Pitch and voicing are then read from the cleaner signal too.
+
+SpeexDSP's preprocessor, for example, takes 160 signed 16-bit samples at 8 kHz at a time and adds one frame of delay. In
+tests it helped speech in noise. It cost a little on clean speech, more on a clean voice that followed a noisy one, and
+much on very quiet speech, and it swallowed part of fast DTMF. Limited to 9 dB (`SPEEX_PREPROCESS_SET_NOISE_SUPPRESS`,
+-9) it did less harm than at its default of 15. The figures are in
+[Parity with DVSI](dvsi-parity.md#encoder-voicing-over-background-noise), "What follows for this library". Check the
+result at the levels you use, and leave it out for clean or already coded audio and while you send tones or data.
+
+Keep one state for each talker, or start a new one when the talker changes. The frame that it holds back needs care:
+
+- **To leave it** (a tone, another talker, the end of the stream), give it one frame of zeros. What comes back is the
+  last frame it held. Encode that before anything else.
+- **To begin,** take a new state. What it returns for its first frame only starts it up. Do not encode that.
+- **In a live stream,** hold back the samples that go around it by one frame too. Then no frame is lost, sent twice or
+  out of order.
+
+The encoder's own last frame comes after that ("At the end", above).
+
 **With other decoders.** The encoders have not been tried on the air. The D-STAR frame layout agrees with the tables of
 MMDVM, and the P25 and AMBE+2 frame encoders give DVSI's frames bit for bit from DVSI's parameter bits. How the encoders
 compare with DVSI's is in [Parity with DVSI](dvsi-parity.md#encoders).
