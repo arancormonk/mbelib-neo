@@ -5,7 +5,8 @@
 
 /**
  * @file
- * @brief Tone detection for the AMBE+2 and D-STAR encoders' tone frames (private API).
+ * @brief Tone detection for the encoders (private API): AMBE+2 and D-STAR tone
+ *        frames, and the tones the IMBE encoder sends as voice frames.
  *
  * Recognizes the tones TIA-102.BABA-1 Table 9 can carry in one 20 ms span:
  * single tones (index 5..122, f = 31.25 Hz * index), DTMF, KNOX and
@@ -27,6 +28,14 @@ struct mbe_tone_detection {
     int id;          /* Table 9 tone index */
     float amplitude; /* peak amplitude per component (16-bit scale); a pair gives the geometric mean */
 };
+
+/*
+ * The detector's windowing step, exposed for the tests: weighted[i] is span[i]
+ * times weight i of the spectrum's Hann window (mbe_tone_window(i), i from 0 to
+ * MBE_TONE_SPAN - 1), each product formed in double and rounded to float once.
+ */
+double mbe_tone_window(int i);
+void mbe_tone_window_span(const float span[MBE_TONE_SPAN], float weighted[MBE_TONE_SPAN]);
 
 /*
  * Look for a tone in span (MBE_TONE_SPAN DC-filtered samples on the 16-bit
