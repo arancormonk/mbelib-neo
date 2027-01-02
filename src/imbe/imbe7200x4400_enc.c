@@ -514,6 +514,7 @@ imbe_enc_speech(mbe_imbe4400_encoder* enc, struct mbe_analysis_result* res, char
         return status;
     }
     memcpy(enc->bands_prev, bands, sizeof(enc->bands_prev));
+    mbe_analysis_commit_voiced(&enc->fe.analysis, bands, MBE_ANALYSIS_BANDS);
     return 0;
 }
 
@@ -762,14 +763,14 @@ mbe_encodeImbe4400Parms(mbe_imbe4400_encoder* enc, const float* samples, char im
      * context and cur_mp as they were: the analysis, the tracker and the band
      * decisions are rolled back (trail_id is written only after a frame
      * succeeds); imbe_d may already hold the frame's bits. */
-    const struct mbe_analysis_state saved = enc->fe.analysis;
+    enc->fe.saved = enc->fe.analysis;
     const struct mbe_tone_tracker saved_tones = enc->tones;
     unsigned char saved_bands[MBE_ANALYSIS_BANDS];
     memcpy(saved_bands, enc->bands_prev, sizeof(saved_bands));
     mbe_parms out = *cur_mp;
     int status = imbe_encode(enc, samples, imbe_d, &out, prev_mp);
     if (status < 0) {
-        enc->fe.analysis = saved;
+        enc->fe.analysis = enc->fe.saved;
         enc->tones = saved_tones;
         memcpy(enc->bands_prev, saved_bands, sizeof(saved_bands));
         return status;

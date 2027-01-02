@@ -15,6 +15,7 @@
 #ifndef MBELIB_NEO_INTERNAL_MBE_SPEECH_ANALYSIS_H
 #define MBELIB_NEO_INTERNAL_MBE_SPEECH_ANALYSIS_H
 
+#include "mbe_math.h"
 #include "mbe_unvoiced_fft.h"
 
 #define MBE_ANALYSIS_FRAME         160
@@ -47,6 +48,17 @@ struct mbe_analysis_tables {
     float noise_cov[16];                   /* sum w_R^2 cos(2 pi d n / 256): white noise's bin covariance */
 };
 
+/** Noise-like frames of one kind, quiet or loud (mbe_speech_analysis.c, "Background noise"). */
+struct mbe_analysis_noise {
+    float min[MBE_ANALYSIS_NOISE_WINDOWS + 1][MBE_ANALYSIS_BINS]; /* sub-windows' minima, the open one first */
+    float sum[MBE_ANALYSIS_NOISE_WINDOWS + 1][MBE_ANALYSIS_BINS]; /* and their sums */
+    float lasting[MBE_ANALYSIS_BINS]; /* noise power estimate over all of them; quiet only */
+    float recent[MBE_ANALYSIS_BINS];  /* and over the newest; 0 before ten frames */
+    int count;                        /* noise-like frames in the open sub-window */
+    int windows;                      /* finished sub-windows, at most 8 */
+    int idle;                         /* frames since the last noise-like one */
+};
+
 /** Per-stream analysis state. */
 struct mbe_analysis_state {
     float hp_in;                                      /* previous input of the eq (3) DC filter */
@@ -57,20 +69,15 @@ struct mbe_analysis_state {
     int trusted;                                      /* previous frame gave a periodic pitch track */
     float xi_max;                                     /* eq (41) energy tracker */
     unsigned char columns_prev[MBE_ANALYSIS_COLUMNS]; /* last transmitted voicing per column */
+    int voiced_prev;                                  /* the newest frame was speech with a voiced band */
     /* Background noise (mbe_speech_analysis.c, "Background noise"). */
-    float gate_filter[6];                                               /* states of the 100 Hz high-pass sections */
-    float gate_buf[MBE_ANALYSIS_BUFFER];                                /* buf high-passed at 100 Hz */
-    float noise_power[MBE_ANALYSIS_BINS];                               /* smoothed spectrum power */
-    float noise_min[MBE_ANALYSIS_NOISE_WINDOWS][MBE_ANALYSIS_BINS];     /* finished sub-windows' minima */
-    float noise_cur[MBE_ANALYSIS_BINS];                                 /* the open sub-window's minimum, < 0 if none */
-    float noise_sum[MBE_ANALYSIS_NOISE_WINDOWS + 1][MBE_ANALYSIS_BINS]; /* sub-windows' sums, open first */
-    int noise_taken[MBE_ANALYSIS_NOISE_WINDOWS + 1];                    /* noise-like frames in each */
-    float noise[MBE_ANALYSIS_BINS];                                     /* noise power estimate */
-    float noise_prev_total;                                             /* previous frame's total power */
-    int noise_count;                                                    /* noise-like frames in the open sub-window */
-    int noise_idle;                                                     /* frames since the last noise-like one */
-    int noise_windows;                                                  /* finished sub-windows, at most 8 */
-    int noise_frames;                                                   /* frames analysed, saturating */
+    float gate_filter[6];                 /* states of the 100 Hz high-pass sections */
+    float gate_buf[MBE_ANALYSIS_BUFFER];  /* buf high-passed at 100 Hz */
+    float noise_power[MBE_ANALYSIS_BINS]; /* smoothed spectrum power */
+    float noise_prev_total;               /* previous frame's total power */
+    int noise_frames;                     /* frames analysed, saturating */
+    struct mbe_analysis_noise noise_quiet;
+    struct mbe_analysis_noise noise_loud;
 };
 
 /** The analysis window's spectrum, eq (29): bins 0..128 of the 256-point DFT. */
@@ -83,15 +90,19 @@ struct mbe_analysis_spectrum {
 struct mbe_analysis_result {
     float f0;                                           /* refined fundamental, cycles per sample */
     float pitch_error;                                  /* E at the tracked pitch */
+    float error_before;                                 /* the same of the frame before */
     int harmonics;                                      /* harmonics below Nyquist at f0 */
     float magnitude[MBE_ANALYSIS_HARMONICS + 1];        /* voicing-independent M_l */
     float voiced_magnitude[MBE_ANALYSIS_HARMONICS + 1]; /* voiced M_l of eq (43) */
     float noise_magnitude[MBE_ANALYSIS_HARMONICS + 1];  /* unvoiced M_l of eq (44) */
     float fit_error[MBE_ANALYSIS_HARMONICS + 1];        /* normalized fit error D_l */
     float fit_energy[MBE_ANALYSIS_HARMONICS + 1];       /* sum |S_w(m)|^2 over the harmonic's band */
-    float noise_energy[MBE_ANALYSIS_HARMONICS + 1];     /* estimated noise over the same bins */
+    float lasting_noise[MBE_ANALYSIS_HARMONICS + 1];    /* estimated lasting noise over the same bins */
+    float recent_noise[MBE_ANALYSIS_HARMONICS + 1];     /* and recent noise */
     float noise_fit_error[MBE_ANALYSIS_HARMONICS + 1];  /* fit_error that white noise would give, expected */
     float energy_factor;                                /* M(xi) of eq (42) */
+    int after_periodic;                                 /* the frame before had E up to 0.4 at about this pitch */
+    int after_voiced;                                   /* the frame before was speech with a voiced band */
     struct mbe_analysis_spectrum spectrum;              /* the spectrum the harmonic measures were taken from */
 };
 
@@ -117,8 +128,17 @@ int mbe_analysis_frame(const struct mbe_analysis_tables* tables, struct mbe_anal
 void mbe_analysis_measure_at(const struct mbe_analysis_tables* tables, const struct mbe_analysis_state* state, float f0,
                              struct mbe_analysis_result* result);
 
-/* Voicing threshold Theta(k, 0.1309) of eq (37) for 1-based column k, with
- * hysteresis from the previously transmitted column voicing. */
+/*
+ * Voicing threshold Theta(k, 0.1309) of eq (37) for 1-based column k, with
+ * hysteresis from the previously transmitted column voicing, or 0 for every
+ * column of a frame that does not pass the periodicity gate. The gate depends
+ * on the frame before: E(P_I) at most 0.4 starts voicing, which below 68 Hz
+ * also takes a frame before that passed 0.4 at about this pitch
+ * (after_periodic); directly after a speech frame with any voiced band
+ * (after_voiced) E(P_I) at most 0.6 keeps it going if it averages 0.4 or less
+ * with that frame's (error_before)
+ * (docs/dvsi-parity.md, "Encoder voicing over background noise").
+ */
 float mbe_analysis_column_threshold(const struct mbe_analysis_state* state, const struct mbe_analysis_result* result,
                                     int column);
 
@@ -129,11 +149,9 @@ float mbe_analysis_column_threshold(const struct mbe_analysis_state* state, cons
  * from prev (the previous frame's decisions, by band index). Writes and
  * returns K; harmonics beyond the analysed ones count as unvoiced.
  *
- * Eq (37) zeroes the threshold above the first band when E(P_I) > 0.5. Like
- * the 500 Hz columns, every band is unvoiced here when E(P_I) > 0.4: on DVSI's
- * development vectors this raises the encoders' agreement with DVSI's voicing
- * from 0.854 to 0.866 (P25) and from 0.826 to 0.843 (rate 33), and noise
- * stays unvoiced where the standard's gate voices 8-12% of its harmonics.
+ * Eq (37) zeroes the threshold above the first band when E(P_I) > 0.5. Every
+ * band passes one gate here instead, that of the 500 Hz columns: see
+ * mbe_analysis_column_threshold().
  */
 int mbe_analysis_band_voicing(const struct mbe_analysis_result* result, int L,
                               const unsigned char prev[MBE_ANALYSIS_BANDS], unsigned char bands[MBE_ANALYSIS_BANDS]);
@@ -152,31 +170,65 @@ mbe_analysis_span(const struct mbe_analysis_state* state, int length, int offset
     return state->buf + (MBE_ANALYSIS_HISTORY - 1) + offset - (length / 2);
 }
 
+/* The recent noise per bin (mbe_speech_analysis.c, "Background noise"): of loud noise while that counts, else of quiet. */
+const float* mbe_analysis_recent_noise(const struct mbe_analysis_state* s);
+
 /*
- * Whether a frequency region holds little more than the estimated background
- * noise at a pitch where the voicing test cannot tell noise from voice, and
- * so is treated as unvoiced before the codecs quantize their voicing. Sums
- * over the region's harmonics (fit_energy weights): energy (fit_energy), noise
- * (noise_energy) and noise_error (noise_fit_error * fit_energy). It does when
- * its energy is below MBE_ANALYSIS_NOISE_MARGIN times the noise estimate and
- * the fit error white noise would leave there is under MBE_ANALYSIS_NOISE_FIT.
- * A harmonic band then spans few bins and noise itself fits: about 0.15 at
- * 62 Hz, 0.3 near 90 Hz, 0.45 near 115 Hz against eq (37)'s threshold near
- * 0.4 (#149). Higher, the voicing test rejects noise on its own; there speech
- * in noise keeps its voicing (0.3 rather than 0.45 kept DVSI's voiced bands
- * in its noisy vectors within about a point on average, some vectors losing
- * two or three, while hum stayed unvoiced).
+ * The largest fit error with which a frequency region may be voiced for the
+ * background noise in it, applied to eq (37)'s threshold before the codecs
+ * quantize their voicing. Sums over the region's harmonics (fit_energy
+ * weights): energy (fit_energy), noise_error (noise_fit_error * fit_energy) and
+ * the two noise estimates, lasting (lasting_noise) and recent (recent_noise). A
+ * region that holds MBE_ANALYSIS_NOISE_MARGIN times an estimate is not limited
+ * by it. The estimates lie 2 to 3.5 dB under the noise, so the margin is about
+ * twice the noise.
+ *
+ * Under it the voicing test cannot tell noise from voice at low pitches: a
+ * harmonic band spans few bins there, and noise itself fits. White noise leaves
+ * a fit error of about 0.14 at 62 Hz, 0.28 at 90 Hz and 0.45 at 130 Hz,
+ * against eq (37)'s threshold of 0.3 to 0.56. Where noise would fit to under
+ * MBE_ANALYSIS_NOISE_FIT, nothing near the lasting noise is voiced, mains hum
+ * included (#149). A voice near the recent noise has to fit clearly better than
+ * noise would, to under MBE_ANALYSIS_NOISE_CAP of the error noise would leave
+ * (#277); unvoicing there outright would cost speech that is no louder than the
+ * noise. Where noise would leave under MBE_ANALYSIS_NOISE_LEAST, mostly below 85
+ * Hz, the recent noise has no say: a clear voice can leave as much as that limit
+ * would allow there, and an estimate that is wrong would mute it.
  * Judged over 500 Hz columns, whose sums are steady at any pitch.
  */
 #define MBE_ANALYSIS_NOISE_MARGIN 4.0f
 #define MBE_ANALYSIS_NOISE_FIT    0.3f
+#define MBE_ANALYSIS_NOISE_CAP    0.4f
+#define MBE_ANALYSIS_NOISE_LEAST  0.25f
+#define MBE_ANALYSIS_NO_LIMIT     1.0f /* above every threshold of eq (37) */
 
-static inline int
-mbe_analysis_noise_dominated(float energy, float noise, float noise_error) {
-    return noise > 0.0f && energy < MBE_ANALYSIS_NOISE_MARGIN * noise && noise_error < MBE_ANALYSIS_NOISE_FIT * energy;
+static inline float
+mbe_analysis_noise_limit(float energy, float noise_error, float lasting, float recent) {
+    if (!(energy > 0.0f)) {
+        return MBE_ANALYSIS_NO_LIMIT; /* nothing there to judge by */
+    }
+    /* Every product and the quotient is rounded to float by itself (those with 4 and 0.25 are exact), so that the same sums
+     * give the same limit in every build. */
+    if (energy < MBE_ANALYSIS_NOISE_MARGIN * lasting
+        && noise_error < mbe_separate_product(MBE_ANALYSIS_NOISE_FIT, energy)) {
+        return 0.0f;
+    }
+    if (energy < MBE_ANALYSIS_NOISE_MARGIN * recent && noise_error >= MBE_ANALYSIS_NOISE_LEAST * energy) {
+        return mbe_separate_product(MBE_ANALYSIS_NOISE_CAP, mbe_separate_quotient(noise_error, energy));
+    }
+    return MBE_ANALYSIS_NO_LIMIT;
 }
 
-/* Record the transmitted voicing for hysteresis. */
+/*
+ * Record that the newest frame was sent as speech and which of its `count` bands
+ * the encoder voiced, for the next frame's after_voiced: D-STAR's columns as
+ * sent, the band decisions of the other two (AMBE+2's before its V/UV codebook).
+ * An encoder calls it once a speech frame is coded and not for a tone frame,
+ * after which a voice has to start again.
+ */
+void mbe_analysis_commit_voiced(struct mbe_analysis_state* state, const unsigned char* bands, int count);
+
+/* The same for D-STAR's columns, which are also kept for their hysteresis. */
 void mbe_analysis_commit(struct mbe_analysis_state* state, const unsigned char columns[MBE_ANALYSIS_COLUMNS]);
 
 #endif /* MBELIB_NEO_INTERNAL_MBE_SPEECH_ANALYSIS_H */

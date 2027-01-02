@@ -267,6 +267,134 @@ test_vuv_quantizer(void) {
     return b1 != best;
 }
 
+/*
+ * Vectors that weigh alike in eq 4. With no voiced band the vector is row 16, the one without a voiced band, at every
+ * pitch and whatever the amplitudes: digital silence, where every vector weighs 0, used to go out as row 0 with every
+ * harmonic voiced. Any other tie keeps the lowest index, here row 0, which voices every harmonic. The bands that count
+ * are those of the pitch's harmonics, each of them by itself, the last one's included and none above it.
+ */
+static int
+test_vuv_ties(void) {
+    const unsigned char none[MBE_ANALYSIS_BANDS] = {0};
+    const unsigned char first[MBE_ANALYSIS_BANDS] = {1};
+    int fails = 0, choices = 0;
+    for (int b0 = 0; b0 < MBE_AMBE2450_PITCH_CODES; b0++) {
+        const int L = mbe_ambe2450_harmonic_count(b0);
+        const float silent[57] = {0};
+        float one[57] = {0}, last[57] = {0}, all[57] = {0};
+        one[1] = 4.0f;
+        last[L] = 4.0f; /* weighs alike in every vector without the top column */
+        for (int l = 1; l <= 56; l++) {
+            all[l] = 1.0f + (float)(l % 3);
+        }
+        fails += mbe_ambe2450_quantize_vuv(b0, silent, none) != 16;
+        fails += mbe_ambe2450_quantize_vuv(b0, one, none) != 16;
+        fails += mbe_ambe2450_quantize_vuv(b0, last, none) != 16;
+        fails += mbe_ambe2450_quantize_vuv(b0, all, none) != 16;
+        fails += mbe_ambe2450_quantize_vuv(b0, silent, first) != 0;
+        fails += mbe_ambe2450_quantize_vuv(b0, one, first) != 0;
+        choices += 6;
+        for (int k = 1; k <= MBE_ANALYSIS_BANDS; k++) {
+            unsigned char band[MBE_ANALYSIS_BANDS] = {0};
+            band[k - 1] = 1;
+            fails += mbe_ambe2450_quantize_vuv(b0, silent, band) != ((k <= mbe_analysis_band_of(L)) ? 0 : 16);
+            choices++;
+        }
+    }
+    printf("AMBE+2 V/UV ties: %d of %d choices wrong\n", fails, choices);
+    return fails != 0;
+}
+
+/* Digital silence, from a reset and after a vowel, is sent as row 16 at its pitch code once nothing of the vowel is in
+ * the analysis window, and the model handed back has no voiced harmonic; the next vowel is voiced as the first was. */
+static int
+test_silence_row(void* enc) {
+    enum { SEGMENT = 20, FRAMES = 4 * SEGMENT };
+
+    mbe_parms cur, prev, enhanced;
+    int wrong = 0, silent = 0, voiced[2] = {0, 0};
+    struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = 150.0, .level = 0.05};
+    codec_reset(enc);
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    for (int f = 0; f < FRAMES; f++) {
+        const int vowel = (f / SEGMENT) % 2;
+        float pcm[160] = {0};
+        char d[49];
+        int b[9];
+        if (vowel) {
+            enc_fixture_frame(&fx, f, pcm);
+        }
+        if (codec_encode(enc, pcm, d, &cur, &prev) != 0) {
+            return 1;
+        }
+        mbe_ambe2450_unpack(d, b);
+        if (vowel) {
+            voiced[f / (2 * SEGMENT)] += !enc_no_voiced_band(&cur);
+        } else if (f < SEGMENT || f % SEGMENT >= 2) {
+            silent++;
+            wrong += b[1] != 16 || b[0] != 119 || !enc_no_voiced_band(&cur);
+        }
+        mbe_moveMbeParms(&cur, &prev);
+    }
+    printf("AMBE+2 digital silence: %d of %d frames not sent as row 16; vowel frames voiced %d and %d\n", wrong, silent,
+           voiced[0], voiced[1]);
+    return wrong != 0 || silent != (2 * SEGMENT) - 2 || voiced[0] < SEGMENT - 1 || voiced[1] != voiced[0];
+}
+
+/*
+ * What keeps a voice going is the encoder's own decision on the frame before, not the V/UV vector sent for it. For ten
+ * frames after a vowel, the first eight harmonics have partials between them and four strong partials lie above 2 kHz,
+ * which lowers eq (37)'s threshold: E(P) is 0.25, but only a band of weaker harmonics fits, and eq 4 sends row 16. The
+ * next frame is half periodic (enc_half_periodic_tone()), E 0.45: it is voiced after them, though by the vectors sent
+ * it could not be. The one after it is not.
+ */
+static int
+test_going_on_after_row_16(void* enc) {
+    enum { VOWEL = 10, STRETCH_TO = (20 * 160) + 121, WEAK = 21, FRAMES = 34 };
+
+    static const double harmonic[12] = {31.0, 29.0, 20.0, 35.0, 20.0, 29.0, 22.0, 18.0, 33.0, 17.0, 15.0, 7.0};
+    static const double between[8] = {13.0, 13.0, 8.0, 8.0, 8.0, 8.0, 9.0, 11.0}; /* 50 Hz over the first eight */
+    static const double high[4][2] = {{2139.0, 85.0}, {2854.0, 114.0}, {2975.0, 127.0}, {3310.0, 74.0}};
+    struct enc_fixture fx = {.kind = ENC_VOWEL, .f0 = 100.0, .level = 0.05};
+    mbe_parms cur, prev, enhanced;
+    int row_16 = 0, after = 0, weak = -1;
+    codec_reset(enc);
+    mbe_initMbeParms(&cur, &prev, &enhanced);
+    for (int f = 0; f < FRAMES; f++) {
+        float pcm[160];
+        char d[49];
+        int b[9];
+        enc_fixture_frame(&fx, f, pcm);
+        for (int i = 0; i < 160 && f >= VOWEL; i++) {
+            const int n = (f * 160) + i;
+            const double t = 2.0 * M_PI * n / 8000.0;
+            double v = (double)pcm[i] + enc_half_periodic_tone(n, STRETCH_TO, 0);
+            if (n < STRETCH_TO) {
+                v = 0.0;
+                for (int h = 0; h < 12; h++) {
+                    v += 0.001 * harmonic[h] * sin((100.0 * (h + 1) * t) + (0.7 * h * h));
+                    v += (h < 8) ? 0.001 * between[h] * sin((((100.0 * h) + 150.0) * t) + (1.1 * h * h)) : 0.0;
+                    v += (h < 4) ? 0.001 * high[h][1] * sin((high[h][0] * t) + h) : 0.0;
+                }
+            }
+            pcm[i] = (float)v;
+        }
+        if (codec_encode(enc, pcm, d, &cur, &prev) != 0) {
+            return 1;
+        }
+        mbe_ambe2450_unpack(d, b);
+        row_16 += f > VOWEL && f < WEAK && b[1] == 16;
+        weak = (f == WEAK) ? b[1] : weak;
+        after += f > WEAK && b[1] != 16;
+        mbe_moveMbeParms(&cur, &prev);
+    }
+    printf(
+        "AMBE+2 going on after row 16: %d of %d frames sent as row 16, the weak frame after them as row %d, %d voiced "
+        "after it\n",
+        row_16, WEAK - VOWEL - 1, weak, after);
+    return row_16 != WEAK - VOWEL - 1 || weak == 16 || after != 0;
+}
+
 struct tone_case {
     double f1, f2;
     int id;
@@ -956,6 +1084,9 @@ main(void) {
     fails += test_frame_overlap();
     fails += test_requantize();
     fails += test_vuv_quantizer();
+    fails += test_vuv_ties();
+    fails += test_silence_row(enc);
+    fails += test_going_on_after_row_16(enc);
     fails += enc_run_common(&ambe2450_codec, enc);
     fails += test_tones(enc);
     fails += test_tone_limits(enc);
