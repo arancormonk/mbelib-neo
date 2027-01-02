@@ -37,7 +37,7 @@ the library.
 - `src/ambe/ambe3600x2450_enc.c`: AMBE+2 2450 quantization (TIA-102.BABA-1
   clause 4) and tone frames.
 - `src/core/mbe_tone_detect.c`: tone detection for AMBE+2 and D-STAR tone
-  frames.
+  frames and for the tones the IMBE encoder sends as voice frames.
 - `src/imbe/imbe7200x4400_enc.c`: IMBE 4400 quantization (TIA-102.BABA
   chapter 6) and 7200x4400 frame encoding.
 - `src/ambe/dstar_frame.c`: D-STAR DV air-interface byte mapping.
