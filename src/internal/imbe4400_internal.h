@@ -28,6 +28,15 @@ void mbe_imbe4400_quantize_amplitudes(int b0, const unsigned char bands[12], con
 void mbe_imbe4400_prediction_residual(int b0, const float logm[57], const mbe_parms* prev_mp, float Tl[57]);
 
 /*
+ * The second step, exposed for the tests: the transforms of eqs 58-61 of a
+ * residual Tl[1..L], L 9..56, into the block coefficients C[1..6][1..J] and the
+ * gain vector G[1..6] (every other element 0), and the cosine they take for
+ * coefficient k and sample j (1..J) of a block of J (1..10).
+ */
+void mbe_imbe4400_transform_residual(int L, const float Tl[57], float C[7][11], float G[7]);
+double mbe_imbe4400_dct_cos(int J, int k, int j);
+
+/*
  * The P25 tone table (imbe7200x4400.c, imbe_tone_rows and imbe_tone_first_row),
  * exposed for the tests that pin it. mbe_imbe4400_tone_row() gives row i's
  * pitch code, voicing word (band 1 the most significant bit) and harmonics

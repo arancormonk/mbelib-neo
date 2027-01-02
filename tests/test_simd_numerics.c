@@ -12,6 +12,7 @@
 #include <stdio.h>
 #include <string.h>
 #include "ambe_encoder.h"
+#include "imbe4400_internal.h"
 #include "mbe_cpu.h"
 #include "mbe_tone_detect.h"
 #include "mbe_tone_fit.h"
@@ -325,6 +326,63 @@ test_tone_window(void) {
     }
 }
 
+/* The transforms' answer to a residual of 1 at harmonic l alone, the j-th of
+ * the J harmonics of a block, in a frame of L: in that block one cosine over J,
+ * and of its first coefficient one cosine of the 6-point DCT over 6. None of
+ * these quotients lies near the middle between two floats, so every build
+ * rounds them alike, in whatever order it forms the sums around them. */
+static void
+check_imbe_impulse(int L, int l, int block, int J, int j) {
+    float Tl[57] = {0.0f}, C[7][11], G[7];
+    float expected_C[7][11] = {{0.0f}}, expected_G[7] = {0.0f};
+    Tl[l] = 1.0f;
+    for (int k = 1; k <= J; ++k) {
+        expected_C[block][k] = (float)(mbe_imbe4400_dct_cos(J, k, j) / (double)J);
+    }
+    for (int m = 1; m <= 6; ++m) {
+        expected_G[m] = (float)((double)expected_C[block][1] * mbe_imbe4400_dct_cos(6, m, block) / 6.0);
+    }
+    mbe_imbe4400_transform_residual(L, Tl, C, G);
+    for (int i = 0; i < 7; ++i) {
+        for (int k = 0; k < 11; ++k) {
+            C[i][k] += 0.0f; /* a zero's sign depends on the build */
+        }
+        G[i] += 0.0f;
+        assert_float_bits_equal(C[i], expected_C[i], 11);
+    }
+    assert_float_bits_equal(G, expected_G, 7);
+}
+
+/* The IMBE encoder's transforms (TIA-102.BABA eqs 60 and 61): the cosines for
+ * block lengths 1 to 10 against the formula, with room for another C library's
+ * cos() and for x87 arithmetic at arguments up to 27, and all of them to the
+ * last bit by their hash. Then the transforms themselves, for each harmonic of
+ * each harmonic count, with the block lengths of Annex J. */
+static void
+test_imbe_transform(void) {
+    uint64_t hash = UINT64_C(0xcbf29ce484222325);
+    for (int J = 1; J <= 10; ++J) {
+        for (int k = 1; k <= J; ++k) {
+            for (int j = 1; j <= J; ++j) {
+                const double value = mbe_imbe4400_dct_cos(J, k, j);
+                assert(fabs(value - cos(PI * (double)(k - 1) * ((double)j - 0.5) / (double)J)) <= 1e-14);
+                hash = hash_double(hash, value);
+            }
+        }
+    }
+    assert(hash == UINT64_C(0xd63554f6bea8bf7c));
+    for (int L = 9; L <= 56; ++L) {
+        int l = 0;
+        for (int block = 1; block <= 6; ++block) {
+            const int J = (L + block - 1) / 6;
+            for (int j = 1; j <= J; ++j) {
+                check_imbe_impulse(L, ++l, block, J, j);
+            }
+        }
+        assert(l == L);
+    }
+}
+
 static void
 test_dispatched_kernels(void) {
     test_tone_fit();
@@ -339,6 +397,7 @@ main(void) {
     test_noise_sequence();
     test_nearest_codebook();
     test_tone_window();
+    test_imbe_transform();
     test_dispatched_kernels();
     const int forced[] = {MBE_CPU_ISA_SSE2, MBE_CPU_ISA_AVX2};
     for (unsigned i = 0; i < sizeof(forced) / sizeof(forced[0]); ++i) {
