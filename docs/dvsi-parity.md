@@ -8765,22 +8765,154 @@ which is synthetic, so three views of one speech sample, and the shares above ar
 from recording to recording. It is a first look, not a score, and says nothing of which encoder is
 nearer the input.
 
-What none of this establishes: what the suppressor computes from a frame and the frames before it
-(the figures above are medians of its effect on three steady noises, not a rule); what it does to
-noise other than steady synthetic noise, which here only the reply's rows for DVSI's recordings
-show; what it does in P25 or D-STAR (the measurements are rate 33's, and neither unit has P25 full
-rate: [Method](#method), "Hardware"); and whether any unit's encoder reproduces DVSI's vectors:
-neither of the two seen did at the settings tried. The library is unchanged by it: no suppressor was
-added to the encoders (the two fitted attempts are under "Still different" below).
+**A recorded noise.** The reporter measured the AMBE-3000R again on 2026-12-31, by the same method
+and at rate 33, with a noise that is not synthetic: a 3D printer at work (fans and motors), recorded
+beside it with a laptop's microphone. The speech is synthetic, with pauses, another text than above,
+and was mixed in afterwards. The attachment holds four recordings of 47.3 s that differ only in the
+level of the noise (-36, -39, -42 and -45 dBFS rms over the file; the speech at -20 dBFS rms over
+its active samples), the speech alone, the bits with the suppressor off and on, and the unit's
+decodes. In the pauses of these recordings the suppressor does not act at first, and on the loudest
+noise it never does:
 
-Not provided: per-frame figures for DVSI's noisy recordings, on either unit, and the AMBE-3003's
-frame counts per band and alignment; P25's near-silent recordings (`dam40`, `dam80`) encoded with the
+| Noise | First pause with a lasting cut | On over off in the pauses before it | In the pauses after it |
+|---|---|---|---|
+| -36 dBFS | none in 47 s | 0.0 dB | |
+| -39 dBFS | 27.6 to 29.2 s | 0.0 dB | -14.9 dB |
+| -42 dBFS | 27.6 to 29.2 s | 0.0 dB | -15.0 dB |
+| -45 dBFS | 9.5 to 11.3 s | 0.0 dB | -15.1 dB |
+
+These medians over frames are recomputed here from the attachment's files, in the framing at 360
+samples above, and agree with the reply's; a pause is a run of frames in which the speech alone lies
+under -60 dBFS, less five frames at either end. The attachment's per-frame tables agree with the
+recomputation to their rounding. With the noise at -36 dBFS the switch changes 293 of the 2,365
+channel frames, single frames' levels with them, and makes no cut that lasts. Once it acts, the cut
+is shallower in every band than on the synthetic noises: in the pauses after, a median of 17.7 to
+17.8 dB in each of 0-250 and 250-500 Hz, 14.0 to 14.1 dB from 500 Hz to 1 kHz, and 6.1 to 6.2, 3.8
+to 4.0 and 4.8 to 5.0 dB in 1-2, 2-3 and 3-4 kHz, with the windows and bands above. The frame comes
+down by 15 dB all the same: 76% of the power of the suppressor-off decode lies below 500 Hz there.
+
+The reply also adds the same noise to DVSI's `dam`. The two mixes can be rebuilt from the attachment
+and `dam.pcm`, and their md5 sums and the frame counts below agree here; their bits were not posted,
+so the unit's figures are the reply's:
+
+| Recording | Floor (dBFS) | 0-3 dB | 3-6 | 6-9 | 9-12 | 12-16 | Above 16 dB |
+|---|---|---|---|---|---|---|---|
+| `dam`, the printer at -36 dBFS | -41.1 | -0.5 (188) | -0.4 (213) | -0.1 (186) | -0.0 (116) | -0.1 (113) | -0.0 (328) |
+| `dam`, the printer at -45 dBFS | -49.6 | -5.2 (159) | -5.1 (182) | -4.7 (131) | -3.4 (94) | -1.1 (81) | -0.2 (497) |
+
+**How a stream begins.** A likely reason is the opening of these recordings. They start with about
+0.15 s of near silence, 136 to 148 ms of it exact zeros, and then the noise comes in; the white,
+pink and low noises are there from the first sample. DVSI's own vectors show what such an opening
+can do. For the 25 development and validation recordings in D-STAR, P25 and rate 33, the level of
+DVSI's encoding was taken over that of this library's (main at `80f2fb0`, which has no suppressor),
+both decoded by this library and aligned with the input over the first 15 s, in the background
+frames there: those whose input level lies over -100 dBFS and under P + 8 dB, where P is the 10th
+percentile of the levels of the first 4 s (of the frames over -100 dBFS). In 16 recordings P is -80
+dBFS or more, and the three codecs agree on each of them:
+
+| Recordings | Opening | Background (P) | DVSI's encodings in the background |
+|---|---|---|---|
+| `ucarm15a`, `ucarm20a` (one recording at two noise levels) | 14.6 ms of zeros | -41.6 and -46.5 dBFS | at the library's level until 3.42 to 3.48 s, and 17.0 to 18.1 dB under it in the next pause (medians over the 12 frames from 3.60 and from 3.84 s) |
+| `p01mirs`, `clean` | 24.4 and 403.6 ms of zeros | -72.6 and -79.6 dBFS | under it by 6.1 to 12.6 dB from the first or second background frame on |
+| `dam`, `dam10`, `dam_10ov`, `damcar`, `lvl`, `noisy`, `t01` to `t04`, `tia11`, `ucarf15a` | the background, in `ucarf15a` after 4.8 ms of zeros | -34.2 to -66.3 dBFS | under it by 9.8 to 20.8 dB from the first or second frame on |
+
+The decibels of the last two rows are medians over the background frames within 0.3 s of the first
+one. "From" is the first background frame that lies more than 6 dB under the library's with at least
+five of the nine background frames after it. In the other nine recordings (`dam20`, `dam40`,
+`dam80`, `fambf22c`, `fambm22a`, `tambf22a`, `tambf22b`, `tambf32b`, `tambf32e`) P lies under -80
+dBFS, where D-STAR's and P25's encodings do not tell.
+
+So the two that are not cut from the start are the two in which a loud noise follows a silent
+opening, as in the printer's recordings. In the two with a silent opening and a quiet background the
+opening did not keep the background from being cut at once. These are levels between two encoders,
+since DVSI's vectors hold no encoding with the suppressor off, and that the opening is the reason on
+the unit is likely, not shown: one of the printer's recordings encoded without its first 0.3 s would
+tell. Open in any case are why the unit takes 10 s, 28 s or longer where DVSI's encodings take about
+3.4 s, and what part the noise itself has. The reply's guess is that the unit's estimate does not
+settle on a noise that moves more within the bands: by the reply, which does not name its bands, the
+10th to 90th percentile of the band levels spans 7 to 12 dB, and 2 to 7 dB in the synthetic noises
+(not reproduced here). US 7,970,606 describes one scheme that would behave so: the estimate of the
+noise is renewed in frames in which a voice detector finds no voice, and the detector adds up how
+far each band lies over the lowest energy tracked in it, by which a loud noise after silence is
+voice. Whether the chips work that way is not known. Their manuals say that the suppressor "may take
+up to a few seconds to converge" (AMBE-3000R, 4.4.5).
+
+**What the suppressor is worth, by scores.** Against the speech alone, the unit's decodes score a
+little higher in PESQ with the suppressor on than off: by 0.077, 0.022 and 0.078 with the printer at
+-39, -42 and -45 dBFS, over the part after its onset (from 32, 32 and 16 s; two, two and four pieces
+of 8 s), and by 0.172, 0.097 and 0.072 over the whole white, pink and low recordings (eight pieces
+each; their speech is the file less the regenerated noise). These are means over 20 choices of one
+offset for both decodes (350 to 390 samples in steps of 10) and of where the pieces start (up to 3 s
+later). Single choices differ: with the printer from -0.034 (-42 dBFS) to +0.147 (-45 dBFS). ESTOI
+over the whole files moves by +0.002, -0.000, -0.004, -0.001, -0.006 and -0.010 in the same order.
+Without a suppressor this library's encodings of `dam10` and `damcar`, the two noisy vectors whose
+speech is known, score close to DVSI's, which were made with one. Less DVSI's, against `dam`, both
+decoded by this library (main at `80f2fb0`):
+
+| | D-STAR | Rate 33 | P25 |
+|---|---|---|---|
+| `dam10`, PESQ; ESTOI | -0.010; +0.047 | -0.021; +0.024 | -0.096; +0.005 |
+| `damcar` | +0.005; -0.000 | +0.035; -0.008 | +0.016; -0.008 |
+| `dam`, no noise added | +0.108; +0.003 | +0.122; +0.001 | +0.185; -0.002 |
+
+ESTOI is that of [Method](#method), with one envelope lag for both decodes of the unit. PESQ is not
+taken over the whole signal here but as the mean over consecutive pieces of 8 s; a last piece of
+more than 4 s counts as one, and pieces whose reference is nearly silent (under 30 units of 16-bit
+PCM rms) are left out. In this table it is the mean over three pieces at each of 20 choices: of the
+offset, which is the lag of each decode's envelope or up to 20 samples to either side, and of the
+start, up to 1.5 s later. Single choices lie up to 0.08 from these means. The envelope is the square
+root of the rms over 160 samples, taken every 10 samples, and its lag the one of 0 to 640 samples
+that correlates best. The library's figures are means over six copies of the input, one as it is and
+five with a uniform dither of one step. This library's tools are here a Release build with SIMD and
+without native tuning, fast math or LTO.
+
+**What follows for this library.** Its encoders get no suppressor. DVSI's is not followed: it can
+leave a loud noise alone for tens of seconds, and the encodings score about as DVSI's without one. A
+caller who wants less noise can take it out before the encoder ([Encoding](api-usage.md#encoding)),
+which helps in noise and has a price elsewhere. Measured with the preprocessor of SpeexDSP 1.2.1,
+noise suppression alone, limited to 15 dB (its default) and to 9 dB, before main's encoders
+(`80f2fb0`), as the difference from no suppressor; three figures are D-STAR, rate 33 and P25, one is
+rate 33:
+
+| | 15 dB | 9 dB |
+|---|---|---|
+| Speech in recorded noise at 5 dB SNR, PESQ | +0.212, +0.205, +0.220 | +0.177, +0.170, +0.178 |
+| at 12 dB | +0.195, +0.191, +0.216 | +0.175, +0.180, +0.198 |
+| at 20 dB | +0.115, +0.110, +0.120 | +0.102, +0.095, +0.106 |
+| the same at 5, 12 and 20 dB, ESTOI, mean of the codecs | +0.051, +0.029, +0.010 | +0.045, +0.027, +0.010 |
+| DVSI's clean recordings, PESQ | -0.053, -0.039, -0.069 | -0.030, -0.025, -0.037 |
+| A clean talker straight after a noisy one, the first 4.5 s, PESQ | -0.308; started anew between them -0.093 | -0.190; -0.067 |
+| Speech in noise 40 dB under its usual level, ESTOI | -0.231 | -0.180 |
+| Of the 501 tone frames in the first 20 s of `dtmf60` (tones of 60 ms), still tone frames; D-STAR the same | 189 | 441 |
+
+The speech is 22 s of each of ten speakers of CMU ARCTIC (awb, ksp, aew, rxr, axb, eey, lnh, jmk,
+ahw, ljm), with 1.2 s of silence put in at its quietest points about every 4 s, at -23 dBFS rms over
+its active samples. The noises are excerpts of the first channel of twelve recordings of the DEMAND
+collection (TCAR, TBUS, TMETRO, STRAFFIC, SPSQUARE, NFIELD, NRIVER, DWASHING, DKITCHEN, OOFFICE,
+PSTATION, PCAFETER), each with two of the speakers, 24 mixes a level. Both pass a second-order
+high-pass at 150 Hz, and the SNR is that of the active speech over the whole excerpt, from 300 to
+3400 Hz. The mixes are not part of the repository. The clean recordings are `clean`, `dam`,
+`fambf22c`, `fambm22a`, `p01mirs`, `t01` to `t04`, `tambf22a`, `tambf22b`, `tambf32b`, `tambf32e`
+and `tia11`, up to 40 s of each, as they are and with one step of dither. The talker and level rows
+are 12 mixes each, at 5 and 12 dB SNR. The suppressor was given one frame of zeros at the end and
+its first frame was dropped, so that nothing came late. Every decode was scored at one fixed offset
+from the input, 170 samples, in pieces as above. These are scores; nobody has compared the sound.
+
+What none of this establishes: what the suppressor computes from a frame and the frames before it
+(the figures above are medians of its effect, not a rule); how it treats recorded noise in general,
+of which the printer is one case; how deep the switch cuts in D-STAR or P25 (the measurements of its
+effect on the level are rate 33's, and neither unit has P25 full rate: [Method](#method),
+"Hardware"); and whether any unit's encoder reproduces DVSI's vectors: neither of the two seen did
+at the settings tried. The library is unchanged by it (the two fitted attempts at a suppressor are
+under "Still different" below).
+
+Not provided: per-frame figures for DVSI's recordings, on either unit, and the AMBE-3003's frame
+counts per band and alignment; P25's near-silent recordings (`dam40`, `dam80`) encoded with the
 suppressor off and decoded, reported as the decoded quiet frames' levels against the input, which
 would show whether DVSI's P25 encoder raises quiet frames without it ([Known
 differences](#known-differences), "The encoders' noise suppression and quiet levels") but needs one
 of DVSI's parts with P25 full rate (the AMBE-3003 takes P25's rate words but does not produce IMBE
-frames with them); and speech recorded over real background noise (a fan, a car), run the same way,
-which the issue still asks for.
+frames with them); and speech spoken in the noise itself, in place of speech mixed with it.
 
 **This change.** The analysis estimates the background noise and uses it in the voicing decisions
 only; magnitudes are unchanged (`src/core/mbe_speech_analysis.c`, "Background noise").
@@ -8866,10 +8998,11 @@ Still different:
   a tracked noise floor, did no better: its pauses stayed 3.1-7.9 dB from DVSI's encodings on the
   development vectors and 4.0-11.5 dB on the validation vectors, and it took `dam40` and `dam80`
   down 13 dB, where DVSI's encoding lies no lower than an unsuppressed one. The two units'
-  measurements of the switch ("The switch, measured on a unit" and "A second unit, and recordings
-  with their bits", above) give medians per level band, and on three steady synthetic noises a cut
-  that deepens toward low frequencies, which do not say what the suppressor computes from a frame
-  and the frames before it: no suppressor was built from them.
+  measurements of the switch ("The switch, measured on a unit", "A second unit, and recordings with
+  their bits" and "A recorded noise", above) give medians per level band, a cut that deepens toward
+  low frequencies and the time it takes to begin, which do not say what the suppressor computes from
+  a frame and the frames before it. No suppressor was built from them, and DVSI's is not followed
+  ("What follows for this library", above).
 - A quiet voice whose harmonics are weak beside its fundamental, low and in noise, is periodic in
   the voice band only faintly and can lose voicing like hum. A synthetic 66 Hz voice at about
   -50 dBFS with harmonics falling as 1/h², at about 10 dB SNR, keeps voicing in 33-43% of frames,
@@ -10174,7 +10307,11 @@ than in DVSI's at every rate measured.
   the rule against the last model rendered, as it took this frame's voicing before; DVSI's vectors
   hold no tone inside speech.
 - Encoder: pauses keep their level, where DVSI's encoders suppress background noise
-  ([Encoder voicing over background noise](#encoder-voicing-over-background-noise)). In the
+  ([Encoder voicing over background noise](#encoder-voicing-over-background-noise)). DVSI's
+  suppressor is not followed: on a recorded machine noise a unit's acted after 10 s, after 28 s or
+  not at all in 47 s, and DVSI's own encodings of `ucarm15a` and `ucarm20a`, where a loud noise
+  follows a silent opening, keep the noise at full level for about 3.4 s ("How a stream begins"
+  there). In the
   quietest quarter of each speech vector's frames, our rate-33 encoding decoded, as measured for
   2.6.8, a median 9.2 dB above DVSI's encoding of the same input (0.2 to 13.6 dB per vector, `dam40`
   and `dam80` aside, whose input lies 40 and 80 dB down), and the loudest quarter sat within 2.0 dB
@@ -10231,8 +10368,9 @@ than in DVSI's at every rate measured.
   library -5.53, -10.84, -9.11, -2.96, with the raise +0.19, -0.86, -1.40, -1.53). A raise is right
   only on top of a noise suppressor. The library keeps its IMBE encoder's speech frames as they were,
   and no tone frame is raised either ([The IMBE encoder's tone frames](#the-imbe-encoders-tone-frames)).
-  Whether DVSI's P25 encoder raises quiet frames with its suppressor switched off is not known: both
-  measurements of the switch so far, on two units, are rate 33's, and neither unit has P25 full rate
+  Whether DVSI's P25 encoder raises quiet frames with its suppressor switched off is not known: the
+  measurements of what the switch does to the decoded level, on two units, are rate 33's, and neither
+  unit has P25 full rate
   ([Encoder voicing over background noise](#encoder-voicing-over-background-noise), "The switch,
   measured on a unit").
 - DVSI hard-clips at full scale. Since the clip level ([The clip level](#the-clip-level)) the
