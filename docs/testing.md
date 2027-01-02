@@ -2493,6 +2493,82 @@ its files lay on) the likely cause; it was not isolated, and an interaction of t
 placement is not excluded by it. It is recorded because a single build would have shown it as a
 cost of the change.
 
+### The encoders' constant tables
+
+The tone detector's Hann window (`mbe_tone_detect.c`, 160 doubles) and the cosines of the IMBE
+encoder's transforms (`imbe7200x4400_enc.c`, 385 doubles) were computed with `cos()` wherever they
+were used: the window for every spectrum, in each of the three encoders (99 calls a frame on DVSI's
+`dam`, 117 on `dtmf`), the cosines for every quantization (203 and 651 calls more in the IMBE
+encoder). Tables of 4,360 bytes hold them now.
+
+**Cost.** `bench_replay encode` on `dam` (speech) and `dtmf`, `aa96792` against the tables, GCC 16.2.1
+and Clang 23.1.7. The change in user-space instructions (`perf stat -e instructions:u`, the median of
+seven runs, which differ by up to 0.3% in the tuned Release build), `dam` and `dtmf`:
+
+| Build | D-STAR | AMBE+2 | IMBE |
+|---|---:|---:|---:|
+| Release, no SIMD | -1.7%, -1.7% | -1.6%, -1.6% | -5.6%, -10.0% |
+| Release | -2.5%, -2.6% | -2.4%, -2.4% | -9.0%, -15.2% |
+| Release, tuned for the host | -3.4%, -3.4% | -2.8%, -3.2% | -11.1%, -17.9% |
+| Fast-math and LTO | -2.9%, -3.1% | -2.7%, -2.9% | -10.3%, -17.7% |
+| Fast-math and LTO, tuned for the host | -0.4%, -0.5% | -0.4%, -0.4% | -4.7%, -9.4% |
+| Fast-math and LTO, Clang, x86-64-v3 | -3.5%, -3.6% | -3.2%, -3.4% | -12.9%, -20.9% |
+
+Time on `dam` in 60 rounds, before and after back to back, each build and codec pinned to a core of its
+own, other builds running: the medians in us per frame, and the median of the rounds' changes with its
+95% interval:
+
+| Build | D-STAR | AMBE+2 | IMBE |
+|---|---:|---:|---:|
+| Release | 38.59 to 36.61, -2.9% (-4.6 to -1.5) | 42.69 to 41.02, -3.1% (-4.9 to -1.3) | 32.43 to 28.36, -11.8% (-13.6 to -10.3) |
+| Release, tuned for the host | 31.69 to 30.76, -3.7% (-6.6 to -1.9) | 32.81 to 32.30, -4.9% (-6.9 to -3.0) | 26.42 to 24.00, -11.3% (-12.9 to -10.2) |
+| Fast-math and LTO | 34.40 to 33.34, -2.3% (-3.8 to -0.2) | 36.75 to 34.32, -3.5% (-5.2 to -1.4) | 27.61 to 23.84, -12.3% (-15.0 to -10.6) |
+
+Where doubles are computed in software the calls cost more. On an emulated Cortex-M33 (float in
+hardware, GCC 12.2 at `-O2`, newlib) a driver that encodes the first 600 frames of each file executes,
+its setup taken off, 3.8% and 3.2% fewer instructions in D-STAR and AMBE+2, and 10.0% and 25.9% fewer in
+IMBE. No device was measured.
+
+**What is sent.** The tables hold what double arithmetic gives for the formulas, so a build that
+computed them so hands the same windowed samples to the FFT as before. Each encoder was compared in 14
+builds over 159,578 frames: DVSI's 97 inputs and four files of synthetic tones at the detector's limits,
+each from a reset encoder, with a partial last frame padded with zeros and one frame of zeros after it.
+
+No D-STAR or AMBE+2 frame changed in any of them. In a fast-math build a tone at the detector's very limit
+can still turn on a windowed sample's last place: a constructed frame that every other build sent as a
+tone was voice in Clang's fast-math builds, and is a tone in all of them now.
+
+No IMBE frame changed in the five x86-64 builds that have neither host tuning nor fast-math: GCC Debug and
+Release, each with and without SIMD, and Clang Release. In the others some did:
+
+| Build | Recordings, of 59,837 | Tones, silence and synthetic signals, of 99,741 |
+|---|---:|---:|
+| Release, tuned for the host | 0 | 1,907 |
+| Fast-math, five x86-64 builds | 519 to 589 | 9,831 to 10,294 |
+| 32-bit x86, Debug and Release | 525 and 602 | 4,864 and 6,727 |
+| 32-bit x86, fast-math | 589 | 16,570 |
+
+The cause is rounding. A flat spectrum, such as that of silence, leaves transform coefficients that are
+zero but for rounding, and the sign of the rounding error picks one of the two quantizer cells that meet
+at zero, which are equally near. The frames after it follow through the prediction, and a tone frame,
+which is quantized several times, can end on another of its trials. As a control, the edges of all cells
+were moved by a millionth of a step in both versions: no frame differs between them then, but for five in
+the 32-bit fast-math build.
+
+On average the changed frames are neither better nor worse. The mean of the frames' rms errors in the log2
+amplitudes, over the 104,673 frames that are quantized once, is 0.379 before and after in every build. The
+decoded level of the 54,905 tone frames lies 0.88 to 0.89 dB from its target in the mean, before and
+after, and the changed ones come nearer to it about as often as they move away. A single tone frame can
+move by up to 2.5 dB (3.9 in the 32-bit fast-math build); 95% of the changed ones move by 1.1 dB or less.
+The decoder reads a tone in the same frames, but for one in each of Clang's fast-math builds and six in
+the 32-bit fast-math build.
+
+What the IMBE encoder sends on a flat spectrum thus depends on the build, before and after. Of the
+recordings' frames the five x86-64 fast-math builds sent 528 to 592 unlike the Release build without SIMD
+and host tuning, and send 3 to 11 now. In the tuned Release build, whose cosines are the same but whose
+compiler forms the sums otherwise, the frames unlike that build rise from 1,727 to 3,570 of 159,578, all
+the new ones in tones, silence and synthetic signals.
+
 ## TETRA Conformance
 
 EN 300 395-4 tests a TETRA speech decoder bit for bit: TE1_46.CHD (138 little-endian 16-bit
