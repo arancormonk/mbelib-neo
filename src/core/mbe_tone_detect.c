@@ -173,24 +173,82 @@ tone_active_span(const float span[MBE_TONE_SPAN], struct tone_span* s) {
     return s->n >= TONE_MIN_ACTIVE && s->energy > 0.0;
 }
 
+/*
+ * The Hann window of the spectrum, 0.5 - 0.5 cos(2 pi (i + 1) / 161). The
+ * weights are in double, so that the product with a sample is rounded once, to
+ * float. They are what double arithmetic gives for the formula step by step,
+ * with a correctly rounded cos(): in the last places neither the exact values
+ * nor the same at both ends.
+ */
+static const double tone_window[MBE_TONE_SPAN] = {
+    0.00038070876216506067, 0.0015222552920138854, 0.0034229012024811212, 0.0060797521233592611,
+    0.009488762108946891,   0.013644739799356709,  0.018541356326100378,  0.024171154949911011,
+    0.030525562416127527,   0.037594902010346765,  0.045368408294463813,  0.053834243500658241,
+    0.062979515558361898,   0.072790297726755715,  0.083251649802898953,  0.094347640873193694,
+    0.1060613735735384,     0.1183750098212264,    0.13126979797940325,   0.14472610141271669,
+    0.15872342839067299,    0.17324046329316251,   0.1882550990706332,    0.20374447090948028,
+    0.21968499105138578,    0.23605238471358375,   0.25282172705535011,   0.26996748113442393,
+    0.28746353679555792,    0.30528325043197768,   0.32339948555920106,   0.34178465413942621,
+    0.36041075859356375,    0.37924943443693099,   0.39827199347368303,   0.41744946748420386,
+    0.43675265233892524,    0.45615215247139967,   0.47561842564289897,   0.49512182793037091,
+    0.5146326588692437,     0.53412120668233554,   0.55355779352598866,   0.57291282068453164,
+    0.59215681364423955,    0.61126046697815717,   0.63019468897343023,   0.64893064593318484,
+    0.66743980608549291,    0.68569398303255336,   0.70366537867392631,   0.72132662553845606,
+    0.73865082846041386,    0.75561160553640061,   0.77218312830063229,   0.78834016105743354,
+    0.80405809931104022,    0.81931300723418732,   0.83408165411842483,   0.84834154975065634,
+    0.86207097866202309,    0.87524903319698066,   0.88785564535220995,   0.89987161733687604,
+    0.9112786508076971,     0.92205937473430266,   0.93219737185244722,   0.9416772036647959,
+    0.95048443395120952,    0.95860565075272641,   0.96602848679576359,   0.97274163832543392,
+    0.97873488231930117,    0.98399909205535652,   0.98852625101051017,   0.99230946506843454,
+    0.99534297301816532,    0.99762215532747667,   0.99914354117766535,   0.99990481374903628,
+    0.99990481374903639,    0.99914354117766546,   0.99762215532747667,   0.99534297301816532,
+    0.99230946506843454,    0.98852625101051028,   0.98399909205535663,   0.97873488231930139,
+    0.97274163832543392,    0.96602848679576359,   0.95860565075272652,   0.95048443395120952,
+    0.94167720366479601,    0.93219737185244711,   0.92205937473430266,   0.91127865080769732,
+    0.89987161733687615,    0.88785564535221007,   0.87524903319698066,   0.8620709786620232,
+    0.84834154975065634,    0.83408165411842483,   0.81931300723418743,   0.80405809931104022,
+    0.78834016105743365,    0.7721831283006324,    0.75561160553640061,   0.73865082846041408,
+    0.72132662553845617,    0.7036653786739262,    0.68569398303255336,   0.66743980608549314,
+    0.64893064593318517,    0.63019468897343056,   0.61126046697815728,   0.59215681364423944,
+    0.57291282068453164,    0.55355779352598877,   0.53412120668233565,   0.51463265886924414,
+    0.49512182793037096,    0.47561842564289925,   0.45615215247140001,   0.43675265233892524,
+    0.41744946748420397,    0.39827199347368292,   0.37924943443693088,   0.36041075859356386,
+    0.34178465413942644,    0.32339948555920139,   0.30528325043197779,   0.28746353679555803,
+    0.26996748113442381,    0.25282172705535011,   0.23605238471358386,   0.21968499105138567,
+    0.20374447090948028,    0.18825509907063331,   0.17324046329316273,   0.15872342839067322,
+    0.14472610141271675,    0.13126979797940314,   0.11837500982122634,   0.10606137357353845,
+    0.094347640873193805,   0.083251649802899119,  0.072790297726755715,  0.062979515558361954,
+    0.053834243500658352,   0.045368408294463758,  0.037594902010346765,  0.030525562416127583,
+    0.024171154949911011,   0.018541356326100378,  0.013644739799356764,  0.0094887621089469465,
+    0.0060797521233593166,  0.0034229012024811212, 0.0015222552920138854, 0.00038070876216506067};
+
+double
+mbe_tone_window(int i) {
+    return tone_window[i];
+}
+
+void
+mbe_tone_window_span(const float span[MBE_TONE_SPAN], float weighted[MBE_TONE_SPAN]) {
+    for (int i = 0; i < MBE_TONE_SPAN; i++) {
+        weighted[i] = (float)(tone_window[i] * (double)span[i]);
+    }
+}
+
 #define TONE_BINS ((MBE_FFT_SIZE / 2) + 1)
 
-/* Power spectrum of the Hann-windowed span; returns its total, or a negative
- * MBE_STATUS_* value from the FFT. */
-static double
-tone_power_spectrum(mbe_fft_plan* fft, const float span[MBE_TONE_SPAN], double power[TONE_BINS]) {
+/* Power spectrum of the Hann-windowed span and its total. Returns 0, or a
+ * negative MBE_STATUS_* value from the FFT, which leaves both unset. */
+static int
+tone_power_spectrum(mbe_fft_plan* fft, const float span[MBE_TONE_SPAN], double power[TONE_BINS], double* total) {
     float in[MBE_FFT_SIZE] = {0};
     float packed[MBE_FFT_SIZE];
-    for (int i = 0; i < MBE_TONE_SPAN; i++) {
-        double w = 0.5 - (0.5 * cos(2.0 * M_PI * (double)(i + 1) / (double)(MBE_TONE_SPAN + 1)));
-        in[i] = (float)(w * (double)span[i]);
-    }
+    mbe_tone_window_span(span, in);
     int status = mbe_fft_forward_real(fft, in, packed);
     if (status < 0) {
-        return (double)status;
+        return status;
     }
     /* Packed real FFT: DC and Nyquist first, then (re, im) of bins 1..127. */
-    double total = 0.0;
+    double sum = 0.0;
     power[0] = (double)packed[0] * (double)packed[0];
     power[TONE_BINS - 1] = (double)packed[1] * (double)packed[1];
     for (int m = 1; m < TONE_BINS - 1; m++) {
@@ -198,9 +256,10 @@ tone_power_spectrum(mbe_fft_plan* fft, const float span[MBE_TONE_SPAN], double p
         power[m] = ((double)packed[re] * (double)packed[re]) + ((double)packed[re + 1] * (double)packed[re + 1]);
     }
     for (int m = 0; m < TONE_BINS; m++) {
-        total += power[m];
+        sum += power[m];
     }
-    return total;
+    *total = sum;
+    return 0;
 }
 
 /* The two largest local maxima of the spectrum (0 where there is none). */
@@ -235,9 +294,10 @@ tone_peak_hz(const double power[TONE_BINS], int m) {
 static int
 tone_peaks(mbe_fft_plan* fft, const float span[MBE_TONE_SPAN], double hz[2], double* share) {
     double power[TONE_BINS];
-    double total = tone_power_spectrum(fft, span, power);
-    if (total < 0.0) {
-        return (int)total;
+    double total = 0.0;
+    int status = tone_power_spectrum(fft, span, power, &total);
+    if (status < 0) {
+        return status;
     }
     int top[2];
     unsigned char near_peak[TONE_BINS] = {0};

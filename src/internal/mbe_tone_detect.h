@@ -29,6 +29,14 @@ struct mbe_tone_detection {
 };
 
 /*
+ * The detector's windowing step, exposed for the tests: weighted[i] is span[i]
+ * times weight i of the spectrum's Hann window (mbe_tone_window(i), i from 0 to
+ * MBE_TONE_SPAN - 1), each product formed in double and rounded to float once.
+ */
+double mbe_tone_window(int i);
+void mbe_tone_window_span(const float span[MBE_TONE_SPAN], float weighted[MBE_TONE_SPAN]);
+
+/*
  * Look for a tone in span (MBE_TONE_SPAN DC-filtered samples on the 16-bit
  * scale). Returns 1 with *out filled, 0 when the span is not a supported
  * tone, or a negative MBE_STATUS_* value from the FFT.
