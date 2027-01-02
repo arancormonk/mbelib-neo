@@ -5,7 +5,8 @@
 
 /**
  * @file
- * @brief Tone detection for the AMBE+2 and D-STAR encoders' tone frames.
+ * @brief Tone detection for the encoders: AMBE+2 and D-STAR tone frames, and
+ *        the tones the IMBE encoder sends as voice frames.
  *
  * TIA-102.BABA-1 7.1 leaves the method open. This one works on one 20 ms span:
  *

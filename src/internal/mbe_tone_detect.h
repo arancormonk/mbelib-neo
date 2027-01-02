@@ -5,7 +5,8 @@
 
 /**
  * @file
- * @brief Tone detection for the AMBE+2 and D-STAR encoders' tone frames (private API).
+ * @brief Tone detection for the encoders (private API): AMBE+2 and D-STAR tone
+ *        frames, and the tones the IMBE encoder sends as voice frames.
  *
  * Recognizes the tones TIA-102.BABA-1 Table 9 can carry in one 20 ms span:
  * single tones (index 5..122, f = 31.25 Hz * index), DTMF, KNOX and
